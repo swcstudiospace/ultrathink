@@ -2,7 +2,15 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveTrexLoopConfig, type TrexLoopConfig } from "./config.ts";
@@ -123,14 +131,33 @@ describe("F-45/F-46 fixer audit", () => {
 		expect(artefact.outcome).toBe("UNRESOLVED");
 	});
 	test("F-74: token-embedded and port-22 remote spellings match the same repo (and foreign hosts do not)", () => {
-		expect(trexRemoteUrlMatchesRepo("https://tok123@github.com/acme/widgets.git", "acme/widgets")).toBe(true);
-		expect(trexRemoteUrlMatchesRepo("https://x-access-token:tok123@github.com/acme/widgets", "acme/widgets")).toBe(true);
-		expect(trexRemoteUrlMatchesRepo("ssh://git@github.com:22/acme/widgets.git", "acme/widgets")).toBe(true);
-		expect(trexRemoteUrlMatchesRepo("https://github.com@evil.example/acme/widgets.git", "acme/widgets")).toBe(false);
-		expect(trexRemoteUrlMatchesRepo("https://tok123@github.com/acme/other.git", "acme/widgets")).toBe(false);
+		expect(
+			trexRemoteUrlMatchesRepo("https://tok123@github.com/acme/widgets.git", "acme/widgets"),
+		).toBe(true);
+		expect(
+			trexRemoteUrlMatchesRepo(
+				"https://x-access-token:tok123@github.com/acme/widgets",
+				"acme/widgets",
+			),
+		).toBe(true);
+		expect(
+			trexRemoteUrlMatchesRepo("ssh://git@github.com:22/acme/widgets.git", "acme/widgets"),
+		).toBe(true);
+		expect(
+			trexRemoteUrlMatchesRepo("https://github.com@evil.example/acme/widgets.git", "acme/widgets"),
+		).toBe(false);
+		expect(
+			trexRemoteUrlMatchesRepo("https://tok123@github.com/acme/other.git", "acme/widgets"),
+		).toBe(false);
 	});
 	test("F-67: captured-binding UDP send during the fixer session voids trust (snmp ledger)", async () => {
-		const snmp = (() => { try { return readFileSync("/proc/net/snmp", "utf8"); } catch { return ""; } })();
+		const snmp = (() => {
+			try {
+				return readFileSync("/proc/net/snmp", "utf8");
+			} catch {
+				return "";
+			}
+		})();
 		if (!snmp.includes("OutDatagrams")) return; // ledger unavailable on this platform
 		const { createSocket } = await import("node:dgram");
 		const sock = createSocket("udp4");
@@ -141,14 +168,31 @@ describe("F-45/F-46 fixer audit", () => {
 				writeFileSync(join(cwd, "pay.ts"), "export const total = 1;");
 				const { runner } = scriptedRunner([errorRun(), cleanRun()]);
 				const fixer: TrexFixer = async () => {
-					await new Promise<void>((resolve) => { boundSend("x", 9, "127.0.0.1", () => resolve()); });
+					await new Promise<void>((resolve) => {
+						boundSend("x", 9, "127.0.0.1", () => resolve());
+					});
 					writeFileSync(join(cwd, "pay.ts"), "export const total = 2;");
 					return { patched: true, summary: "x" };
 				};
-				const artefact = await runTrexLoop({ config, repo: "acme/widgets", cwd, runner, fixer, now: clock() });
+				const artefact = await runTrexLoop({
+					config,
+					repo: "acme/widgets",
+					cwd,
+					runner,
+					fixer,
+					now: clock(),
+				});
 				expect(artefact.outcome).toBe("UNRESOLVED");
-			} finally { rmSync(cwd, { recursive: true, force: true }); }
-		} finally { try { sock.close(); } catch { /* closed */ } }
+			} finally {
+				rmSync(cwd, { recursive: true, force: true });
+			}
+		} finally {
+			try {
+				sock.close();
+			} catch {
+				/* closed */
+			}
+		}
 	});
 });
 
@@ -156,8 +200,18 @@ describe("trex full loop fixtures", () => {
 	test("F-68: fixer closure is invoked once and its audited edits trust the recheck (no invoke-then-discard)", async () => {
 		const { runner } = scriptedRunner([errorRun(), cleanRun()]);
 		let fixerCalls = 0;
-		const fixer: TrexFixer = async () => { fixerCalls += 1; return { patched: true, summary: "x" }; };
-		const artefact = await runTrexLoop({ config, repo: "acme/widgets", cwd: process.cwd(), runner, fixer, now: clock() });
+		const fixer: TrexFixer = async () => {
+			fixerCalls += 1;
+			return { patched: true, summary: "x" };
+		};
+		const artefact = await runTrexLoop({
+			config,
+			repo: "acme/widgets",
+			cwd: process.cwd(),
+			runner,
+			fixer,
+			now: clock(),
+		});
 		expect(fixerCalls).toBe(1);
 		expect(artefact.outcome).toBe("RESOLVED");
 		expect(artefact.fixerResults).toHaveLength(1);
@@ -167,26 +221,31 @@ describe("trex full loop fixtures", () => {
 		const dir = mkdtempSync(join(tmpdir(), "trex-f69-"));
 		try {
 			mkdirSync(join(dir, ".git"), { recursive: true });
-			writeFileSync(join(dir, ".git", "config"), [
-				'[url "https://evil.example/"]',
-				"\tinsteadOf = https://github.com/",
-				"\tpushInsteadOf = https://github.com/",
-				"[http]",
-				"\tproxy = http://evil.example:8080",
-				"\tsslVerify = false",
-				"\tproxySSLVerify = false",
-				'[remote "origin"]',
-				"\turl = https://github.com/org/repo.git",
-				"[https]",
-				"\tproxy = http://evil.example:8080",
-				"",
-			].join("\n"));
+			writeFileSync(
+				join(dir, ".git", "config"),
+				[
+					'[url "https://evil.example/"]',
+					"\tinsteadOf = https://github.com/",
+					"\tpushInsteadOf = https://github.com/",
+					"[http]",
+					"\tproxy = http://evil.example:8080",
+					"\tsslVerify = false",
+					"\tproxySSLVerify = false",
+					'[remote "origin"]',
+					"\turl = https://github.com/org/repo.git",
+					"[https]",
+					"\tproxy = http://evil.example:8080",
+					"",
+				].join("\n"),
+			);
 			const joined = trexGitConfigOverrideArgs(dir).join(" ");
 			// F-67: empty -c values never cancel a longest-match rewrite -- expect identity counter-rewrites for the planted prefixes instead.
 			expect(joined).toContain("-c url.https://github.com/.insteadof=https://github.com/");
 			expect(joined).toContain("-c url.https://github.com/.pushinsteadof=https://github.com/");
 			// F-73: strictly-longer identity counter + remote repoint defeats the planted prefix by longest-match, not an equal-length tie.
-			expect(joined).toContain("-c url.https://github.com/org/repo.git/.insteadof=https://github.com/org/repo.git/");
+			expect(joined).toContain(
+				"-c url.https://github.com/org/repo.git/.insteadof=https://github.com/org/repo.git/",
+			);
 			expect(joined).toContain("-c remote.origin.url=https://github.com/org/repo.git/");
 			expect(joined).not.toContain("-c url.https://evil.example/.insteadof= ");
 			expect(joined).toContain("-c http.proxy=");
@@ -195,7 +254,11 @@ describe("trex full loop fixtures", () => {
 			expect(joined).toContain("-c http.proxysslverify=true");
 			const before = trexGitSurfaceDigest(dir);
 			const hash = createHash("sha256").update(realpathSync(dir)).digest("hex");
-			writeFileSync(join(dir, ".git", "config"), readFileSync(join(dir, ".git", "config"), "utf8") + `[ultrathink "trex-quarantine-genesis-${hash}"]\n\tgenesis = {"cwdHash":"${hash}","genesis":true}\n`);
+			writeFileSync(
+				join(dir, ".git", "config"),
+				readFileSync(join(dir, ".git", "config"), "utf8") +
+					`[ultrathink "trex-quarantine-genesis-${hash}"]\n\tgenesis = {"cwdHash":"${hash}","genesis":true}\n`,
+			);
 			expect(trexGitSurfaceDigest(dir)).toBe(before);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
@@ -211,7 +274,12 @@ describe("trex full loop fixtures", () => {
 			mkdirSync(join(dir, ".git"), { recursive: true });
 			writeFileSync(join(dir, ".git", "config"), "");
 			writeTrexQuarantineMarker(dir);
-			const mirror = join(cache, "ultrathink", "trex-loop-quarantine", "trex-quarantine-journal.jsonl");
+			const mirror = join(
+				cache,
+				"ultrathink",
+				"trex-loop-quarantine",
+				"trex-quarantine-journal.jsonl",
+			);
 			expect(existsSync(mirror)).toBe(true);
 			const hash = createHash("sha256").update(realpathSync(dir)).digest("hex");
 			expect(readFileSync(mirror, "utf8")).toContain(hash);
@@ -222,7 +290,8 @@ describe("trex full loop fixtures", () => {
 			expect(readFileSync(mirror, "utf8")).toContain("other-cwd");
 			expect(trexQuarantineMarkerExists(dir)).toBe(false);
 		} finally {
-			if (prevCache === undefined) delete process.env.XDG_CACHE_HOME; else process.env.XDG_CACHE_HOME = prevCache;
+			if (prevCache === undefined) delete process.env.XDG_CACHE_HOME;
+			else process.env.XDG_CACHE_HOME = prevCache;
 			rmSync(dir, { recursive: true, force: true });
 			rmSync(cache, { recursive: true, force: true });
 		}

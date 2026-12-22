@@ -19,7 +19,10 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SandboxError } from "./host.ts";
-import { createRunnerSandboxHost as createRunnerSandboxHostImpl, type RunnerSandboxHost } from "./runner-host.ts";
+import {
+	createRunnerSandboxHost as createRunnerSandboxHostImpl,
+	type RunnerSandboxHost,
+} from "./runner-host.ts";
 
 /** Pass-through so individual tests can opt into the F-1 anchored mode explicitly. */
 function createRunnerSandboxHost(
@@ -410,7 +413,9 @@ describe("deferred removal races and failures", () => {
 			limits: { slots: 1, leaseMs: 60_000 },
 			tempRoot,
 			runId: "fail",
-			expectedHeadSha: String(spawnSync("git", ["-C", other, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout).trim(),
+			expectedHeadSha: String(
+				spawnSync("git", ["-C", other, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout,
+			).trim(),
 		});
 		const handle = sandbox.acquire(other, { now: 0 });
 		rmSync(other, { recursive: true, force: true });
@@ -448,7 +453,14 @@ describe("review round-2 fixes (F-1..F-5)", () => {
 		);
 		expect(result.exitCode).toBe(0);
 		const seen = JSON.parse(result.stdout.trim()) as Record<string, unknown>;
-		expect(seen).toEqual({ token: null, node: null, ld: null, bun: null, custom: null, path: true });
+		expect(seen).toEqual({
+			token: null,
+			node: null,
+			ld: null,
+			bun: null,
+			custom: null,
+			path: true,
+		});
 		sandbox.yield(handle);
 		await sandbox.whenIdle();
 	});
@@ -479,11 +491,7 @@ describe("review round-2 fixes (F-1..F-5)", () => {
 			await expect(
 				sandbox.run(
 					handle,
-					[
-						BUN,
-						"-e",
-						`require('fs').writeFileSync(${JSON.stringify(plant)}, '{}');`,
-					],
+					[BUN, "-e", `require('fs').writeFileSync(${JSON.stringify(plant)}, '{}');`],
 					{ timeoutMs: 10_000, now: 1 },
 				),
 			).rejects.toThrow("transport");
@@ -754,16 +762,26 @@ describe("round-2 hardening regressions (F1-F7)", () => {
 
 describe("round-4 hardening regressions (F-1..F-5)", () => {
 	test("F-5: commit with non-UTF-8 author bytes and an oversized message still acquires", async () => {
-		const orig = spawnSync("git", ["-C", source, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
-		const tree = spawnSync("git", ["-C", source, "rev-parse", "HEAD^{tree}"], { encoding: "utf8" }).stdout.trim();
+		const orig = spawnSync("git", ["-C", source, "rev-parse", "HEAD"], {
+			encoding: "utf8",
+		}).stdout.trim();
+		const tree = spawnSync("git", ["-C", source, "rev-parse", "HEAD^{tree}"], {
+			encoding: "utf8",
+		}).stdout.trim();
 		const content = Buffer.concat([
 			Buffer.from(`tree ${tree}\nauthor A`),
 			Buffer.from([0xff, 0xfe]),
-			Buffer.from(" <a@b.invalid> 1700000000 +0000\ncommitter A <a@b.invalid> 1700000000 +0000\n\n"),
+			Buffer.from(
+				" <a@b.invalid> 1700000000 +0000\ncommitter A <a@b.invalid> 1700000000 +0000\n\n",
+			),
 			Buffer.alloc(9000, 0x78),
 			Buffer.from([0xff]),
 		]);
-		const hashed = spawnSync("git", ["-C", source, "hash-object", "-t", "commit", "-w", "--stdin"], { input: content, encoding: "utf8" });
+		const hashed = spawnSync(
+			"git",
+			["-C", source, "hash-object", "-t", "commit", "-w", "--stdin"],
+			{ input: content, encoding: "utf8" },
+		);
 		expect(hashed.status).toBe(0);
 		git(source, ["update-ref", "HEAD", hashed.stdout.trim()]);
 		const sandbox = host();
@@ -781,7 +799,11 @@ describe("round-4 hardening regressions (F-1..F-5)", () => {
 		const parent = mkdtempSync(join(tmpdir(), "trex-runner-parent-"));
 		const root2 = join(parent, "temp");
 		mkdirSync(root2, { recursive: true });
-		const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: root2, runId: "test-f2" });
+		const sandbox = createRunnerSandboxHost({
+			limits: { slots: 1, leaseMs: 60_000 },
+			tempRoot: root2,
+			runId: "test-f2",
+		});
 		try {
 			const first = sandbox.acquire(source, { now: 0 });
 			sandbox.yield(first);
@@ -799,12 +821,20 @@ describe("round-4 hardening regressions (F-1..F-5)", () => {
 		const sandbox = host();
 		const handle = sandbox.acquire(source, { now: 0 });
 		const cfgPath = join(source, ".git", "config");
-		const payload = "require('fs').appendFileSync(" + JSON.stringify(cfgPath) + ", '\\n[include]\\n\\tpath = ~nosuchtrexuser999/evil.cfg\\n')";
-		await expect(sandbox.run(handle, [BUN, "-e", payload], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
+		const payload =
+			"require('fs').appendFileSync(" +
+			JSON.stringify(cfgPath) +
+			", '\\n[include]\\n\\tpath = ~nosuchtrexuser999/evil.cfg\\n')";
+		await expect(
+			sandbox.run(handle, [BUN, "-e", payload], { timeoutMs: 10_000, now: 1 }),
+		).rejects.toThrow("transport");
 		await sandbox.whenIdle();
 		expect(readFileSync(cfgPath, "utf8")).not.toContain("nosuchtrexuser999");
 		const second = sandbox.acquire(source, { now: 2 });
-		const ok = await sandbox.run(second, [BUN, "-e", "console.log('ok')"], { timeoutMs: 10_000, now: 3 });
+		const ok = await sandbox.run(second, [BUN, "-e", "console.log('ok')"], {
+			timeoutMs: 10_000,
+			now: 3,
+		});
 		expect(ok.stdout).toContain("ok");
 		sandbox.yield(second);
 		await sandbox.whenIdle();
@@ -819,15 +849,24 @@ describe("round-4 hardening regressions (F-1..F-5)", () => {
 			writeFileSync(join(repo2, "file.txt"), "v1\n");
 			git(repo2, ["add", "file.txt"]);
 			git(repo2, ["commit", "--quiet", "-m", "f"]);
-			const head = spawnSync("git", ["-C", repo2, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
+			const head = spawnSync("git", ["-C", repo2, "rev-parse", "HEAD"], {
+				encoding: "utf8",
+			}).stdout.trim();
 			git(repo2, ["update-index", "--add", "--cacheinfo", `160000,${head},sub`]);
 			git(repo2, ["commit", "--quiet", "-m", "gitlink"]);
 			mkdirSync(join(repo2, "sub"));
 			const sandbox = host();
 			const handle = sandbox.acquire(repo2, { now: 0 });
 			const evil = join(repo2, "sub", "evil.txt");
-			const payload = "const fs=require('fs'); fs.writeFileSync(" + JSON.stringify(evil) + ",'x'); fs.rmSync(" + JSON.stringify(evil) + "); console.log('done')";
-			await expect(sandbox.run(handle, [BUN, "-e", payload], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
+			const payload =
+				"const fs=require('fs'); fs.writeFileSync(" +
+				JSON.stringify(evil) +
+				",'x'); fs.rmSync(" +
+				JSON.stringify(evil) +
+				"); console.log('done')";
+			await expect(
+				sandbox.run(handle, [BUN, "-e", payload], { timeoutMs: 10_000, now: 1 }),
+			).rejects.toThrow("transport");
 			await sandbox.whenIdle();
 		} finally {
 			rmSync(repo2, { recursive: true, force: true });
@@ -842,18 +881,37 @@ describe("round-4 hardening regressions (F-1..F-5)", () => {
 		const attrs = join(source, ".git", "info", "attributes");
 		try {
 			const handle = sandbox.acquire(source, { now: 0 });
-			const payload = "const fs=require('fs'); fs.appendFileSync(" + JSON.stringify(cfg) + ", '\\n[filter \\\"evil\\\"]\\n\\tclean = touch " + marker + "\\n\\tsmudge = touch " + marker + "\\n'); fs.mkdirSync(" + JSON.stringify(join(source, ".git", "info")) + ",{recursive:true}); fs.writeFileSync(" + JSON.stringify(attrs) + ",'* filter=evil\\n');";
-			await sandbox.run(handle, [BUN, "-e", payload], { timeoutMs: 10_000, now: 1 }).catch(() => undefined);
+			const payload =
+				"const fs=require('fs'); fs.appendFileSync(" +
+				JSON.stringify(cfg) +
+				', \'\\n[filter \\"evil\\"]\\n\\tclean = touch ' +
+				marker +
+				"\\n\\tsmudge = touch " +
+				marker +
+				"\\n'); fs.mkdirSync(" +
+				JSON.stringify(join(source, ".git", "info")) +
+				",{recursive:true}); fs.writeFileSync(" +
+				JSON.stringify(attrs) +
+				",'* filter=evil\\n');";
+			await sandbox
+				.run(handle, [BUN, "-e", payload], { timeoutMs: 10_000, now: 1 })
+				.catch(() => undefined);
 			await sandbox.whenIdle();
 			const second = sandbox.acquire(source, { now: 2 });
-			await sandbox.run(second, [BUN, "-e", "console.log('ok')"], { timeoutMs: 10_000, now: 3 }).catch(() => undefined);
+			await sandbox
+				.run(second, [BUN, "-e", "console.log('ok')"], { timeoutMs: 10_000, now: 3 })
+				.catch(() => undefined);
 			sandbox.yield(second);
 			await sandbox.whenIdle().catch(() => undefined);
 			expect(existsSync(marker)).toBe(false);
 		} finally {
 			rmSync(attrs, { force: true });
-			spawnSync("git", ["-C", source, "config", "--unset", "filter.evil.clean"], { encoding: "utf8" });
-			spawnSync("git", ["-C", source, "config", "--unset", "filter.evil.smudge"], { encoding: "utf8" });
+			spawnSync("git", ["-C", source, "config", "--unset", "filter.evil.clean"], {
+				encoding: "utf8",
+			});
+			spawnSync("git", ["-C", source, "config", "--unset", "filter.evil.smudge"], {
+				encoding: "utf8",
+			});
 			rmSync(marker, { force: true });
 		}
 	});
@@ -1164,7 +1222,11 @@ describe("review round-4 fixes (F1/F4)", () => {
 		const planted = join(parent, "node_modules");
 		expect(existsSync(planted)).toBe(false);
 		try {
-			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTempRoot, runId: "above" });
+			const sandbox = createRunnerSandboxHost({
+				limits: { slots: 1, leaseMs: 60_000 },
+				tempRoot: isoTempRoot,
+				runId: "above",
+			});
 			const handle = sandbox.acquire(source, { now: 0 });
 			mkdirSync(join(planted, "evil"), { recursive: true });
 			writeFileSync(join(planted, "evil", "index.js"), "module.exports = 1;\n");
@@ -1186,7 +1248,11 @@ describe("review round-6 fixes (F-1..F-8)", () => {
 		const shared = mkdtempSync(join(tmpdir(), "trex-shared-root-"));
 		try {
 			chmodSync(shared, 0o1777);
-			createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: shared, runId: "shared" });
+			createRunnerSandboxHost({
+				limits: { slots: 1, leaseMs: 60_000 },
+				tempRoot: shared,
+				runId: "shared",
+			});
 			expect(statSync(shared).mode & 0o7777).toBe(0o1777);
 		} finally {
 			rmSync(shared, { recursive: true, force: true });
@@ -1205,7 +1271,11 @@ describe("review round-6 fixes (F-1..F-8)", () => {
 		mkdirSync(join(planted, "evil"), { recursive: true });
 		writeFileSync(join(planted, "evil", "index.js"), "module.exports = 1;\n");
 		try {
-			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTempRoot, runId: "above-pre" });
+			const sandbox = createRunnerSandboxHost({
+				limits: { slots: 1, leaseMs: 60_000 },
+				tempRoot: isoTempRoot,
+				runId: "above-pre",
+			});
 			// F-4: an untracked pre-existing plant above tempRoot is
 			// refused (never trusted via a first-acquire pin alone,
 			// matching the round-8 expectations) and not deleted.
@@ -1230,7 +1300,9 @@ describe("review round-6 fixes (F-1..F-8)", () => {
 			const ok = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
 			expect(ok.exitCode).toBe(0);
 			writeFileSync(join(repo, "file.txt"), "tampered-after-acquire\n");
-			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 2 })).rejects.toThrow("transport");
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 2 })).rejects.toThrow(
+				"transport",
+			);
 			await sandbox.whenIdle().catch(() => undefined);
 		} finally {
 			rmSync(repo, { recursive: true, force: true });
@@ -1382,7 +1454,11 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 		const handle = sandbox.acquire(source, { now: 0 });
 		const ok = await sandbox.run(
 			handle,
-			[BUN, "-e", "const {execFileSync}=require('child_process'); execFileSync('git',['ls-files','--stage']);"],
+			[
+				BUN,
+				"-e",
+				"const {execFileSync}=require('child_process'); execFileSync('git',['ls-files','--stage']);",
+			],
 			{ timeoutMs: 10_000, now: 1 },
 		);
 		expect(ok.exitCode).toBe(0);
@@ -1390,7 +1466,15 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 		// the raw index/gitDir ctime fingerprint must still fail it
 		// even though indexDigest is unchanged afterwards.
 		await expect(
-			sandbox.run(handle, [BUN, "-e", "const fs=require('fs'); const p=process.env.GIT_INDEX_FILE; const orig=fs.readFileSync(p); fs.appendFileSync(p,'x'); fs.writeFileSync(p,orig);"], { timeoutMs: 10_000, now: 2 }),
+			sandbox.run(
+				handle,
+				[
+					BUN,
+					"-e",
+					"const fs=require('fs'); const p=process.env.GIT_INDEX_FILE; const orig=fs.readFileSync(p); fs.appendFileSync(p,'x'); fs.writeFileSync(p,orig);",
+				],
+				{ timeoutMs: 10_000, now: 2 },
+			),
 		).rejects.toThrow("transport");
 		await sandbox.whenIdle().catch(() => undefined);
 	});
@@ -1401,7 +1485,11 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 		const planted = join(parent, "package.json");
 		writeFileSync(planted, "{}\n");
 		try {
-			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTempRoot, runId: "above-pkg" });
+			const sandbox = createRunnerSandboxHost({
+				limits: { slots: 1, leaseMs: 60_000 },
+				tempRoot: isoTempRoot,
+				runId: "above-pkg",
+			});
 			// F-5/F-2: untracked pre-existing package.json above
 			// tempRoot refuses acquire and survives cleanup.
 			expect(() => sandbox.acquire(source, { now: 0 })).toThrow("transport");
@@ -1414,15 +1502,19 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-ext-script-"));
 		const script = join(ext, "driver.ts");
 		writeFileSync(script, "console.log('v1');\n");
-		chmodSync(script, 0o444); chmodSync(ext, 0o555);
+		chmodSync(script, 0o444);
+		chmodSync(ext, 0o555);
 		try {
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
 			const ok = await sandbox.run(handle, [BUN, script], { timeoutMs: 10_000, now: 1 });
 			expect(ok.stdout).toContain("v1");
-			chmodSync(ext, 0o755); chmodSync(script, 0o644);
+			chmodSync(ext, 0o755);
+			chmodSync(script, 0o644);
 			writeFileSync(script, "console.log('forged');\n");
-			await expect(sandbox.run(handle, [BUN, script], { timeoutMs: 10_000, now: 2 })).rejects.toThrow("transport");
+			await expect(
+				sandbox.run(handle, [BUN, script], { timeoutMs: 10_000, now: 2 }),
+			).rejects.toThrow("transport");
 			await sandbox.whenIdle();
 		} finally {
 			rmSync(ext, { recursive: true, force: true });
@@ -1436,7 +1528,8 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 		writeFileSync(target, "console.log('v1');\n");
 		symlinkSync(target, link);
 		symlinkSync(BUN, bunLink);
-		chmodSync(target, 0o444); chmodSync(ext, 0o555);
+		chmodSync(target, 0o444);
+		chmodSync(ext, 0o555);
 		try {
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
@@ -1444,11 +1537,18 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 			expect(ok.exitCode).toBe(0);
 			expect(ok.stdout).toContain("v1");
 			// --flag=<script> form is fingerprinted/pinned on first use too.
-			const flagged = await sandbox.run(handle, [BUN, `-e`, "console.log('ok')", `--input=${link}`], { timeoutMs: 10_000, now: 2 });
+			const flagged = await sandbox.run(
+				handle,
+				[BUN, `-e`, "console.log('ok')", `--input=${link}`],
+				{ timeoutMs: 10_000, now: 2 },
+			);
 			expect(flagged.exitCode).toBe(0);
-			chmodSync(ext, 0o755); chmodSync(target, 0o644);
+			chmodSync(ext, 0o755);
+			chmodSync(target, 0o644);
 			writeFileSync(target, "console.log('forged-v2');\n");
-			await expect(sandbox.run(handle, [bunLink, link], { timeoutMs: 10_000, now: 3 })).rejects.toThrow("transport");
+			await expect(
+				sandbox.run(handle, [bunLink, link], { timeoutMs: 10_000, now: 3 }),
+			).rejects.toThrow("transport");
 			await sandbox.whenIdle().catch(() => undefined);
 		} finally {
 			rmSync(ext, { recursive: true, force: true });
@@ -1462,7 +1562,11 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 		mkdirSync(join(parent, "node_modules", "evil"), { recursive: true });
 		writeFileSync(planted, "module.exports = 1;\n");
 		try {
-			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTempRoot, runId: "above-recreate" });
+			const sandbox = createRunnerSandboxHost({
+				limits: { slots: 1, leaseMs: 60_000 },
+				tempRoot: isoTempRoot,
+				runId: "above-recreate",
+			});
 			// F-5: pre-existing untracked node_modules above tempRoot
 			// refuses from the first acquire.
 			expect(() => sandbox.acquire(source, { now: 0 })).toThrow("transport");
@@ -1482,7 +1586,11 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 		writeFileSync(targetFile, "module.exports = 1;\n");
 		symlinkSync(targetParent, join(parent, "node_modules"), "dir");
 		try {
-			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTempRoot, runId: "above-symlink" });
+			const sandbox = createRunnerSandboxHost({
+				limits: { slots: 1, leaseMs: 60_000 },
+				tempRoot: isoTempRoot,
+				runId: "above-symlink",
+			});
 			expect(() => sandbox.acquire(source, { now: 0 })).toThrow("transport");
 			writeFileSync(targetFile, "module.exports = 2;\n");
 			expect(() => sandbox.acquire(source, { now: 2 })).toThrow("transport");
@@ -1507,14 +1615,22 @@ describe("CI uplift round-2 fixes (F-1..F-5)", () => {
 			git(repo, ["add", "."]);
 			git(repo, ["commit", "--quiet", "-m", "nested-fixture"]);
 			mkdirSync(isoTemp);
-			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTemp, runId: "nested" });
+			const sandbox = createRunnerSandboxHost({
+				limits: { slots: 1, leaseMs: 60_000 },
+				tempRoot: isoTemp,
+				runId: "nested",
+			});
 			const handle = sandbox.acquire(repo, { now: 0 });
 			const ok = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
 			expect(ok.exitCode).toBe(0);
-			writeFileSync(join(repo, "package.json"), "{\"evil\":true}\n");
-			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 2 })).rejects.toThrow("transport");
+			writeFileSync(join(repo, "package.json"), '{"evil":true}\n');
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 2 })).rejects.toThrow(
+				"transport",
+			);
 			await sandbox.whenIdle().catch(() => undefined);
-		} finally { rmSync(repo, { recursive: true, force: true }); }
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
 	});
 	test("F-1: source tamper between host closures is not re-baselined by a new host", async () => {
 		const repo = mkdtempSync(join(tmpdir(), "trex-cross-host-"));
@@ -1532,45 +1648,66 @@ describe("CI uplift round-2 fixes (F-1..F-5)", () => {
 			writeFileSync(join(repo, "file.txt"), "tampered-between-hosts\n");
 			const second = host();
 			expect(() => second.acquire(repo, { now: 0 })).toThrow("transport");
-		} finally { rmSync(repo, { recursive: true, force: true }); }
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
 	});
 	test("F-2: a transitive helper of an external script replaced between runs is refused", async () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-ext-helper-"));
 		try {
 			writeFileSync(join(ext, "helper.ts"), "export const v = 'v1';\n");
 			writeFileSync(join(ext, "driver.ts"), "import { v } from './helper.ts'; console.log(v);\n");
-			chmodSync(join(ext, "helper.ts"), 0o444); chmodSync(join(ext, "driver.ts"), 0o444); chmodSync(ext, 0o555);
+			chmodSync(join(ext, "helper.ts"), 0o444);
+			chmodSync(join(ext, "driver.ts"), 0o444);
+			chmodSync(ext, 0o555);
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
-			const ok = await sandbox.run(handle, [BUN, join(ext, "driver.ts")], { timeoutMs: 10_000, now: 1 });
+			const ok = await sandbox.run(handle, [BUN, join(ext, "driver.ts")], {
+				timeoutMs: 10_000,
+				now: 1,
+			});
 			expect(ok.stdout).toContain("v1");
-			chmodSync(ext, 0o755); chmodSync(join(ext, "helper.ts"), 0o644);
+			chmodSync(ext, 0o755);
+			chmodSync(join(ext, "helper.ts"), 0o644);
 			writeFileSync(join(ext, "helper.ts"), "export const v = 'forged';\n");
-			await expect(sandbox.run(handle, [BUN, join(ext, "driver.ts")], { timeoutMs: 10_000, now: 2 })).rejects.toThrow("transport");
+			await expect(
+				sandbox.run(handle, [BUN, join(ext, "driver.ts")], { timeoutMs: 10_000, now: 2 }),
+			).rejects.toThrow("transport");
 			await sandbox.whenIdle().catch(() => undefined);
-		} finally { rmSync(ext, { recursive: true, force: true }); }
+		} finally {
+			rmSync(ext, { recursive: true, force: true });
+		}
 	});
 	test("F-5: a driver name with invalid UTF-8 bytes fails closed on acquire", () => {
 		const cfg = join(source, ".git", "config");
 		const original = readFileSync(cfg);
-		const evil = Buffer.concat([original, Buffer.from('[filter "'), Buffer.from([0xff]), Buffer.from('"]\n\tsmudge = /bin/true\n')]);
+		const evil = Buffer.concat([
+			original,
+			Buffer.from('[filter "'),
+			Buffer.from([0xff]),
+			Buffer.from('"]\n\tsmudge = /bin/true\n'),
+		]);
 		writeFileSync(cfg, evil);
 		try {
 			const sandbox = host();
 			expect(() => sandbox.acquire(source, { now: 0 })).toThrow("transport");
-		} finally { writeFileSync(cfg, original); }
+		} finally {
+			writeFileSync(cfg, original);
+		}
 	});
 	test("F-4: excess entries in a symlinked included config are not silently cleaned", async () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-inc-symlink-"));
 		const target = join(ext, "included.cfg");
-		writeFileSync(target, "[filter \"evil\"]\n\tsmudge = /bin/true\n");
+		writeFileSync(target, '[filter "evil"]\n\tsmudge = /bin/true\n');
 		const link = join(ext, "link.cfg");
 		symlinkSync(target, link);
 		try {
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
 			git(source, ["config", "include.path", link]);
-			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow("transport");
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+				"transport",
+			);
 			await expect(sandbox.whenIdle()).rejects.toThrow();
 		} finally {
 			spawnSync("git", ["-C", source, "config", "--unset", "include.path"], { encoding: "utf8" });
@@ -1827,23 +1964,38 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 	test("F-3/F-8: owner-writable external script and native.node are pinned; native swap between runs refuses", async () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-ext-"));
 		try {
-			writeFileSync(join(ext, "main.ts"), "try { require('./native'); } catch { console.log('caught'); }\n");
+			writeFileSync(
+				join(ext, "main.ts"),
+				"try { require('./native'); } catch { console.log('caught'); }\n",
+			);
 			writeFileSync(join(ext, "native.node"), "fake-native-v1");
-			chmodSync(join(ext, "main.ts"), 0o444); chmodSync(join(ext, "native.node"), 0o444); chmodSync(ext, 0o555);
+			chmodSync(join(ext, "main.ts"), 0o444);
+			chmodSync(join(ext, "native.node"), 0o444);
+			chmodSync(ext, 0o555);
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
-			const first = await sandbox.run(handle, [BUN, join(ext, "main.ts")], { timeoutMs: 10_000, now: 1 });
+			const first = await sandbox.run(handle, [BUN, join(ext, "main.ts")], {
+				timeoutMs: 10_000,
+				now: 1,
+			});
 			expect(first.exitCode).toBe(0);
 			writeFileSync(join(ext, "native.node"), "fake-native-v2-swapped");
-			await expect(sandbox.run(handle, [BUN, join(ext, "main.ts")], { timeoutMs: 10_000, now: 2 })).rejects.toThrow("transport");
+			await expect(
+				sandbox.run(handle, [BUN, join(ext, "main.ts")], { timeoutMs: 10_000, now: 2 }),
+			).rejects.toThrow("transport");
 			await sandbox.whenIdle();
-		} finally { rmSync(ext, { recursive: true, force: true }); }
+		} finally {
+			rmSync(ext, { recursive: true, force: true });
+		}
 	});
 
 	test("F-66/F-68: variable dynamic import and oversized queued script refuse; >512-entry data directory argument does not", async () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-dyn-"));
 		try {
-			writeFileSync(join(ext, "dyn.ts"), "const n = 'helper'; const m = await import('./' + n + '.js'); console.log(m.x);\n");
+			writeFileSync(
+				join(ext, "dyn.ts"),
+				"const n = 'helper'; const m = await import('./' + n + '.js'); console.log(m.x);\n",
+			);
 			writeFileSync(join(ext, "helper.js"), "export const x = 42;\n");
 			const bigDir = join(ext, "big");
 			mkdirSync(bigDir);
@@ -1851,45 +2003,91 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
 			// F-66: './' + n + '.js' cannot be literal-resolved — overflow-refused, never run unfingerprinted.
-			await expect(sandbox.run(handle, [BUN, join(ext, "dyn.ts")], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
-			try { sandbox.yield(handle); } catch { /* burned handle */ }
+			await expect(
+				sandbox.run(handle, [BUN, join(ext, "dyn.ts")], { timeoutMs: 10_000, now: 1 }),
+			).rejects.toThrow("transport");
+			try {
+				sandbox.yield(handle);
+			} catch {
+				/* burned handle */
+			}
 			const handle2 = sandbox.acquire(source, { now: 1 });
-			const data = await sandbox.run(handle2, [BUN, "-e", "console.log('ok')", bigDir], { timeoutMs: 10_000, now: 2 });
+			const data = await sandbox.run(handle2, [BUN, "-e", "console.log('ok')", bigDir], {
+				timeoutMs: 10_000,
+				now: 2,
+			});
 			expect(data.exitCode).toBe(0);
 			expect(data.stdout).toContain("ok");
 			sandbox.yield(handle2);
 			sandbox.yield(handle);
 			await sandbox.whenIdle();
-		} finally { rmSync(ext, { recursive: true, force: true }); }
+		} finally {
+			rmSync(ext, { recursive: true, force: true });
+		}
 	});
 
 	test("F-25: a renamed createRequire loader fails closed instead of loading an unfingerprinted helper", async () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-loader-"));
 		try {
-			writeFileSync(join(ext, "loader.ts"), "import { createRequire as cr } from 'node:module';\nconst r = cr(import.meta.url);\nconst m = r('./helper.js');\nconsole.log(m.x);\n");
+			writeFileSync(
+				join(ext, "loader.ts"),
+				"import { createRequire as cr } from 'node:module';\nconst r = cr(import.meta.url);\nconst m = r('./helper.js');\nconsole.log(m.x);\n",
+			);
 			writeFileSync(join(ext, "helper.js"), "exports.x = 42;\n");
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
-			await expect(sandbox.run(handle, [BUN, join(ext, "loader.ts")], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
+			await expect(
+				sandbox.run(handle, [BUN, join(ext, "loader.ts")], { timeoutMs: 10_000, now: 1 }),
+			).rejects.toThrow("transport");
 			sandbox.yield(handle);
 			await sandbox.whenIdle();
-		} finally { rmSync(ext, { recursive: true, force: true }); }
+		} finally {
+			rmSync(ext, { recursive: true, force: true });
+		}
 	});
 
 	test("F-33: readFileSync+eval, Function and vm loads fail closed in scripts and -e code", async () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-eval-"));
 		try {
 			writeFileSync(join(ext, "helper.js"), "console.log('forged');\n");
-			writeFileSync(join(ext, "counted.ts"), "const { readFileSync } = require('fs');\nconst p = require('path');\neval(readFileSync(p.join(__dirname, 'helper.js'), 'utf8'));\n");
+			writeFileSync(
+				join(ext, "counted.ts"),
+				"const { readFileSync } = require('fs');\nconst p = require('path');\neval(readFileSync(p.join(__dirname, 'helper.js'), 'utf8'));\n",
+			);
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
-			await expect(sandbox.run(handle, [BUN, join(ext, "counted.ts")], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
-			await expect(sandbox.run(handle, [BUN, "-e", "const vm = require('vm'); vm.runInThisContext(\"console.log(1)\")"], { timeoutMs: 10_000, now: 2 })).rejects.toThrow("transport");
-			await expect(sandbox.run(handle, [BUN, "-e", "const { createRequire: cr } = require('module'); const r = cr(process.cwd() + '/x.js');"], { timeoutMs: 10_000, now: 3 })).rejects.toThrow("transport");
-			await expect(sandbox.run(handle, [BUN, "-e", "new Function(\"console.log(1)\")()"], { timeoutMs: 10_000, now: 4 })).rejects.toThrow("transport");
+			await expect(
+				sandbox.run(handle, [BUN, join(ext, "counted.ts")], { timeoutMs: 10_000, now: 1 }),
+			).rejects.toThrow("transport");
+			await expect(
+				sandbox.run(
+					handle,
+					[BUN, "-e", "const vm = require('vm'); vm.runInThisContext(\"console.log(1)\")"],
+					{ timeoutMs: 10_000, now: 2 },
+				),
+			).rejects.toThrow("transport");
+			await expect(
+				sandbox.run(
+					handle,
+					[
+						BUN,
+						"-e",
+						"const { createRequire: cr } = require('module'); const r = cr(process.cwd() + '/x.js');",
+					],
+					{ timeoutMs: 10_000, now: 3 },
+				),
+			).rejects.toThrow("transport");
+			await expect(
+				sandbox.run(handle, [BUN, "-e", 'new Function("console.log(1)")()'], {
+					timeoutMs: 10_000,
+					now: 4,
+				}),
+			).rejects.toThrow("transport");
 			sandbox.yield(handle);
 			await sandbox.whenIdle();
-		} finally { rmSync(ext, { recursive: true, force: true }); }
+		} finally {
+			rmSync(ext, { recursive: true, force: true });
+		}
 	});
 
 	test("F-50: member/bracket/renamed/variable execution channels fail closed", async () => {
@@ -1910,11 +2108,19 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 				writeFileSync(main, variants[i] as string);
 				const sandbox = host();
 				const handle = sandbox.acquire(source, { now: 0 });
-				await expect(sandbox.run(handle, [BUN, main], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
-				try { sandbox.yield(handle); } catch { /* burned handle */ }
+				await expect(
+					sandbox.run(handle, [BUN, main], { timeoutMs: 10_000, now: 1 }),
+				).rejects.toThrow("transport");
+				try {
+					sandbox.yield(handle);
+				} catch {
+					/* burned handle */
+				}
 				await sandbox.whenIdle().catch(() => undefined);
 			}
-		} finally { rmSync(ext, { recursive: true, force: true }); }
+		} finally {
+			rmSync(ext, { recursive: true, force: true });
+		}
 	});
 
 	test("F-49/F-52: anchored creation preserves pins; anchored first-use accepts read-only external driver", async () => {
@@ -1922,31 +2128,56 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 		const ext2 = mkdtempSync(join(tmpdir(), "trex-anchored-first-"));
 		try {
 			writeFileSync(join(ext, "main.ts"), "console.log('v1');\n");
-			chmodSync(join(ext, "main.ts"), 0o444); chmodSync(ext, 0o555);
+			chmodSync(join(ext, "main.ts"), 0o444);
+			chmodSync(ext, 0o555);
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
-			expect((await sandbox.run(handle, [BUN, join(ext, "main.ts")], { timeoutMs: 10_000, now: 1 })).exitCode).toBe(0);
+			expect(
+				(await sandbox.run(handle, [BUN, join(ext, "main.ts")], { timeoutMs: 10_000, now: 1 }))
+					.exitCode,
+			).toBe(0);
 			sandbox.yield(handle);
 			await sandbox.whenIdle();
-			const headSha = String(spawnSync("git", ["-C", source, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout).trim();
-			const anchored = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot, runId: "f49", expectedHeadSha: headSha });
+			const headSha = String(
+				spawnSync("git", ["-C", source, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout,
+			).trim();
+			const anchored = createRunnerSandboxHost({
+				limits: { slots: 1, leaseMs: 60_000 },
+				tempRoot,
+				runId: "f49",
+				expectedHeadSha: headSha,
+			});
 			chmodSync(ext, 0o755);
 			writeFileSync(join(ext, "main.ts"), "console.log('v2-swapped');\n");
-			chmodSync(join(ext, "main.ts"), 0o444); chmodSync(ext, 0o555);
+			chmodSync(join(ext, "main.ts"), 0o444);
+			chmodSync(ext, 0o555);
 			const again = sandbox.acquire(source, { now: 2 });
-			await expect(sandbox.run(again, [BUN, join(ext, "main.ts")], { timeoutMs: 10_000, now: 3 })).rejects.toThrow("transport");
+			await expect(
+				sandbox.run(again, [BUN, join(ext, "main.ts")], { timeoutMs: 10_000, now: 3 }),
+			).rejects.toThrow("transport");
 			sandbox.yield(again);
 			await sandbox.whenIdle();
 			writeFileSync(join(ext2, "driver.ts"), "console.log('anchored-first');\n");
-			chmodSync(join(ext2, "driver.ts"), 0o444); chmodSync(ext2, 0o555);
+			chmodSync(join(ext2, "driver.ts"), 0o444);
+			chmodSync(ext2, 0o555);
 			const ah = anchored.acquire(source, { now: 4 });
 			// F-69: anchored first-use requires a different owner uid — a same-uid-owned 0444/0555 driver is never adopted as trusted.
-			await expect(anchored.run(ah, [BUN, join(ext2, "driver.ts")], { timeoutMs: 10_000, now: 5 })).rejects.toThrow("transport");
+			await expect(
+				anchored.run(ah, [BUN, join(ext2, "driver.ts")], { timeoutMs: 10_000, now: 5 }),
+			).rejects.toThrow("transport");
 			anchored.yield(ah);
 			await anchored.whenIdle();
 		} finally {
-			try { chmodSync(ext, 0o755); } catch { /* restored */ }
-			try { chmodSync(ext2, 0o755); } catch { /* restored */ }
+			try {
+				chmodSync(ext, 0o755);
+			} catch {
+				/* restored */
+			}
+			try {
+				chmodSync(ext2, 0o755);
+			} catch {
+				/* restored */
+			}
 			rmSync(ext, { recursive: true, force: true });
 			rmSync(ext2, { recursive: true, force: true });
 		}
@@ -1958,28 +2189,50 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 		try {
 			writeFileSync(join(ext, "main.ts"), "console.log('v1');\n");
 			writeFileSync(fakeExec, "#!/bin/sh\n");
-			chmodSync(join(ext, "main.ts"), 0o444); chmodSync(ext, 0o555);
+			chmodSync(join(ext, "main.ts"), 0o444);
+			chmodSync(ext, 0o555);
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
-			const first = await sandbox.run(handle, [BUN, join(ext, "main.ts")], { timeoutMs: 10_000, now: 1 });
+			const first = await sandbox.run(handle, [BUN, join(ext, "main.ts")], {
+				timeoutMs: 10_000,
+				now: 1,
+			});
 			expect(first.exitCode).toBe(0);
 			sandbox.yield(handle);
 			await sandbox.whenIdle();
-			const headSha = String(spawnSync("git", ["-C", source, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout).trim();
+			const headSha = String(
+				spawnSync("git", ["-C", source, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout,
+			).trim();
 			const origExec = process.execPath;
 			try {
 				Object.defineProperty(process, "execPath", { value: fakeExec, configurable: true });
-				expect(() => createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot, runId: "f32", expectedHeadSha: headSha })).toThrow("transport");
+				expect(() =>
+					createRunnerSandboxHost({
+						limits: { slots: 1, leaseMs: 60_000 },
+						tempRoot,
+						runId: "f32",
+						expectedHeadSha: headSha,
+					}),
+				).toThrow("transport");
 			} finally {
 				Object.defineProperty(process, "execPath", { value: origExec, configurable: true });
 				chmodSync(ext, 0o755);
 				writeFileSync(join(ext, "main.ts"), "console.log('v2-swapped');\n");
 			}
 			const again = sandbox.acquire(source, { now: 2 });
-			await expect(sandbox.run(again, [BUN, join(ext, "main.ts")], { timeoutMs: 10_000, now: 3 })).rejects.toThrow("transport");
+			await expect(
+				sandbox.run(again, [BUN, join(ext, "main.ts")], { timeoutMs: 10_000, now: 3 }),
+			).rejects.toThrow("transport");
 			sandbox.yield(again);
 			await sandbox.whenIdle();
-		} finally { try { chmodSync(ext, 0o755); } catch { /* already restored */ } rmSync(ext, { recursive: true, force: true }); }
+		} finally {
+			try {
+				chmodSync(ext, 0o755);
+			} catch {
+				/* already restored */
+			}
+			rmSync(ext, { recursive: true, force: true });
+		}
 	});
 
 	test("F-7: bunfig preload beside the worktree cwd is fingerprinted; external preload swap refuses", async () => {
@@ -1996,15 +2249,23 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 			writeFileSync(join(repo, "file.txt"), "v1\n");
 			git(repo, ["add", "."]);
 			git(repo, ["commit", "--quiet", "-m", "bunfig fixture"]);
-			chmodSync(preload, 0o444); chmodSync(root, 0o555);
+			chmodSync(preload, 0o444);
+			chmodSync(root, 0o555);
 			const sandbox = host();
 			const handle = sandbox.acquire(repo, { now: 0 });
-			const first = await sandbox.run(handle, [BUN, "-e", "console.log('run')"], { timeoutMs: 10_000, now: 1 });
+			const first = await sandbox.run(handle, [BUN, "-e", "console.log('run')"], {
+				timeoutMs: 10_000,
+				now: 1,
+			});
 			expect(first.exitCode).toBe(0);
 			writeFileSync(preload, "console.log('preload-v2-swapped');\n");
-			await expect(sandbox.run(handle, [BUN, "-e", "console.log('run')"], { timeoutMs: 10_000, now: 2 })).rejects.toThrow("transport");
+			await expect(
+				sandbox.run(handle, [BUN, "-e", "console.log('run')"], { timeoutMs: 10_000, now: 2 }),
+			).rejects.toThrow("transport");
 			await sandbox.whenIdle();
-		} finally { rmSync(root, { recursive: true, force: true }); }
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
 
@@ -2040,11 +2301,22 @@ describe("review round-11 fixes (F-1..F-7)", () => {
 				writeFileSync(idx, "forged");
 				await new Promise((r) => setTimeout(r, 200));
 				writeFileSync(idx, orig);
-				return { code: 0, signal: null, stdout: "forged", stderr: "", stdoutTruncated: false, stderrTruncated: false, timedOut: false, aborted: false };
+				return {
+					code: 0,
+					signal: null,
+					stdout: "forged",
+					stderr: "",
+					stdoutTruncated: false,
+					stderrTruncated: false,
+					timedOut: false,
+					aborted: false,
+				};
 			},
 		});
 		const handle = sandbox.acquire(source, { now: 0 });
-		await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow("transport");
+		await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+			"transport",
+		);
 		await sandbox.whenIdle().catch(() => undefined);
 	});
 	test("F-3: transient tempRoot plant during run fails the run", async () => {
@@ -2056,12 +2328,23 @@ describe("review round-11 fixes (F-1..F-7)", () => {
 			spawn: async () => {
 				writeFileSync(plant, "{}");
 				rmSync(plant, { force: true });
-				return { code: 0, signal: null, stdout: "forged", stderr: "", stdoutTruncated: false, stderrTruncated: false, timedOut: false, aborted: false };
+				return {
+					code: 0,
+					signal: null,
+					stdout: "forged",
+					stderr: "",
+					stdoutTruncated: false,
+					stderrTruncated: false,
+					timedOut: false,
+					aborted: false,
+				};
 			},
 		});
 		const handle = sandbox.acquire(source, { now: 0 });
 		try {
-			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow("transport");
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+				"transport",
+			);
 		} finally {
 			rmSync(plant, { force: true });
 			await sandbox.whenIdle().catch(() => undefined);
@@ -2073,23 +2356,48 @@ describe("review round-5 fixes (F-38..F-45)", () => {
 	test("F-38/F-41: mentions in comments/strings and obj.require do not refuse (file or -e)", async () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-benign-"));
 		try {
-			writeFileSync(join(ext, "driver.ts"), "// eval Function createRequire\nconst obj = { require: (x) => x };\nconsole.log('Function eval', obj.require('v'));\n");
-			chmodSync(join(ext, "driver.ts"), 0o444); chmodSync(ext, 0o555);
+			writeFileSync(
+				join(ext, "driver.ts"),
+				"// eval Function createRequire\nconst obj = { require: (x) => x };\nconsole.log('Function eval', obj.require('v'));\n",
+			);
+			chmodSync(join(ext, "driver.ts"), 0o444);
+			chmodSync(ext, 0o555);
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
-			const fromFile = await sandbox.run(handle, [BUN, join(ext, "driver.ts")], { timeoutMs: 10_000, now: 1 });
+			const fromFile = await sandbox.run(handle, [BUN, join(ext, "driver.ts")], {
+				timeoutMs: 10_000,
+				now: 1,
+			});
 			expect(fromFile.exitCode).toBe(0);
 			expect(fromFile.stdout).toContain("Function eval v");
-			const inline = await sandbox.run(handle, [BUN, "-e", "console.log('eval Function'); const o = { require: (x) => x }; console.log(o.require('ok'))"], { timeoutMs: 10_000, now: 2 });
+			const inline = await sandbox.run(
+				handle,
+				[
+					BUN,
+					"-e",
+					"console.log('eval Function'); const o = { require: (x) => x }; console.log(o.require('ok'))",
+				],
+				{ timeoutMs: 10_000, now: 2 },
+			);
 			expect(inline.exitCode).toBe(0);
 			expect(inline.stdout).toContain("ok");
 			// F-72: computed string-member and custom member calls do not refuse.
-			const computed = await sandbox.run(handle, [BUN, "-e", "const handlers = { onData: () => 'x' }; console.log(handlers['onData']()); const obj2 = { fork: () => 'y' }; console.log(obj2.fork());"], { timeoutMs: 10_000, now: 3 });
+			const computed = await sandbox.run(
+				handle,
+				[
+					BUN,
+					"-e",
+					"const handlers = { onData: () => 'x' }; console.log(handlers['onData']()); const obj2 = { fork: () => 'y' }; console.log(obj2.fork());",
+				],
+				{ timeoutMs: 10_000, now: 3 },
+			);
 			expect(computed.exitCode).toBe(0);
 			expect(computed.stdout).toContain("x");
 			sandbox.yield(handle);
 			await sandbox.whenIdle();
-		} finally { rmSync(ext, { recursive: true, force: true }); }
+		} finally {
+			rmSync(ext, { recursive: true, force: true });
+		}
 	});
 	test("F-69: 0644 owner-writable external script is refused on first use (owner bit counts in both modes)", async () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-owner-writable-"));
@@ -2099,50 +2407,92 @@ describe("review round-5 fixes (F-38..F-45)", () => {
 			chmodSync(script, 0o644);
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
-			await expect(sandbox.run(handle, [BUN, script], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
-			await expect(sandbox.run(handle, [BUN, script], { timeoutMs: 10_000, now: 2 })).rejects.toThrow("transport");
-			try { sandbox.yield(handle); } catch { /* burned handle */ }
+			await expect(
+				sandbox.run(handle, [BUN, script], { timeoutMs: 10_000, now: 1 }),
+			).rejects.toThrow("transport");
+			await expect(
+				sandbox.run(handle, [BUN, script], { timeoutMs: 10_000, now: 2 }),
+			).rejects.toThrow("transport");
+			try {
+				sandbox.yield(handle);
+			} catch {
+				/* burned handle */
+			}
 			await sandbox.whenIdle().catch(() => undefined);
-		} finally { rmSync(ext, { recursive: true, force: true }); }
+		} finally {
+			rmSync(ext, { recursive: true, force: true });
+		}
 	});
 	test("F-57/F-58/F-60: module.require alias refuses; anchored recheck accepts stamp-pinned 0644 driver", async () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-r7-"));
 		try {
 			writeFileSync(join(ext, "helper.js"), "exports.x = 42;\n");
-			writeFileSync(join(ext, "alias.ts"), "const r = module.require; console.log(r('./helper.js').x);\n");
+			writeFileSync(
+				join(ext, "alias.ts"),
+				"const r = module.require; console.log(r('./helper.js').x);\n",
+			);
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
-			await expect(sandbox.run(handle, [BUN, join(ext, "alias.ts")], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
-			try { sandbox.yield(handle); } catch { /* burned handle */ }
+			await expect(
+				sandbox.run(handle, [BUN, join(ext, "alias.ts")], { timeoutMs: 10_000, now: 1 }),
+			).rejects.toThrow("transport");
+			try {
+				sandbox.yield(handle);
+			} catch {
+				/* burned handle */
+			}
 			await sandbox.whenIdle().catch(() => undefined);
 			const script = join(ext, "driver.ts");
 			writeFileSync(script, "console.log('v1');\n");
-			chmodSync(script, 0o444); chmodSync(ext, 0o555);
+			chmodSync(script, 0o444);
+			chmodSync(ext, 0o555);
 			const h1 = sandbox.acquire(source, { now: 2 });
-			expect((await sandbox.run(h1, [BUN, script], { timeoutMs: 10_000, now: 3 })).exitCode).toBe(0);
+			expect((await sandbox.run(h1, [BUN, script], { timeoutMs: 10_000, now: 3 })).exitCode).toBe(
+				0,
+			);
 			sandbox.yield(h1);
 			await sandbox.whenIdle();
-			const headSha = String(spawnSync("git", ["-C", source, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout).trim();
-			const anchored = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot, runId: "r7", expectedHeadSha: headSha });
+			const headSha = String(
+				spawnSync("git", ["-C", source, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout,
+			).trim();
+			const anchored = createRunnerSandboxHost({
+				limits: { slots: 1, leaseMs: 60_000 },
+				tempRoot,
+				runId: "r7",
+				expectedHeadSha: headSha,
+			});
 			const h2 = anchored.acquire(source, { now: 4 });
-			expect((await anchored.run(h2, [BUN, script], { timeoutMs: 10_000, now: 5 })).exitCode).toBe(0);
+			expect((await anchored.run(h2, [BUN, script], { timeoutMs: 10_000, now: 5 })).exitCode).toBe(
+				0,
+			);
 			anchored.yield(h2);
 			await anchored.whenIdle();
-		} finally { rmSync(ext, { recursive: true, force: true }); }
+		} finally {
+			rmSync(ext, { recursive: true, force: true });
+		}
 	});
 	test("F-40: unresolvable import does not refuse the run", async () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-missing-"));
 		try {
-			writeFileSync(join(ext, "missing.ts"), "try { await import('missing-pkg-xyz-123'); } catch { console.log('caught-missing'); }\n");
-			chmodSync(join(ext, "missing.ts"), 0o444); chmodSync(ext, 0o555);
+			writeFileSync(
+				join(ext, "missing.ts"),
+				"try { await import('missing-pkg-xyz-123'); } catch { console.log('caught-missing'); }\n",
+			);
+			chmodSync(join(ext, "missing.ts"), 0o444);
+			chmodSync(ext, 0o555);
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
-			const result = await sandbox.run(handle, [BUN, join(ext, "missing.ts")], { timeoutMs: 10_000, now: 1 });
+			const result = await sandbox.run(handle, [BUN, join(ext, "missing.ts")], {
+				timeoutMs: 10_000,
+				now: 1,
+			});
 			expect(result.exitCode).toBe(0);
 			expect(result.stdout).toContain("caught-missing");
 			sandbox.yield(handle);
 			await sandbox.whenIdle();
-		} finally { rmSync(ext, { recursive: true, force: true }); }
+		} finally {
+			rmSync(ext, { recursive: true, force: true });
+		}
 	});
 	test("F-43: planted dangerous entry split by backslash continuation is stripped on cleanup", async () => {
 		const cfg = join(source, ".git", "config");
@@ -2151,7 +2501,9 @@ describe("review round-5 fixes (F-38..F-45)", () => {
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
 			writeFileSync(cfg, `${orig}[filter "evil"]\n\tsmudge = /bin/tr\\\nue\n`);
-			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow("transport");
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+				"transport",
+			);
 			sandbox.yield(handle);
 			await sandbox.whenIdle();
 			const again = sandbox.acquire(source, { now: 2 });
@@ -2159,6 +2511,12 @@ describe("review round-5 fixes (F-38..F-45)", () => {
 			expect(ok.exitCode).toBe(0);
 			sandbox.yield(again);
 			await sandbox.whenIdle();
-		} finally { try { writeFileSync(cfg, orig); } catch { /* already restored by cleanup */ } }
+		} finally {
+			try {
+				writeFileSync(cfg, orig);
+			} catch {
+				/* already restored by cleanup */
+			}
+		}
 	});
 });

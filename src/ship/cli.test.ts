@@ -17,11 +17,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { defaultStateDir, type SessionRecord } from "../claude/state.ts";
-import {
-	anchorKeyPath,
-	computeOriginSeal,
-	sessionsLexical,
-} from "../claude/origin-seal.ts";
+import { anchorKeyPath, computeOriginSeal, sessionsLexical } from "../claude/origin-seal.ts";
 import { createDecisions } from "../decisions/gate.ts";
 import { DEFAULT_DECISIONS_CONFIG } from "../decisions/types.ts";
 import type { DecisionsConfig, DecisionsErrorKind } from "../decisions/types.ts";
@@ -31,7 +27,13 @@ import { fileStore, type PhaseLoopStore } from "../workflow/phase-loop-store.ts"
 import { attemptPhase, open, recordAudit, type PhaseName } from "../workflow/phase-loop.ts";
 import type { Github, LocalBranchDelete, ReviewThreads, ReviewThreadsOptions } from "./github.ts";
 import { assessDone } from "./assess.ts";
-import { establishMarkerForTest, resetEstablishedMarkerPinForTest, judgeSessionModel, runShip, type PrPreflight } from "./cli.ts";
+import {
+	establishMarkerForTest,
+	resetEstablishedMarkerPinForTest,
+	judgeSessionModel,
+	runShip,
+	type PrPreflight,
+} from "./cli.ts";
 import type { ShipDeps } from "./cli.ts";
 import { runReview } from "./greptile.ts";
 import { appendAttempts, archiveShip, readShip, writeShip } from "./state.ts";
@@ -4508,7 +4510,11 @@ describe("session↔PR binding commands", () => {
 		});
 		const keyBefore = readFileSync(anchorKeyPathForTest(), "utf8");
 		resetEstablishedMarkerPinForTest();
-		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true, done: true, pr: { number: 7 } });
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+			ok: true,
+			done: true,
+			pr: { number: 7 },
+		});
 		expect(readFileSync(anchorKeyPathForTest(), "utf8")).toBe(keyBefore);
 	});
 

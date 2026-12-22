@@ -529,7 +529,13 @@ export async function runActionsFix(
 			({ files: botFiles, lines: botLines } = numstatTotals(numstat.stdout));
 		}
 
-		const diffResult = await git(["diff", ...SAFE_DIFF_FLAGS, "--no-color", mergeBase, input.expectedHeadSha]);
+		const diffResult = await git([
+			"diff",
+			...SAFE_DIFF_FLAGS,
+			"--no-color",
+			mergeBase,
+			input.expectedHeadSha,
+		]);
 		if (diffResult.exitCode !== 0) {
 			return handoff(
 				"git_objects_unavailable",

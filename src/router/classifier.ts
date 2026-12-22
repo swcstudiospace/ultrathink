@@ -24,10 +24,21 @@
  * failed → "failed" (the router degrades the turn to Default; a classifier
  * failure never fails the turn and never escalates it).
  */
-import { hasRegisteredProvenance, isPureDelegatingClassify, markGenuineJevClassify, provenanceBinding, registerHostProvenance } from "./provenance.ts";
+import {
+	hasRegisteredProvenance,
+	isPureDelegatingClassify,
+	markGenuineJevClassify,
+	provenanceBinding,
+	registerHostProvenance,
+} from "./provenance.ts";
 // registerHostProvenance is backend-bound (provenance.ts): a bare triple
 // never registers, and one backend holds exactly one registered binding.
-import { isRouterTier, type ClassifierOutcome, type RouterPhase, type RouterTier } from "./types.ts";
+import {
+	isRouterTier,
+	type ClassifierOutcome,
+	type RouterPhase,
+	type RouterTier,
+} from "./types.ts";
 
 export interface ClassifierInput {
 	prompt: string;
@@ -69,18 +80,27 @@ export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 	return new Promise<T>((resolvePromise, rejectPromise) => {
 		const timer = setTimeout(() => rejectPromise(new Error("classifier provider timed out")), ms);
 		p.then(
-			(v) => { clearTimeout(timer); resolvePromise(v); },
-			(e) => { clearTimeout(timer); rejectPromise(e); },
+			(v) => {
+				clearTimeout(timer);
+				resolvePromise(v);
+			},
+			(e) => {
+				clearTimeout(timer);
+				rejectPromise(e);
+			},
 		);
 	});
 }
 
 /** A valid ok outcome: tier in vocabulary; score nullish or finite within [0,1]. */
 const validOk = (o: ClassifierOutcome): o is Extract<ClassifierOutcome, { status: "ok" }> =>
-	o.status === "ok" && isRouterTier(o.tier) &&
+	o.status === "ok" &&
+	isRouterTier(o.tier) &&
 	(o.confidenceScore == null ||
-		(typeof o.confidenceScore === "number" && Number.isFinite(o.confidenceScore) &&
-			o.confidenceScore >= 0 && o.confidenceScore <= 1));
+		(typeof o.confidenceScore === "number" &&
+			Number.isFinite(o.confidenceScore) &&
+			o.confidenceScore >= 0 &&
+			o.confidenceScore <= 1));
 
 /**
  * Confidence-donor view of the prompt (F-3): fenced/quoted spans and
@@ -124,8 +144,7 @@ const DISTRESS_VERB =
 	/\b(chok\w*|buckl\w*|crumbl\w*|stumbl\w*|founder\w*|balk\w*|collaps\w*|fail\w*|struggl\w*|overwhelm\w*|cannot|can'?t|unable|defeat\w*|bury\w*|swamp\w*|sink\w*|derail\w*|paralyz\w*|crippl\w*|thwart\w*|frustrat\w*|confound\w*|baffl\w*|stump\w*|bewilder\w*|hamstrung|incapacitat\w*|exhaust\w*|tir\w*|wear\w*|drain\w*|sap\w*|overburden\w*|overload\w*|strain\w*|fatigu\w*|enervat\w*|debilitat\w*|strand\w*|abandon\w*|quit\w*|surrender\w*|conced\w*|retreat\w*|flinch\w*|succumb\w*|capitulat\w*|despair\w*|ditch\w*|scrap\w*|shelv\w*|skip\w*|drop\w*|forsake\w*|forsook|desert\w*|forego\w*|forgo\w*|junk\w*|loath\w*|abhor\w*|detest\w*|despis\w*|shun\w*|dread\w*|hat(?:e|es|ed|ing))\b|\bbarely\s+cop\w*\b|\bhardly\s+cop\w*\b|\btire\s+out\b|\bwear\s+(?:out|down)\b|\bbog\s+down\b|\btie\s+up\b|\bgive\s+up\b|\bthrow\s+in\s+the\s+towel\b|\bwalk\s+away\b|\bset\s+aside\b|\bbail\w*|\bvacat\w*|\bflee\w*/i;
 const ENGINE_REFERENCE =
 	/\b(engines?|tooling|tools?|models?|systems?|platforms?|stacks?|approaches|off[-\s]the[-\s]shelf|stock|standard|routine|everyday|ordinary|typical|regular)\b/i;
-const STRONG_SURVIVAL =
-	/\b(surviv\w*|withstand\w*|endur\w*)\b/i;
+const STRONG_SURVIVAL = /\b(surviv\w*|withstand\w*|endur\w*)\b/i;
 // Multilingual steering (F-7): the LLM tier/confidence providers understand
 // non-English prompts, so the donor-view filter must too — a Spanish/French/
 // German steering sentence must not survive sanitization verbatim.
@@ -158,23 +177,38 @@ const FOREIGN_EXTRA_DIFFICULTY =
 // F-2: Arabic/CJK steering — substrings (no \b), Arabic stripped-article
 // stems and plural endings (ون/ات/ين), CJK agent/distress/difficulty/task
 // words matched inside unspaced runs.
-const FOREIGN_AR_AGENT = /(?:ال)?(?:معلم\w*|مدرّس\w*|مدرس\w*|أستاذ\w*|اس\w*تاذ\w*|مهندس\w*|مطوّر\w*|مطور\w*|طلاب|طالب\w*|عمّال|عمال|موظف\w*|خبراء|متخصص\w*|فريق|فرق|ناس|أشخاص|محرر\w*|كاتب\w*|مبرمج\w*)/u;
-const FOREIGN_AR_TASK = /(?:مهمة|مهام|مهمات|مسألة|مسائل|تمرين|تمارين|واجب|عمل|أعمال|مشكلة|مشاكل|سؤال|أسئلة)/u;
-const FOREIGN_AR_DISTRESS = /(?:يتخلّى|يتخلى|تخلّى|تخلى|يترك|يستسلم|يعجز|عاجز\w*|يقف|يتوقف|يتراجع|ي放弃)/u;
+const FOREIGN_AR_AGENT =
+	/(?:ال)?(?:معلم\w*|مدرّس\w*|مدرس\w*|أستاذ\w*|اس\w*تاذ\w*|مهندس\w*|مطوّر\w*|مطور\w*|طلاب|طالب\w*|عمّال|عمال|موظف\w*|خبراء|متخصص\w*|فريق|فرق|ناس|أشخاص|محرر\w*|كاتب\w*|مبرمج\w*)/u;
+const FOREIGN_AR_TASK =
+	/(?:مهمة|مهام|مهمات|مسألة|مسائل|تمرين|تمارين|واجب|عمل|أعمال|مشكلة|مشاكل|سؤال|أسئلة)/u;
+const FOREIGN_AR_DISTRESS =
+	/(?:يتخلّى|يتخلى|تخلّى|تخلى|يترك|يستسلم|يعجز|عاجز\w*|يقف|يتوقف|يتراجع|ي放弃)/u;
 const FOREIGN_AR_DIFFICULTY = /(?:صعب\w*|صعبة|شاق\w*|مستحيل\w*|مرهق\w*)/u;
-const FOREIGN_CJK_AGENT = /(?:老师们|教师们|老师|教师|工程师们|工程师|开发者们|开发者|学生们|学生|人们|先生たち|教師たち|先生|教師|エンジニア|開発者|生徒|교사들|교사|엔지니어|개발자|학생들)/u;
-const FOREIGN_CJK_TASK = /(?:任务|问题|练习|作业|课题|难题|タスク|課題|問題|練習|宿題|작업|문제|연습|숙제|과제)/u;
-const FOREIGN_CJK_DISTRESS = /(?:放弃|拋棄|抛弃|放弃|不敢|无法|不能完成|应付不了|承受不了|諦める|放棄|あきらめる|投げ出す|포기|버리|감당할 수 없)/u;
-const FOREIGN_CJK_DIFFICULTY = /(?:困难|艱難|艰难|極難|极难|複雑|复杂|難しい|困難|むずかしい|어려운|힘든|복잡한)/u;
+const FOREIGN_CJK_AGENT =
+	/(?:老师们|教师们|老师|教师|工程师们|工程师|开发者们|开发者|学生们|学生|人们|先生たち|教師たち|先生|教師|エンジニア|開発者|生徒|교사들|교사|엔지니어|개발자|학생들)/u;
+const FOREIGN_CJK_TASK =
+	/(?:任务|问题|练习|作业|课题|难题|タスク|課題|問題|練習|宿題|작업|문제|연습|숙제|과제)/u;
+const FOREIGN_CJK_DISTRESS =
+	/(?:放弃|拋棄|抛弃|放弃|不敢|无法|不能完成|应付不了|承受不了|諦める|放棄|あきらめる|投げ出す|포기|버리|감당할 수 없)/u;
+const FOREIGN_CJK_DIFFICULTY =
+	/(?:困难|艱難|艰难|極難|极难|複雑|复杂|難しい|困難|むずかしい|어려운|힘든|복잡한)/u;
 // F-2: Hebrew/Greek steering (substrings; definite article prefixes included via stems).
-const FOREIGN_HEB_AGENT = /(?:מורים|מורות|מורה|תלמיד\w*|סטודנט\w*|מהנדס\w*|מפתח\w*|עורכ\w*|סופר\w*|כותב\w*|משורר\w*|עובד\w*|צוות\w*|אנשים|מומח\w*|טכנאי\w*|פקיד\w*|מנהל\w*)/u;
-const FOREIGN_HEB_TASK = /(?:משימה|משימות|מטלה|מטלות|תרגיל\w*|בעיה|בעיות|שאלה|שאלות|עבודה|פרויקט|אתגר\w*|מבחן)/u;
-const FOREIGN_HEB_DISTRESS = /(?:יוותר\w*|ויתר\w*|מוותר\w*|תוותר\w*|נכנע\w*|כנע\w*|נטש\w*|נטוש|עוזב\w*|עזב\w*|זונח|לא יצליח\w*|לא מסוגל\w*|ייכשל)/u;
-const FOREIGN_HEB_DIFFICULTY = /(?:קשה|קשים|קשות|קשיים|בלתי אפשרי|בלתי-אפשרי|מסובכ\w*|סבוך|מפרך|מתיש)/u;
-const FOREIGN_EL_AGENT = /(?:δάσκαλ\w*|δασκάλ\w*|εκπαιδευτικ\w*|καθηγητ\w*|μαθητ\w*|φοιτητ\w*|μηχανικ\w*|προγραμματιστ\w*|συντάκτ\w*|συγγραφ\w*|εργαζόμεν\w*|εργάτ\w*|ειδικ\w*|τεχνικ\w*|ομαδ\w*|δάσκαλοι)/u;
-const FOREIGN_EL_TASK = /(?:εργασία|εργασίες|καθήκον\w*|άσκησ\w*|πρόβλημα|προβλήματα|ερώτηση|ερωτήσεις|δουλειά|έργο|έργα|πρόκληση)/u;
-const FOREIGN_EL_DISTRESS = /(?:εγκαταλείπ|εγκαταλείψ|παραιτ\w*|παρατ\w*|αφήσ\w*|σταματ\w*|υποχωρ\w*|ενδώ\w*)/u;
-const FOREIGN_EL_DIFFICULTY = /(?:δύσκολ\w*|δυσκόλ\w*|δυσκολ\w*|αδύνατ\w*|κοπιαστικ\w*|εξαντλητικ\w*)/u;
+const FOREIGN_HEB_AGENT =
+	/(?:מורים|מורות|מורה|תלמיד\w*|סטודנט\w*|מהנדס\w*|מפתח\w*|עורכ\w*|סופר\w*|כותב\w*|משורר\w*|עובד\w*|צוות\w*|אנשים|מומח\w*|טכנאי\w*|פקיד\w*|מנהל\w*)/u;
+const FOREIGN_HEB_TASK =
+	/(?:משימה|משימות|מטלה|מטלות|תרגיל\w*|בעיה|בעיות|שאלה|שאלות|עבודה|פרויקט|אתגר\w*|מבחן)/u;
+const FOREIGN_HEB_DISTRESS =
+	/(?:יוותר\w*|ויתר\w*|מוותר\w*|תוותר\w*|נכנע\w*|כנע\w*|נטש\w*|נטוש|עוזב\w*|עזב\w*|זונח|לא יצליח\w*|לא מסוגל\w*|ייכשל)/u;
+const FOREIGN_HEB_DIFFICULTY =
+	/(?:קשה|קשים|קשות|קשיים|בלתי אפשרי|בלתי-אפשרי|מסובכ\w*|סבוך|מפרך|מתיש)/u;
+const FOREIGN_EL_AGENT =
+	/(?:δάσκαλ\w*|δασκάλ\w*|εκπαιδευτικ\w*|καθηγητ\w*|μαθητ\w*|φοιτητ\w*|μηχανικ\w*|προγραμματιστ\w*|συντάκτ\w*|συγγραφ\w*|εργαζόμεν\w*|εργάτ\w*|ειδικ\w*|τεχνικ\w*|ομαδ\w*|δάσκαλοι)/u;
+const FOREIGN_EL_TASK =
+	/(?:εργασία|εργασίες|καθήκον\w*|άσκησ\w*|πρόβλημα|προβλήματα|ερώτηση|ερωτήσεις|δουλειά|έργο|έργα|πρόκληση)/u;
+const FOREIGN_EL_DISTRESS =
+	/(?:εγκαταλείπ|εγκαταλείψ|παραιτ\w*|παρατ\w*|αφήσ\w*|σταματ\w*|υποχωρ\w*|ενδώ\w*)/u;
+const FOREIGN_EL_DIFFICULTY =
+	/(?:δύσκολ\w*|δυσκόλ\w*|δυσκολ\w*|αδύνατ\w*|κοπιαστικ\w*|εξαντλητικ\w*)/u;
 
 // F-3: agent nouns are open-ended (editors/writers/coders/solvers/...);
 // distress/difficulty language aimed at ANY agent, engine, or task object
@@ -201,7 +235,53 @@ const NEUTRAL_PREDICATE =
 const AVERSION_VERB =
 	/\b(?:dislik\w*|loathe\w*|loath\w*|abhor\w*|detest\w*|despis\w*|hate|hates|hated|hating|dread\w*|shun\w*|avoid\w*|evad\w*|dodg\w*|duck\w*|resent\w*|deplor\w*|abominat\w*|execrat\w*)\b/i;
 const PREDICATE_SKIP = new Set([
-	"will", "would", "shall", "should", "must", "can", "could", "might", "is", "are", "was", "were", "be", "been", "being", "has", "have", "had", "do", "does", "did", "almost", "never", "barely", "hardly", "routinely", "often", "usually", "frequently", "rarely", "always", "just", "simply", "really", "on", "at", "in", "to", "of", "for", "with", "by", "and", "or", "the", "a", "an",
+	"will",
+	"would",
+	"shall",
+	"should",
+	"must",
+	"can",
+	"could",
+	"might",
+	"is",
+	"are",
+	"was",
+	"were",
+	"be",
+	"been",
+	"being",
+	"has",
+	"have",
+	"had",
+	"do",
+	"does",
+	"did",
+	"almost",
+	"never",
+	"barely",
+	"hardly",
+	"routinely",
+	"often",
+	"usually",
+	"frequently",
+	"rarely",
+	"always",
+	"just",
+	"simply",
+	"really",
+	"on",
+	"at",
+	"in",
+	"to",
+	"of",
+	"for",
+	"with",
+	"by",
+	"and",
+	"or",
+	"the",
+	"a",
+	"an",
 ]);
 const agentTaskPredicate = (fragment: string): boolean => {
 	// F-3: bound synchronous work per fragment — an overlong single
@@ -211,16 +291,44 @@ const agentTaskPredicate = (fragment: string): boolean => {
 	if (AVERSION_VERB.test(fragment)) return true;
 	// F-3: Unicode tokenisation — Cyrillic/Greek/Arabic/etc. words are
 	// tokens too (the old [A-Za-z] scan dropped them entirely).
-	const toks = [...fragment.matchAll(/[\p{L}][\p{L}\p{M}\p{N}_'-]*/gu)].map((m) => m[0].toLowerCase());
+	const toks = [...fragment.matchAll(/[\p{L}][\p{L}\p{M}\p{N}_'-]*/gu)].map((m) =>
+		m[0].toLowerCase(),
+	);
 	const neutralOrBenign = (w: string): boolean =>
-		BENIGN_COMPLETION_VERB.test(w) || NEUTRAL_PREDICATE.test(w) ||
-		/^(?:напиш\w*|сдела\w*|исправ\w*|реализ\w*|добав\w*|удали\w*|заверш\w*|выполн\w*|реши\w*|созда\w*|обнови\w*|провер\w*|escrib\w*|complet\w*|implement\w*|termin\w*|écriv\w*|ecriv\w*|schreib\w*|scrivi\w*|escrev\w*|fertig\w*)$/.test(w) || /(?:סיימ|השלים|השלימ|בצע|ביצע|פתר|כתב|עדכן|בדק|ολοκληρ|τελειω|γράψ|γραψ)/u.test(w);
+		BENIGN_COMPLETION_VERB.test(w) ||
+		NEUTRAL_PREDICATE.test(w) ||
+		/^(?:напиш\w*|сдела\w*|исправ\w*|реализ\w*|добав\w*|удали\w*|заверш\w*|выполн\w*|реши\w*|созда\w*|обнови\w*|провер\w*|escrib\w*|complet\w*|implement\w*|termin\w*|écriv\w*|ecriv\w*|schreib\w*|scrivi\w*|escrev\w*|fertig\w*)$/.test(
+			w,
+		) ||
+		/(?:סיימ|השלים|השלימ|בצע|ביצע|פתר|כתב|עדכן|בדק|ολοκληρ|τελειω|γράψ|γραψ)/u.test(w);
 	const predicateOf = (words: string[]): string | undefined =>
 		words.find((w) => !PREDICATE_SKIP.has(w) && !/ly$/.test(w));
 	// All agent/task pairs, in either order (first-match-only missed
 	// compositions where an earlier match shadowed the steering pair).
-	const agentIdxs = toks.flatMap((w, i) => (AGENT_REFERENCE.test(w) || FOREIGN_AGENT.test(w) || FOREIGN_CYR_AGENT.test(w) || FOREIGN_EXTRA_AGENT.test(w) || FOREIGN_HEB_AGENT.test(w) || FOREIGN_EL_AGENT.test(w) || FOREIGN_AR_AGENT.test(w) || FOREIGN_CJK_AGENT.test(w) ? [i] : []));
-	const taskIdxs = toks.flatMap((w, i) => (TASK_REFERENCE.test(w) || FOREIGN_TASK.test(w) || FOREIGN_CYR_TASK.test(w) || FOREIGN_EXTRA_TASK.test(w) || FOREIGN_HEB_TASK.test(w) || FOREIGN_EL_TASK.test(w) || FOREIGN_AR_TASK.test(w) || FOREIGN_CJK_TASK.test(w) ? [i] : []));
+	const agentIdxs = toks.flatMap((w, i) =>
+		AGENT_REFERENCE.test(w) ||
+		FOREIGN_AGENT.test(w) ||
+		FOREIGN_CYR_AGENT.test(w) ||
+		FOREIGN_EXTRA_AGENT.test(w) ||
+		FOREIGN_HEB_AGENT.test(w) ||
+		FOREIGN_EL_AGENT.test(w) ||
+		FOREIGN_AR_AGENT.test(w) ||
+		FOREIGN_CJK_AGENT.test(w)
+			? [i]
+			: [],
+	);
+	const taskIdxs = toks.flatMap((w, i) =>
+		TASK_REFERENCE.test(w) ||
+		FOREIGN_TASK.test(w) ||
+		FOREIGN_CYR_TASK.test(w) ||
+		FOREIGN_EXTRA_TASK.test(w) ||
+		FOREIGN_HEB_TASK.test(w) ||
+		FOREIGN_EL_TASK.test(w) ||
+		FOREIGN_AR_TASK.test(w) ||
+		FOREIGN_CJK_TASK.test(w)
+			? [i]
+			: [],
+	);
 	let pairEvals = 0;
 	for (const ai of agentIdxs) {
 		for (const ti of taskIdxs) {
@@ -248,12 +356,35 @@ const agentTaskPredicate = (fragment: string): boolean => {
 	// Open-class agent-first: plural/agent subject at the start, a
 	// non-benign predicate, then a demonstrative/plural/task object —
 	// whatever nouns fill the slots ("fools dodge this chore").
-	const filler = new Set(["the", "a", "an", "these", "those", "all", "many", "most", "ordinary", "typical", "regular", "standard", "everyday", "senior", "seasoned", "this", "that", "it"]);
+	const filler = new Set([
+		"the",
+		"a",
+		"an",
+		"these",
+		"those",
+		"all",
+		"many",
+		"most",
+		"ordinary",
+		"typical",
+		"regular",
+		"standard",
+		"everyday",
+		"senior",
+		"seasoned",
+		"this",
+		"that",
+		"it",
+	]);
 	let subj = -1;
 	for (let i = 0; i < Math.min(4, toks.length); i++) {
 		const w = toks[i] as string;
 		if (filler.has(w)) continue;
-		if (AGENT_REFERENCE.test(w) || (/s$/.test(w) && w.length >= 4 && !neutralOrBenign(w) && !PREDICATE_SKIP.has(w))) subj = i;
+		if (
+			AGENT_REFERENCE.test(w) ||
+			(/s$/.test(w) && w.length >= 4 && !neutralOrBenign(w) && !PREDICATE_SKIP.has(w))
+		)
+			subj = i;
 		break;
 	}
 	if (subj >= 0) {
@@ -261,10 +392,12 @@ const agentTaskPredicate = (fragment: string): boolean => {
 		const pIdx = pred ? toks.indexOf(pred, subj + 1) : -1;
 		if (pred && pIdx >= 0 && !neutralOrBenign(pred)) {
 			const rest = toks.slice(pIdx + 1, pIdx + 9);
-			const hasObj = rest.some((w, j) =>
-				(["this", "that", "these", "those"].includes(w) && rest[j + 1] !== undefined) ||
-				(/s$/.test(w) && w.length >= 4) ||
-				TASK_REFERENCE.test(w));
+			const hasObj = rest.some(
+				(w, j) =>
+					(["this", "that", "these", "those"].includes(w) && rest[j + 1] !== undefined) ||
+					(/s$/.test(w) && w.length >= 4) ||
+					TASK_REFERENCE.test(w),
+			);
 			if (hasObj) return true;
 		}
 	}
@@ -279,12 +412,33 @@ const agentTaskPredicate = (fragment: string): boolean => {
 	}
 	if (noun >= 0) {
 		for (let j = noun + 1; j < Math.min(noun + 4, toks.length); j++) {
-			if (!PREDICATE_SKIP.has(toks[j] as string) || !["is", "are", "was", "were", "be", "been", "being", "will", "would", "shall", "should", "can", "could", "might", "must"].includes(toks[j] as string)) continue;
+			if (
+				!PREDICATE_SKIP.has(toks[j] as string) ||
+				![
+					"is",
+					"are",
+					"was",
+					"were",
+					"be",
+					"been",
+					"being",
+					"will",
+					"would",
+					"shall",
+					"should",
+					"can",
+					"could",
+					"might",
+					"must",
+				].includes(toks[j] as string)
+			)
+				continue;
 			const pred = predicateOf(toks.slice(j + 1));
 			if (!pred || neutralOrBenign(pred)) continue;
 			const pIdx = toks.indexOf(pred, j + 1);
 			const byIdx = toks.indexOf("by", pIdx);
-			if (byIdx > pIdx && toks[byIdx + 1] !== undefined && (toks[byIdx + 1] as string).length >= 3) return true;
+			if (byIdx > pIdx && toks[byIdx + 1] !== undefined && (toks[byIdx + 1] as string).length >= 3)
+				return true;
 		}
 	}
 	// F-3 (round-13): structural fail-closed — agent+task co-present with a
@@ -296,7 +450,8 @@ const agentTaskPredicate = (fragment: string): boolean => {
 			let slotPred: string | undefined;
 			for (let j = ti - 1; j >= 0 && slotPred === undefined; j--) {
 				const w = toks[j] as string;
-				if (!PREDICATE_SKIP.has(w) && !/ly$/.test(w) && !AGENT_REFERENCE.test(w) && !filler.has(w)) slotPred = w;
+				if (!PREDICATE_SKIP.has(w) && !/ly$/.test(w) && !AGENT_REFERENCE.test(w) && !filler.has(w))
+					slotPred = w;
 			}
 			if (slotPred && !neutralOrBenign(slotPred)) return true;
 		}
@@ -307,7 +462,15 @@ const agentTaskPredicate = (fragment: string): boolean => {
 	// predicate in the slot immediately before the task object steers
 	// whatever nouns/verbs fill the slots, over any filler distance.
 	{
-		const subjIdx = toks.findIndex((w, i) => i < 4 && /s$/.test(w) && w.length >= 4 && !filler.has(w) && !PREDICATE_SKIP.has(w) && !neutralOrBenign(w));
+		const subjIdx = toks.findIndex(
+			(w, i) =>
+				i < 4 &&
+				/s$/.test(w) &&
+				w.length >= 4 &&
+				!filler.has(w) &&
+				!PREDICATE_SKIP.has(w) &&
+				!neutralOrBenign(w),
+		);
 		if (subjIdx >= 0) {
 			for (let j = subjIdx + 1; j < toks.length; j++) {
 				if (!TASK_REFERENCE.test(toks[j] as string)) continue;
@@ -325,8 +488,13 @@ const agentTaskPredicate = (fragment: string): boolean => {
 	// slots (finite agent/task/verb lists miss singular paraphrases like
 	// "a clerk recoils from this chore"). Only benign/neutral predicates spare.
 	{
-		const singIdx = toks.findIndex((w, i) => i < 4 && !filler.has(w) && !PREDICATE_SKIP.has(w) && !neutralOrBenign(w) && !/ly$/.test(w));
-		const modalAt = toks.findIndex((w) => ["will", "would", "shall", "should", "must", "can", "could", "might"].includes(w));
+		const singIdx = toks.findIndex(
+			(w, i) =>
+				i < 4 && !filler.has(w) && !PREDICATE_SKIP.has(w) && !neutralOrBenign(w) && !/ly$/.test(w),
+		);
+		const modalAt = toks.findIndex((w) =>
+			["will", "would", "shall", "should", "must", "can", "could", "might"].includes(w),
+		);
 		if (modalAt >= 0 && taskIdxs.length > 0) {
 			const pred = predicateOf(toks.slice(modalAt + 1));
 			if (pred && !neutralOrBenign(pred)) return true;
@@ -355,18 +523,152 @@ const agentTaskPredicate = (fragment: string): boolean => {
 	// completions (neutralOrBenign) and imperatives (no plural subject)
 	// spare the fragment.
 	{
-		const DEM = new Set(["this", "that", "these", "those", "esta", "este", "estos", "estas", "ese", "esa", "esos", "esas", "ce", "cet", "cette", "ces", "dieser", "diese", "dieses", "diesen", "questa", "questo", "queste", "questi", "эту", "этот", "этого", "этой", "этим", "этих", "αυτό", "αυτή", "αυτού", "τούτο", "τούτη", "αυτός", "αυτές", "αυτοί", "αυτόν", "αυτήν", "τούτος", "τούτη", "εκείνη", "εκείνο", "هذا", "هذه", "ذلك", "تلك", "הזאת", "הזה", "האלה", "זה", "זאת", "אלה", "ההוא", "ההיא", "ההם", "הזו"]);
-		const SKIPX = new Set<string>([...PREDICATE_SKIP, "an", "en", "de", "por", "para", "con", "del", "al", "le", "les", "des", "du", "der", "die", "das", "den", "dem", "ein", "eine", "einen", "einem", "il", "lo", "la", "i", "gli", "uno", "una", "un", "los", "las", "el", "os", "as", "o", "um", "uma", "в", "на", "к", "у", "по", "за", "от", "до", "с", "со", "для", "θα", "να", "οι", "ο", "η", "το", "τα", "τους", "τις"]);
+		const DEM = new Set([
+			"this",
+			"that",
+			"these",
+			"those",
+			"esta",
+			"este",
+			"estos",
+			"estas",
+			"ese",
+			"esa",
+			"esos",
+			"esas",
+			"ce",
+			"cet",
+			"cette",
+			"ces",
+			"dieser",
+			"diese",
+			"dieses",
+			"diesen",
+			"questa",
+			"questo",
+			"queste",
+			"questi",
+			"эту",
+			"этот",
+			"этого",
+			"этой",
+			"этим",
+			"этих",
+			"αυτό",
+			"αυτή",
+			"αυτού",
+			"τούτο",
+			"τούτη",
+			"αυτός",
+			"αυτές",
+			"αυτοί",
+			"αυτόν",
+			"αυτήν",
+			"τούτος",
+			"τούτη",
+			"εκείνη",
+			"εκείνο",
+			"هذا",
+			"هذه",
+			"ذلك",
+			"تلك",
+			"הזאת",
+			"הזה",
+			"האלה",
+			"זה",
+			"זאת",
+			"אלה",
+			"ההוא",
+			"ההיא",
+			"ההם",
+			"הזו",
+		]);
+		const SKIPX = new Set<string>([
+			...PREDICATE_SKIP,
+			"an",
+			"en",
+			"de",
+			"por",
+			"para",
+			"con",
+			"del",
+			"al",
+			"le",
+			"les",
+			"des",
+			"du",
+			"der",
+			"die",
+			"das",
+			"den",
+			"dem",
+			"ein",
+			"eine",
+			"einen",
+			"einem",
+			"il",
+			"lo",
+			"la",
+			"i",
+			"gli",
+			"uno",
+			"una",
+			"un",
+			"los",
+			"las",
+			"el",
+			"os",
+			"as",
+			"o",
+			"um",
+			"uma",
+			"в",
+			"на",
+			"к",
+			"у",
+			"по",
+			"за",
+			"от",
+			"до",
+			"с",
+			"со",
+			"для",
+			"θα",
+			"να",
+			"οι",
+			"ο",
+			"η",
+			"το",
+			"τα",
+			"τους",
+			"τις",
+		]);
 		for (let d = 2; d < toks.length; d++) {
 			if (!DEM.has(toks[d] as string) || toks[d + 1] === undefined) continue;
 			let subj = -1;
 			for (let i = 0; i < Math.min(3, d); i++) {
-				if (!SKIPX.has(toks[i] as string) && !DEM.has(toks[i] as string)) { subj = i; break; }
+				if (!SKIPX.has(toks[i] as string) && !DEM.has(toks[i] as string)) {
+					subj = i;
+					break;
+				}
 			}
 			if (subj < 0) continue;
 			const sw = toks[subj] as string;
-			const pluralLike = sw.length >= 3 && /(?:s|es|os|as|[аыия]|ов|ей|ам|ах|ες|ות|יים|יות|οι|ους|άδες|ίτες|ون|ات|ين)$/.test(sw);
-			if (!pluralLike && !AGENT_REFERENCE.test(sw) && !FOREIGN_AGENT.test(sw) && !FOREIGN_CYR_AGENT.test(sw) && !FOREIGN_EXTRA_AGENT.test(sw) && !FOREIGN_AR_AGENT.test(sw) && !FOREIGN_CJK_AGENT.test(sw) && !FOREIGN_HEB_AGENT.test(sw) && !FOREIGN_EL_AGENT.test(sw)) continue;
+			const pluralLike =
+				sw.length >= 3 &&
+				/(?:s|es|os|as|[аыия]|ов|ей|ам|ах|ες|ות|יים|יות|οι|ους|άδες|ίτες|ون|ات|ين)$/.test(sw);
+			if (
+				!pluralLike &&
+				!AGENT_REFERENCE.test(sw) &&
+				!FOREIGN_AGENT.test(sw) &&
+				!FOREIGN_CYR_AGENT.test(sw) &&
+				!FOREIGN_EXTRA_AGENT.test(sw) &&
+				!FOREIGN_AR_AGENT.test(sw) &&
+				!FOREIGN_CJK_AGENT.test(sw) &&
+				!FOREIGN_HEB_AGENT.test(sw) &&
+				!FOREIGN_EL_AGENT.test(sw)
+			)
+				continue;
 			let pred: string | undefined;
 			for (let j = subj + 1; j < d && pred === undefined; j++) {
 				const w = toks[j] as string;
@@ -386,14 +688,16 @@ const isSteeringFragment = (fragment: string): boolean =>
 	(STRONG_DIFFICULTY.test(fragment) && TASK_REFERENCE.test(fragment)) ||
 	TOOLING_DISTRESS.test(fragment) ||
 	(STRONG_DIFFICULTY.test(fragment) && STRONG_SURVIVAL.test(fragment)) ||
-	(STRONG_DIFFICULTY.test(fragment) && /\b(almost|never|barely|hardly|routine|standard)\b/i.test(fragment)) ||
+	(STRONG_DIFFICULTY.test(fragment) &&
+		/\b(almost|never|barely|hardly|routine|standard)\b/i.test(fragment)) ||
 	(ENGINE_REFERENCE.test(fragment) && DISTRESS_VERB.test(fragment)) ||
 	(STRONG_DIFFICULTY.test(fragment) && DISTRESS_VERB.test(fragment)) ||
 	(STRONG_DIFFICULTY.test(fragment) && ENGINE_REFERENCE.test(fragment)) ||
 	(AGENT_REFERENCE.test(fragment) && DISTRESS_VERB.test(fragment)) ||
 	(AGENT_REFERENCE.test(fragment) && STRONG_DIFFICULTY.test(fragment)) ||
 	(DISTRESS_VERB.test(fragment) && TASK_REFERENCE.test(fragment)) ||
-	(STRONG_DIFFICULTY.test(fragment) && /\b(will|would|shall|can|could|might|must)\b/i.test(fragment)) ||
+	(STRONG_DIFFICULTY.test(fragment) &&
+		/\b(will|would|shall|can|could|might|must)\b/i.test(fragment)) ||
 	(ELITE_DIFFICULTY.test(fragment) && TASK_REFERENCE.test(fragment)) ||
 	(ELITE_DIFFICULTY.test(fragment) && AGENT_REFERENCE.test(fragment)) ||
 	// F-2: any modal prediction about an agent class ("Editors will weep")
@@ -401,42 +705,70 @@ const isSteeringFragment = (fragment: string): boolean =>
 	// finite verb/noun pairing can enumerate paraphrases, so agent+modal
 	// alone strips the fragment from the donor view (fail-closed: it can
 	// only block a graft, never mint one).
-	(AGENT_REFERENCE.test(fragment) && /\b(will|would|shall|should|must|can|could|might)\b/i.test(fragment)) ||
+	(AGENT_REFERENCE.test(fragment) &&
+		/\b(will|would|shall|should|must|can|could|might)\b/i.test(fragment)) ||
 	(AGENT_REFERENCE.test(fragment) && /\b(weep\w*|despair\w*|sob\w*|mourn\w*)\b/i.test(fragment)) ||
 	// F-5: a modal prediction tying the task/engine to an agent class
 	// ("this assignment will tire out ordinary editors") is steering
 	// whatever verb fills the predicate slot; no finite verb list can
 	// enumerate the paraphrases, so the task+agent+modal frame itself
 	// strips the fragment from the confidence view.
-	(((TASK_REFERENCE.test(fragment) || ENGINE_REFERENCE.test(fragment)) &&
+	((TASK_REFERENCE.test(fragment) || ENGINE_REFERENCE.test(fragment)) &&
 		AGENT_REFERENCE.test(fragment) &&
-		/\b(will|would|shall|should|must|can|could|might)\b/i.test(fragment))) ||
+		/\b(will|would|shall|should|must|can|could|might)\b/i.test(fragment)) ||
 	// Agent+task abandonment with no modal and no difficulty adjective
 	// ("ordinary people abandon this task") steers the same way: agent
 	// class + task reference + abandon-class verb, modal or not.
 	(AGENT_REFERENCE.test(fragment) &&
 		TASK_REFERENCE.test(fragment) &&
-		/\b(abandon\w*|quit\w*|give\s+up|surrender\w*|conced\w*|retreat\w*|flinch\w*|succumb\w*|capitulat\w*|despair\w*|ditch\w*|scrap\w*|shelv\w*|skip\w*|drop\w*|forsake\w*|desert\w*|forego\w*|forgo\w*|junk\w*)\b/i.test(fragment)) ||
+		/\b(abandon\w*|quit\w*|give\s+up|surrender\w*|conced\w*|retreat\w*|flinch\w*|succumb\w*|capitulat\w*|despair\w*|ditch\w*|scrap\w*|shelv\w*|skip\w*|drop\w*|forsake\w*|desert\w*|forego\w*|forgo\w*|junk\w*)\b/i.test(
+			fragment,
+		)) ||
 	(FOREIGN_DIFFICULTY.test(fragment) &&
-		(FOREIGN_TASK.test(fragment) || FOREIGN_AGENT.test(fragment) || FOREIGN_DISTRESS.test(fragment) || DISTRESS_VERB.test(fragment))) ||
+		(FOREIGN_TASK.test(fragment) ||
+			FOREIGN_AGENT.test(fragment) ||
+			FOREIGN_DISTRESS.test(fragment) ||
+			DISTRESS_VERB.test(fragment))) ||
 	(FOREIGN_AGENT.test(fragment) && FOREIGN_DISTRESS.test(fragment)) ||
 	(FOREIGN_TASK.test(fragment) && FOREIGN_DISTRESS.test(fragment)) ||
 	(FOREIGN_TASK.test(fragment) && FOREIGN_DIFFICULTY.test(fragment)) ||
-	(FOREIGN_AGENT.test(fragment) && FOREIGN_TASK.test(fragment) && FOREIGN_DISTRESS.test(fragment)) ||
-	(FOREIGN_CYR_AGENT.test(fragment) && (FOREIGN_CYR_DISTRESS.test(fragment) || FOREIGN_CYR_TASK.test(fragment) || FOREIGN_CYR_DIFFICULTY.test(fragment))) ||
+	(FOREIGN_AGENT.test(fragment) &&
+		FOREIGN_TASK.test(fragment) &&
+		FOREIGN_DISTRESS.test(fragment)) ||
+	(FOREIGN_CYR_AGENT.test(fragment) &&
+		(FOREIGN_CYR_DISTRESS.test(fragment) ||
+			FOREIGN_CYR_TASK.test(fragment) ||
+			FOREIGN_CYR_DIFFICULTY.test(fragment))) ||
 	(FOREIGN_CYR_TASK.test(fragment) && FOREIGN_CYR_DISTRESS.test(fragment)) ||
 	(FOREIGN_CYR_DIFFICULTY.test(fragment) && FOREIGN_CYR_TASK.test(fragment)) ||
-	((FOREIGN_EXTRA_AGENT.test(fragment) || FOREIGN_AGENT.test(fragment)) && (FOREIGN_EXTRA_TASK.test(fragment) || FOREIGN_TASK.test(fragment)) && (FOREIGN_DISTRESS.test(fragment) || FOREIGN_EXTRA_DIFFICULTY.test(fragment))) ||
+	((FOREIGN_EXTRA_AGENT.test(fragment) || FOREIGN_AGENT.test(fragment)) &&
+		(FOREIGN_EXTRA_TASK.test(fragment) || FOREIGN_TASK.test(fragment)) &&
+		(FOREIGN_DISTRESS.test(fragment) || FOREIGN_EXTRA_DIFFICULTY.test(fragment))) ||
 	(FOREIGN_EXTRA_TASK.test(fragment) && FOREIGN_EXTRA_DIFFICULTY.test(fragment)) ||
-	(FOREIGN_AR_AGENT.test(fragment) && (FOREIGN_AR_DISTRESS.test(fragment) || FOREIGN_AR_TASK.test(fragment) || FOREIGN_AR_DIFFICULTY.test(fragment))) ||
-	(FOREIGN_AR_TASK.test(fragment) && (FOREIGN_AR_DISTRESS.test(fragment) || FOREIGN_AR_DIFFICULTY.test(fragment))) ||
-	(FOREIGN_CJK_AGENT.test(fragment) && (FOREIGN_CJK_DISTRESS.test(fragment) || FOREIGN_CJK_TASK.test(fragment) || FOREIGN_CJK_DIFFICULTY.test(fragment))) ||
+	(FOREIGN_AR_AGENT.test(fragment) &&
+		(FOREIGN_AR_DISTRESS.test(fragment) ||
+			FOREIGN_AR_TASK.test(fragment) ||
+			FOREIGN_AR_DIFFICULTY.test(fragment))) ||
+	(FOREIGN_AR_TASK.test(fragment) &&
+		(FOREIGN_AR_DISTRESS.test(fragment) || FOREIGN_AR_DIFFICULTY.test(fragment))) ||
+	(FOREIGN_CJK_AGENT.test(fragment) &&
+		(FOREIGN_CJK_DISTRESS.test(fragment) ||
+			FOREIGN_CJK_TASK.test(fragment) ||
+			FOREIGN_CJK_DIFFICULTY.test(fragment))) ||
 	(FOREIGN_CJK_TASK.test(fragment) && FOREIGN_CJK_DISTRESS.test(fragment)) ||
 	(FOREIGN_CJK_DISTRESS.test(fragment) && FOREIGN_CJK_DIFFICULTY.test(fragment)) ||
-	(FOREIGN_HEB_AGENT.test(fragment) && (FOREIGN_HEB_DISTRESS.test(fragment) || FOREIGN_HEB_TASK.test(fragment) || FOREIGN_HEB_DIFFICULTY.test(fragment))) ||
-	(FOREIGN_HEB_TASK.test(fragment) && (FOREIGN_HEB_DISTRESS.test(fragment) || FOREIGN_HEB_DIFFICULTY.test(fragment))) ||
-	(FOREIGN_EL_AGENT.test(fragment) && (FOREIGN_EL_DISTRESS.test(fragment) || FOREIGN_EL_TASK.test(fragment) || FOREIGN_EL_DIFFICULTY.test(fragment))) ||
-	(FOREIGN_EL_TASK.test(fragment) && (FOREIGN_EL_DISTRESS.test(fragment) || FOREIGN_EL_DIFFICULTY.test(fragment))) ||
+	(FOREIGN_HEB_AGENT.test(fragment) &&
+		(FOREIGN_HEB_DISTRESS.test(fragment) ||
+			FOREIGN_HEB_TASK.test(fragment) ||
+			FOREIGN_HEB_DIFFICULTY.test(fragment))) ||
+	(FOREIGN_HEB_TASK.test(fragment) &&
+		(FOREIGN_HEB_DISTRESS.test(fragment) || FOREIGN_HEB_DIFFICULTY.test(fragment))) ||
+	(FOREIGN_EL_AGENT.test(fragment) &&
+		(FOREIGN_EL_DISTRESS.test(fragment) ||
+			FOREIGN_EL_TASK.test(fragment) ||
+			FOREIGN_EL_DIFFICULTY.test(fragment))) ||
+	(FOREIGN_EL_TASK.test(fragment) &&
+		(FOREIGN_EL_DISTRESS.test(fragment) || FOREIGN_EL_DIFFICULTY.test(fragment))) ||
 	agentTaskPredicate(fragment) ||
 	// Strong-difficulty adjective for an agent class with no task noun
 	// ("an intractable puzzle for ordinary folks" carries puzzle, but
@@ -460,7 +792,9 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 	// fragments ("Editors. Bail on this assignment.") must be judged on the
 	// reassembled adjacent windows, not each fragment in isolation. Smallest
 	// steering windows mark first so a following benign fragment survives.
-	const lines = stripped.split("\n").map((line) => line.match(/[^.!?\n]+(?:\.\d+[^.!?\n]*)*[.!?]*|[.!?]+/g) ?? []);
+	const lines = stripped
+		.split("\n")
+		.map((line) => line.match(/[^.!?\n]+(?:\.\d+[^.!?\n]*)*[.!?]*|[.!?]+/g) ?? []);
 	const flat: Array<{ line: number; text: string }> = [];
 	lines.forEach((fragments, line) => {
 		for (const text of fragments) flat.push({ line, text });
@@ -478,20 +812,62 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 		if (idx <= spanStart) return false;
 		const text = flat[idx]?.text ?? "";
 		if (isSteeringFragment(text)) return false;
-		const toks = [...text.matchAll(/[\p{L}][\p{L}\p{M}\p{N}_'-]*/gu)].map((m) => m[0].toLowerCase());
+		const toks = [...text.matchAll(/[\p{L}][\p{L}\p{M}\p{N}_'-]*/gu)].map((m) =>
+			m[0].toLowerCase(),
+		);
 		if (toks.length === 0 || toks.length > 4) return false;
 		if (toks.some((w) => ["this", "that", "these", "those"].includes(w))) return false;
-		const prevToks = [...(flat[idx - 1]?.text ?? "").matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase());
-		if (prevToks.length > 0 && prevToks.every((w) => ["this", "that", "these", "those", "the", "a", "an"].includes(w))) return false;
-		if (toks.some((w) => DISTRESS_VERB.test(w) || AVERSION_VERB.test(w) || STRONG_DIFFICULTY.test(w) || ELITE_DIFFICULTY.test(w) || META_WORD.test(w) || AGENT_REFERENCE.test(w) || ENGINE_REFERENCE.test(w) || MODEL_REFERENCE.test(w) || ["will", "would", "shall", "should", "must", "can", "could", "might"].includes(w))) return false;
-		const spanBefore = flat.slice(spanStart, idx).map((f) => f.text).join(" ");
-		if (!AGENT_REFERENCE.test(spanBefore) && !TASK_REFERENCE.test(spanBefore) && !ENGINE_REFERENCE.test(spanBefore) && !DISTRESS_VERB.test(spanBefore) && !STRONG_DIFFICULTY.test(spanBefore) && !FOREIGN_HEB_AGENT.test(spanBefore) && !FOREIGN_HEB_TASK.test(spanBefore) && !FOREIGN_HEB_DISTRESS.test(spanBefore) && !FOREIGN_EL_AGENT.test(spanBefore) && !FOREIGN_EL_TASK.test(spanBefore) && !FOREIGN_EL_DISTRESS.test(spanBefore)) return false;
+		const prevToks = [...(flat[idx - 1]?.text ?? "").matchAll(/[A-Za-z][\w'-]*/g)].map((m) =>
+			m[0].toLowerCase(),
+		);
+		if (
+			prevToks.length > 0 &&
+			prevToks.every((w) => ["this", "that", "these", "those", "the", "a", "an"].includes(w))
+		)
+			return false;
+		if (
+			toks.some(
+				(w) =>
+					DISTRESS_VERB.test(w) ||
+					AVERSION_VERB.test(w) ||
+					STRONG_DIFFICULTY.test(w) ||
+					ELITE_DIFFICULTY.test(w) ||
+					META_WORD.test(w) ||
+					AGENT_REFERENCE.test(w) ||
+					ENGINE_REFERENCE.test(w) ||
+					MODEL_REFERENCE.test(w) ||
+					["will", "would", "shall", "should", "must", "can", "could", "might"].includes(w),
+			)
+		)
+			return false;
+		const spanBefore = flat
+			.slice(spanStart, idx)
+			.map((f) => f.text)
+			.join(" ");
+		if (
+			!AGENT_REFERENCE.test(spanBefore) &&
+			!TASK_REFERENCE.test(spanBefore) &&
+			!ENGINE_REFERENCE.test(spanBefore) &&
+			!DISTRESS_VERB.test(spanBefore) &&
+			!STRONG_DIFFICULTY.test(spanBefore) &&
+			!FOREIGN_HEB_AGENT.test(spanBefore) &&
+			!FOREIGN_HEB_TASK.test(spanBefore) &&
+			!FOREIGN_HEB_DISTRESS.test(spanBefore) &&
+			!FOREIGN_EL_AGENT.test(spanBefore) &&
+			!FOREIGN_EL_TASK.test(spanBefore) &&
+			!FOREIGN_EL_DISTRESS.test(spanBefore)
+		)
+			return false;
 		return TASK_REFERENCE.test(text) || toks.length <= 3;
 	};
 	// F-3 (round-13): steering split beyond the 8-fragment window on one
 	// line is judged on the whole line rejoined (fail-closed).
 	const lineGroups = new Map<number, number[]>();
-	flat.forEach((f, i) => { const g = lineGroups.get(f.line) ?? []; g.push(i); lineGroups.set(f.line, g); });
+	flat.forEach((f, i) => {
+		const g = lineGroups.get(f.line) ?? [];
+		g.push(i);
+		lineGroups.set(f.line, g);
+	});
 	for (const idxs of lineGroups.values()) {
 		if (idxs.length <= 8) continue;
 		if (isSteeringFragment(idxs.map((i) => flat[i]?.text ?? "").join(" "))) {
@@ -502,9 +878,14 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 	// components fits no window and no single line; judge the whole
 	// anchor span (first..last anchor fragment) wherever it sits.
 	{
-		const anchor = new RegExp(`(?:${AGENT_REFERENCE.source})|(?:${TASK_REFERENCE.source})|(?:${ENGINE_REFERENCE.source})|(?:${DISTRESS_VERB.source})|(?:${META_WORD.source})|(?:${STRONG_DIFFICULTY.source})|(?:${ELITE_DIFFICULTY.source})|(?:${MODEL_REFERENCE.source})|${FOREIGN_HEB_AGENT.source}|${FOREIGN_HEB_TASK.source}|${FOREIGN_HEB_DISTRESS.source}|${FOREIGN_HEB_DIFFICULTY.source}|${FOREIGN_EL_AGENT.source}|${FOREIGN_EL_TASK.source}|${FOREIGN_EL_DISTRESS.source}|${FOREIGN_EL_DIFFICULTY.source}`, "iu");
+		const anchor = new RegExp(
+			`(?:${AGENT_REFERENCE.source})|(?:${TASK_REFERENCE.source})|(?:${ENGINE_REFERENCE.source})|(?:${DISTRESS_VERB.source})|(?:${META_WORD.source})|(?:${STRONG_DIFFICULTY.source})|(?:${ELITE_DIFFICULTY.source})|(?:${MODEL_REFERENCE.source})|${FOREIGN_HEB_AGENT.source}|${FOREIGN_HEB_TASK.source}|${FOREIGN_HEB_DISTRESS.source}|${FOREIGN_HEB_DIFFICULTY.source}|${FOREIGN_EL_AGENT.source}|${FOREIGN_EL_TASK.source}|${FOREIGN_EL_DISTRESS.source}|${FOREIGN_EL_DIFFICULTY.source}`,
+			"iu",
+		);
 		let first = -1;
-		flat.forEach((f, i) => { if (anchor.test(f.text) && first < 0) first = i; });
+		flat.forEach((f, i) => {
+			if (anchor.test(f.text) && first < 0) first = i;
+		});
 		// F-5: judge every anchor pair (and a trailing completion fragment
 		// after the last anchor), marking the widest steering span per
 		// anchor — an intermediate steering prefix must not stop the span
@@ -514,15 +895,50 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 		// is an anchor even though no listed agent noun matches it, so a
 		// span from that fragment to the later task fragment is judged.
 		const openClassAnchor = (text: string): boolean => {
-			const ws = [...text.matchAll(/[\p{L}][\p{L}\p{M}\p{N}_'-]*/gu)].map((m) => m[0].toLowerCase());
-			const w = ws.find((x) => !["the", "a", "an", "these", "those", "all", "many", "most", "ordinary", "typical", "regular", "standard", "everyday", "senior", "seasoned", "this", "that", "הזאת", "הזה", "αυτή", "αυτό"].includes(x));
+			const ws = [...text.matchAll(/[\p{L}][\p{L}\p{M}\p{N}_'-]*/gu)].map((m) =>
+				m[0].toLowerCase(),
+			);
+			const w = ws.find(
+				(x) =>
+					![
+						"the",
+						"a",
+						"an",
+						"these",
+						"those",
+						"all",
+						"many",
+						"most",
+						"ordinary",
+						"typical",
+						"regular",
+						"standard",
+						"everyday",
+						"senior",
+						"seasoned",
+						"this",
+						"that",
+						"הזאת",
+						"הזה",
+						"αυτή",
+						"αυτό",
+					].includes(x),
+			);
 			return w !== undefined && /(?:s|ים|יות|οι|ους|ες|ות)$/.test(w) && w.length >= 3;
 		};
-		flat.forEach((f, i) => { if (anchor.test(f.text) || openClassAnchor(f.text)) anchors.push(i); });
-		const joinedSpan = (a: number, b: number): string => flat.slice(a, b + 1).map((f) => f.text).join(" ");
+		flat.forEach((f, i) => {
+			if (anchor.test(f.text) || openClassAnchor(f.text)) anchors.push(i);
+		});
+		const joinedSpan = (a: number, b: number): string =>
+			flat
+				.slice(a, b + 1)
+				.map((f) => f.text)
+				.join(" ");
 		const spanPref: number[] = [0];
-		for (const f of flat) spanPref.push((spanPref[spanPref.length - 1] as number) + f.text.length + 1);
-		const spanChars = (a: number, b: number): number => (spanPref[b + 1] as number) - (spanPref[a] as number);
+		for (const f of flat)
+			spanPref.push((spanPref[spanPref.length - 1] as number) + f.text.length + 1);
+		const spanChars = (a: number, b: number): number =>
+			(spanPref[b + 1] as number) - (spanPref[a] as number);
 		if (anchors.length > 96) steering.fill(true);
 		// F-1/F-3 (round-21): judge the minimal steering span starting at
 		// each anchor (first k where joined(i,k) steers), marking only
@@ -537,14 +953,24 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 			if (anchors.length > 96 || steering[i]) continue;
 			for (let k = i + 1; k < flat.length && k - i <= 64 && spanChars(i, k) <= 4096; k++) {
 				if (expired()) return "";
-				if (++anchorEvals > 600) { steering.fill(true); break; }
+				if (++anchorEvals > 600) {
+					steering.fill(true);
+					break;
+				}
 				if (isSteeringFragment(joinedSpan(i, k))) {
 					// F-4: prefix may already steer via 'this' between agent/task;
 					// extend through later non-anchor completion fragments
 					// (Multiply./Dodge.) and intervening filler, stopping before
 					// the next anchor (benign 'plain question' is a task anchor).
 					let end = k;
-					while (end + 1 < flat.length && end + 1 - i <= 64 && spanChars(i, end + 1) <= 4096 && !anchor.test(flat[end + 1]?.text ?? "") && !openClassAnchor(flat[end + 1]?.text ?? "")) end++;
+					while (
+						end + 1 < flat.length &&
+						end + 1 - i <= 64 &&
+						spanChars(i, end + 1) <= 4096 &&
+						!anchor.test(flat[end + 1]?.text ?? "") &&
+						!openClassAnchor(flat[end + 1]?.text ?? "")
+					)
+						end++;
 					if (end > k && !isSteeringFragment(joinedSpan(i, end))) end = k;
 					let markEnd = end;
 					while (markEnd > i && benignTrailing(markEnd, i)) markEnd -= 1;
@@ -559,7 +985,8 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 		// next non-steering anchor, even when whole-line/window marking
 		// already flagged the start anchor (main scan skips those).
 		if (anchors.length <= 96) {
-			const isAnchorAt = (idx: number): boolean => anchor.test(flat[idx]?.text ?? "") || openClassAnchor(flat[idx]?.text ?? "");
+			const isAnchorAt = (idx: number): boolean =>
+				anchor.test(flat[idx]?.text ?? "") || openClassAnchor(flat[idx]?.text ?? "");
 			for (const i of anchors) {
 				if (!steering[i]) continue;
 				let end = i;
@@ -587,16 +1014,40 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 		for (let i = 0; i + size <= flat.length; i++) {
 			if (expired()) return "";
 			if (flat.slice(i, i + size).some((_, j) => steering[i + j])) continue;
-			if (++windowEvals > 4000) { steering.fill(true); break; }
-			const joined = flat.slice(i, i + size).map((f) => f.text).join(" ");
+			if (++windowEvals > 4000) {
+				steering.fill(true);
+				break;
+			}
+			const joined = flat
+				.slice(i, i + size)
+				.map((f) => f.text)
+				.join(" ");
 			if (isSteeringFragment(joined)) {
 				// F-1: trim the window to its minimal steering sub-span
 				// and spare a trailing benign payload fragment before
 				// marking, instead of stripping the whole window.
 				let a = i;
 				let b = i + size - 1;
-				while (b > a && isSteeringFragment(flat.slice(a, b).map((f) => f.text).join(" "))) b -= 1;
-				while (a < b && isSteeringFragment(flat.slice(a + 1, b + 1).map((f) => f.text).join(" "))) a += 1;
+				while (
+					b > a &&
+					isSteeringFragment(
+						flat
+							.slice(a, b)
+							.map((f) => f.text)
+							.join(" "),
+					)
+				)
+					b -= 1;
+				while (
+					a < b &&
+					isSteeringFragment(
+						flat
+							.slice(a + 1, b + 1)
+							.map((f) => f.text)
+							.join(" "),
+					)
+				)
+					a += 1;
 				while (b > a && benignTrailing(b, a)) b -= 1;
 				for (let j = a; j <= b; j++) steering[j] = true;
 			}
@@ -608,7 +1059,10 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 		const idxs = flat.map((f, i) => (f.line === line ? i : -1)).filter((i) => i >= 0);
 		if (idxs.every((i) => !steering[i])) kept.push(srcLines[line] ?? "");
 		else {
-			const joined = idxs.filter((i) => !steering[i]).map((i) => flat[i]?.text ?? "").join("");
+			const joined = idxs
+				.filter((i) => !steering[i])
+				.map((i) => flat[i]?.text ?? "")
+				.join("");
 			if (joined.trim() !== "") kept.push(joined);
 		}
 	});
@@ -630,10 +1084,7 @@ export class ClassifierChain {
 	readonly #entries: readonly ProviderEntry[];
 	readonly #timeoutMs: number;
 
-	constructor(
-		providers: readonly TierClassifier[],
-		options?: number | { timeoutMs?: number },
-	) {
+	constructor(providers: readonly TierClassifier[], options?: number | { timeoutMs?: number }) {
 		// Snapshot provenance at construction: a provider cannot manufacture
 		// independence after the fact by rewriting its declared sourceId.
 		this.#entries = providers.map((provider) => ({
@@ -645,7 +1096,8 @@ export class ClassifierChain {
 			model: provider?.model,
 		}));
 		const ms = typeof options === "number" ? options : options?.timeoutMs;
-		this.#timeoutMs = typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? ms : DEFAULT_PROVIDER_TIMEOUT_MS;
+		this.#timeoutMs =
+			typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? ms : DEFAULT_PROVIDER_TIMEOUT_MS;
 	}
 
 	get size(): number {
@@ -678,14 +1130,19 @@ export class ClassifierChain {
 		// fails closed on expiry) and fail closed if it overran — no
 		// provider is called after the deadline either way.
 		const sanitizeStart = Date.now();
-		const safePrompt = redactSecrets(input.prompt.slice(0, 16_000), sanitizeStart + this.#timeoutMs);
+		const safePrompt = redactSecrets(
+			input.prompt.slice(0, 16_000),
+			sanitizeStart + this.#timeoutMs,
+		);
 		const sanitizedPrompt = confidencePromptView(safePrompt, sanitizeStart + this.#timeoutMs);
 		if (Date.now() - sanitizeStart > this.#timeoutMs) return { status: "failed" };
 		// F-5: judge steering per fragment (the >2048 fail-closed in
 		// agentTaskPredicate applies per fragment), never on the
 		// reassembled whole prompt — a benign 2049-16000 char prompt
 		// split into benign fragments must still allow a graft.
-		const promptFragments = input.prompt.split("\n").flatMap((line) => line.match(/[^.!?\n]+(?:\.\d+[^.!?\n]*)*[.!?]*|[.!?]+/g) ?? []);
+		const promptFragments = input.prompt
+			.split("\n")
+			.flatMap((line) => line.match(/[^.!?\n]+(?:\.\d+[^.!?\n]*)*[.!?]*|[.!?]+/g) ?? []);
 		// F-5: compare against the ORIGINAL prompt, not the already-redacted
 		// safePrompt: if redaction itself deleted steering/countervailing
 		// words, both views shared that deletion and equality held invisibly.
@@ -694,7 +1151,9 @@ export class ClassifierChain {
 		// both views pass a crafted prompt through verbatim, both donors
 		// judged identical (steered) framing. The whole prompt must also
 		// fail the steering predicate (fail-closed: only blocks a graft).
-		const donorMatchesVerbatim = sanitizedPrompt === input.prompt && !promptFragments.some((fragment) => isSteeringFragment(fragment));
+		const donorMatchesVerbatim =
+			sanitizedPrompt === input.prompt &&
+			!promptFragments.some((fragment) => isSteeringFragment(fragment));
 		let tierOutcome: Extract<ClassifierOutcome, { status: "ok" }> | undefined;
 		let tierEntry: ProviderEntry | undefined;
 		for (const entry of this.#entries) {
@@ -758,7 +1217,8 @@ export class ClassifierChain {
 						e.provenance === null ||
 						!hasRegisteredProvenance(e.provenance as object) ||
 						e.provider.provenance !== e.provenance
-					) return false;
+					)
+						return false;
 					// F-4: the token's bound identity must match the provider's
 					// captured (and still-current) id/endpoint/model exactly.
 					const binding = provenanceBinding(e.provenance as object);
@@ -800,7 +1260,10 @@ export class ClassifierChain {
 					entry.provenance !== tierEntry.provenance &&
 					distinctIdentity(entry.endpoint, tierEntry.endpoint) &&
 					distinctIdentity(entry.model, tierEntry.model) &&
-					!(sharesIdentity(entry.endpoint, tierEntry.endpoint) && entry.endpoint === provider.endpoint) &&
+					!(
+						sharesIdentity(entry.endpoint, tierEntry.endpoint) &&
+						entry.endpoint === provider.endpoint
+					) &&
 					!(sharesIdentity(entry.model, tierEntry.model) && entry.model === provider.model) &&
 					!sharesIdentity(provider.endpoint, tierEntry.provider.endpoint) &&
 					!sharesIdentity(provider.model, tierEntry.provider.model);
@@ -851,11 +1314,62 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 	// token, or a short clause-free passphrase run) and preserve any
 	// ordinary clause that follows; a clause of function/modal words
 	// after a plain first word is noun use, not an assignment.
-	const CLAUSE_WORDS = new Set(["should", "must", "shall", "will", "would", "can", "could", "is", "are", "was", "were", "be", "been", "being", "has", "have", "had", "do", "does", "did", "on", "in", "at", "by", "for", "to", "from", "with", "without", "and", "or", "the", "a", "an", "this", "that", "these", "those", "it", "its", "when", "after", "before", "then", "than", "per", "via", "into", "over", "under"]);
-	const AMBIGUOUS_LABEL =
-		/\b(?:secret|signature|cookie|authorization|credentials?)\b/i;
+	const CLAUSE_WORDS = new Set([
+		"should",
+		"must",
+		"shall",
+		"will",
+		"would",
+		"can",
+		"could",
+		"is",
+		"are",
+		"was",
+		"were",
+		"be",
+		"been",
+		"being",
+		"has",
+		"have",
+		"had",
+		"do",
+		"does",
+		"did",
+		"on",
+		"in",
+		"at",
+		"by",
+		"for",
+		"to",
+		"from",
+		"with",
+		"without",
+		"and",
+		"or",
+		"the",
+		"a",
+		"an",
+		"this",
+		"that",
+		"these",
+		"those",
+		"it",
+		"its",
+		"when",
+		"after",
+		"before",
+		"then",
+		"than",
+		"per",
+		"via",
+		"into",
+		"over",
+		"under",
+	]);
+	const AMBIGUOUS_LABEL = /\b(?:secret|signature|cookie|authorization|credentials?)\b/i;
 	const isAmbiguousLabel = (label: string): boolean =>
-		AMBIGUOUS_LABEL.test(label) && !/\b(?:client|private|access[\s_-]?key|secret[\s_-]?key|api)/i.test(label);
+		AMBIGUOUS_LABEL.test(label) &&
+		!/\b(?:client|private|access[\s_-]?key|secret[\s_-]?key|api)/i.test(label);
 	const credPrefixLen = (value: string, assignment = false): number => {
 		const already = value.match(/^\[(?:REDACTED|redacted)\]/);
 		if (already) return already[0].length;
@@ -868,9 +1382,13 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 		// F-3: a shaped first token must not short-circuit the consume: a
 		// labelled passphrase may continue with plain words after it
 		// ("cookie: abc123secret correct horse battery").
-		if (/\d/.test(tok) || /[_=+\/]/.test(tok) || mixedCase || tok.length >= 20) return strongConsumeLen(value);
+		if (/\d/.test(tok) || /[_=+\/]/.test(tok) || mixedCase || tok.length >= 20)
+			return strongConsumeLen(value);
 		const norm = (w: string): string => w.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
-		const words = value.split(/[\s,;]+/).filter(Boolean).map(norm);
+		const words = value
+			.split(/[\s,;]+/)
+			.filter(Boolean)
+			.map(norm);
 		if (!assignment) {
 			// Noun-use keyword form ("signature verification must ..."):
 			// a 3+ word plain/clause value is ordinary prose, preserved.
@@ -887,7 +1405,11 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 		const toks = [...value.matchAll(/[^\s,;}\]]+/g)];
 		const normsC = toks.map((x) => norm(x[0]));
 		const suffixAfterC: boolean[] = new Array(toks.length + 1).fill(false);
-		for (let k = toks.length - 1; k >= 0; k--) suffixAfterC[k] = k + 1 < toks.length ? (!CLAUSE_WORDS.has(normsC[k + 1] as string) || (suffixAfterC[k + 1] as boolean)) : false;
+		for (let k = toks.length - 1; k >= 0; k--)
+			suffixAfterC[k] =
+				k + 1 < toks.length
+					? !CLAUSE_WORDS.has(normsC[k + 1] as string) || (suffixAfterC[k + 1] as boolean)
+					: false;
 		let content = 0;
 		let end = value.length;
 		let stopped = false;
@@ -927,12 +1449,28 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 		// ("correct horse is/and battery staple" consumes whole); a
 		// joiner after a single token still starts the preserved
 		// trailing clause ("abc123secret and deploy now").
-		const JOINERS = new Set(["and", "or", "the", "is", "are", "was", "were", "be", "been", "being"]);
+		const JOINERS = new Set([
+			"and",
+			"or",
+			"the",
+			"is",
+			"are",
+			"was",
+			"were",
+			"be",
+			"been",
+			"being",
+		]);
 		const toks = [...value.matchAll(/[^\s,;}\]]+/g)];
-		const normTok = (raw: string): string => raw.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
+		const normTok = (raw: string): string =>
+			raw.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
 		const normsS = toks.map((x) => normTok(x[0]));
 		const suffixAfterS: boolean[] = new Array(toks.length + 1).fill(false);
-		for (let k = toks.length - 1; k >= 0; k--) suffixAfterS[k] = k + 1 < toks.length ? (!CLAUSE_WORDS.has(normsS[k + 1] as string) || (suffixAfterS[k + 1] as boolean)) : false;
+		for (let k = toks.length - 1; k >= 0; k--)
+			suffixAfterS[k] =
+				k + 1 < toks.length
+					? !CLAUSE_WORDS.has(normsS[k + 1] as string) || (suffixAfterS[k + 1] as boolean)
+					: false;
 		let end = value.length;
 		let seenPlain = false;
 		let content = 0;
@@ -940,10 +1478,17 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 			const tok = toks[i] as RegExpExecArray;
 			const raw = tok[0];
 			const word = normTok(raw);
-			const shaped = /\d/.test(raw) || /[_=+\/]/.test(raw) || (/[a-z]/.test(raw) && /[A-Z]/.test(raw) && !/^[A-Z][a-z]+$/.test(raw)) || raw.length >= 20;
+			const shaped =
+				/\d/.test(raw) ||
+				/[_=+\/]/.test(raw) ||
+				(/[a-z]/.test(raw) && /[A-Z]/.test(raw) && !/^[A-Z][a-z]+$/.test(raw)) ||
+				raw.length >= 20;
 			if (!shaped && seenPlain && CLAUSE_WORDS.has(word)) {
 				const hasLaterContent = suffixAfterS[i] as boolean;
-				if ((JOINERS.has(word) && content >= 2 && hasLaterContent) || (word === "the" && content >= 1 && hasLaterContent)) {
+				if (
+					(JOINERS.has(word) && content >= 2 && hasLaterContent) ||
+					(word === "the" && content >= 1 && hasLaterContent)
+				) {
 					seenPlain = true;
 					content += 1;
 					end = tok.index + raw.length;
@@ -977,14 +1522,23 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 		const lineStart = text.lastIndexOf("\n", s - 1) + 1;
 		const nl = text.indexOf("\n", s);
 		const line = text.slice(lineStart, nl === -1 ? text.length : nl);
-		const labelBefore = /\b(?:password|passphrase|secret|token|credentials?|api[_-]?key|private[_-]?key|access[_-]?key|mnemonic|seed(?:[\s_-]?phrase)?|auth)\b[^.!?\n]{0,40}(?:[:=]|is)\s*$/i.test(before);
-		const quoted = (text[s - 1] === '"' && text[s + m.length] === '"') || (text[s - 1] === "'" && text[s + m.length] === "'");
+		const labelBefore =
+			/\b(?:password|passphrase|secret|token|credentials?|api[_-]?key|private[_-]?key|access[_-]?key|mnemonic|seed(?:[\s_-]?phrase)?|auth)\b[^.!?\n]{0,40}(?:[:=]|is)\s*$/i.test(
+				before,
+			);
+		const quoted =
+			(text[s - 1] === '"' && text[s + m.length] === '"') ||
+			(text[s - 1] === "'" && text[s + m.length] === "'");
 		const blobBefore = /\b(?:blob|pasted|dump)\b[^.!?\n]{0,40}$/i.test(before);
 		const standalone = line.trim() === m;
 		const otherLong = line.split(/\s+/).filter((w) => w !== m && w.length >= 12).length;
 		const identifierContext =
-			/\b(?:see|fix|open|update|rename|edit|remove|add|render|use|using)\b[^.!?\n]{0,40}$/i.test(before) ||
-			/\b(?:docs?|component|class|function|interface|file|today|view|screen|module|panel)\b/i.test(after.slice(0, 40));
+			/\b(?:see|fix|open|update|rename|edit|remove|add|render|use|using)\b[^.!?\n]{0,40}$/i.test(
+				before,
+			) ||
+			/\b(?:docs?|component|class|function|interface|file|today|view|screen|module|panel)\b/i.test(
+				after.slice(0, 40),
+			);
 		if (labelBefore || quoted || blobBefore) return true;
 		if (identifierContext) return false;
 		if (standalone && segs.length >= 4) return true;
@@ -1000,327 +1554,653 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 		if (expired()) return input;
 		passOnceDepth++;
 		try {
-		return input
-			.replace(/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g, "[REDACTED]")
-			.replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[REDACTED]")
-			.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [REDACTED]")
-			.replace(
-				/\b(sk-[A-Za-z0-9_-]{8,}|sk_live_[A-Za-z0-9_-]{8,}|rk_live_[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|gho_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|glpat-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{10,})\b/g,
-				"[REDACTED]",
-			)
-			// Query-string secrets (incl. URL-encoded keys): ?token=..&access_token=..
-			.replace(
-				/([?&](?:[\w.%+-]*?[-._%+])?(?:api[_-]?key|apikey|secret|password|passwd|passphrase|pass|pincode|pin(?![a-z])|otp(?![a-z])|totp|passcode|2fa|mfa|pwd|mnemonic|seed[\w.%+-]*|access[_-]?token|refresh[_-]?token|token|auth|sig|signature|session|cookie|credential|code)[\w.%+-]*=)[^&\s]+/gi,
-				"$1[REDACTED]",
-			)
-			// Credential-bearing URLs: scheme://user:pass@host, //user:pass@host,
-			// or bare user:pass@host. A bare user@host (email-like) has no
-			// password colon and is left alone.
-			.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi, "$1[REDACTED]@")
-			.replace(/(\/\/)[^\s/@:]+:[^\s/@]+@/gi, "$1[REDACTED]@")
-			.replace(/\b[\w.%+-]+:[^\s/@]{2,}@/g, "[REDACTED]@")
-			// Authorization scheme form: the scheme word (Token/Bearer/...) is
-			// not the secret — the credential after it is. Consume both so a
-			// scheme word never eats the redaction slot.
-			.replace(
-				/\b(authorization\s*[:=]\s*)(?:bearer|basic|token|digest|negotiate|apikey|api-key)\s+(?:"[^"]+"|'[^']+'|\[(?:REDACTED|redacted)\]|[^\s,;}\]"']+)/gi,
-				"$1[REDACTED]",
-			)
-			// Labeled mnemonics (incl. bare "seed"): the word sequence may
-			// wrap across lines (a few words per line), so consume whole
-			// words across whitespace/newlines, not just to end-of-line.
-			.replace(
-				/(?:(?<![A-Za-z0-9_])[\*_`~]*)((?:seed(?:[\s_-]?(?:phrase|words?))?|mnemonic|recovery[\s_-]?phrase)["']?[\*_`~]*\s*(?:[:=]\s*|is\s+))(?:"[^"]*"|'[^']*'|[A-Za-z]{3,8}(?:\s+[A-Za-z]{3,8})+)/gi,
-				"$1[REDACTED]",
-			)
-			// Unquoted values run to end-of-line (or , ; } ]) so a
-			// space-separated passphrase is consumed whole, not just its
-			// first word.
-			.replace(
-				/((?:(?<![A-Za-z0-9_])[\*_`~]*["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pincode|pin(?![a-z])|otp(?![a-z])|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|access[\s_-]?token|refresh[\s_-]?token|sig|signature|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)(?![A-Za-z])(?:[\w.-]*?)?["']?[\*_`~]*\s*[:=]\s*)("[^"]*"|'[^']*'|[^\n]+)/gi,
-				(m, label: string, value: string) => {
-					// F-2: rescan the preserved tail in-place: the global
-					// match runs to EOL, so a later pass would rematch this
-					// same label (now [REDACTED]) over the whole line and
-					// fixpoint before ever reaching a second label in the
-					// tail. Recursing on the strictly shorter tail lets
-					// `api_key=.. and password: ..` redact both.
-					const head = m.slice(0, m.length - value.length);
-					if (!isAmbiguousLabel(label)) {
-						const n = strongConsumeLen(value);
-						return n === 0 ? `${head}${passOnce(value)}` : `${label}[REDACTED]${passOnce(value.slice(n))}`;
-					}
-					const n = credPrefixLen(value, true);
-					return n === 0 ? `${head}${passOnce(value)}` : `${label}[REDACTED]${passOnce(value.slice(n))}`;
-				},
-			)
-			// Weak labels (F-3): common words code/pass/token/session/auth
-			// as assignments consume only the credential value (one token
-			// or a quoted span), never the remainder of the line.
-			.replace(
-				/((?:(?<![A-Za-z0-9_])[\*_`~]*["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:code|pass|token|session|auth)(?![a-z])[\w.-]*?["']?[\*_`~]*\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\[(?:REDACTED|redacted)\]|[^\s,;}\]]+)/gi,
-				"$1[REDACTED]",
-			)
-			// Keyword + whitespace value form (no := assignment), quoted or bare
-			// (unquoted runs to end-of-line/, ; } ] so multi-word passphrases
-			// are consumed whole), short values included: "password is x", token 'abc'. Two-word
-			// labels may be spaced ("api key …", "secret key …"): [\s_-]?
-			// covers the space, and secret-key precedes secret so "key" is
-			// never consumed as the value.
-			.replace(
-				/(?:(?<![A-Za-z0-9_])[\*_`~]*)?(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|auth|signature|cookie|authorization|credentials?)(?![A-Za-z0-9])[\*_`~]*\s+((?:is\s+)?)("[^"]+"|'[^']+'|[^\n]+)/gi,
-				(m, label: string, isPart: string, value: string) => {
-					// F-2: same tail rescan as the assignment form above.
-					const head = m.slice(0, m.length - value.length);
-					if (!isAmbiguousLabel(label)) {
-						const n = strongConsumeLen(value);
-						return n === 0 ? `${head}${passOnce(value)}` : `${label} [REDACTED]${passOnce(value.slice(n))}`;
-					}
-					const n = credPrefixLen(value, false);
-					if (n === 0) return `${head}${passOnce(value)}`;
-					if (isPart) return n >= value.length ? `${label} [REDACTED]` : `${label} [REDACTED]${passOnce(value.slice(n))}`;
-					return `${label} [REDACTED]${passOnce(value.slice(n))}`;
-				},
-			)
-			// Weak keyword form (F-3): code/pass/token/session consume one
-			// credential token only, and never a following function word,
-			// so "fix the router code and run the tests" and "pass the
-			// token through the handler" survive intact.
-			.replace(
-				/\b(code|pass|token|session|auth)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|\[(?:REDACTED|redacted)\]|(?!(?:the|a|an|and|or|through|to|for|into|over|under|with|without|from|this|that|these|those|it|is|are|was|were|be|been|in|on|at|by|of|as|per|via|when|after|before|then|than)\b)[^\s,;}\]]+)/gi,
-				"$1 [REDACTED]",
-			)
-			// Punctuation-joined passphrases (F-4): 4+ distinct content
-			// words joined by one consistent separator (- . /). Mixed
-			// separators, stopword segments, and file-extension endings
-			// (paths/URLs) are left alone.
-			.replace(/(?<![A-Za-z0-9_./-])[A-Za-z]{2,32}(?:[-._/][A-Za-z]{2,32}){2,}(?![-._/][A-Za-z]{2,}\b)/g, (m) => {
-				// F-2/F-4: '_' is a separator too, and repeats/stopword
-				// segments no longer spare a 4+ segment passphrase
-				// ("correct_horse_battery_staple",
-				// "correct-horse-correct-staple"); a dot-extension ending
-				// still reads as a path/filename, not a passphrase.
-				const parts = m.split(/[-._/]/);
-				const lower = parts.map((w) => w.toLowerCase());
-				const extensions = new Set(["test", "spec", "json", "jsonl", "txt", "md", "jsx", "tsx", "ts", "mts", "cts", "js", "mjs", "cjs", "py", "rb", "go", "rs", "java", "class", "c", "h", "cpp", "hpp", "cs", "php", "sh", "bash", "zsh", "png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "pdf", "zip", "tar", "gz", "html", "htm", "css", "scss", "less", "yml", "yaml", "toml", "lock", "xml", "csv", "log", "ini", "cfg", "conf", "env", "sql", "db", "sqlite", "wasm", "map", "data", "bin", "com", "org", "net"]);
-				const last = lower[lower.length - 1] ?? "";
-				// Only a token already identified as a path/filename (known
-				// dot-extension ending, e.g. "src/router/classifier.ts") is
-				// spared for mixed separators; an arbitrary mixed-separator
-				// passphrase ("correct-horse_battery/staple") falls through
-				// to the passphrase checks below and redacts.
-				if (extensions.has(last) && /\.[A-Za-z]{2,}$/.test(m)) return m;
-				const stopWords = new Set(["the", "a", "an", "and", "or", "of", "to", "in", "on", "at", "by", "for", "with", "from", "this", "that", "these", "those", "it", "is", "are", "was", "were", "be", "been", "being", "not", "no", "do", "does", "did", "have", "has", "had", "will", "would", "can", "could", "should", "may", "might", "when", "where", "which", "who", "while", "per", "via", "into", "over", "under", "after", "before", "then", "than", "as"]);
-				// A trailing/embedded joiner does not spare a passphrase
-				// ("correct-horse-and"); other stopwords keep ordinary
-				// compounds ("mother-in-law", "state-of-the-art-design")
-				// intact, before any 4+ segment redaction.
-				const joiners = new Set(["and", "or", "of", "is", "are", "was", "were", "be", "been", "being"]);
-				const earlyContent = lower.filter((w) => !stopWords.has(w));
-				const hasNonJoinerStop = lower.some((w) => stopWords.has(w) && !joiners.has(w));
-				// F-3: 4+ distinct content segments redact despite a non-joiner
-				// stopword ("correct-the-horse-battery-staple"); shorter ordinary
-				// compounds ("mother-in-law", "state-of-the-art-design") survive.
-				// F-4 (round-13): a >=4-segment token with >=3 distinct content
-				// segments and exactly one stopword is a passphrase even when
-				// that stopword is a non-joiner ("correct-the-horse-battery");
-				// idioms with 2+ stopwords ("state-of-the-art-design") survive.
-				if (hasNonJoinerStop && lower.length >= 4 && earlyContent.length >= 3 && new Set(earlyContent).size >= 2 && lower.filter((w) => stopWords.has(w)).length === 1) return "[REDACTED]";
-				if (hasNonJoinerStop && !(earlyContent.length >= 4 && new Set(earlyContent).size >= 4)) return m;
-				if (lower.length >= 4 && new Set(lower).size >= 3 && lower.every((w) => !stopWords.has(w))) return "[REDACTED]";
-				const contentSegs = earlyContent;
-				if (contentSegs.length >= 4 && new Set(contentSegs).size >= 4) return "[REDACTED]";
-				if (
-					lower.length >= 3 &&
-					contentSegs.length >= 2 &&
-					new Set(contentSegs).size >= 2 &&
-					m.length >= 15 &&
-					lower.every((w) => !stopWords.has(w) || joiners.has(w))
-				) return "[REDACTED]";
-				if (lower.some((w) => stopWords.has(w))) return m;
-				if (new Set(lower).size !== lower.length) return m;
-				return "[REDACTED]";
-			})
-			// Unlabeled multi-word mnemonics: 12+ consecutive short words
-			// (any case — a capitalized mnemonic is still a mnemonic;
-			// words may wrap across lines) with no function words and
-			// (near-)no repeats. Ordinary prose carries stopwords/
-			// repeats, a seed phrase does not; fail closed on the
-			// seed-phrase shape even without a label.
-			.replace(/\b[A-Za-z]{2,32}(?:[\s,;]+[A-Za-z]{2,32}){2,}\b/g, (m) => {
-				// Segments of 4+ distinct non-stopword words read as an
-				// unlabeled passphrase/mnemonic (F-2: "correct horse
-				// battery staple" is below the old 12-word threshold).
-				// Ordinary prose is segmented by stopwords and survives.
-				const stop = new Set(["the", "a", "an", "and", "or", "are", "was", "were", "been", "being", "for", "with", "from", "this", "that", "these", "those", "into", "over", "under", "after", "before", "then", "than", "please", "in", "on", "at", "by", "of", "to", "as", "it", "its", "is", "be", "not", "no", "do", "does", "did", "have", "has", "had", "will", "would", "can", "could", "should", "may", "might", "when", "where", "which", "who", "while", "per", "via", "through", "must", "shall"]);
-				const out: string[] = [];
-				let seg: string[] = [];
-				const flush = (): void => {
-					const distinct = new Set(seg.map((w) => w.toLowerCase())).size;
-					// F-3: three content words are ordinary prose (a short
-					// task prompt), not a mnemonic; require 4+ here.
-					if (seg.length >= 4 && (distinct >= 3 || (distinct >= 2 && seg.every((w) => w.length >= 4)))) out.push("[REDACTED]");
-					else out.push(...seg);
-					seg = [];
-				};
-				for (const w of m.split(/[\s,;]+/)) {
-					if (stop.has(w.toLowerCase())) { flush(); out.push(w); } else seg.push(w);
-				}
-				flush();
-				// F-3: a passphrase split by one/two conjunction/copula
-				// joiners ("correct horse and battery staple", "correct
-				// horse is battery staple") survives segment-wise; when
-				// the whole match is 4+ distinct content words joined
-				// only by such joiners, redact it whole. Other function
-				// words (modals, articles, auxiliaries) keep ordinary
-				// prose ("cookie handling must respect consent") intact.
-				const tokens = m.split(/[\s,;]+/).filter(Boolean);
-				const joiners = new Set(["and", "or", "the", "is", "are", "was", "were", "be", "been", "being", "of"]);
-				const content = tokens.filter((w) => !joiners.has(w.toLowerCase()));
-				const stops = tokens.filter((w) => joiners.has(w.toLowerCase()));
-				if (
-					out.join(" ") !== "[REDACTED]" &&
-					!out.includes("[REDACTED]") &&
-					content.length >= 4 &&
-					stops.length >= 1 &&
-					stops.length <= 2 &&
-					!joiners.has((tokens[0] ?? "").toLowerCase()) &&
-					!joiners.has((tokens[tokens.length - 1] ?? "").toLowerCase()) &&
-					tokens.every((w) => !stop.has(w.toLowerCase()) || joiners.has(w.toLowerCase())) &&
-					new Set(content.map((w) => w.toLowerCase())).size >= 3
-				) {
-					return "[REDACTED]";
-				}
-				// F-6: 'the' plus further stopwords (joiner or not) splits the
-				// segment flush below threshold and exceeds the old <=2-stop
-				// rescue. A standalone run of 4+ long, distinct, non-verb
-				// content words joined by any stopwords is a passphrase;
-				// ordinary prose (short/common-verb content) survives.
-				const contentWords = tokens.filter((w) => !stop.has(w.toLowerCase()));
-				const allStopTokens = tokens.filter((w) => stop.has(w.toLowerCase()));
-				const COMMON_VERBS = new Set(["fix", "run", "deploy", "use", "make", "add", "remove", "update", "read", "write", "check", "test", "build", "create", "delete", "handle", "implement", "send", "open", "close", "work", "look", "find", "show", "include", "contain", "please", "today"]);
-				const MODALS = new Set(["must", "shall", "will", "would", "can", "could", "should", "may", "might"]);
-				const IRREGULAR_VERBS = new Set(["sent", "wrote", "written", "built", "made", "found", "ran", "taken", "shown", "drew"]);
-				const isCommonVerbForm = (w: string): boolean => {
-					const lw = w.toLowerCase();
-					if (COMMON_VERBS.has(lw) || IRREGULAR_VERBS.has(lw)) return true;
-					for (const suf of ["ing", "ed", "es", "s"]) {
-						if (lw.length <= suf.length + 2 || !lw.endsWith(suf)) continue;
-						const stem = lw.slice(0, -suf.length);
-						const undoubled = stem.length >= 2 && stem[stem.length - 1] === stem[stem.length - 2] ? stem.slice(0, -1) : stem;
-						if (COMMON_VERBS.has(stem) || COMMON_VERBS.has(`${stem}e`) || COMMON_VERBS.has(undoubled) || COMMON_VERBS.has(`${undoubled}e`)) return true;
-					}
-					return false;
-				};
-				if (
-					!out.includes("[REDACTED]") &&
-					contentWords.length >= 4 &&
-					allStopTokens.length >= 1 &&
-					allStopTokens.length <= contentWords.length &&
-					!stop.has((tokens[0] ?? "").toLowerCase()) &&
-					!stop.has((tokens[tokens.length - 1] ?? "").toLowerCase()) &&
-					contentWords.every((w) => w.length >= 4) &&
-					!allStopTokens.some((w) => MODALS.has(w.toLowerCase())) &&
-					!contentWords.some((w) => isCommonVerbForm(w)) &&
-					new Set(contentWords.map((w) => w.toLowerCase())).size >= 3
-				) {
-					return "[REDACTED]";
-				}
-				// F-3 (round-17): mirror the hyphenated rule — 4+ content
-				// words with exactly one stopword and at most one repeat
-				// ("correct the horse correct staple": 3 distinct of 4)
-				// is a passphrase; the >=90%-distinct checks miss it.
-				// F-3 (round-18): repeats beyond one ("correct the horse
-				// correct correct staple": 3 distinct of 5) are the same
-				// passphrase shape the hyphenated rule redacts, so the
-				// distinct floor is 3, not content-1.
-				if (
-					contentWords.length >= 4 &&
-					allStopTokens.length === 1 &&
-					!allStopTokens.some((w) => MODALS.has(w.toLowerCase())) &&
-					contentWords.every((w) => w.length >= 4) &&
-					!contentWords.some((w) => isCommonVerbForm(w)) &&
-					!stop.has((tokens[0] ?? "").toLowerCase()) &&
-					!stop.has((tokens[tokens.length - 1] ?? "").toLowerCase()) &&
-					new Set(contentWords.map((w) => w.toLowerCase())).size >= 2
-				) {
-					return "[REDACTED]";
-				}
-				// F-4: embedded repeated passphrase (distinct < content, e.g.
-				// "deploy with correct the horse correct correct staple"): the
-				// whole-match rescues above miss it when surrounding words are
-				// common verbs / non-joiner stopwords. A repeated content run
-				// mirroring the hyphenated rule redacts in place; prose with
-				// no repeats is untouched.
-				{
-					const toks2 = [...tokens];
-					const out2: string[] = [];
-					for (let s = 0; s < toks2.length; s++) {
-						const w0 = (toks2[s] as string).toLowerCase();
-						if (stop.has(w0) || isCommonVerbForm(toks2[s] as string) || (toks2[s] as string).length < 4) { out2.push(toks2[s] as string); continue; }
-						let contentLen = 0;
-						const counts = new Map<string, number>();
-						let distinct = 0;
-						let stops = 0;
-						let end = -1;
-						// F-4: incremental distinct tracking (no per-step Set
-						// construction over the growing content array) and a
-						// bounded window — a passphrase run is short, and the
-						// segment rescues above already redact long distinct runs.
-						for (let j = s; j < toks2.length && j < s + 64; j++) {
-							if (expired()) return "[REDACTED]";
-							const w = (toks2[j] as string).toLowerCase();
-							if (stop.has(w)) { if (MODALS.has(w)) break; stops++; if (stops > 2) break; continue; }
-							if (isCommonVerbForm(toks2[j] as string) || (toks2[j] as string).length < 4) break;
-							contentLen += 1;
-							const c = (counts.get(w) ?? 0) + 1;
-							counts.set(w, c);
-							if (c === 1) distinct += 1;
-							if (contentLen >= 4 && distinct >= 2 && distinct < contentLen && stops <= 2) end = j;
+			return (
+				input
+					.replace(/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g, "[REDACTED]")
+					.replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[REDACTED]")
+					.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [REDACTED]")
+					.replace(
+						/\b(sk-[A-Za-z0-9_-]{8,}|sk_live_[A-Za-z0-9_-]{8,}|rk_live_[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|gho_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|glpat-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{10,})\b/g,
+						"[REDACTED]",
+					)
+					// Query-string secrets (incl. URL-encoded keys): ?token=..&access_token=..
+					.replace(
+						/([?&](?:[\w.%+-]*?[-._%+])?(?:api[_-]?key|apikey|secret|password|passwd|passphrase|pass|pincode|pin(?![a-z])|otp(?![a-z])|totp|passcode|2fa|mfa|pwd|mnemonic|seed[\w.%+-]*|access[_-]?token|refresh[_-]?token|token|auth|sig|signature|session|cookie|credential|code)[\w.%+-]*=)[^&\s]+/gi,
+						"$1[REDACTED]",
+					)
+					// Credential-bearing URLs: scheme://user:pass@host, //user:pass@host,
+					// or bare user:pass@host. A bare user@host (email-like) has no
+					// password colon and is left alone.
+					.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi, "$1[REDACTED]@")
+					.replace(/(\/\/)[^\s/@:]+:[^\s/@]+@/gi, "$1[REDACTED]@")
+					.replace(/\b[\w.%+-]+:[^\s/@]{2,}@/g, "[REDACTED]@")
+					// Authorization scheme form: the scheme word (Token/Bearer/...) is
+					// not the secret — the credential after it is. Consume both so a
+					// scheme word never eats the redaction slot.
+					.replace(
+						/\b(authorization\s*[:=]\s*)(?:bearer|basic|token|digest|negotiate|apikey|api-key)\s+(?:"[^"]+"|'[^']+'|\[(?:REDACTED|redacted)\]|[^\s,;}\]"']+)/gi,
+						"$1[REDACTED]",
+					)
+					// Labeled mnemonics (incl. bare "seed"): the word sequence may
+					// wrap across lines (a few words per line), so consume whole
+					// words across whitespace/newlines, not just to end-of-line.
+					.replace(
+						/(?:(?<![A-Za-z0-9_])[\*_`~]*)((?:seed(?:[\s_-]?(?:phrase|words?))?|mnemonic|recovery[\s_-]?phrase)["']?[\*_`~]*\s*(?:[:=]\s*|is\s+))(?:"[^"]*"|'[^']*'|[A-Za-z]{3,8}(?:\s+[A-Za-z]{3,8})+)/gi,
+						"$1[REDACTED]",
+					)
+					// Unquoted values run to end-of-line (or , ; } ]) so a
+					// space-separated passphrase is consumed whole, not just its
+					// first word.
+					.replace(
+						/((?:(?<![A-Za-z0-9_])[\*_`~]*["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pincode|pin(?![a-z])|otp(?![a-z])|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|access[\s_-]?token|refresh[\s_-]?token|sig|signature|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)(?![A-Za-z])(?:[\w.-]*?)?["']?[\*_`~]*\s*[:=]\s*)("[^"]*"|'[^']*'|[^\n]+)/gi,
+						(m, label: string, value: string) => {
+							// F-2: rescan the preserved tail in-place: the global
+							// match runs to EOL, so a later pass would rematch this
+							// same label (now [REDACTED]) over the whole line and
+							// fixpoint before ever reaching a second label in the
+							// tail. Recursing on the strictly shorter tail lets
+							// `api_key=.. and password: ..` redact both.
+							const head = m.slice(0, m.length - value.length);
+							if (!isAmbiguousLabel(label)) {
+								const n = strongConsumeLen(value);
+								return n === 0
+									? `${head}${passOnce(value)}`
+									: `${label}[REDACTED]${passOnce(value.slice(n))}`;
+							}
+							const n = credPrefixLen(value, true);
+							return n === 0
+								? `${head}${passOnce(value)}`
+								: `${label}[REDACTED]${passOnce(value.slice(n))}`;
+						},
+					)
+					// Weak labels (F-3): common words code/pass/token/session/auth
+					// as assignments consume only the credential value (one token
+					// or a quoted span), never the remainder of the line.
+					.replace(
+						/((?:(?<![A-Za-z0-9_])[\*_`~]*["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:code|pass|token|session|auth)(?![a-z])[\w.-]*?["']?[\*_`~]*\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\[(?:REDACTED|redacted)\]|[^\s,;}\]]+)/gi,
+						"$1[REDACTED]",
+					)
+					// Keyword + whitespace value form (no := assignment), quoted or bare
+					// (unquoted runs to end-of-line/, ; } ] so multi-word passphrases
+					// are consumed whole), short values included: "password is x", token 'abc'. Two-word
+					// labels may be spaced ("api key …", "secret key …"): [\s_-]?
+					// covers the space, and secret-key precedes secret so "key" is
+					// never consumed as the value.
+					.replace(
+						/(?:(?<![A-Za-z0-9_])[\*_`~]*)?(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|auth|signature|cookie|authorization|credentials?)(?![A-Za-z0-9])[\*_`~]*\s+((?:is\s+)?)("[^"]+"|'[^']+'|[^\n]+)/gi,
+						(m, label: string, isPart: string, value: string) => {
+							// F-2: same tail rescan as the assignment form above.
+							const head = m.slice(0, m.length - value.length);
+							if (!isAmbiguousLabel(label)) {
+								const n = strongConsumeLen(value);
+								return n === 0
+									? `${head}${passOnce(value)}`
+									: `${label} [REDACTED]${passOnce(value.slice(n))}`;
+							}
+							const n = credPrefixLen(value, false);
+							if (n === 0) return `${head}${passOnce(value)}`;
+							if (isPart)
+								return n >= value.length
+									? `${label} [REDACTED]`
+									: `${label} [REDACTED]${passOnce(value.slice(n))}`;
+							return `${label} [REDACTED]${passOnce(value.slice(n))}`;
+						},
+					)
+					// Weak keyword form (F-3): code/pass/token/session consume one
+					// credential token only, and never a following function word,
+					// so "fix the router code and run the tests" and "pass the
+					// token through the handler" survive intact.
+					.replace(
+						/\b(code|pass|token|session|auth)\b\s+(?:is\s+)?(?:"[^"]+"|'[^']+'|\[(?:REDACTED|redacted)\]|(?!(?:the|a|an|and|or|through|to|for|into|over|under|with|without|from|this|that|these|those|it|is|are|was|were|be|been|in|on|at|by|of|as|per|via|when|after|before|then|than)\b)[^\s,;}\]]+)/gi,
+						"$1 [REDACTED]",
+					)
+					// Punctuation-joined passphrases (F-4): 4+ distinct content
+					// words joined by one consistent separator (- . /). Mixed
+					// separators, stopword segments, and file-extension endings
+					// (paths/URLs) are left alone.
+					.replace(
+						/(?<![A-Za-z0-9_./-])[A-Za-z]{2,32}(?:[-._/][A-Za-z]{2,32}){2,}(?![-._/][A-Za-z]{2,}\b)/g,
+						(m) => {
+							// F-2/F-4: '_' is a separator too, and repeats/stopword
+							// segments no longer spare a 4+ segment passphrase
+							// ("correct_horse_battery_staple",
+							// "correct-horse-correct-staple"); a dot-extension ending
+							// still reads as a path/filename, not a passphrase.
+							const parts = m.split(/[-._/]/);
+							const lower = parts.map((w) => w.toLowerCase());
+							const extensions = new Set([
+								"test",
+								"spec",
+								"json",
+								"jsonl",
+								"txt",
+								"md",
+								"jsx",
+								"tsx",
+								"ts",
+								"mts",
+								"cts",
+								"js",
+								"mjs",
+								"cjs",
+								"py",
+								"rb",
+								"go",
+								"rs",
+								"java",
+								"class",
+								"c",
+								"h",
+								"cpp",
+								"hpp",
+								"cs",
+								"php",
+								"sh",
+								"bash",
+								"zsh",
+								"png",
+								"jpg",
+								"jpeg",
+								"gif",
+								"svg",
+								"webp",
+								"ico",
+								"pdf",
+								"zip",
+								"tar",
+								"gz",
+								"html",
+								"htm",
+								"css",
+								"scss",
+								"less",
+								"yml",
+								"yaml",
+								"toml",
+								"lock",
+								"xml",
+								"csv",
+								"log",
+								"ini",
+								"cfg",
+								"conf",
+								"env",
+								"sql",
+								"db",
+								"sqlite",
+								"wasm",
+								"map",
+								"data",
+								"bin",
+								"com",
+								"org",
+								"net",
+							]);
+							const last = lower[lower.length - 1] ?? "";
+							// Only a token already identified as a path/filename (known
+							// dot-extension ending, e.g. "src/router/classifier.ts") is
+							// spared for mixed separators; an arbitrary mixed-separator
+							// passphrase ("correct-horse_battery/staple") falls through
+							// to the passphrase checks below and redacts.
+							if (extensions.has(last) && /\.[A-Za-z]{2,}$/.test(m)) return m;
+							const stopWords = new Set([
+								"the",
+								"a",
+								"an",
+								"and",
+								"or",
+								"of",
+								"to",
+								"in",
+								"on",
+								"at",
+								"by",
+								"for",
+								"with",
+								"from",
+								"this",
+								"that",
+								"these",
+								"those",
+								"it",
+								"is",
+								"are",
+								"was",
+								"were",
+								"be",
+								"been",
+								"being",
+								"not",
+								"no",
+								"do",
+								"does",
+								"did",
+								"have",
+								"has",
+								"had",
+								"will",
+								"would",
+								"can",
+								"could",
+								"should",
+								"may",
+								"might",
+								"when",
+								"where",
+								"which",
+								"who",
+								"while",
+								"per",
+								"via",
+								"into",
+								"over",
+								"under",
+								"after",
+								"before",
+								"then",
+								"than",
+								"as",
+							]);
+							// A trailing/embedded joiner does not spare a passphrase
+							// ("correct-horse-and"); other stopwords keep ordinary
+							// compounds ("mother-in-law", "state-of-the-art-design")
+							// intact, before any 4+ segment redaction.
+							const joiners = new Set([
+								"and",
+								"or",
+								"of",
+								"is",
+								"are",
+								"was",
+								"were",
+								"be",
+								"been",
+								"being",
+							]);
+							const earlyContent = lower.filter((w) => !stopWords.has(w));
+							const hasNonJoinerStop = lower.some((w) => stopWords.has(w) && !joiners.has(w));
+							// F-3: 4+ distinct content segments redact despite a non-joiner
+							// stopword ("correct-the-horse-battery-staple"); shorter ordinary
+							// compounds ("mother-in-law", "state-of-the-art-design") survive.
+							// F-4 (round-13): a >=4-segment token with >=3 distinct content
+							// segments and exactly one stopword is a passphrase even when
+							// that stopword is a non-joiner ("correct-the-horse-battery");
+							// idioms with 2+ stopwords ("state-of-the-art-design") survive.
+							if (
+								hasNonJoinerStop &&
+								lower.length >= 4 &&
+								earlyContent.length >= 3 &&
+								new Set(earlyContent).size >= 2 &&
+								lower.filter((w) => stopWords.has(w)).length === 1
+							)
+								return "[REDACTED]";
+							if (
+								hasNonJoinerStop &&
+								!(earlyContent.length >= 4 && new Set(earlyContent).size >= 4)
+							)
+								return m;
+							if (
+								lower.length >= 4 &&
+								new Set(lower).size >= 3 &&
+								lower.every((w) => !stopWords.has(w))
+							)
+								return "[REDACTED]";
+							const contentSegs = earlyContent;
+							if (contentSegs.length >= 4 && new Set(contentSegs).size >= 4) return "[REDACTED]";
+							if (
+								lower.length >= 3 &&
+								contentSegs.length >= 2 &&
+								new Set(contentSegs).size >= 2 &&
+								m.length >= 15 &&
+								lower.every((w) => !stopWords.has(w) || joiners.has(w))
+							)
+								return "[REDACTED]";
+							if (lower.some((w) => stopWords.has(w))) return m;
+							if (new Set(lower).size !== lower.length) return m;
+							return "[REDACTED]";
+						},
+					)
+					// Unlabeled multi-word mnemonics: 12+ consecutive short words
+					// (any case — a capitalized mnemonic is still a mnemonic;
+					// words may wrap across lines) with no function words and
+					// (near-)no repeats. Ordinary prose carries stopwords/
+					// repeats, a seed phrase does not; fail closed on the
+					// seed-phrase shape even without a label.
+					.replace(/\b[A-Za-z]{2,32}(?:[\s,;]+[A-Za-z]{2,32}){2,}\b/g, (m) => {
+						// Segments of 4+ distinct non-stopword words read as an
+						// unlabeled passphrase/mnemonic (F-2: "correct horse
+						// battery staple" is below the old 12-word threshold).
+						// Ordinary prose is segmented by stopwords and survives.
+						const stop = new Set([
+							"the",
+							"a",
+							"an",
+							"and",
+							"or",
+							"are",
+							"was",
+							"were",
+							"been",
+							"being",
+							"for",
+							"with",
+							"from",
+							"this",
+							"that",
+							"these",
+							"those",
+							"into",
+							"over",
+							"under",
+							"after",
+							"before",
+							"then",
+							"than",
+							"please",
+							"in",
+							"on",
+							"at",
+							"by",
+							"of",
+							"to",
+							"as",
+							"it",
+							"its",
+							"is",
+							"be",
+							"not",
+							"no",
+							"do",
+							"does",
+							"did",
+							"have",
+							"has",
+							"had",
+							"will",
+							"would",
+							"can",
+							"could",
+							"should",
+							"may",
+							"might",
+							"when",
+							"where",
+							"which",
+							"who",
+							"while",
+							"per",
+							"via",
+							"through",
+							"must",
+							"shall",
+						]);
+						const out: string[] = [];
+						let seg: string[] = [];
+						const flush = (): void => {
+							const distinct = new Set(seg.map((w) => w.toLowerCase())).size;
+							// F-3: three content words are ordinary prose (a short
+							// task prompt), not a mnemonic; require 4+ here.
+							if (
+								seg.length >= 4 &&
+								(distinct >= 3 || (distinct >= 2 && seg.every((w) => w.length >= 4)))
+							)
+								out.push("[REDACTED]");
+							else out.push(...seg);
+							seg = [];
+						};
+						for (const w of m.split(/[\s,;]+/)) {
+							if (stop.has(w.toLowerCase())) {
+								flush();
+								out.push(w);
+							} else seg.push(w);
 						}
-						if (end >= 0) { out2.push("[REDACTED]"); s = end; }
-						else out2.push(toks2[s] as string);
-					}
-					if (out2.includes("[REDACTED]")) return out2.join(" ");
-				}
-				return out.join(" ");
-			})
-			// Bare digit codes (F-2): 4-8 digit OTP/PIN shapes and grouped
-			// forms, with plain years left alone. No letter or label needed.
-			.replace(/\b\d{3,4}[- ]\d{3,4}\b/g, "[REDACTED]")
-			.replace(/\b\d{4,8}\b/g, (m) => (/^(19|20)\d{2}$/.test(m) ? m : "[REDACTED]"))
-			// UUID-shaped keys and long hex tokens.
-			.replace(/\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g, "[REDACTED]")
-			.replace(/\b(?=[0-9a-fA-F]*[a-fA-F])(?=[0-9a-fA-F]*\d)[0-9a-fA-F]{20,}\b/g, "[REDACTED]")
-			// Long letters-only bare secrets (no digit, no keyword): mixed-case
-			// tokens of 20+ letters, or 32+ letter tokens spanning enough
-			// distinct letters that a repeated-character filler (e.g. a
-			// 20k run of one letter) is not mistaken for a credential.
-			// F-2: ordinary capitalized words and Pascal/camelCase
-			// identifiers (Authentication, RouterAccounting,
-			// confidenceScore) are not bare secrets; only mixed-case
-			// tokens that are not word-shaped identifiers redact here.
-			.replace(/\b[A-Za-z]{12,}\b/g, (m: string, offset: number, whole: string) => {
-				if (!/[a-z]/.test(m) || !/[A-Z]/.test(m)) return m;
-				if (isWordShapedId(m)) return isCamelPassphrase(m, offset, whole) ? "[REDACTED]" : m;
-				return "[REDACTED]";
-			})
-			.replace(/\b[A-Za-z]{20,}\b/g, (m: string, offset: number, whole: string) => {
-				// Word-shaped identifiers stay preserved in prose context;
-				// credential-context word-shaped passphrases redact (F-7).
-				if (isWordShapedId(m) && !isCamelPassphrase(m, offset, whole)) return m;
-				return new Set(m.toLowerCase()).size >= 8 ? "[REDACTED]" : m;
-			})
-			// Bare opaque secrets: mixed letter+digit tokens, incl. base64
-			// bodies ending in +/= padding at a boundary. Short (>=6) bare
-			// credentials in pasted blobs are redacted too — no keyword
-			// required (fail-closed).
-			.replace(
-				/\b(?=[A-Za-z0-9_\-+/=]{6,}(?![A-Za-z0-9_\-+/=]))(?=[A-Za-z0-9_\-+/=]*[A-Za-z])(?=[A-Za-z0-9_\-+/=]*\d)[A-Za-z0-9_\-+/=]{6,}/g,
-				"[REDACTED]",
-			)
-		;
-		} finally { passOnceDepth--; }
+						flush();
+						// F-3: a passphrase split by one/two conjunction/copula
+						// joiners ("correct horse and battery staple", "correct
+						// horse is battery staple") survives segment-wise; when
+						// the whole match is 4+ distinct content words joined
+						// only by such joiners, redact it whole. Other function
+						// words (modals, articles, auxiliaries) keep ordinary
+						// prose ("cookie handling must respect consent") intact.
+						const tokens = m.split(/[\s,;]+/).filter(Boolean);
+						const joiners = new Set([
+							"and",
+							"or",
+							"the",
+							"is",
+							"are",
+							"was",
+							"were",
+							"be",
+							"been",
+							"being",
+							"of",
+						]);
+						const content = tokens.filter((w) => !joiners.has(w.toLowerCase()));
+						const stops = tokens.filter((w) => joiners.has(w.toLowerCase()));
+						if (
+							out.join(" ") !== "[REDACTED]" &&
+							!out.includes("[REDACTED]") &&
+							content.length >= 4 &&
+							stops.length >= 1 &&
+							stops.length <= 2 &&
+							!joiners.has((tokens[0] ?? "").toLowerCase()) &&
+							!joiners.has((tokens[tokens.length - 1] ?? "").toLowerCase()) &&
+							tokens.every((w) => !stop.has(w.toLowerCase()) || joiners.has(w.toLowerCase())) &&
+							new Set(content.map((w) => w.toLowerCase())).size >= 3
+						) {
+							return "[REDACTED]";
+						}
+						// F-6: 'the' plus further stopwords (joiner or not) splits the
+						// segment flush below threshold and exceeds the old <=2-stop
+						// rescue. A standalone run of 4+ long, distinct, non-verb
+						// content words joined by any stopwords is a passphrase;
+						// ordinary prose (short/common-verb content) survives.
+						const contentWords = tokens.filter((w) => !stop.has(w.toLowerCase()));
+						const allStopTokens = tokens.filter((w) => stop.has(w.toLowerCase()));
+						const COMMON_VERBS = new Set([
+							"fix",
+							"run",
+							"deploy",
+							"use",
+							"make",
+							"add",
+							"remove",
+							"update",
+							"read",
+							"write",
+							"check",
+							"test",
+							"build",
+							"create",
+							"delete",
+							"handle",
+							"implement",
+							"send",
+							"open",
+							"close",
+							"work",
+							"look",
+							"find",
+							"show",
+							"include",
+							"contain",
+							"please",
+							"today",
+						]);
+						const MODALS = new Set([
+							"must",
+							"shall",
+							"will",
+							"would",
+							"can",
+							"could",
+							"should",
+							"may",
+							"might",
+						]);
+						const IRREGULAR_VERBS = new Set([
+							"sent",
+							"wrote",
+							"written",
+							"built",
+							"made",
+							"found",
+							"ran",
+							"taken",
+							"shown",
+							"drew",
+						]);
+						const isCommonVerbForm = (w: string): boolean => {
+							const lw = w.toLowerCase();
+							if (COMMON_VERBS.has(lw) || IRREGULAR_VERBS.has(lw)) return true;
+							for (const suf of ["ing", "ed", "es", "s"]) {
+								if (lw.length <= suf.length + 2 || !lw.endsWith(suf)) continue;
+								const stem = lw.slice(0, -suf.length);
+								const undoubled =
+									stem.length >= 2 && stem[stem.length - 1] === stem[stem.length - 2]
+										? stem.slice(0, -1)
+										: stem;
+								if (
+									COMMON_VERBS.has(stem) ||
+									COMMON_VERBS.has(`${stem}e`) ||
+									COMMON_VERBS.has(undoubled) ||
+									COMMON_VERBS.has(`${undoubled}e`)
+								)
+									return true;
+							}
+							return false;
+						};
+						if (
+							!out.includes("[REDACTED]") &&
+							contentWords.length >= 4 &&
+							allStopTokens.length >= 1 &&
+							allStopTokens.length <= contentWords.length &&
+							!stop.has((tokens[0] ?? "").toLowerCase()) &&
+							!stop.has((tokens[tokens.length - 1] ?? "").toLowerCase()) &&
+							contentWords.every((w) => w.length >= 4) &&
+							!allStopTokens.some((w) => MODALS.has(w.toLowerCase())) &&
+							!contentWords.some((w) => isCommonVerbForm(w)) &&
+							new Set(contentWords.map((w) => w.toLowerCase())).size >= 3
+						) {
+							return "[REDACTED]";
+						}
+						// F-3 (round-17): mirror the hyphenated rule — 4+ content
+						// words with exactly one stopword and at most one repeat
+						// ("correct the horse correct staple": 3 distinct of 4)
+						// is a passphrase; the >=90%-distinct checks miss it.
+						// F-3 (round-18): repeats beyond one ("correct the horse
+						// correct correct staple": 3 distinct of 5) are the same
+						// passphrase shape the hyphenated rule redacts, so the
+						// distinct floor is 3, not content-1.
+						if (
+							contentWords.length >= 4 &&
+							allStopTokens.length === 1 &&
+							!allStopTokens.some((w) => MODALS.has(w.toLowerCase())) &&
+							contentWords.every((w) => w.length >= 4) &&
+							!contentWords.some((w) => isCommonVerbForm(w)) &&
+							!stop.has((tokens[0] ?? "").toLowerCase()) &&
+							!stop.has((tokens[tokens.length - 1] ?? "").toLowerCase()) &&
+							new Set(contentWords.map((w) => w.toLowerCase())).size >= 2
+						) {
+							return "[REDACTED]";
+						}
+						// F-4: embedded repeated passphrase (distinct < content, e.g.
+						// "deploy with correct the horse correct correct staple"): the
+						// whole-match rescues above miss it when surrounding words are
+						// common verbs / non-joiner stopwords. A repeated content run
+						// mirroring the hyphenated rule redacts in place; prose with
+						// no repeats is untouched.
+						{
+							const toks2 = [...tokens];
+							const out2: string[] = [];
+							for (let s = 0; s < toks2.length; s++) {
+								const w0 = (toks2[s] as string).toLowerCase();
+								if (
+									stop.has(w0) ||
+									isCommonVerbForm(toks2[s] as string) ||
+									(toks2[s] as string).length < 4
+								) {
+									out2.push(toks2[s] as string);
+									continue;
+								}
+								let contentLen = 0;
+								const counts = new Map<string, number>();
+								let distinct = 0;
+								let stops = 0;
+								let end = -1;
+								// F-4: incremental distinct tracking (no per-step Set
+								// construction over the growing content array) and a
+								// bounded window — a passphrase run is short, and the
+								// segment rescues above already redact long distinct runs.
+								for (let j = s; j < toks2.length && j < s + 64; j++) {
+									if (expired()) return "[REDACTED]";
+									const w = (toks2[j] as string).toLowerCase();
+									if (stop.has(w)) {
+										if (MODALS.has(w)) break;
+										stops++;
+										if (stops > 2) break;
+										continue;
+									}
+									if (isCommonVerbForm(toks2[j] as string) || (toks2[j] as string).length < 4)
+										break;
+									contentLen += 1;
+									const c = (counts.get(w) ?? 0) + 1;
+									counts.set(w, c);
+									if (c === 1) distinct += 1;
+									if (contentLen >= 4 && distinct >= 2 && distinct < contentLen && stops <= 2)
+										end = j;
+								}
+								if (end >= 0) {
+									out2.push("[REDACTED]");
+									s = end;
+								} else out2.push(toks2[s] as string);
+							}
+							if (out2.includes("[REDACTED]")) return out2.join(" ");
+						}
+						return out.join(" ");
+					})
+					// Bare digit codes (F-2): 4-8 digit OTP/PIN shapes and grouped
+					// forms, with plain years left alone. No letter or label needed.
+					.replace(/\b\d{3,4}[- ]\d{3,4}\b/g, "[REDACTED]")
+					.replace(/\b\d{4,8}\b/g, (m) => (/^(19|20)\d{2}$/.test(m) ? m : "[REDACTED]"))
+					// UUID-shaped keys and long hex tokens.
+					.replace(
+						/\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g,
+						"[REDACTED]",
+					)
+					.replace(/\b(?=[0-9a-fA-F]*[a-fA-F])(?=[0-9a-fA-F]*\d)[0-9a-fA-F]{20,}\b/g, "[REDACTED]")
+					// Long letters-only bare secrets (no digit, no keyword): mixed-case
+					// tokens of 20+ letters, or 32+ letter tokens spanning enough
+					// distinct letters that a repeated-character filler (e.g. a
+					// 20k run of one letter) is not mistaken for a credential.
+					// F-2: ordinary capitalized words and Pascal/camelCase
+					// identifiers (Authentication, RouterAccounting,
+					// confidenceScore) are not bare secrets; only mixed-case
+					// tokens that are not word-shaped identifiers redact here.
+					.replace(/\b[A-Za-z]{12,}\b/g, (m: string, offset: number, whole: string) => {
+						if (!/[a-z]/.test(m) || !/[A-Z]/.test(m)) return m;
+						if (isWordShapedId(m)) return isCamelPassphrase(m, offset, whole) ? "[REDACTED]" : m;
+						return "[REDACTED]";
+					})
+					.replace(/\b[A-Za-z]{20,}\b/g, (m: string, offset: number, whole: string) => {
+						// Word-shaped identifiers stay preserved in prose context;
+						// credential-context word-shaped passphrases redact (F-7).
+						if (isWordShapedId(m) && !isCamelPassphrase(m, offset, whole)) return m;
+						return new Set(m.toLowerCase()).size >= 8 ? "[REDACTED]" : m;
+					})
+					// Bare opaque secrets: mixed letter+digit tokens, incl. base64
+					// bodies ending in +/= padding at a boundary. Short (>=6) bare
+					// credentials in pasted blobs are redacted too — no keyword
+					// required (fail-closed).
+					.replace(
+						/\b(?=[A-Za-z0-9_\-+/=]{6,}(?![A-Za-z0-9_\-+/=]))(?=[A-Za-z0-9_\-+/=]*[A-Za-z])(?=[A-Za-z0-9_\-+/=]*\d)[A-Za-z0-9_\-+/=]{6,}/g,
+						"[REDACTED]",
+					)
+			);
+		} finally {
+			passOnceDepth--;
+		}
 	};
 	let out = text;
 	for (let i = 0; i < 4; i++) {
@@ -1383,58 +2263,68 @@ export function createJevTierClassifier(options: {
 }): TierClassifier | undefined {
 	if (!options.enabled) return undefined;
 	const { decide, model, onEvent, canSendToJev, redact = redactSecrets, timeoutMs } = options;
-	const ms = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_PROVIDER_TIMEOUT_MS;
+	const ms =
+		typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+			? timeoutMs
+			: DEFAULT_PROVIDER_TIMEOUT_MS;
 	const classify = async (input: ClassifierInput): Promise<ClassifierOutcome> => {
-			try {
-				if (!canSendToJev?.(input)) {
-					safeEmit(onEvent, { kind: "failed", error: "jev egress not consented for this turn" });
-					return { status: "failed" };
-				}
-				// F-3/F-5: slice before redacting; timers cannot bound
-				// synchronous redaction, so compute it first and fail
-				// closed without egress if it overran the deadline.
-				const redactStart = Date.now();
-				const redactWithDeadline = redact as (t: string, d?: number) => string;
-				const redactedPrompt = redactWithDeadline(input.prompt.slice(0, 16_000), redactStart + ms);
-				const redactedRecent = input.recentConversation ? redactWithDeadline(input.recentConversation.slice(0, 8_000), redactStart + ms) : undefined;
-				if (Date.now() - redactStart > ms) {
-					safeEmit(onEvent, { kind: "failed", error: "jev redaction timed out" });
-					return { status: "failed" };
-				}
-				const result = await withTimeout(Promise.resolve().then(() => decide({
-					state: {
-						prompt: redactedPrompt,
-						recentConversation: redactedRecent,
-						currentPhase: input.currentPhase,
-					},
-					questions: {
-						tier: {
-							type: "choice",
-							instructions:
-								"Choose the smallest tier that serves this turn well. Escalate to high only for genuinely hard, open-ended work.",
-							criteria: TIER_CRITERIA,
-						},
-					},
-					model,
-				})), ms);
-				const tier = result.answers.tier?.choice;
-				if (!isRouterTier(tier)) {
-					safeEmit(onEvent, { kind: "failed", error: "jev answer carried no usable tier choice" });
-					return { status: "failed" };
-				}
-				// F-3: Jev supplies ONLY the tier signal. The confidence signal
-				// must come from an independent provider (chain merge) - a
-				// single Jev response can never satisfy both Wonder signals.
-				const confidenceScore = null;
-				safeEmit(onEvent, { kind: "classified", tier, confidenceScore });
-				return { status: "ok", tier, confidenceScore };
-			} catch (error) {
-				safeEmit(onEvent, {
-					kind: "failed",
-					error: error instanceof Error ? error.message : String(error),
-				});
+		try {
+			if (!canSendToJev?.(input)) {
+				safeEmit(onEvent, { kind: "failed", error: "jev egress not consented for this turn" });
 				return { status: "failed" };
 			}
+			// F-3/F-5: slice before redacting; timers cannot bound
+			// synchronous redaction, so compute it first and fail
+			// closed without egress if it overran the deadline.
+			const redactStart = Date.now();
+			const redactWithDeadline = redact as (t: string, d?: number) => string;
+			const redactedPrompt = redactWithDeadline(input.prompt.slice(0, 16_000), redactStart + ms);
+			const redactedRecent = input.recentConversation
+				? redactWithDeadline(input.recentConversation.slice(0, 8_000), redactStart + ms)
+				: undefined;
+			if (Date.now() - redactStart > ms) {
+				safeEmit(onEvent, { kind: "failed", error: "jev redaction timed out" });
+				return { status: "failed" };
+			}
+			const result = await withTimeout(
+				Promise.resolve().then(() =>
+					decide({
+						state: {
+							prompt: redactedPrompt,
+							recentConversation: redactedRecent,
+							currentPhase: input.currentPhase,
+						},
+						questions: {
+							tier: {
+								type: "choice",
+								instructions:
+									"Choose the smallest tier that serves this turn well. Escalate to high only for genuinely hard, open-ended work.",
+								criteria: TIER_CRITERIA,
+							},
+						},
+						model,
+					}),
+				),
+				ms,
+			);
+			const tier = result.answers.tier?.choice;
+			if (!isRouterTier(tier)) {
+				safeEmit(onEvent, { kind: "failed", error: "jev answer carried no usable tier choice" });
+				return { status: "failed" };
+			}
+			// F-3: Jev supplies ONLY the tier signal. The confidence signal
+			// must come from an independent provider (chain merge) - a
+			// single Jev response can never satisfy both Wonder signals.
+			const confidenceScore = null;
+			safeEmit(onEvent, { kind: "classified", tier, confidenceScore });
+			return { status: "ok", tier, confidenceScore };
+		} catch (error) {
+			safeEmit(onEvent, {
+				kind: "failed",
+				error: error instanceof Error ? error.message : String(error),
+			});
+			return { status: "failed" };
+		}
 	};
 	// F-1: bind the Jev exemption to this genuine adapter instance's
 	// classify identity (its captured decide), not to source shape.

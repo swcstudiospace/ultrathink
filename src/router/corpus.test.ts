@@ -62,7 +62,11 @@ describe("pre-recorded corpus (27 cases, expectations fixed before any run)", ()
 		const bad = { ...cases[0], id: "C01|evil\nNone: clean" } as CorpusCase;
 		expect(() => validateCorpusCases([bad])).toThrow();
 		const dirty = { ...cases[0]!, id: "C01|evil\nNone: clean", kind: "k|y", expectedModel: "M|x" };
-		const decision = { ...decisions.get(cases[0]!.id)!, id: dirty.id, modelLabel: "L|y\nNone: clean" };
+		const decision = {
+			...decisions.get(cases[0]!.id)!,
+			id: dirty.id,
+			modelLabel: "L|y\nNone: clean",
+		};
 		const report = buildCorpusReport([dirty], new Map([[dirty.id, decision]]), "");
 		expect(report).toContain("\\|");
 		expect(report.split("\n").some((l) => l.startsWith("None:"))).toBe(false);
@@ -72,11 +76,20 @@ describe("pre-recorded corpus (27 cases, expectations fixed before any run)", ()
 	test("F-3: duplicate ids and dangling/forward/self previousCaseId fail validation; earlier reference passes", () => {
 		expect(() => validateCorpusCases([{ ...cases[0] }, { ...cases[0] }])).toThrow();
 		expect(() => validateCorpusCases([{ ...cases[1]!, previousCaseId: "C99" }])).toThrow();
-		expect(() => validateCorpusCases([{ ...cases[0]!, previousCaseId: cases[1]!.id }, cases[1]])).toThrow();
+		expect(() =>
+			validateCorpusCases([{ ...cases[0]!, previousCaseId: cases[1]!.id }, cases[1]]),
+		).toThrow();
 		expect(() => validateCorpusCases([{ ...cases[0]!, previousCaseId: cases[0]!.id }])).toThrow();
-		expect(validateCorpusCases([cases[0]!, { ...cases[1]!, previousCaseId: cases[0]!.id }])).toHaveLength(2);
+		expect(
+			validateCorpusCases([cases[0]!, { ...cases[1]!, previousCaseId: cases[0]!.id }]),
+		).toHaveLength(2);
 		// F-9: previousCaseId + previousPhase together are rejected, not silently overwritten.
-		expect(() => validateCorpusCases([cases[0]!, { ...cases[1]!, previousCaseId: cases[0]!.id, previousPhase: "planning" }])).toThrow();
+		expect(() =>
+			validateCorpusCases([
+				cases[0]!,
+				{ ...cases[1]!, previousCaseId: cases[0]!.id, previousPhase: "planning" },
+			]),
+		).toThrow();
 	});
 
 	test("C13 adjudication (R-4): classifier low + adverse confidence lands on Default, never Budget", () => {

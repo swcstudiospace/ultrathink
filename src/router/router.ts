@@ -81,16 +81,29 @@ const sanitizeScore = (score: number | null | undefined): number | null =>
 // controllable field contains a separator character.
 const traceFingerprint = (d: RoutingDecision): string =>
 	JSON.stringify([
-		d.id, d.tier, d.model, d.modelLabel, d.phase, d.decidingClassifier, d.reasoning ?? "",
-		String(d.isBudgetForced ?? ""), String(d.isRuleMatched ?? ""),
-		d.escalationId ?? "", d.inheritedFromId ?? "",
-		String(d.stickinessOverride), String(d.timestamp),
-		d.escalation?.id ?? "", d.escalation?.decisionId ?? "",
+		d.id,
+		d.tier,
+		d.model,
+		d.modelLabel,
+		d.phase,
+		d.decidingClassifier,
+		d.reasoning ?? "",
+		String(d.isBudgetForced ?? ""),
+		String(d.isRuleMatched ?? ""),
+		d.escalationId ?? "",
+		d.inheritedFromId ?? "",
+		String(d.stickinessOverride),
+		String(d.timestamp),
+		d.escalation?.id ?? "",
+		d.escalation?.decisionId ?? "",
 		d.escalation?.classifierTier ?? "",
-		String(d.escalation?.confidenceScore ?? ""), String(d.escalation?.at ?? ""),
-		d.signals?.classifierTier ?? "", d.signals?.classifierStatus ?? "",
+		String(d.escalation?.confidenceScore ?? ""),
+		String(d.escalation?.at ?? ""),
+		d.signals?.classifierTier ?? "",
+		d.signals?.classifierStatus ?? "",
 		String(d.signals?.confidenceScore ?? ""),
-		d.signals?.heuristicTier ?? "", d.signals?.heuristicRule ?? "",
+		d.signals?.heuristicTier ?? "",
+		d.signals?.heuristicRule ?? "",
 	]);
 
 /** Bound on retained issued traces; oldest are FIFO-evicted past this (F-5). */
@@ -125,7 +138,8 @@ const PUBLIC_TRACE_KEY = "ultrathink-router-wonder-trace-default-key-v1";
 let processTraceMacKey: string | undefined;
 const traceMacKey = (config: RouterConfig): string => {
 	const configured = config.wonderTraceKey;
-	if (typeof configured === "string" && configured.trim() !== "" && configured !== PUBLIC_TRACE_KEY) return configured;
+	if (typeof configured === "string" && configured.trim() !== "" && configured !== PUBLIC_TRACE_KEY)
+		return configured;
 	processTraceMacKey ??= randomBytes(32).toString("hex");
 	return processTraceMacKey;
 };
@@ -163,9 +177,22 @@ export function verifyWonderTraceMac(
 }
 /** F-4: MAC over every decision (all tiers) binding its downgrade. */
 const computeDecisionTraceMac = (d: RoutingDecision, config: RouterConfig): string =>
-	createHmac("sha256", traceMacKey(config)).update(`decision:${traceFingerprint(d)}`).digest("hex");
-export function verifyDecisionTraceMac(d: RoutingDecision, config: RouterConfig = DEFAULT_ROUTER_CONFIG): boolean {
-	try { return typeof d.decisionTraceMac === "string" && d.decisionTraceMac !== "" && d.decisionTraceMac === computeDecisionTraceMac(d, config); } catch { return false; }
+	createHmac("sha256", traceMacKey(config))
+		.update(`decision:${traceFingerprint(d)}`)
+		.digest("hex");
+export function verifyDecisionTraceMac(
+	d: RoutingDecision,
+	config: RouterConfig = DEFAULT_ROUTER_CONFIG,
+): boolean {
+	try {
+		return (
+			typeof d.decisionTraceMac === "string" &&
+			d.decisionTraceMac !== "" &&
+			d.decisionTraceMac === computeDecisionTraceMac(d, config)
+		);
+	} catch {
+		return false;
+	}
 }
 const evictIssuedWonderTraces = (): void => {
 	while (issuedWonderTraces.size > MAX_ISSUED_WONDER_TRACES) {
@@ -203,24 +230,32 @@ const registerIssuedWonderTrace = (
 		const esc = d.escalation;
 		const score = sanitizeScore(esc.confidenceScore);
 		if (
-			!(d.model === config.tiers.high.model &&
+			!(
+				d.model === config.tiers.high.model &&
 				d.modelLabel === config.tiers.high.label &&
 				esc.id === d.escalationId &&
 				esc.id === `esc-${d.id}` &&
 				esc.classifierTier === "high" &&
 				esc.decisionId === d.id &&
-				typeof esc.at === "number" && Number.isFinite(esc.at) &&
-				score !== null && score <= config.adverseConfidenceAt &&
+				typeof esc.at === "number" &&
+				Number.isFinite(esc.at) &&
+				score !== null &&
+				score <= config.adverseConfidenceAt &&
 				d.signals?.classifierStatus === "ok" &&
 				d.signals.classifierTier === "high" &&
-				d.signals.confidenceScore === esc.confidenceScore)
-		) return;
+				d.signals.confidenceScore === esc.confidenceScore
+			)
+		)
+			return;
 	}
 	let depth: number;
 	let escalationAt: number;
 	if (d.escalation) {
 		depth = 0;
-		escalationAt = typeof d.escalation.at === "number" && Number.isFinite(d.escalation.at) ? d.escalation.at : d.timestamp;
+		escalationAt =
+			typeof d.escalation.at === "number" && Number.isFinite(d.escalation.at)
+				? d.escalation.at
+				: d.timestamp;
 	} else {
 		const prev = issuedWonderTraces.get(d.inheritedFromId ?? "");
 		if (!prev) return;
@@ -231,7 +266,13 @@ const registerIssuedWonderTrace = (
 	// are not registered, so the next hop fails hasValidWonderTrace and
 	// downgrades instead of landing on Wonder.
 	if (depth > MAX_WONDER_INHERITANCE_HOPS) return;
-	if (typeof d.timestamp === "number" && Number.isFinite(d.timestamp) && Number.isFinite(escalationAt) && d.timestamp - escalationAt > WONDER_INHERITANCE_TTL_MS) return;
+	if (
+		typeof d.timestamp === "number" &&
+		Number.isFinite(d.timestamp) &&
+		Number.isFinite(escalationAt) &&
+		d.timestamp - escalationAt > WONDER_INHERITANCE_TTL_MS
+	)
+		return;
 	const fingerprint = traceFingerprint(d);
 	d.wonderTraceMac = computeTraceMac(d, depth, escalationAt, config);
 	issuedWonderTraces.delete(d.id);
@@ -260,7 +301,11 @@ export function hasAuditedWonderTrace(d: RoutingDecision): boolean {
 
 /** True iff this id was minted as a Wonder trace in this process, whatever record is now presented under it (a relabelled copy must not hide). */
 export function wasIssuedWonderId(id: string): boolean {
-	try { return issuedWonderTraces.has(id) || auditedWonderTraces.has(id); } catch { return false; }
+	try {
+		return issuedWonderTraces.has(id) || auditedWonderTraces.has(id);
+	} catch {
+		return false;
+	}
 }
 
 /** True iff this module minted this exact Wonder trace in this process (accounting guardrail consumes this). */
@@ -316,7 +361,9 @@ export function restoreIssuedWonderTraces(
 	// and no public/empty key is ever trusted.
 	let restored = 0;
 	const resolved = new Map<string, { depth: number; escalationAt: number; rootId: string }>();
-	const pending = decisions.filter((d) => d.tier === "high" && typeof d.wonderTraceMac === "string" && d.wonderTraceMac !== "");
+	const pending = decisions.filter(
+		(d) => d.tier === "high" && typeof d.wonderTraceMac === "string" && d.wonderTraceMac !== "",
+	);
 	let progress = true;
 	while (progress) {
 		progress = false;
@@ -454,7 +501,12 @@ export function routeTurn(
 			// F-5: the heir built from this trace would be depth+1, so a
 			// previous heir already at the cap cannot fund another hop.
 			if (issuedEntry.depth >= MAX_WONDER_INHERITANCE_HOPS) return false;
-			if (Number.isFinite(now) && Number.isFinite(issuedEntry.escalationAt) && now - issuedEntry.escalationAt > WONDER_INHERITANCE_TTL_MS) return false;
+			if (
+				Number.isFinite(now) &&
+				Number.isFinite(issuedEntry.escalationAt) &&
+				now - issuedEntry.escalationAt > WONDER_INHERITANCE_TTL_MS
+			)
+				return false;
 		}
 		const esc = prev.escalation;
 		if (esc) return strictCreator(prev, config);
@@ -601,8 +653,7 @@ export function routeTurn(
 	// non-finite/out-of-range score): treat it as total failure (-> Default)
 	// instead of letting a non-high/non-medium tier fall through to Budget.
 	const classifier: ClassifierOutcome =
-		input.classifier.status === "ok" &&
-		!isRouterTier(input.classifier.tier)
+		input.classifier.status === "ok" && !isRouterTier(input.classifier.tier)
 			? { status: "failed" }
 			: input.classifier;
 	const confidenceScore =
@@ -846,10 +897,10 @@ export async function routeTurnWithClassifier(
 			!pinBreaksStickiness);
 	const classifier: ClassifierOutcome = skipsClassifier
 		? { status: "unavailable" }
-		// F-4: recentText can carry tool output (untrusted); it is never
-		// forwarded as classifier context, so one injected conversation
-		// cannot steer both Wonder signals. Heuristics still read it.
-		: await chain.classify({
+		: // F-4: recentText can carry tool output (untrusted); it is never
+			// forwarded as classifier context, so one injected conversation
+			// cannot steer both Wonder signals. Heuristics still read it.
+			await chain.classify({
 				prompt: input.prompt,
 				currentPhase: input.previousDecision?.phase,
 			});

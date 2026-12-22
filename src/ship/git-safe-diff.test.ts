@@ -159,8 +159,7 @@ describe("reading a diff with real git", () => {
 	const reviewRun = (prompts: string[]): Run => {
 		return (argv, opts) => {
 			if (argv[0] === "git") return defaultRun(argv, opts);
-			if (argv[0] === "gh")
-				return { exitCode: 0, stdout: '{"baseRefName":"main"}', stderr: "" };
+			if (argv[0] === "gh") return { exitCode: 0, stdout: '{"baseRefName":"main"}', stderr: "" };
 			const file = argv[argv.indexOf("--prompt-file") + 1];
 			prompts.push(
 				argv.includes("--prompt-file") && file ? readFileSync(file, "utf8") : (opts?.stdin ?? ""),

@@ -602,7 +602,10 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						// F-22: a probe failure that is not an unknown-field
 						// rejection (auth/network/rate-limit) aborts instead of
 						// masking the real error by probing further fields.
-						if (probe.exitCode !== 0 && !/unknown.*field|invalid.*field/i.test(`${probe.stderr}\n${probe.stdout}`))
+						if (
+							probe.exitCode !== 0 &&
+							!/unknown.*field|invalid.*field/i.test(`${probe.stderr}\n${probe.stdout}`)
+						)
 							return undefined;
 						if (probe.exitCode === 0) {
 							fields = trial;
@@ -624,7 +627,10 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 								triedProbes.add(candidates[i]!);
 								triedProbes.add(candidates[j]!);
 								const probe = view(trial.join(","));
-								if (probe.exitCode !== 0 && !/unknown.*field|invalid.*field/i.test(`${probe.stderr}\n${probe.stdout}`))
+								if (
+									probe.exitCode !== 0 &&
+									!/unknown.*field|invalid.*field/i.test(`${probe.stderr}\n${probe.stdout}`)
+								)
 									return undefined;
 								if (probe.exitCode === 0) {
 									fields = trial;
@@ -648,14 +654,33 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					let drop: string | undefined;
 					{
 						// F-10: author is always kept (never in the optional rebuild list).
-					const optional = ["headRepository", "isCrossRepository", "mergedAt", "mergeCommit", "baseRefName", "statusCheckRollup", "mergeable"].filter((f) => fields.includes(f) && !dropped.has(f));
+						const optional = [
+							"headRepository",
+							"isCrossRepository",
+							"mergedAt",
+							"mergeCommit",
+							"baseRefName",
+							"statusCheckRollup",
+							"mergeable",
+						].filter((f) => fields.includes(f) && !dropped.has(f));
 						const kept = fields.filter((f) => !optional.includes(f));
 						let trialR = view(kept.join(","));
-						if (trialR.exitCode !== 0 && !/unknown.*field|invalid.*field/i.test(`${trialR.stderr}\n${trialR.stdout}`)) return undefined;
+						if (
+							trialR.exitCode !== 0 &&
+							!/unknown.*field|invalid.*field/i.test(`${trialR.stderr}\n${trialR.stdout}`)
+						)
+							return undefined;
 						for (const f of optional) {
 							const probe = view(fields.filter((x) => x === f || kept.includes(x)).join(","));
-							if (probe.exitCode !== 0 && !/unknown.*field|invalid.*field/i.test(`${probe.stderr}\n${probe.stdout}`)) return undefined;
-							if (probe.exitCode === 0) { kept.push(f); trialR = probe; } else dropped.add(f);
+							if (
+								probe.exitCode !== 0 &&
+								!/unknown.*field|invalid.*field/i.test(`${probe.stderr}\n${probe.stdout}`)
+							)
+								return undefined;
+							if (probe.exitCode === 0) {
+								kept.push(f);
+								trialR = probe;
+							} else dropped.add(f);
 						}
 						fields = fields.filter((f) => kept.includes(f));
 						r = trialR;

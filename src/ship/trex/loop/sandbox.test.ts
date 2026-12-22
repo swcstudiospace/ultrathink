@@ -296,7 +296,13 @@ describe("trex sandbox env scrub", () => {
 			},
 			["PATH", "LC_TIME", "USER", "COLORTERM", "TERM_PROGRAM", "REFRESH"],
 		);
-		expect(Object.keys(env).sort()).toEqual(["COLORTERM", "LC_TIME", "PATH", "TERM_PROGRAM", "USER"]);
+		expect(Object.keys(env).sort()).toEqual([
+			"COLORTERM",
+			"LC_TIME",
+			"PATH",
+			"TERM_PROGRAM",
+			"USER",
+		]);
 	});
 });
 

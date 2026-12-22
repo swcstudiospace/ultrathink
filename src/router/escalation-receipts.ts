@@ -20,12 +20,7 @@
  * beside its report); ids are derived from the escalation id, so the same
  * decision always files the same receipt.
  */
-import type {
-	DecidingClassifier,
-	RouterTier,
-	RoutingDecision,
-	RoutingSignals,
-} from "./types.ts";
+import type { DecidingClassifier, RouterTier, RoutingDecision, RoutingSignals } from "./types.ts";
 
 /** The disposition a receipt records: the escalation took effect and the turn was served at the escalated tier. */
 export type EscalationOutcome = "escalated";

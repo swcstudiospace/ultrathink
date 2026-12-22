@@ -388,7 +388,8 @@ export function gatherDiff(input: { cwd: string; base: string; run?: Run }): Shi
 	const log = cap(
 		out(run, ["git", "log", "--oneline", `origin/${input.base}..HEAD`], input.cwd) ?? "",
 	);
-	const patch = out(run, ["git", "diff", ...SAFE_DIFF_FLAGS, range, "--", ".", ...LOCKFILES], input.cwd) ?? "";
+	const patch =
+		out(run, ["git", "diff", ...SAFE_DIFF_FLAGS, range, "--", ".", ...LOCKFILES], input.cwd) ?? "";
 	return {
 		stat,
 		log,

@@ -46,7 +46,8 @@ describe("accounting", () => {
 		const d = routeTurn({ prompt: "a", classifier: ok("high", 0.1) }, cfg, { id: "div1" });
 		accounting.record(d);
 		accounting.record({
-			...d, timestamp: d.timestamp + 1,
+			...d,
+			timestamp: d.timestamp + 1,
 			escalation: d.escalation ? { ...d.escalation, confidenceScore: 0.99 } : d.escalation,
 		});
 		expect(accounting.guardrail().violations.some((v) => v.includes("div1"))).toBe(true);
@@ -104,7 +105,9 @@ describe("guardrail", () => {
 	});
 
 	test("round-10 F-3: persisted genuine records trace from the records alone", () => {
-		const wonder = routeTurn({ prompt: "hard", classifier: ok("high", 0.2) }, cfg, { id: "persist-w1" });
+		const wonder = routeTurn({ prompt: "hard", classifier: ok("high", 0.2) }, cfg, {
+			id: "persist-w1",
+		});
 		const sticky = routeTurn(
 			{
 				prompt: "log",
@@ -124,7 +127,9 @@ describe("guardrail", () => {
 
 	test("round-11 F-5: guardrail trusts the recorded MAC under the effective config only, not the in-process ledger", () => {
 		const keyed = { ...cfg, wonderTraceKey: "issuer-secret" };
-		const wonder = routeTurn({ prompt: "hard", classifier: ok("high", 0.2) }, keyed, { id: "mac-only-w1" });
+		const wonder = routeTurn({ prompt: "hard", classifier: ok("high", 0.2) }, keyed, {
+			id: "mac-only-w1",
+		});
 		const persisted = JSON.parse(JSON.stringify(wonder));
 		const wrong = new RouterAccounting({ config: { ...cfg, wonderTraceKey: "other-secret" } });
 		wrong.record(persisted);

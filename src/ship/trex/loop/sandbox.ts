@@ -185,8 +185,8 @@ function isCredentialEnvValue(value: string, name?: string): boolean {
 	// F-74: recognisably benign runtime shapes under their own names survive (LC_* locales, USER/LOGNAME, COLORTERM/TERM_PROGRAM, and space-bearing PATH lists under path names) instead of failing closed as whitespace/symbol/letters-only credentials.
 	if (
 		name !== undefined &&
-		((/^LC_[A-Za-z]+$/.test(name) || name === "LANG" || name === "LANGUAGE") &&
-			/^[A-Za-z]{2,3}(_[A-Za-z]{2,4})?(\.[A-Za-z0-9]+(-[A-Za-z0-9]+)?)?$/.test(trimmed))
+		(/^LC_[A-Za-z]+$/.test(name) || name === "LANG" || name === "LANGUAGE") &&
+		/^[A-Za-z]{2,3}(_[A-Za-z]{2,4})?(\.[A-Za-z0-9]+(-[A-Za-z0-9]+)?)?$/.test(trimmed)
 	)
 		return false;
 	if (
@@ -233,7 +233,11 @@ function isCredentialEnvValue(value: string, name?: string): boolean {
 	if (/\s/.test(trimmed)) {
 		const spacedPathName =
 			name !== undefined &&
-			(name === "PATH" || name === "HOME" || name === "TMPDIR" || name === "SHELL" || /(?:^|_)(PATH|HOME|DIR|ROOT|BIN|PREFIX)$/i.test(name));
+			(name === "PATH" ||
+				name === "HOME" ||
+				name === "TMPDIR" ||
+				name === "SHELL" ||
+				/(?:^|_)(PATH|HOME|DIR|ROOT|BIN|PREFIX)$/i.test(name));
 		if (
 			spacedPathName &&
 			!/[@\n]/.test(trimmed) &&
@@ -302,9 +306,15 @@ function isCredentialEnvValue(value: string, name?: string): boolean {
 	// short values, version strings, and dotted hostnames survive;
 	// anything else reaching here fails closed.
 	if (trimmed.length < 4)
-		return /^\d+$/.test(trimmed) &&
-			!(name !== undefined &&
-				/(port|count|size|length|ttl|timeout|retries|workers|threads|mb|kb|bytes|ms|seconds|limit|max|min|interval|delay|batch|version|page|offset|index|level|ratio|factor|capacity|quota|width|height|depth|year|month|day|hour)/i.test(name));
+		return (
+			/^\d+$/.test(trimmed) &&
+			!(
+				name !== undefined &&
+				/(port|count|size|length|ttl|timeout|retries|workers|threads|mb|kb|bytes|ms|seconds|limit|max|min|interval|delay|batch|version|page|offset|index|level|ratio|factor|capacity|quota|width|height|depth|year|month|day|hour)/i.test(
+					name,
+				)
+			)
+		);
 	if (/^v?\d+\.\d+(?:\.\d+)?(?:[-+][A-Za-z0-9.]+)?$/.test(trimmed)) return false;
 	if (/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(trimmed)) return false;
 	if (/^\d+(?:ms|s|m|h|mb|kb|gb|bytes?)$/i.test(trimmed)) return false;
@@ -382,7 +392,12 @@ function guessedWritableKind(path: string): "file" | "directory" {
 
 export type TrexCommandRunner = (
 	command: readonly string[],
-	options: { cwd: string; writablePaths?: readonly WritablePathSpec[]; signal?: AbortSignal; onSpawn?: (pid: number) => void },
+	options: {
+		cwd: string;
+		writablePaths?: readonly WritablePathSpec[];
+		signal?: AbortSignal;
+		onSpawn?: (pid: number) => void;
+	},
 ) => Promise<SandboxedRunResult>;
 
 function readRssKb(pid: number): number | undefined {
@@ -1416,7 +1431,13 @@ export function createSandboxRunner(
 						stdio: ["ignore", "pipe", "pipe"],
 						detached: true,
 					});
-					if (child.pid !== undefined) { try { options.onSpawn?.(child.pid); } catch { /* spawn-pid registration is best-effort provenance */ } } // F-67 (overlap): report the exact sanctioned launcher pid synchronously at spawn so the fixer mediation can exempt only the real runner tree (root + its descendants), never any pid first seen while a run is merely in flight
+					if (child.pid !== undefined) {
+						try {
+							options.onSpawn?.(child.pid);
+						} catch {
+							/* spawn-pid registration is best-effort provenance */
+						}
+					} // F-67 (overlap): report the exact sanctioned launcher pid synchronously at spawn so the fixer mediation can exempt only the real runner tree (root + its descendants), never any pid first seen while a run is merely in flight
 				} catch (error) {
 					cleanupPrecreated();
 					const code = (error as NodeJS.ErrnoException).code;
@@ -1587,19 +1608,44 @@ export function createSandboxRunner(
 							if (total > 67_108_864 || seenEntries > 10_000) return;
 							seenEntries += 1;
 							let st: ReturnType<typeof lstatSync>;
-							try { st = lstatSync(p); } catch { return; }
+							try {
+								st = lstatSync(p);
+							} catch {
+								return;
+							}
 							if (st.isSymbolicLink()) return;
-							if (st.isFile()) { total += st.size; return; }
+							if (st.isFile()) {
+								total += st.size;
+								return;
+							}
 							if (st.isDirectory()) {
 								let names: string[] = [];
-								try { names = readdirSync(p); } catch { return; }
+								try {
+									names = readdirSync(p);
+								} catch {
+									return;
+								}
 								for (const n of names) walkSize(join(p, n));
 							}
 						};
-						for (const spec of options.writablePaths) walkSize(join(options.cwd, normalizeWritablePath(spec).path));
+						for (const spec of options.writablePaths)
+							walkSize(join(options.cwd, normalizeWritablePath(spec).path));
 						// F-71: host-backed binds have no bwrap quota -- kill on byte cap, entry/node cap, or a nearly-full runner filesystem, not bytes alone.
-						if (total > 67_108_864 || seenEntries > 10_000) { outputExceeded = true; killGroup(); return; }
-						try { const fsStat = statfsSync(options.cwd); if (fsStat.bavail * fsStat.bsize < 268_435_456) { outputExceeded = true; killGroup(); return; } } catch { /* statfs unavailable */ }
+						if (total > 67_108_864 || seenEntries > 10_000) {
+							outputExceeded = true;
+							killGroup();
+							return;
+						}
+						try {
+							const fsStat = statfsSync(options.cwd);
+							if (fsStat.bavail * fsStat.bsize < 268_435_456) {
+								outputExceeded = true;
+								killGroup();
+								return;
+							}
+						} catch {
+							/* statfs unavailable */
+						}
 					}
 					// Sum RSS over the whole descendant tree: a detached
 					// grandchild must not evade the memory budget.

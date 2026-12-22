@@ -44,7 +44,10 @@ const hasReportBreakout = (v: string): boolean => /[|\r\n]/.test(v);
 
 /** Escape a value for one markdown table cell: '|' cannot split the row, newlines cannot forge a new line. */
 const mdCell = (v: unknown): string =>
-	String(v ?? "").replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r\n|\r|\n/g, " ");
+	String(v ?? "")
+		.replace(/\\/g, "\\\\")
+		.replace(/\|/g, "\\|")
+		.replace(/\r\n|\r|\n/g, " ");
 
 /** Runtime validation for corpus JSON (F-12): malformed cases fail loudly, never silently mis-route. */
 export function validateCorpusCases(value: unknown): CorpusCase[] {
@@ -53,33 +56,60 @@ export function validateCorpusCases(value: unknown): CorpusCase[] {
 	for (let i = 0; i < value.length; i++) {
 		const c = value[i] as Record<string, unknown>;
 		const bad: (f: string) => never = (f) => {
-			throw new TypeError(`corpus case[${i}] (${String(c?.id ?? "?").replace(/[\r\n]/g, " ")}): invalid ${f}`);
+			throw new TypeError(
+				`corpus case[${i}] (${String(c?.id ?? "?").replace(/[\r\n]/g, " ")}): invalid ${f}`,
+			);
 		};
 		if (!c || typeof c !== "object") bad("case");
 		if (typeof c.id !== "string" || !c.id) bad("id");
-		if (typeof c.kind !== "string" || typeof c.prompt !== "string" || typeof c.rationale !== "string") bad("kind/prompt/rationale");
-		if (!(c.classifierTier === null || c.classifierTier === "FAIL" || isTier(c.classifierTier))) bad("classifierTier");
-		if (!(c.confidenceScore === null || (typeof c.confidenceScore === "number" && Number.isFinite(c.confidenceScore) && c.confidenceScore >= 0 && c.confidenceScore <= 1))) bad("confidenceScore");
-		if (typeof c.budgetExceeded !== "boolean" || typeof c.isContinuation !== "boolean") bad("budgetExceeded/isContinuation");
+		if (
+			typeof c.kind !== "string" ||
+			typeof c.prompt !== "string" ||
+			typeof c.rationale !== "string"
+		)
+			bad("kind/prompt/rationale");
+		if (!(c.classifierTier === null || c.classifierTier === "FAIL" || isTier(c.classifierTier)))
+			bad("classifierTier");
+		if (
+			!(
+				c.confidenceScore === null ||
+				(typeof c.confidenceScore === "number" &&
+					Number.isFinite(c.confidenceScore) &&
+					c.confidenceScore >= 0 &&
+					c.confidenceScore <= 1)
+			)
+		)
+			bad("confidenceScore");
+		if (typeof c.budgetExceeded !== "boolean" || typeof c.isContinuation !== "boolean")
+			bad("budgetExceeded/isContinuation");
 		if (!isTier(c.expectedTier)) bad("expectedTier");
-		if (typeof c.expectedModel !== "string" || typeof c.expectedDecidingClassifier !== "string") bad("expectedModel/expectedDecidingClassifier");
+		if (typeof c.expectedModel !== "string" || typeof c.expectedDecidingClassifier !== "string")
+			bad("expectedModel/expectedDecidingClassifier");
 		// Fields interpolated into the markdown report: '|' or a newline
 		// would forge/corrupt rows, so reject them at validation too.
 		if (hasReportBreakout(c.id)) bad("id");
 		if (hasReportBreakout(c.kind)) bad("kind");
 		if (hasReportBreakout(c.expectedModel)) bad("expectedModel");
 		if (hasReportBreakout(c.expectedDecidingClassifier)) bad("expectedDecidingClassifier");
-		if (c.previousCaseId !== undefined && typeof c.previousCaseId !== "string") bad("previousCaseId");
-		if (typeof c.previousCaseId === "string" && hasReportBreakout(c.previousCaseId)) bad("previousCaseId");
-		if (c.previousPhase !== undefined && !["planning", "implementation", "lightweight"].includes(c.previousPhase as string)) bad("previousPhase");
+		if (c.previousCaseId !== undefined && typeof c.previousCaseId !== "string")
+			bad("previousCaseId");
+		if (typeof c.previousCaseId === "string" && hasReportBreakout(c.previousCaseId))
+			bad("previousCaseId");
+		if (
+			c.previousPhase !== undefined &&
+			!["planning", "implementation", "lightweight"].includes(c.previousPhase as string)
+		)
+			bad("previousPhase");
 		// F-9: both links would let previousPhase silently overwrite the
 		// previousCaseId seed in runCorpus; reject the combination.
-		if (c.previousCaseId !== undefined && c.previousPhase !== undefined) bad("previousCaseId/previousPhase");
+		if (c.previousCaseId !== undefined && c.previousPhase !== undefined)
+			bad("previousCaseId/previousPhase");
 		// Duplicate ids would silently overwrite in runCorpus' Map, and a
 		// previousCaseId must reference an earlier case (not self, forward,
 		// or dangling) or the continuation silently loses its seed decision.
 		if (seenIds.has(c.id)) bad("duplicate id");
-		if (typeof c.previousCaseId === "string" && !seenIds.has(c.previousCaseId)) bad("previousCaseId");
+		if (typeof c.previousCaseId === "string" && !seenIds.has(c.previousCaseId))
+			bad("previousCaseId");
 		seenIds.add(c.id);
 	}
 	return value as CorpusCase[];
@@ -111,7 +141,11 @@ export function runCorpus(
 		if (c.previousCaseId) previousDecision = decisions.get(c.previousCaseId);
 		if (c.previousPhase) {
 			const tier: RouterTier =
-				c.previousPhase === "planning" ? "high" : c.previousPhase === "implementation" ? "medium" : "low";
+				c.previousPhase === "planning"
+					? "high"
+					: c.previousPhase === "implementation"
+						? "medium"
+						: "low";
 			previousDecision = {
 				id: `${c.id}-prev`,
 				tier,
@@ -120,7 +154,13 @@ export function runCorpus(
 				model: config.tiers[tier].model,
 				decidingClassifier: "heuristics",
 				reasoning: "Synthetic corpus seed previous decision.",
-				signals: { heuristicTier: null, heuristicRule: null, classifierTier: null, classifierStatus: "unavailable", confidenceScore: null },
+				signals: {
+					heuristicTier: null,
+					heuristicRule: null,
+					classifierTier: null,
+					classifierStatus: "unavailable",
+					confidenceScore: null,
+				},
 				stickinessOverride: false,
 				timestamp: 1,
 			};

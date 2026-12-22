@@ -327,7 +327,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// creation therefore stripped git/external-driver pins process-wide
 	// with no rollback. The clear now runs after that validation (see
 	// the anchored block before `resolveTrustedGit(true)` below).
-	const tempRootReal = (() => { try { return realpathSync(tempRoot); } catch { return tempRoot; } })();
+	const tempRootReal = (() => {
+		try {
+			return realpathSync(tempRoot);
+		} catch {
+			return tempRoot;
+		}
+	})();
 	const runId = sanitiseRunId(
 		options.runId ??
 			(env.GITHUB_RUN_ID
@@ -387,12 +393,21 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			try {
 				const size = fstatSync(fd).size;
 				if (size > 1024 * 1024)
-					throw new SandboxError("transport", "runner git configuration is too large; refusing to read it");
+					throw new SandboxError(
+						"transport",
+						"runner git configuration is too large; refusing to read it",
+					);
 				const buf = Buffer.alloc(size);
 				let off = 0;
-				while (off < size) { const n = readSync(fd, buf, off, size - off, off); if (n <= 0) break; off += n; }
+				while (off < size) {
+					const n = readSync(fd, buf, off, size - off, off);
+					if (n <= 0) break;
+					off += n;
+				}
 				if (/objectformat\s*=\s*sha256/i.test(buf.toString("utf8"))) return emptyTreeSha256;
-			} finally { closeSync(fd); }
+			} finally {
+				closeSync(fd);
+			}
 		} catch (error) {
 			if (error instanceof SandboxError) throw error;
 			if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return emptyTreeSha1;
@@ -405,7 +420,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// F-3: never resolve git/bun through a verbatim inherited PATH (the
 	// driver env may already be poisoned by earlier payload steps).
 	// Pin to the trusted interpreter's own directory plus system dirs.
-	const trustedGitDirs = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];
+	const trustedGitDirs = [
+		"/usr/local/sbin",
+		"/usr/local/bin",
+		"/usr/sbin",
+		"/usr/bin",
+		"/sbin",
+		"/bin",
+	];
 	const interpreterDir = dirname(process.execPath);
 	// F-5: writable by same-uid payload code via owner, group
 	// (primary or supplementary), or world write bits — a root-owned
@@ -444,20 +466,32 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const s = statSync(p);
 			const gid = typeof process.getgid === "function" ? process.getgid() : undefined;
 			let groups: number[] = [];
-			try { groups = typeof process.getgroups === "function" ? process.getgroups() : []; } catch { groups = []; }
+			try {
+				groups = typeof process.getgroups === "function" ? process.getgroups() : [];
+			} catch {
+				groups = [];
+			}
 			if (gid !== undefined && !groups.includes(gid)) groups.push(gid);
 			return (groups.includes(s.gid) && (s.mode & 0o020) !== 0) || (s.mode & 0o002) !== 0;
-		} catch { return true; }
+		} catch {
+			return true;
+		}
 	};
 	const nonOwnerWritableDir = (dir: string): boolean => {
 		try {
 			const s = lstatSync(dir);
 			const gid = typeof process.getgid === "function" ? process.getgid() : undefined;
 			let groups: number[] = [];
-			try { groups = typeof process.getgroups === "function" ? process.getgroups() : []; } catch { groups = []; }
+			try {
+				groups = typeof process.getgroups === "function" ? process.getgroups() : [];
+			} catch {
+				groups = [];
+			}
 			if (gid !== undefined && !groups.includes(gid)) groups.push(gid);
 			return (groups.includes(s.gid) && (s.mode & 0o020) !== 0) || (s.mode & 0o002) !== 0;
-		} catch { return true; }
+		} catch {
+			return true;
+		}
 	};
 	const sameUidWritableFile = (p: string): boolean => {
 		try {
@@ -465,7 +499,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
 			if (uid === undefined) return true;
 			return (s.uid === uid && (s.mode & 0o200) !== 0) || writableByNonOwner(p);
-		} catch { return true; }
+		} catch {
+			return true;
+		}
 	};
 	// F-69: ownership anchor for first-use trust. Mode bits alone are a
 	// point-in-time test a same-uid survivor defeats by pre-positioning
@@ -479,7 +515,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (uid === undefined) return false;
 			const s = follow ? statSync(p) : lstatSync(p);
 			return s.uid === uid;
-		} catch { return true; }
+		} catch {
+			return true;
+		}
 	};
 	// F-3/R2: revalidate on every use — a dir writable-safe at creation
 	// may later become same-uid writable, after which payload code could
@@ -490,7 +528,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// shadow /usr/bin/git for pinned-code spawns resolving via
 		// PATH). Mirror resolveTrustedGit's writable-dir skip.
 		const dirs = trustedGitDirs.filter((dir) => !sameUidWritableDir(dir));
-		if (interpreterDir.length > 0 && !trustedGitDirs.includes(interpreterDir) && !sameUidWritableDir(interpreterDir))
+		if (
+			interpreterDir.length > 0 &&
+			!trustedGitDirs.includes(interpreterDir) &&
+			!sameUidWritableDir(interpreterDir)
+		)
 			dirs.push(interpreterDir);
 		return dirs.join(":");
 	};
@@ -518,7 +560,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// dir: point-in-time non-owner checks would adopt a forged
 				// git momentarily chmodded read-only as the process-global
 				// oracle for config/driver enumeration and hostGit.
-				if (s.isSymbolicLink() && (sameUidWritableFile(real) || sameUidWritableDir(dirname(real)))) continue;
+				if (s.isSymbolicLink() && (sameUidWritableFile(real) || sameUidWritableDir(dirname(real))))
+					continue;
 				// F-45: same-uid-owned git (user-local or version-manager
 				// installs in a trusted dir) is eligible via the
 				// fingerprint pin below instead of an owner-identity brick:
@@ -529,7 +572,17 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// trusted dir — never the interpreter directory, whose
 				// leaf trust does not extend to a git oracle reached
 				// through a trusted-dir symlink.
-				if (s.isSymbolicLink() && !trustedGitDirs.some((d) => { try { return realpathSync(d) === realpathSync(dirname(real)); } catch { return resolve(d) === resolve(dirname(real)); } })) continue;
+				if (
+					s.isSymbolicLink() &&
+					!trustedGitDirs.some((d) => {
+						try {
+							return realpathSync(d) === realpathSync(dirname(real));
+						} catch {
+							return resolve(d) === resolve(dirname(real));
+						}
+					})
+				)
+					continue;
 				// Pin leaf+target stamps on first use; a later replacement
 				// of either fails closed instead of being spawned.
 				const stamps = fingerprintPaths([...new Set([resolve(cand), resolve(real)])]);
@@ -537,11 +590,17 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				let pinnedOk = true;
 				for (const fp of stamps) {
 					const prior = commandPins.get(resolve(fp.path));
-					if (prior !== undefined && prior !== fp.stamp) { pinnedOk = false; break; }
+					if (prior !== undefined && prior !== fp.stamp) {
+						pinnedOk = false;
+						break;
+					}
 					// F-24: anchored resolutions never first-pin (only the
 					// creation-time call above may); an unpinned candidate
 					// fails closed instead of being adopted as trusted.
-					if (prior === undefined && !allowFirstPin) { pinnedOk = false; break; }
+					if (prior === undefined && !allowFirstPin) {
+						pinnedOk = false;
+						break;
+					}
 					// F-57: a first-pin of the git oracle additionally
 					// requires same-uid (owner-inclusive) non-writability
 					// of target and containing dirs in BOTH modes: the
@@ -551,7 +610,18 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// owner) still first-pins; already-pinned candidates
 					// are governed by stamp equality above.
 					// F-69: mode bits alone are point-in-time — a same-uid survivor's forged git chmodded 0444 in a 0555 dir passes them. First-pin additionally requires a different owner uid for target and containing dirs (system git is root-owned; a same-uid-owned candidate is never adopted as the process-global oracle).
-					if (prior === undefined && (sameUidWritableFile(real) || sameUidWritableDir(dirname(real)) || sameUidWritableDir(dir) || ownerIsSameUid(real) || ownerIsSameUid(dirname(real), false) || ownerIsSameUid(dir, false))) { pinnedOk = false; break; }
+					if (
+						prior === undefined &&
+						(sameUidWritableFile(real) ||
+							sameUidWritableDir(dirname(real)) ||
+							sameUidWritableDir(dir) ||
+							ownerIsSameUid(real) ||
+							ownerIsSameUid(dirname(real), false) ||
+							ownerIsSameUid(dir, false))
+					) {
+						pinnedOk = false;
+						break;
+					}
 				}
 				if (!pinnedOk) continue;
 				for (const fp of stamps) commandPins.set(resolve(fp.path), fp.stamp);
@@ -579,12 +649,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// pre-replacement renamed into an owner-writable dir and chmodded
 	// read-only must never be first-pinned as trusted on fingerprint
 	// success alone, anchored or not.
-	const interpreterWritable = sameUidWritableFile(execRealPath) || sameUidWritableDir(dirname(execRealPath));
+	const interpreterWritable =
+		sameUidWritableFile(execRealPath) || sameUidWritableDir(dirname(execRealPath));
 	// Owner-inclusive (same-uid) writability governs every pin/first-use decision in both modes: a same-uid survivor can replace an owner-writable file, so non-owner-only checks would adopt forged bytes as the trusted pin.
 	const anchoredWritableFile = (p: string): boolean => sameUidWritableFile(p);
 	const anchoredWritableDir = (p: string): boolean => sameUidWritableDir(p);
 	if (interpreterWritable)
-		throw new SandboxError("transport", "host interpreter is writable by an untrusted principal; refusing to create host");
+		throw new SandboxError(
+			"transport",
+			"host interpreter is writable by an untrusted principal; refusing to create host",
+		);
 	// F-2: a prior-pin mismatch must refuse creation (never be swallowed by
 	// our own catch), stamps written by this attempt must be rolled back,
 	// and an unfingerprintable interpreter fails closed instead of falling
@@ -592,15 +666,24 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	{
 		const execStamps = fingerprintPaths([...new Set([resolve(process.execPath), execRealPath])]);
 		if (execStamps === null)
-			throw new SandboxError("transport", "host interpreter cannot be pinned as trusted at creation; refusing to create host");
+			throw new SandboxError(
+				"transport",
+				"host interpreter cannot be pinned as trusted at creation; refusing to create host",
+			);
 		const written: string[] = [];
 		try {
 			for (const fp of execStamps) {
 				const key = resolve(fp.path);
 				const prior = commandPins.get(key);
 				if (prior !== undefined && prior !== fp.stamp)
-					throw new SandboxError("transport", "host interpreter changed since it was first pinned; refusing to create host");
-				if (prior === undefined) { commandPins.set(key, fp.stamp); written.push(key); }
+					throw new SandboxError(
+						"transport",
+						"host interpreter changed since it was first pinned; refusing to create host",
+					);
+				if (prior === undefined) {
+					commandPins.set(key, fp.stamp);
+					written.push(key);
+				}
 			}
 		} catch (error) {
 			for (const key of written) commandPins.delete(key);
@@ -644,7 +727,18 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// denylist: NODE_OPTIONS/BUN_OPTIONS/LD_*/DYLD_*/PYTHON*/PERL*,
 		// *_TOKEN/*_KEY secrets etc. must not execute in or leak to host git.
 		const gitEnv: Record<string, string> = {};
-		for (const key of ["LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TERM", "TZ", "USER", "LOGNAME", "SystemRoot", "SYSTEMROOT"]) {
+		for (const key of [
+			"LANG",
+			"LC_ALL",
+			"LC_CTYPE",
+			"LC_MESSAGES",
+			"TERM",
+			"TZ",
+			"USER",
+			"LOGNAME",
+			"SystemRoot",
+			"SYSTEMROOT",
+		]) {
 			const value = process.env[key];
 			if (value !== undefined) gitEnv[key] = value;
 		}
@@ -751,15 +845,27 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 */
 	function readBoundedBuffer(p: string, maxBytes: number): Buffer | null {
 		let fd: number;
-		try { fd = openSync(p, "r"); } catch { return null; }
+		try {
+			fd = openSync(p, "r");
+		} catch {
+			return null;
+		}
 		try {
 			const fst = fstatSync(fd);
 			if (!fst.isFile() || fst.size > maxBytes) return null;
 			const buf = Buffer.alloc(fst.size);
 			let off = 0;
-			while (off < fst.size) { const n = readSync(fd, buf, off, fst.size - off, off); if (n <= 0) return null; off += n; }
+			while (off < fst.size) {
+				const n = readSync(fd, buf, off, fst.size - off, off);
+				if (n <= 0) return null;
+				off += n;
+			}
 			return off === fst.size ? buf : null;
-		} catch { return null; } finally { closeSync(fd); }
+		} catch {
+			return null;
+		} finally {
+			closeSync(fd);
+		}
 	}
 	function readBoundedText(p: string, maxBytes = 1024 * 1024): string {
 		const fd = openSync(p, "r");
@@ -768,10 +874,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (!fst.isFile() || fst.size > maxBytes) throw new Error(`bounded read refused for ${p}`);
 			const buf = Buffer.alloc(fst.size);
 			let off = 0;
-			while (off < fst.size) { const n = readSync(fd, buf, off, fst.size - off, off); if (n <= 0) break; off += n; }
+			while (off < fst.size) {
+				const n = readSync(fd, buf, off, fst.size - off, off);
+				if (n <= 0) break;
+				off += n;
+			}
 			if (off !== fst.size) throw new Error(`bounded read refused for ${p}`);
 			return buf.toString("utf8");
-		} finally { closeSync(fd); }
+		} finally {
+			closeSync(fd);
+		}
 	}
 	function pinnedGitEnv(dir: string, sourceRoot: string): PinnedGitEnv | null {
 		try {
@@ -793,10 +905,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (dotMatch === null) return null;
 			const gitdir = resolve((dotMatch[1] as string).trim());
 			if (canon(dirname(gitdir)) !== canon(join(expectedCommon, "worktrees"))) return null;
-			if (
-				canon(resolve(gitdir, readBoundedText(join(gitdir, "gitdir")).trim())) !==
-				canon(dotPath)
-			)
+			if (canon(resolve(gitdir, readBoundedText(join(gitdir, "gitdir")).trim())) !== canon(dotPath))
 				return null;
 			if (
 				canon(resolve(gitdir, readBoundedText(join(gitdir, "commondir")).trim())) !==
@@ -822,7 +931,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 */
 	function indexDigest(indexPath: string, oidHexLen: number): string {
 		let buf: Buffer;
-		try { const bb = readBoundedBuffer(indexPath, 256 * 1024 * 1024); if (bb === null) return "absent"; buf = bb; } catch { return "absent"; }
+		try {
+			const bb = readBoundedBuffer(indexPath, 256 * 1024 * 1024);
+			if (bb === null) return "absent";
+			buf = bb;
+		} catch {
+			return "absent";
+		}
 		const hashLen = oidHexLen === 64 ? 32 : 20;
 		const algo = oidHexLen === 64 ? "sha256" : "sha1";
 		const bad = (): string => `bad:${createHash("sha256").update(buf).digest("hex")}`;
@@ -868,7 +983,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// mis-sliced and could collide). Over-strip (incl. any
 					// strip on the first entry, prevName empty) is forged.
 					if (strip > prevName.length) return bad();
-					nameBuf = Buffer.concat([prevName.subarray(0, prevName.length - strip), buf.subarray(p, nul)]);
+					nameBuf = Buffer.concat([
+						prevName.subarray(0, prevName.length - strip),
+						buf.subarray(p, nul),
+					]);
 					p = nul + 1;
 				} else {
 					let actual = flags & 0x0fff;
@@ -879,7 +997,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					}
 					if (p + actual > buf.length) return bad();
 					nameBuf = Buffer.from(buf.subarray(p, p + actual));
-					p = pos + (((p - pos) + actual + 8) & ~7);
+					p = pos + ((p - pos + actual + 8) & ~7);
 					if (p > buf.length) return bad();
 				}
 				parts.push(`${mode.toString(8)}:${oid}:${stage}${ext}:${nameBuf.toString("hex")}`);
@@ -896,11 +1014,19 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (epos + 8 > end) return bad();
 				const extLen = buf.readUInt32BE(epos + 4);
 				if (epos + 8 + extLen > end) return bad();
-				extParts.push(`${buf.toString("ascii", epos, epos + 4)}:${buf.subarray(epos + 8, epos + 8 + extLen).toString("hex")}`);
+				extParts.push(
+					`${buf.toString("ascii", epos, epos + 4)}:${buf.subarray(epos + 8, epos + 8 + extLen).toString("hex")}`,
+				);
 				epos += 8 + extLen;
 			}
-			if (createHash(algo).update(buf.subarray(0, end)).digest("hex") !== buf.subarray(end).toString("hex")) return bad();
-			return createHash("sha256").update(`${version}\0${parts.join("\0")}\0${extParts.join("\0")}`).digest("hex");
+			if (
+				createHash(algo).update(buf.subarray(0, end)).digest("hex") !==
+				buf.subarray(end).toString("hex")
+			)
+				return bad();
+			return createHash("sha256")
+				.update(`${version}\0${parts.join("\0")}\0${extParts.join("\0")}`)
+				.digest("hex");
 		} catch {
 			return bad();
 		}
@@ -936,7 +1062,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					if (bounded === null) throw new Error("bounded read refused");
 					stamp += `:${createHash("sha256").update(bounded).digest("hex")}`;
 				}
-			} catch { stamp += ":target-absent"; }
+			} catch {
+				stamp += ":target-absent";
+			}
 		}
 		return stamp;
 	}
@@ -955,9 +1083,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// of being silently treated as absent.
 					if (
 						absentOk?.has(path) &&
-						["ENOENT", "ENOTDIR"].includes(
-							(error as NodeJS.ErrnoException | undefined)?.code ?? "",
-						)
+						["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException | undefined)?.code ?? "")
 					)
 						return { path, stamp: "absent" };
 					throw new Error(`missing fingerprint path ${path}`);
@@ -981,7 +1107,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		let overflow = false;
 		const scriptQueue: string[] = [];
 		const queuedScripts = new Set<string>();
-		const queueScript = (p: string): void => { const r = resolve(p); if (!queuedScripts.has(r)) { queuedScripts.add(r); scriptQueue.push(r); } };
+		const queueScript = (p: string): void => {
+			const r = resolve(p);
+			if (!queuedScripts.has(r)) {
+				queuedScripts.add(r);
+				scriptQueue.push(r);
+			}
+		};
 		const isScriptLike = (p: string): boolean => /\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$/i.test(p);
 		// Extensionless files Bun loads as JS must also be import-scanned;
 		// the resolved executable itself is exempt (binary, not a script).
@@ -994,17 +1126,32 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// extension (covers dot-bearing extensionless names).
 		const queueable = (p: string): boolean => {
 			let canon = resolve(p);
-			try { canon = realpathSync(p); } catch { /* keep leaf */ }
+			try {
+				canon = realpathSync(p);
+			} catch {
+				/* keep leaf */
+			}
 			if (canon === execRealPath || canon === realpathOrResolve(process.execPath)) return false;
 			// F-3: canonical exe comparison (leaf vs realpath spellings agree);
 			// a non-interpreter exe script is always scanned, even via a
 			// directory entry or a deny-listed extension.
-			if (exeHolder.exe !== null && canon === realpathOrResolve(exeHolder.exe) && canon !== execRealPath) return true;
-			return !/\.(json|toml|yaml|yml|md|markdown|txt|lock|png|jpe?g|gif|ico|pdf|zip|gz|wasm|so|dylib|dll|bin)$/i.test(p);
+			if (
+				exeHolder.exe !== null &&
+				canon === realpathOrResolve(exeHolder.exe) &&
+				canon !== execRealPath
+			)
+				return true;
+			return !/\.(json|toml|yaml|yml|md|markdown|txt|lock|png|jpe?g|gif|ico|pdf|zip|gz|wasm|so|dylib|dll|bin)$/i.test(
+				p,
+			);
 		};
 		const addFile = (p: string): void => {
 			let st: ReturnType<typeof statSync>;
-			try { st = statSync(p); } catch { return; }
+			try {
+				st = statSync(p);
+			} catch {
+				return;
+			}
 			if (st.isDirectory()) {
 				// F-3: a directory argument (`bun /ext/dir`) executes code
 				// from inside it — fingerprint the dir and its contents
@@ -1015,16 +1162,34 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				let dirTruncated = false;
 				while (stack.length > 0 && !overflow && !dirTruncated) {
 					const [d, depth] = stack.pop() as [string, number];
-					if (depth > 8) { overflow = true; break; }
+					if (depth > 8) {
+						overflow = true;
+						break;
+					}
 					let names: string[];
-					try { names = readdirSync(d); } catch { continue; }
+					try {
+						names = readdirSync(d);
+					} catch {
+						continue;
+					}
 					for (const n of names) {
 						const full = join(d, n);
 						count += 1;
-						if (count > 512) { overflow = true; break; }
+						if (count > 512) {
+							overflow = true;
+							break;
+						}
 						files.add(full);
-						try { if (statSync(full).isFile() && queueable(full)) queueScript(realpathOrResolve(full)); } catch { /* non-regular entry: never queued for reading */ }
-						try { if (statSync(full).isDirectory()) stack.push([full, depth + 1]); } catch { /* raced */ }
+						try {
+							if (statSync(full).isFile() && queueable(full)) queueScript(realpathOrResolve(full));
+						} catch {
+							/* non-regular entry: never queued for reading */
+						}
+						try {
+							if (statSync(full).isDirectory()) stack.push([full, depth + 1]);
+						} catch {
+							/* raced */
+						}
 					}
 				}
 				return;
@@ -1035,7 +1200,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// relative imports resolve from the real target's directory,
 			// and helpers beside the real target must be fingerprinted.
 			let real: string | null = null;
-			try { real = realpathSync(p); } catch { /* keep the leaf */ }
+			try {
+				real = realpathSync(p);
+			} catch {
+				/* keep the leaf */
+			}
 			if (real !== null && real !== resolve(p)) files.add(real);
 			if (queueable(p)) queueScript(real ?? resolve(p));
 		};
@@ -1043,13 +1212,27 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// expansion as script imports, so a concatenated fragment
 		// ('/ext/hel' + 'per.js') fingerprints /ext/helper.js.
 		const addFileExpanded = (p: string): void => {
-			try { if (statSync(p).isDirectory()) { addFile(p); return; } } catch { /* try expansions */ }
+			try {
+				if (statSync(p).isDirectory()) {
+					addFile(p);
+					return;
+				}
+			} catch {
+				/* try expansions */
+			}
 			const exts = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".node"];
 			for (const cand of [p, ...exts.map((e) => p + e), ...exts.map((e) => join(p, `index${e}`))]) {
-				try { if (statSync(cand).isFile()) addFile(cand); } catch { /* next */ }
+				try {
+					if (statSync(cand).isFile()) addFile(cand);
+				} catch {
+					/* next */
+				}
 			}
 		};
-		const decodeLitBody = (body: string): string => body.replace(/\\(.)/gs, (_m: string, c: string) => (c === "n" ? "\n" : c === "t" ? "\t" : c === "r" ? "\r" : c));
+		const decodeLitBody = (body: string): string =>
+			body.replace(/\\(.)/gs, (_m: string, c: string) =>
+				c === "n" ? "\n" : c === "t" ? "\t" : c === "r" ? "\r" : c,
+			);
 		const joinLiteralExpr = (expr0: string): string | null => {
 			let expr = expr0.trim();
 			while (expr.startsWith("(") && expr.endsWith(")")) expr = expr.slice(1, -1).trim();
@@ -1058,8 +1241,29 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				const sm = /^'((?:\\.|[^'\\])*)'$/.exec(t) ?? /^"((?:\\.|[^"\\])*)"$/.exec(t);
 				if (sm) return decodeLitBody(sm[1] as string);
 				if (t.startsWith("`") && t.endsWith("`") && t.length >= 2) {
-					const rest = t.slice(1, -1); let out = ""; let idx = 0;
-					while (idx < rest.length) { const d = rest.indexOf("${", idx); if (d < 0) { out += decodeLitBody(rest.slice(idx)); break; } out += decodeLitBody(rest.slice(idx, d)); let depth = 1; let j = d + 2; while (j < rest.length && depth > 0) { if (rest[j] === "{") depth += 1; else if (rest[j] === "}") depth -= 1; j += 1; } if (depth !== 0) return null; const inner = joinLiteralExpr(rest.slice(d + 2, j - 1)); if (inner === null) return null; out += inner; idx = j; }
+					const rest = t.slice(1, -1);
+					let out = "";
+					let idx = 0;
+					while (idx < rest.length) {
+						const d = rest.indexOf("${", idx);
+						if (d < 0) {
+							out += decodeLitBody(rest.slice(idx));
+							break;
+						}
+						out += decodeLitBody(rest.slice(idx, d));
+						let depth = 1;
+						let j = d + 2;
+						while (j < rest.length && depth > 0) {
+							if (rest[j] === "{") depth += 1;
+							else if (rest[j] === "}") depth -= 1;
+							j += 1;
+						}
+						if (depth !== 0) return null;
+						const inner = joinLiteralExpr(rest.slice(d + 2, j - 1));
+						if (inner === null) return null;
+						out += inner;
+						idx = j;
+					}
 					return out;
 				}
 				return null;
@@ -1068,16 +1272,92 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (direct !== null) return direct;
 			const callm = /^(?:[A-Za-z_$][\w$]*\.)?(?:join|resolve)\s*\(([\s\S]*)$/.exec(expr);
 			if (callm) {
-				const argstr = (callm[1] as string).replace(/\)\s*$/, ""); const parts: string[] = []; let cur = ""; let qq = ""; let esc = false;
-				for (let i = 0; i < argstr.length; i += 1) { const ch = argstr[i] as string; if (esc) { cur += ch; esc = false; continue; } if (ch === "\\" && qq) { cur += ch; esc = true; continue; } if (qq) { cur += ch; if (ch === qq) qq = ""; continue; } if (ch === "'" || ch === '"' || ch === "`") { qq = ch; cur += ch; continue; } if (ch === ",") { parts.push(cur); cur = ""; continue; } cur += ch; }
-				if (qq) return null; parts.push(cur); const vals: string[] = [];
-				for (const part of parts) { const v = joinLiteralExpr(part); if (v === null) return null; vals.push(v); }
+				const argstr = (callm[1] as string).replace(/\)\s*$/, "");
+				const parts: string[] = [];
+				let cur = "";
+				let qq = "";
+				let esc = false;
+				for (let i = 0; i < argstr.length; i += 1) {
+					const ch = argstr[i] as string;
+					if (esc) {
+						cur += ch;
+						esc = false;
+						continue;
+					}
+					if (ch === "\\" && qq) {
+						cur += ch;
+						esc = true;
+						continue;
+					}
+					if (qq) {
+						cur += ch;
+						if (ch === qq) qq = "";
+						continue;
+					}
+					if (ch === "'" || ch === '"' || ch === "`") {
+						qq = ch;
+						cur += ch;
+						continue;
+					}
+					if (ch === ",") {
+						parts.push(cur);
+						cur = "";
+						continue;
+					}
+					cur += ch;
+				}
+				if (qq) return null;
+				parts.push(cur);
+				const vals: string[] = [];
+				for (const part of parts) {
+					const v = joinLiteralExpr(part);
+					if (v === null) return null;
+					vals.push(v);
+				}
 				return vals.join("/");
 			}
-			const parts2: string[] = []; let cur2 = ""; let qq2 = ""; let esc2 = false;
-			for (let i = 0; i < expr.length; i += 1) { const ch = expr[i] as string; if (esc2) { cur2 += ch; esc2 = false; continue; } if (ch === "\\" && qq2) { cur2 += ch; esc2 = true; continue; } if (qq2) { cur2 += ch; if (ch === qq2) qq2 = ""; continue; } if (ch === "'" || ch === '"' || ch === "`") { qq2 = ch; cur2 += ch; continue; } if (ch === "+") { parts2.push(cur2); cur2 = ""; continue; } cur2 += ch; }
-			if (qq2) return null; parts2.push(cur2); if (parts2.length < 2) return null; const vals2: string[] = [];
-			for (const part of parts2) { const v = joinLiteralExpr(part); if (v === null) return null; vals2.push(v); }
+			const parts2: string[] = [];
+			let cur2 = "";
+			let qq2 = "";
+			let esc2 = false;
+			for (let i = 0; i < expr.length; i += 1) {
+				const ch = expr[i] as string;
+				if (esc2) {
+					cur2 += ch;
+					esc2 = false;
+					continue;
+				}
+				if (ch === "\\" && qq2) {
+					cur2 += ch;
+					esc2 = true;
+					continue;
+				}
+				if (qq2) {
+					cur2 += ch;
+					if (ch === qq2) qq2 = "";
+					continue;
+				}
+				if (ch === "'" || ch === '"' || ch === "`") {
+					qq2 = ch;
+					cur2 += ch;
+					continue;
+				}
+				if (ch === "+") {
+					parts2.push(cur2);
+					cur2 = "";
+					continue;
+				}
+				cur2 += ch;
+			}
+			if (qq2) return null;
+			parts2.push(cur2);
+			if (parts2.length < 2) return null;
+			const vals2: string[] = [];
+			for (const part of parts2) {
+				const v = joinLiteralExpr(part);
+				if (v === null) return null;
+				vals2.push(v);
+			}
 			return vals2.join("");
 		};
 		// F-33: non-literal dynamic loads fail closed — renamed/destructured
@@ -1087,27 +1367,99 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// -e/--eval argv code (previously never scanned as a script).
 		// F-38/F-41: blank comments and string/template bodies (template ${} code kept) before scanning, so mere mentions in comments/strings and benign member calls like obj.require(...) do not overflow; only actual call forms below do.
 		const stripCodeForScan = (src: string): string => {
-			let out = ""; let mode = "code"; const tmplBraces: number[] = [];
+			let out = "";
+			let mode = "code";
+			const tmplBraces: number[] = [];
 			for (let i = 0; i < src.length; i += 1) {
-				const ch = src[i] as string; const nx = src[i + 1] ?? "";
+				const ch = src[i] as string;
+				const nx = src[i + 1] ?? "";
 				if (mode === "code") {
-					if (ch === "/" && nx === "/") { mode = "line"; out += "  "; i += 1; continue; }
-					if (ch === "/" && nx === "*") { mode = "block"; out += "  "; i += 1; continue; }
-					if (ch === "'") { mode = "sq"; out += " "; continue; }
-					if (ch === '"') { mode = "dq"; out += " "; continue; }
-					if (ch === "`") { mode = "tpl"; out += " "; continue; }
-					if (ch === "{" && tmplBraces.length > 0) tmplBraces[tmplBraces.length - 1] = (tmplBraces[tmplBraces.length - 1] as number) + 1;
-					if (ch === "}" && tmplBraces.length > 0) { const top = tmplBraces[tmplBraces.length - 1] as number; if (top === 0) { tmplBraces.pop(); mode = "tpl"; out += " "; continue; } tmplBraces[tmplBraces.length - 1] = top - 1; }
-					out += ch; continue;
+					if (ch === "/" && nx === "/") {
+						mode = "line";
+						out += "  ";
+						i += 1;
+						continue;
+					}
+					if (ch === "/" && nx === "*") {
+						mode = "block";
+						out += "  ";
+						i += 1;
+						continue;
+					}
+					if (ch === "'") {
+						mode = "sq";
+						out += " ";
+						continue;
+					}
+					if (ch === '"') {
+						mode = "dq";
+						out += " ";
+						continue;
+					}
+					if (ch === "`") {
+						mode = "tpl";
+						out += " ";
+						continue;
+					}
+					if (ch === "{" && tmplBraces.length > 0)
+						tmplBraces[tmplBraces.length - 1] = (tmplBraces[tmplBraces.length - 1] as number) + 1;
+					if (ch === "}" && tmplBraces.length > 0) {
+						const top = tmplBraces[tmplBraces.length - 1] as number;
+						if (top === 0) {
+							tmplBraces.pop();
+							mode = "tpl";
+							out += " ";
+							continue;
+						}
+						tmplBraces[tmplBraces.length - 1] = top - 1;
+					}
+					out += ch;
+					continue;
 				}
-				if (mode === "line") { out += ch === "\n" ? "\n" : " "; if (ch === "\n") mode = "code"; continue; }
-				if (mode === "block") { if (ch === "*" && nx === "/") { out += "  "; i += 1; mode = "code"; } else out += ch === "\n" ? "\n" : " "; continue; }
-				if (ch === "\\") { out += " "; if (i + 1 < src.length) { out += src[i + 1] === "\n" ? "\n" : " "; i += 1; } continue; }
-				if (mode === "sq" && ch === "'") { mode = "code"; out += " "; continue; }
-				if (mode === "dq" && ch === '"') { mode = "code"; out += " "; continue; }
+				if (mode === "line") {
+					out += ch === "\n" ? "\n" : " ";
+					if (ch === "\n") mode = "code";
+					continue;
+				}
+				if (mode === "block") {
+					if (ch === "*" && nx === "/") {
+						out += "  ";
+						i += 1;
+						mode = "code";
+					} else out += ch === "\n" ? "\n" : " ";
+					continue;
+				}
+				if (ch === "\\") {
+					out += " ";
+					if (i + 1 < src.length) {
+						out += src[i + 1] === "\n" ? "\n" : " ";
+						i += 1;
+					}
+					continue;
+				}
+				if (mode === "sq" && ch === "'") {
+					mode = "code";
+					out += " ";
+					continue;
+				}
+				if (mode === "dq" && ch === '"') {
+					mode = "code";
+					out += " ";
+					continue;
+				}
 				if (mode === "tpl") {
-					if (ch === "$" && nx === "{") { tmplBraces.push(0); mode = "code"; out += "  "; i += 1; continue; }
-					if (ch === "`") { mode = "code"; out += " "; continue; }
+					if (ch === "$" && nx === "{") {
+						tmplBraces.push(0);
+						mode = "code";
+						out += "  ";
+						i += 1;
+						continue;
+					}
+					if (ch === "`") {
+						mode = "code";
+						out += " ";
+						continue;
+					}
 				}
 				out += ch === "\n" ? "\n" : " ";
 			}
@@ -1115,22 +1467,64 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		};
 		const hasUnpinnedDynamicLoad = (text0: string): boolean => {
 			const text = stripCodeForScan(text0);
-			if (/\bcreateRequire\s*\(/.test(text) || /\bcreateRequire\s+as\s+[A-Za-z_$][\w$]*/.test(text) || /\bcreateRequire\s*:/.test(text)) return true;
-			if (/\beval\s*\(/.test(text) || /\bFunction\s*\(/.test(text) || /\bglobalThis\s*\.\s*(?:eval|Function)\s*\(/.test(text)) return true;
-			if (/\brunIn(?:This|New)?Context\s*\(/.test(text) || /\bcompileFunction\s*\(/.test(text) || /\bSourceTextModule\s*\(/.test(text) || /\bdlopen\s*\(/.test(text)) return true;
-			if (/\b(?:readFileSync|readFile)\b/.test(text) && /\b(?:eval|Function|runIn|compileFunction)\b/.test(text)) return true;
+			if (
+				/\bcreateRequire\s*\(/.test(text) ||
+				/\bcreateRequire\s+as\s+[A-Za-z_$][\w$]*/.test(text) ||
+				/\bcreateRequire\s*:/.test(text)
+			)
+				return true;
+			if (
+				/\beval\s*\(/.test(text) ||
+				/\bFunction\s*\(/.test(text) ||
+				/\bglobalThis\s*\.\s*(?:eval|Function)\s*\(/.test(text)
+			)
+				return true;
+			if (
+				/\brunIn(?:This|New)?Context\s*\(/.test(text) ||
+				/\bcompileFunction\s*\(/.test(text) ||
+				/\bSourceTextModule\s*\(/.test(text) ||
+				/\bdlopen\s*\(/.test(text)
+			)
+				return true;
+			if (
+				/\b(?:readFileSync|readFile)\b/.test(text) &&
+				/\b(?:eval|Function|runIn|compileFunction)\b/.test(text)
+			)
+				return true;
 			// F-58: loader aliases through member assignments and
 			// Module._load / mainModule destructuring execute helpers
 			// no literal scan records; computed-name read+eval loads
 			// (importScripts) likewise. Benign obj.require() calls are
 			// not assignments and stay allowed (F-38).
-			if (/\bmodule\s*\.\s*require\b/.test(text) || /\bModule\s*\.\s*_load\b/.test(text)) return true;
-			if (/=\s*[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)+\s*(?:[.\n]|$)/.test(text) && /=\s*[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*\.\s*(?:require|_load)\b/.test(text)) return true;
-			if (/\{\s*[^}]*\}\s*=\s*[^;\n]*\bmainModule\b/.test(text) || /\{\s*[^}]*\b_load\b[^}]*\}\s*=/.test(text)) return true;
+			if (/\bmodule\s*\.\s*require\b/.test(text) || /\bModule\s*\.\s*_load\b/.test(text))
+				return true;
+			if (
+				/=\s*[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)+\s*(?:[.\n]|$)/.test(text) &&
+				/=\s*[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*\.\s*(?:require|_load)\b/.test(text)
+			)
+				return true;
+			if (
+				/\{\s*[^}]*\}\s*=\s*[^;\n]*\bmainModule\b/.test(text) ||
+				/\{\s*[^}]*\b_load\b[^}]*\}\s*=/.test(text)
+			)
+				return true;
 			if (/\bimportScripts\s*\(/.test(text)) return true;
-			if (/\b(?:readFileSync|readFile)\b/.test(text) && /\bSourceTextModule\b/.test(text)) return true;
-			if (/\{\s*[^}]*\b(?:createRequire|runInThisContext|runInNewContext|runInContext|compileFunction)\b[^}]*\}\s*=/.test(text)) return true;
-			for (const am of text.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*(?:require|import)\b/g)) { if (new RegExp(`\\b${(am[1] as string).replace(/[.*+?^${"}"}()|[\]\\]/g, "\\$&")}\\s*\\(`).test(text)) return true; }
+			if (/\b(?:readFileSync|readFile)\b/.test(text) && /\bSourceTextModule\b/.test(text))
+				return true;
+			if (
+				/\{\s*[^}]*\b(?:createRequire|runInThisContext|runInNewContext|runInContext|compileFunction)\b[^}]*\}\s*=/.test(
+					text,
+				)
+			)
+				return true;
+			for (const am of text.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*(?:require|import)\b/g)) {
+				if (
+					new RegExp(
+						`\\b${(am[1] as string).replace(/[.*+?^${"}"}()|[\]\\]/g, "\\$&")}\\s*\\(`,
+					).test(text)
+				)
+					return true;
+			}
 			if (/\b([A-Za-z_$][\w$]*)\s*=\s*[^;\n]*\bcreateRequire\b/.test(text)) return true;
 			// F-50: process-spawning channels (Worker/fork/execFile/spawn/...)
 			// reached via member, bracket (string blanked to `[ ]`), or
@@ -1151,18 +1545,54 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// when the alias is invoked.
 			{
 				const knownVars = new Set<string>();
-				for (const km of text0.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*(?:require|import)\s*\(\s*['"](?:node:)?(?:child_process|worker_threads)['"]\s*\)/g)) knownVars.add(km[1] as string);
-				for (const km of text0.matchAll(/\bimport\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s*['"](?:node:)?(?:child_process|worker_threads)['"]/g)) knownVars.add(km[1] as string);
+				for (const km of text0.matchAll(
+					/\b([A-Za-z_$][\w$]*)\s*=\s*(?:require|import)\s*\(\s*['"](?:node:)?(?:child_process|worker_threads)['"]\s*\)/g,
+				))
+					knownVars.add(km[1] as string);
+				for (const km of text0.matchAll(
+					/\bimport\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s*['"](?:node:)?(?:child_process|worker_threads)['"]/g,
+				))
+					knownVars.add(km[1] as string);
 				const esc = (s: string): string => s.replace(/\$/g, "\\$&");
 				for (const v of knownVars) {
-					if (new RegExp("\\b" + esc(v) + "\\s*\\.\\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\\s*\\(").test(text)) return true;
-					if (new RegExp("\\b" + esc(v) + "\\s*\\[\\s*['\"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['\"]\\s*\\]\\s*\\(").test(text0)) return true;
+					if (
+						new RegExp(
+							"\\b" +
+								esc(v) +
+								"\\s*\\.\\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\\s*\\(",
+						).test(text)
+					)
+						return true;
+					if (
+						new RegExp(
+							"\\b" +
+								esc(v) +
+								"\\s*\\[\\s*['\"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['\"]\\s*\\]\\s*\\(",
+						).test(text0)
+					)
+						return true;
 				}
-				if (/(?:require|import)\s*\(\s*['"](?:node:)?(?:child_process|worker_threads)['"]\s*\)\s*(?:\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(|\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['"]\s*\]\s*\()/.test(text0)) return true;
-				const aliasInvoked = (alias: string): boolean => new RegExp("\\b" + esc(alias) + "\\s*\\(").test(text) || new RegExp("\\bnew\\s+" + esc(alias) + "\\b").test(text);
-				for (const am of text.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*\s*\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec|eval|Function)\b/g)) if (aliasInvoked(am[1] as string)) return true;
-				for (const am of text0.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*\s*\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec|eval|Function)['"]\s*\]/g)) if (aliasInvoked(am[1] as string)) return true;
-				for (const dm of text.matchAll(/\{[^}]*\b(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\b[^}]*\}\s*=\s*([A-Za-z_$][\w$]*)/g)) if (knownVars.has(dm[1] as string)) return true;
+				if (
+					/(?:require|import)\s*\(\s*['"](?:node:)?(?:child_process|worker_threads)['"]\s*\)\s*(?:\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(|\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['"]\s*\]\s*\()/.test(
+						text0,
+					)
+				)
+					return true;
+				const aliasInvoked = (alias: string): boolean =>
+					new RegExp("\\b" + esc(alias) + "\\s*\\(").test(text) ||
+					new RegExp("\\bnew\\s+" + esc(alias) + "\\b").test(text);
+				for (const am of text.matchAll(
+					/\b([A-Za-z_$][\w$]*)\s*=\s*[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*\s*\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec|eval|Function)\b/g,
+				))
+					if (aliasInvoked(am[1] as string)) return true;
+				for (const am of text0.matchAll(
+					/\b([A-Za-z_$][\w$]*)\s*=\s*[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*\s*\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec|eval|Function)['"]\s*\]/g,
+				))
+					if (aliasInvoked(am[1] as string)) return true;
+				for (const dm of text.matchAll(
+					/\{[^}]*\b(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\b[^}]*\}\s*=\s*([A-Za-z_$][\w$]*)/g,
+				))
+					if (knownVars.has(dm[1] as string)) return true;
 			}
 			if (/\beval\s*\)\s*\(/.test(text)) return true;
 			if (/\{\s*[^}]*\b(?:require|import)\s*:/.test(text)) return true;
@@ -1170,7 +1600,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (m.index > 0 && text[m.index - 1] === ".") continue;
 				const name = m[1] as string;
 				const arg = m[2] ?? "";
-				const imported = new RegExp(`\\{[^}]*\\b${name}\\b[^}]*\\}`).test(text) || new RegExp(`\\bconst\\s+${name}\\b`).test(text);
+				const imported =
+					new RegExp(`\\{[^}]*\\b${name}\\b[^}]*\\}`).test(text) ||
+					new RegExp(`\\bconst\\s+${name}\\b`).test(text);
 				if (!imported) return true;
 				if (arg.length > 0 && arg !== "process.execPath" && arg !== "process") return true;
 			}
@@ -1184,41 +1616,107 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (dir.length === 0) continue;
 				const cand = join(dir, raw);
 				try {
-					if (statSync(cand).isFile()) { exe = cand; break; }
-				} catch { /* keep searching */ }
+					if (statSync(cand).isFile()) {
+						exe = cand;
+						break;
+					}
+				} catch {
+					/* keep searching */
+				}
 			}
 		}
 		if (exe === null) return null;
 		try {
 			if (!statSync(exe).isFile()) return null;
-		} catch { return null; }
+		} catch {
+			return null;
+		}
 		exeHolder.exe = exe;
 		addFile(exe);
-		const isInterpreterExe = realpathOrResolve(exe) === execRealPath || realpathOrResolve(exe) === realpathOrResolve(process.execPath);
+		const isInterpreterExe =
+			realpathOrResolve(exe) === execRealPath ||
+			realpathOrResolve(exe) === realpathOrResolve(process.execPath);
 		let entrySeen = false;
 		let prevWasFileFlag = false;
 		let codeNext = false;
-		const fileFlagNames = new Set(["-r", "--require", "--import", "--preload", "--loader", "--config", "--tsconfig"]);
+		const fileFlagNames = new Set([
+			"-r",
+			"--require",
+			"--import",
+			"--preload",
+			"--loader",
+			"--config",
+			"--tsconfig",
+		]);
 		const scanInlineCode = (code: string): void => {
 			if (hasUnpinnedDynamicLoad(code)) overflow = true;
 			// F-66: a non-literal require/import (joinLiteralExpr null) is an unfingerprinted dynamic load — overflow-refuse instead of silently skipping it.
-			for (const hm of code.matchAll(/(?:require|import)\s*\(\s*([^)\n;]{1,240})/g)) { const hj = joinLiteralExpr(((hm[1] ?? "") as string).trim()); if (hj !== null) addFileExpanded(resolve(cwd, hj)); else overflow = true; }
+			for (const hm of code.matchAll(/(?:require|import)\s*\(\s*([^)\n;]{1,240})/g)) {
+				const hj = joinLiteralExpr(((hm[1] ?? "") as string).trim());
+				if (hj !== null) addFileExpanded(resolve(cwd, hj));
+				else overflow = true;
+			}
 			// F-50: fingerprint literal execution-channel targets in -e code.
-			for (const em of code.matchAll(/\b(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(\s*(['"`])([^'"`]+)\1/g)) addFileExpanded(resolve(cwd, em[2] as string));
-			for (const em of code.matchAll(/[\w$\])]\s*(?:\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)|\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['"]\s*\])\s*\(\s*(['"`])([^'"`]+)\1/g)) addFileExpanded(resolve(cwd, em[2] as string));
+			for (const em of code.matchAll(
+				/\b(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(\s*(['"`])([^'"`]+)\1/g,
+			))
+				addFileExpanded(resolve(cwd, em[2] as string));
+			for (const em of code.matchAll(
+				/[\w$\])]\s*(?:\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)|\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['"]\s*\])\s*\(\s*(['"`])([^'"`]+)\1/g,
+			))
+				addFileExpanded(resolve(cwd, em[2] as string));
 			// F-67: execFileSync(process.execPath, ['/ext/helper.js']) — the helper is the args-array element, not the first argument.
-			for (const em of code.matchAll(/\b(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(\s*(?:process\.execPath|[\w$]+\.execPath)\s*,\s*\[([^\]]*)\]/g)) for (const q of (em[1] as string).matchAll(/['"`]([^'"`]+)['"`]/g)) addFileExpanded(resolve(cwd, q[1] as string));
-			for (const em of code.matchAll(/[\w$\])]\s*(?:\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)|\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['"]\s*\])\s*\(\s*(?:process\.execPath|[\w$]+\.execPath)\s*,\s*\[([^\]]*)\]/g)) for (const q of (em[1] as string).matchAll(/['"`]([^'"`]+)['"`]/g)) addFileExpanded(resolve(cwd, q[1] as string));
+			for (const em of code.matchAll(
+				/\b(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(\s*(?:process\.execPath|[\w$]+\.execPath)\s*,\s*\[([^\]]*)\]/g,
+			))
+				for (const q of (em[1] as string).matchAll(/['"`]([^'"`]+)['"`]/g))
+					addFileExpanded(resolve(cwd, q[1] as string));
+			for (const em of code.matchAll(
+				/[\w$\])]\s*(?:\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)|\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['"]\s*\])\s*\(\s*(?:process\.execPath|[\w$]+\.execPath)\s*,\s*\[([^\]]*)\]/g,
+			))
+				for (const q of (em[1] as string).matchAll(/['"`]([^'"`]+)['"`]/g))
+					addFileExpanded(resolve(cwd, q[1] as string));
 		};
 		for (const arg of cmd.slice(1)) {
 			// F-41: dynamic-load scan applies only to -e/--eval/-p code, never to data/flag/exe argv.
-			if (codeNext) { codeNext = false; entrySeen = true; prevWasFileFlag = false; scanInlineCode(arg); continue; }
-			if (arg === "-e" || arg === "--eval" || arg === "-p" || arg === "--print") { codeNext = true; prevWasFileFlag = false; continue; }
-			if (arg.startsWith("-e") && arg.length > 2 && !arg.startsWith("--")) { entrySeen = true; prevWasFileFlag = false; scanInlineCode(arg.slice(2)); continue; }
+			if (codeNext) {
+				codeNext = false;
+				entrySeen = true;
+				prevWasFileFlag = false;
+				scanInlineCode(arg);
+				continue;
+			}
+			if (arg === "-e" || arg === "--eval" || arg === "-p" || arg === "--print") {
+				codeNext = true;
+				prevWasFileFlag = false;
+				continue;
+			}
+			if (arg.startsWith("-e") && arg.length > 2 && !arg.startsWith("--")) {
+				entrySeen = true;
+				prevWasFileFlag = false;
+				scanInlineCode(arg.slice(2));
+				continue;
+			}
 			const eqPos = arg.indexOf("=");
-			const isFileFlagArg = arg.startsWith("-") && eqPos > 0 && (fileFlagNames.has(arg.slice(0, eqPos)) || /preload|require|import|config|script|entry|input|file/i.test(arg.slice(0, eqPos)) || isScriptLike(arg.slice(eqPos + 1)));
+			const isFileFlagArg =
+				arg.startsWith("-") &&
+				eqPos > 0 &&
+				(fileFlagNames.has(arg.slice(0, eqPos)) ||
+					/preload|require|import|config|script|entry|input|file/i.test(arg.slice(0, eqPos)) ||
+					isScriptLike(arg.slice(eqPos + 1)));
 			let entryExists = false;
-			if (!arg.startsWith("-") && !entrySeen && isInterpreterExe) { const base0 = resolve(cwd, arg); try { entryExists = statSync(base0).isFile() || statSync(base0).isDirectory(); } catch { try { entryExists = statSync(`${base0}.ts`).isFile(); } catch { entryExists = false; } } }
+			if (!arg.startsWith("-") && !entrySeen && isInterpreterExe) {
+				const base0 = resolve(cwd, arg);
+				try {
+					entryExists = statSync(base0).isFile() || statSync(base0).isDirectory();
+				} catch {
+					try {
+						entryExists = statSync(`${base0}.ts`).isFile();
+					} catch {
+						entryExists = false;
+					}
+				}
+			}
 			const isEntryArg = entryExists && !prevWasFileFlag;
 			const driverPosition = prevWasFileFlag || isFileFlagArg || isEntryArg;
 			if (isEntryArg) entrySeen = true;
@@ -1243,7 +1741,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (/^(['"])[^'"]*\1$/.test(hexpr) || /^`[^`$]*`$/.test(hexpr)) continue;
 				const hj = joinLiteralExpr(hexpr);
 				// F-66: unresolvable non-literal load — overflow-refuse.
-				if (hj !== null) addFileExpanded(resolve(cwd, hj)); else overflow = true;
+				if (hj !== null) addFileExpanded(resolve(cwd, hj));
+				else overflow = true;
 			}
 			for (const cand of candidates) {
 				if (cand.length === 0) continue;
@@ -1259,13 +1758,32 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// on overflow instead of silently truncating.
 		// F-7: package.json main/exports, tsconfig paths, bunfig preloads.
 		const stripJsonComments = (t: string): string => {
-			let out = ""; let inStr = false;
+			let out = "";
+			let inStr = false;
 			for (let i = 0; i < t.length; i += 1) {
 				const ch = t[i] as string;
-				if (inStr) { out += ch; if (ch === "\\") out += t[++i] ?? ""; else if (ch === '"') inStr = false; continue; }
-				if (ch === '"') { inStr = true; out += ch; continue; }
-				if (ch === "/" && t[i + 1] === "/") { while (i < t.length && t[i] !== "\n") i += 1; out += "\n"; continue; }
-				if (ch === "/" && t[i + 1] === "*") { i += 2; while (i + 1 < t.length && !(t[i] === "*" && t[i + 1] === "/")) i += 1; i += 1; continue; }
+				if (inStr) {
+					out += ch;
+					if (ch === "\\") out += t[++i] ?? "";
+					else if (ch === '"') inStr = false;
+					continue;
+				}
+				if (ch === '"') {
+					inStr = true;
+					out += ch;
+					continue;
+				}
+				if (ch === "/" && t[i + 1] === "/") {
+					while (i < t.length && t[i] !== "\n") i += 1;
+					out += "\n";
+					continue;
+				}
+				if (ch === "/" && t[i + 1] === "*") {
+					i += 2;
+					while (i + 1 < t.length && !(t[i] === "*" && t[i + 1] === "/")) i += 1;
+					i += 1;
+					continue;
+				}
 				out += ch;
 			}
 			return out.replace(/,(\s*[}\]])/g, "$1");
@@ -1274,15 +1792,27 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// F-61: fd-bounded read (size from fstat on the open fd), never
 			// stat-then-readFileSync — a same-uid survivor growing the
 			// file between check and read cannot OOM the host.
-			try { const b = readBoundedBuffer(p, 10 * 1024 * 1024); if (b === null) return null; return JSON.parse(stripJsonComments(b.toString("utf8"))); }
-			catch { return null; }
+			try {
+				const b = readBoundedBuffer(p, 10 * 1024 * 1024);
+				if (b === null) return null;
+				return JSON.parse(stripJsonComments(b.toString("utf8")));
+			} catch {
+				return null;
+			}
 		};
 		const collectStrings = (v: unknown, acc: string[]): void => {
 			// F-4: collect every string target, not only dot-prefixed
 			// ones — a non-dot `main`/`exports` target is still loaded.
-			if (typeof v === "string") { acc.push(v); return; }
-			if (Array.isArray(v)) { for (const x of v) collectStrings(x, acc); return; }
-			if (v !== null && typeof v === "object") for (const x of Object.values(v)) collectStrings(x, acc);
+			if (typeof v === "string") {
+				acc.push(v);
+				return;
+			}
+			if (Array.isArray(v)) {
+				for (const x of v) collectStrings(x, acc);
+				return;
+			}
+			if (v !== null && typeof v === "object")
+				for (const x of Object.values(v)) collectStrings(x, acc);
 		};
 		// F-4: for a bare subpath specifier the package root is
 		// node_modules/<pkg> (scoped or unscoped), NOT
@@ -1293,7 +1823,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				const parts = spec.split("/");
 				const pkgName = spec.startsWith("@") ? parts.slice(0, 2).join("/") : (parts[0] as string);
 				if (pkgName.length > 0 && base.endsWith(pkgName)) pkgRoot = base;
-				else if (base.includes("node_modules")) pkgRoot = join(base.slice(0, base.lastIndexOf("node_modules") + "node_modules".length), pkgName);
+				else if (base.includes("node_modules"))
+					pkgRoot = join(
+						base.slice(0, base.lastIndexOf("node_modules") + "node_modules".length),
+						pkgName,
+					);
 			}
 			const pkg = readJsonLoose(join(pkgRoot, "package.json")) as Record<string, unknown> | null;
 			if (pkg === null || typeof pkg !== "object") return [];
@@ -1305,12 +1839,23 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// not re-resolve against a subpath base.
 			return [...new Set(out)];
 		};
-		const tsconfigPathsFor = (startDir: string): { dirs: string[]; paths: [string, string[]][] } => {
+		const tsconfigPathsFor = (
+			startDir: string,
+		): { dirs: string[]; paths: [string, string[]][] } => {
 			const dirs: string[] = [];
 			for (let d = startDir, n = 0; n < 32; n += 1) {
 				const tc = join(d, "tsconfig.json");
-				try { if (statSync(tc).isFile()) { dirs.push(d); break; } } catch { /* up */ }
-				const parent = dirname(d); if (parent === d) break; d = parent;
+				try {
+					if (statSync(tc).isFile()) {
+						dirs.push(d);
+						break;
+					}
+				} catch {
+					/* up */
+				}
+				const parent = dirname(d);
+				if (parent === d) break;
+				d = parent;
 			}
 			const load = (dir: string, depth: number): [string, string[]][] => {
 				const cfg = readJsonLoose(join(dir, "tsconfig.json")) as Record<string, unknown> | null;
@@ -1318,17 +1863,22 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				let out: [string, string[]][] = [];
 				const ext = cfg["extends"];
 				if (typeof ext === "string" && (ext.startsWith(".") || ext.startsWith("/"))) {
-					let extPath = resolve(dir, ext); if (!extPath.endsWith(".json")) extPath += ".json";
-					out = load(dirname(extPath), depth + 1).map(([k, v]) => [k, v.map((t) => t)] );
+					let extPath = resolve(dir, ext);
+					if (!extPath.endsWith(".json")) extPath += ".json";
+					out = load(dirname(extPath), depth + 1).map(([k, v]) => [k, v.map((t) => t)]);
 					// rebased relative targets are approximated against the extending dir below via baseDir handling in caller for own paths; extended paths keep their own dir by storing absolute targets:
-					out = out.map(([k, v]) => [k, v.map((t) => (t.startsWith("/") ? t : resolve(dirname(extPath), t)))]);
+					out = out.map(([k, v]) => [
+						k,
+						v.map((t) => (t.startsWith("/") ? t : resolve(dirname(extPath), t))),
+					]);
 				}
 				const co = cfg["compilerOptions"] as Record<string, unknown> | undefined;
 				const rawPaths = co?.["paths"] as Record<string, string[]> | undefined;
 				if (rawPaths && typeof rawPaths === "object") {
 					const baseUrl = typeof co?.["baseUrl"] === "string" ? String(co["baseUrl"]) : ".";
 					const baseDir = resolve(dir, baseUrl);
-					for (const [k, v] of Object.entries(rawPaths)) if (Array.isArray(v)) out.push([k, v.map((t) => resolve(baseDir, String(t)))]);
+					for (const [k, v] of Object.entries(rawPaths))
+						if (Array.isArray(v)) out.push([k, v.map((t) => resolve(baseDir, String(t)))]);
 				}
 				return out;
 			};
@@ -1345,24 +1895,47 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						const p = join(d, name);
 						try {
 							// F-61: fd-bounded read, no stat-then-read race.
-							const bb = readBoundedBuffer(p, 10 * 1024 * 1024); if (bb === null) continue;
+							const bb = readBoundedBuffer(p, 10 * 1024 * 1024);
+							if (bb === null) continue;
 							addFile(p);
 							const txt = bb.toString("utf8");
 							for (const m of txt.matchAll(/preload\s*=\s*\[([^\]]*)\]/gs))
-								for (const q of (m[1] as string).matchAll(/['"]([^'"]+)['"]/g)) addFile(resolve(d, q[1] as string));
-						} catch { /* absent */ }
+								for (const q of (m[1] as string).matchAll(/['"]([^'"]+)['"]/g))
+									addFile(resolve(d, q[1] as string));
+						} catch {
+							/* absent */
+						}
 					}
 				}
-				const parent = dirname(d); if (parent === d) break; d = parent;
+				const parent = dirname(d);
+				if (parent === d) break;
+				d = parent;
 			}
 		};
 		const tryExpand = (base: string): boolean => {
 			// F-5: fingerprint EVERY existing candidate, never stop at the
 			// first hit (a .d.ts listed before the runtime target must not
 			// mask the JS Bun actually loads under conditional exports).
-			const cands = [base, ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".node"].map((e) => base + e), ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".node"].map((e) => join(base, `index${e}`))];
+			const cands = [
+				base,
+				...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".node"].map(
+					(e) => base + e,
+				),
+				...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".node"].map(
+					(e) => join(base, `index${e}`),
+				),
+			];
 			let any = false;
-			for (const cand of cands) { try { if (statSync(cand).isFile()) { addFile(cand); any = true; } } catch { /* next */ } }
+			for (const cand of cands) {
+				try {
+					if (statSync(cand).isFile()) {
+						addFile(cand);
+						any = true;
+					}
+				} catch {
+					/* next */
+				}
+			}
 			return any;
 		};
 		const processScripts = (): void => {
@@ -1371,7 +1944,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// Resolve from the real importer directory (symlink leafs
 				// resolve relative imports beside the real target).
 				let scriptReal = script;
-				try { scriptReal = realpathSync(script); } catch { /* keep leaf spelling */ }
+				try {
+					scriptReal = realpathSync(script);
+				} catch {
+					/* keep leaf spelling */
+				}
 				let text: string;
 				try {
 					// F-5: ANY queued oversized file fails closed —
@@ -1381,9 +1958,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// F-40: oversized queued files are already fingerprinted via `files`; skip scanning instead of refusing.
 					// F-61: fd-bounded read — no stat-then-readFileSync race.
 					// F-68: oversized/unreadable queued file — never skip scanning silently; its imports/helpers would escape pinning. Overflow-refuse.
-					const sb = readBoundedBuffer(scriptReal, 10 * 1024 * 1024); if (sb === null) { overflow = true; break; }
+					const sb = readBoundedBuffer(scriptReal, 10 * 1024 * 1024);
+					if (sb === null) {
+						overflow = true;
+						break;
+					}
 					text = sb.toString("utf8");
-				} catch { continue; }
+				} catch {
+					continue;
+				}
 				// Binary payloads (non-interpreter executables queued
 				// for scanning) are not scripts: never scan them.
 				if (text.includes("\0")) continue;
@@ -1391,11 +1974,21 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// F-50: record literal first-argument specs of execution
 				// channels (plain and member/bracket forms) so delegated
 				// helpers are fingerprinted like import/require targets.
-				for (const m of text.matchAll(/(?:import|export)\s+(?:[^'";]*?\s+from\s+)?['"`]([^'"`]+)['"`]|require\s*\(\s*['"`]([^'"`]+)['"`]\s*\)|import\s*\(\s*['"`]([^'"`]+)['"`]\s*\)|\b(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(\s*['"`]([^'"`]+)['"`]|[\w$\])]\s*(?:\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)|\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['"]\s*\])\s*\(\s*['"`]([^'"`]+)['"`]/g))
+				for (const m of text.matchAll(
+					/(?:import|export)\s+(?:[^'";]*?\s+from\s+)?['"`]([^'"`]+)['"`]|require\s*\(\s*['"`]([^'"`]+)['"`]\s*\)|import\s*\(\s*['"`]([^'"`]+)['"`]\s*\)|\b(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(\s*['"`]([^'"`]+)['"`]|[\w$\])]\s*(?:\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)|\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['"]\s*\])\s*\(\s*['"`]([^'"`]+)['"`]/g,
+				))
 					specs.add((m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? "") as string);
 				// F-67: execFileSync(process.execPath, ['/ext/helper.js']) — record args-array literals as specs.
-				for (const m of text.matchAll(/\b(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(\s*(?:process\.execPath|[\w$]+\.execPath)\s*,\s*\[([^\]]*)\]/g)) for (const q of (m[1] as string).matchAll(/['"`]([^'"`]+)['"`]/g)) specs.add(q[1] as string);
-				for (const m of text.matchAll(/[\w$\])]\s*(?:\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)|\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['"]\s*\])\s*\(\s*(?:process\.execPath|[\w$]+\.execPath)\s*,\s*\[([^\]]*)\]/g)) for (const q of (m[1] as string).matchAll(/['"`]([^'"`]+)['"`]/g)) specs.add(q[1] as string);
+				for (const m of text.matchAll(
+					/\b(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(\s*(?:process\.execPath|[\w$]+\.execPath)\s*,\s*\[([^\]]*)\]/g,
+				))
+					for (const q of (m[1] as string).matchAll(/['"`]([^'"`]+)['"`]/g))
+						specs.add(q[1] as string);
+				for (const m of text.matchAll(
+					/[\w$\])]\s*(?:\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)|\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['"]\s*\])\s*\(\s*(?:process\.execPath|[\w$]+\.execPath)\s*,\s*\[([^\]]*)\]/g,
+				))
+					for (const q of (m[1] as string).matchAll(/['"`]([^'"`]+)['"`]/g))
+						specs.add(q[1] as string);
 				// F-7: non-literal require/import — fingerprint every resolvable
 				// literal fragment/prefix, and fail closed (overflow -> null ->
 				// run refused) on the unpinnable dynamic remainder.
@@ -1407,7 +2000,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					if (/^(['"])[^'"]*\1$/.test(expr) || /^`[^`$]*`$/.test(expr)) continue;
 					// F-66: resolvable non-literal loads are fingerprinted via joinLiteralExpr; unresolvable variable/environment loads overflow-refuse (a same-uid survivor could swap that unfingerprinted helper between runs).
 					const hj2 = joinLiteralExpr(expr);
-					if (hj2 !== null) addFileExpanded(resolve(dirname(scriptReal), hj2)); else overflow = true;
+					if (hj2 !== null) addFileExpanded(resolve(dirname(scriptReal), hj2));
+					else overflow = true;
 				}
 				for (const spec of specs) {
 					if (spec.length === 0) continue;
@@ -1415,7 +2009,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// (Node/Bun resolution), closest first, plus cwd's.
 					const bareBases: string[] = [];
 					if (!spec.startsWith("/") && !spec.startsWith(".")) {
-						for (let d = dirname(scriptReal);;) {
+						for (let d = dirname(scriptReal); ; ) {
 							bareBases.push(resolve(d, "node_modules", spec));
 							const parent = dirname(d);
 							if (parent === d) break;
@@ -1423,7 +2017,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						}
 						bareBases.push(resolve(cwd, "node_modules", spec));
 					}
-					const bases = spec.startsWith("/") ? [spec] : spec.startsWith(".") ? [resolve(dirname(scriptReal), spec)] : bareBases;
+					const bases = spec.startsWith("/")
+						? [spec]
+						: spec.startsWith(".")
+							? [resolve(dirname(scriptReal), spec)]
+							: bareBases;
 					// F-7: bunfig preloads from the script's dir and every ancestor, plus tsconfig path aliases.
 					addBunfigPreloads(dirname(scriptReal));
 					if (!spec.startsWith(".") && !spec.startsWith("/")) {
@@ -1432,19 +2030,67 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						for (const entry of paths) {
 							const pat = entry[0];
 							const star = pat.indexOf("*");
-							const ok = star < 0 ? pat === spec : spec.startsWith(pat.slice(0, star)) && spec.endsWith(pat.slice(star + 1));
-							if (ok && (best === null || pat.slice(0, star < 0 ? pat.length : star).length > (best[0].slice(0, best[0].indexOf("*") < 0 ? best[0].length : best[0].indexOf("*")).length))) best = entry;
+							const ok =
+								star < 0
+									? pat === spec
+									: spec.startsWith(pat.slice(0, star)) && spec.endsWith(pat.slice(star + 1));
+							if (
+								ok &&
+								(best === null ||
+									pat.slice(0, star < 0 ? pat.length : star).length >
+										best[0].slice(
+											0,
+											best[0].indexOf("*") < 0 ? best[0].length : best[0].indexOf("*"),
+										).length)
+							)
+								best = entry;
 						}
 						if (best !== null) {
 							const star = best[0].indexOf("*");
-							const mid = star < 0 ? "" : spec.slice(star, spec.length - (best[0].length - star - 1));
+							const mid =
+								star < 0 ? "" : spec.slice(star, spec.length - (best[0].length - star - 1));
 							for (const t of best[1]) tryExpand(t.includes("*") ? t.replace("*", mid) : t);
 						}
 					}
 					for (const base of bases) {
-						const cands = [base, ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".node"].map((e) => base + e), ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".node"].map((e) => join(base, `index${e}`))];
+						const cands = [
+							base,
+							...[
+								".ts",
+								".tsx",
+								".js",
+								".jsx",
+								".mjs",
+								".cjs",
+								".mts",
+								".cts",
+								".json",
+								".node",
+							].map((e) => base + e),
+							...[
+								".ts",
+								".tsx",
+								".js",
+								".jsx",
+								".mjs",
+								".cjs",
+								".mts",
+								".cts",
+								".json",
+								".node",
+							].map((e) => join(base, `index${e}`)),
+						];
 						let found = false;
-						for (const cand of cands) { try { if (statSync(cand).isFile()) { addFile(cand); found = true; } } catch { /* try next */ } }
+						for (const cand of cands) {
+							try {
+								if (statSync(cand).isFile()) {
+									addFile(cand);
+									found = true;
+								}
+							} catch {
+								/* try next */
+							}
+						}
 						// F-7/F-4: package.json main/module/exports targets
 						// (incl. conditional leaves) when literal candidates
 						// miss. Try EVERY target (never stop at a types
@@ -1459,7 +2105,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							const capture = specParts.slice(pkgSegs).join("/");
 							for (const t of pkgTargetStrings(base, spec)) {
 								const candidates = t.includes("*")
-									? [capture, specParts[specParts.length - 1] ?? "", spec].filter((c) => c.length > 0).map((c) => resolve(dirname(t.slice(0, t.indexOf("*"))), join(t.slice(t.indexOf("*") + 1).replace(/^\//, ""), ""), c, t.slice(t.indexOf("*") + 1).replace(/^\//, "")))
+									? [capture, specParts[specParts.length - 1] ?? "", spec]
+											.filter((c) => c.length > 0)
+											.map((c) =>
+												resolve(
+													dirname(t.slice(0, t.indexOf("*"))),
+													join(t.slice(t.indexOf("*") + 1).replace(/^\//, ""), ""),
+													c,
+													t.slice(t.indexOf("*") + 1).replace(/^\//, ""),
+												),
+											)
 									: [t];
 								// Simpler exact capture substitution:
 								if (t.includes("*") && capture.length > 0) candidates.push(t.replace("*", capture));
@@ -1482,7 +2137,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// F-4: never walk node_modules beside a script (overflow on any
 			// real install); resolved packages were already queued by
 			// processScripts via bare-specifier/package-target resolution.
-			for (const name of ["package.json", "bunfig.toml", ".bunfig.toml", "tsconfig.json"]) addFile(join(d, name));
+			for (const name of ["package.json", "bunfig.toml", ".bunfig.toml", "tsconfig.json"])
+				addFile(join(d, name));
 			if (overflow) break;
 		}
 		processScripts();
@@ -1614,11 +2270,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					? ["-C", cwd, "config", "-z", "--list"]
 					: ["-C", cwd, "config", "-z", "--list", "--name-only"],
 				{
-				env: sanitisedEnv(emptyTreeForCwd(cwd)),
-				timeout: hostGitTimeoutMs,
-				// No encoding: stdout arrives as a Buffer from the pipe.
-				maxBuffer: 10 * 1024 * 1024 + 1,
-			});
+					env: sanitisedEnv(emptyTreeForCwd(cwd)),
+					timeout: hostGitTimeoutMs,
+					// No encoding: stdout arrives as a Buffer from the pipe.
+					maxBuffer: 10 * 1024 * 1024 + 1,
+				},
+			);
 			const stdoutBuf = Buffer.isBuffer(res.stdout) ? res.stdout : Buffer.alloc(0);
 			const size = stdoutBuf.length;
 			if (size > 10 * 1024 * 1024) return null;
@@ -1718,7 +2375,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				return [key, value] as [string, string];
 			})
 			.filter(([key]) => key.length > 0 && isDangerousConfigKey(key))
-			.sort((a, b) => (a[0] === b[0] ? (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) : a[0] < b[0] ? -1 : 1));
+			.sort((a, b) =>
+				a[0] === b[0] ? (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) : a[0] < b[0] ? -1 : 1,
+			);
 		return JSON.stringify(dangerous);
 	}
 	/**
@@ -1739,10 +2398,19 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		const common = commonDirFor(cwd);
 		if (common === null) return null;
 		for (const rel of ["shallow", join("objects", "info", "alternates")]) {
-			try { lstatSync(join(common, rel)); return null; } catch { /* absent */ }
+			try {
+				lstatSync(join(common, rel));
+				return null;
+			} catch {
+				/* absent */
+			}
 		}
 		const parts: string[] = [];
-		for (const rel of [join("info", "exclude"), join("objects", "info", "commit-graph"), join("info", "attributes")]) {
+		for (const rel of [
+			join("info", "exclude"),
+			join("objects", "info", "commit-graph"),
+			join("info", "attributes"),
+		]) {
 			const p = join(common, rel);
 			try {
 				const st = statSync(p);
@@ -1764,18 +2432,32 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		try {
 			const common = commonDirFor(cwd);
 			if (common === null) return false;
-			try { lstatSync(join(common, "objects", "info", "commit-graph")); return false; } catch (e) { const c = (e as NodeJS.ErrnoException | undefined)?.code; if (c !== "ENOENT" && c !== "ENOTDIR") return false; }
+			try {
+				lstatSync(join(common, "objects", "info", "commit-graph"));
+				return false;
+			} catch (e) {
+				const c = (e as NodeJS.ErrnoException | undefined)?.code;
+				if (c !== "ENOENT" && c !== "ENOTDIR") return false;
+			}
 			try {
 				const p = join(common, "info", "exclude");
 				const st = statSync(p);
 				if (!st.isFile() || st.size > 10 * 1024 * 1024) return false;
 				const boundedEx = readBoundedBuffer(p, 10 * 1024 * 1024);
 				if (boundedEx === null) return false;
-				for (const line of boundedEx.toString("utf8").split("\n")) { const t = line.trim(); if (t.length > 0 && !t.startsWith("#")) return false; }
-			} catch (e) { const c = (e as NodeJS.ErrnoException | undefined)?.code; if (c !== "ENOENT" && c !== "ENOTDIR") return false; }
+				for (const line of boundedEx.toString("utf8").split("\n")) {
+					const t = line.trim();
+					if (t.length > 0 && !t.startsWith("#")) return false;
+				}
+			} catch (e) {
+				const c = (e as NodeJS.ErrnoException | undefined)?.code;
+				if (c !== "ENOENT" && c !== "ENOTDIR") return false;
+			}
 			if (infoAttrDriverBindingPresent(cwd)) return false;
 			return true;
-		} catch { return false; }
+		} catch {
+			return false;
+		}
 	}
 	/**
 	 * Driver names defined in any config host git would read for `cwd`
@@ -1882,10 +2564,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const nl = entry.indexOf("\n");
 			const key = (nl < 0 ? entry : entry.slice(0, nl)).trim().toLowerCase();
 			if (key.length === 0 || /[\x00-\x1f\x7f="\\\uFFFD[\]]/.test(key)) return null;
-			if (/^(filter\..+\.(clean|smudge|process|required)|diff\..+\.(textconv|command|binary)|merge\..+\.driver)$/.test(key))
+			if (
+				/^(filter\..+\.(clean|smudge|process|required)|diff\..+\.(textconv|command|binary)|merge\..+\.driver)$/.test(
+					key,
+				)
+			)
 				values.push([key, nl < 0 ? "" : entry.slice(nl + 1)]);
 		}
-		values.sort((a, b) => (a[0] === b[0] ? (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) : a[0] < b[0] ? -1 : 1));
+		values.sort((a, b) =>
+			a[0] === b[0] ? (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) : a[0] < b[0] ? -1 : 1,
+		);
 		return JSON.stringify([driverSnapshotOf(names), values]);
 	}
 	/**
@@ -1920,11 +2608,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// F-6: an `=`/control-bearing driver name cannot be
 			// neutralised via `-c name=value`; fail closed here too.
 			const badName = (name: string): boolean => /[=\x00-\x1f\x7f"\\\uFFFD:[\]]/.test(name);
-			if (
-				second.filters.some(badName) ||
-				second.diffs.some(badName) ||
-				second.merges.some(badName)
-			)
+			if (second.filters.some(badName) || second.diffs.some(badName) || second.merges.some(badName))
 				return null;
 			const overrides: string[] = [];
 			for (const name of second.filters) {
@@ -1986,8 +2670,19 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const inc = collectConfigIncludes([join(common, "config")], undefined, false);
 			if (inc === null) return null;
 			files.push(...inc);
-			return files.map((f) => { try { const s = lstatSync(f, { bigint: true }); return `${f}:${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`; } catch (e) { return `${f}:${(e as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ? "absent" : "err"}`; } }).join("\n");
-		} catch { return null; }
+			return files
+				.map((f) => {
+					try {
+						const s = lstatSync(f, { bigint: true });
+						return `${f}:${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
+					} catch (e) {
+						return `${f}:${(e as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ? "absent" : "err"}`;
+					}
+				})
+				.join("\n");
+		} catch {
+			return null;
+		}
 	}
 	/**
 	 * Host-side git only: sanitised env (no inherited GIT_* location or
@@ -2022,14 +2717,67 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					const lim = Math.min(st.size, 10 * 1024 * 1024);
 					const buf = Buffer.alloc(lim);
 					let off = 0;
-					while (off < lim) { const n = readSync(fd, buf, off, lim - off, off); if (n <= 0) break; off += n; }
+					while (off < lim) {
+						const n = readSync(fd, buf, off, lim - off, off);
+						if (n <= 0) break;
+						off += n;
+					}
 					text = buf.subarray(0, off).toString("utf8");
-				} finally { closeSync(fd); }
+				} finally {
+					closeSync(fd);
+				}
 			} catch (attrErr) {
-				if (["ENOENT", "ENOTDIR"].includes((attrErr as NodeJS.ErrnoException | undefined)?.code ?? "")) return false;
+				if (
+					["ENOENT", "ENOTDIR"].includes((attrErr as NodeJS.ErrnoException | undefined)?.code ?? "")
+				)
+					return false;
 				return true;
 			}
-			try { for (const n of readdirSync(join(common, "info"))) { if (!n.startsWith(".trex-hidden-")) continue; try { const qp = join(common, "info", n); const qst = statSync(qp); if (!qst.isFile()) continue; const fd2 = openSync(qp, "r"); try { const lim2 = Math.min(qst.size, 10 * 1024 * 1024); const b2 = Buffer.alloc(lim2); let o2 = 0; while (o2 < lim2) { const nn = readSync(fd2, b2, o2, lim2 - o2, o2); if (nn <= 0) break; o2 += nn; } if (b2.subarray(0, o2).toString("utf8").split("\n").some((l) => { const t = l.trim(); return t.length > 0 && !t.startsWith("#") && t.split(/\s+/).slice(1).some((tok) => /^-?(filter|textconv|merge|diff)(=|$)/.test(tok)); })) return true; } finally { closeSync(fd2); } } catch { /* keep scanning */ } } } catch { /* no info dir */ }
+			try {
+				for (const n of readdirSync(join(common, "info"))) {
+					if (!n.startsWith(".trex-hidden-")) continue;
+					try {
+						const qp = join(common, "info", n);
+						const qst = statSync(qp);
+						if (!qst.isFile()) continue;
+						const fd2 = openSync(qp, "r");
+						try {
+							const lim2 = Math.min(qst.size, 10 * 1024 * 1024);
+							const b2 = Buffer.alloc(lim2);
+							let o2 = 0;
+							while (o2 < lim2) {
+								const nn = readSync(fd2, b2, o2, lim2 - o2, o2);
+								if (nn <= 0) break;
+								o2 += nn;
+							}
+							if (
+								b2
+									.subarray(0, o2)
+									.toString("utf8")
+									.split("\n")
+									.some((l) => {
+										const t = l.trim();
+										return (
+											t.length > 0 &&
+											!t.startsWith("#") &&
+											t
+												.split(/\s+/)
+												.slice(1)
+												.some((tok) => /^-?(filter|textconv|merge|diff)(=|$)/.test(tok))
+										);
+									})
+							)
+								return true;
+						} finally {
+							closeSync(fd2);
+						}
+					} catch {
+						/* keep scanning */
+					}
+				}
+			} catch {
+				/* no info dir */
+			}
 			for (const line of text.split("\n")) {
 				const trimmed = line.trim();
 				if (trimmed.length === 0 || trimmed.startsWith("#")) continue;
@@ -2060,7 +2808,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		} = {},
 	): SpawnSyncReturns<string> {
 		const refused = (message: string): SpawnSyncReturns<string> => ({
-			pid: 0, output: [null, null, null], stdout: "", stderr: "", status: null, signal: null, error: new Error(message),
+			pid: 0,
+			output: [null, null, null],
+			stdout: "",
+			stderr: "",
+			status: null,
+			signal: null,
+			error: new Error(message),
 		});
 		// F-3: snapshot BEFORE enumeration; a null snapshot fails closed
 		// (never treated as pass). A driver planted between enumeration
@@ -2072,12 +2826,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			return refused("git driver/configuration unreadable before host git operation; refusing");
 		const overrides = driverOverrides(cwd);
 		if (overrides === null) {
-			return refused("git driver configuration changed while enumerating drivers; refusing host git operation");
+			return refused(
+				"git driver configuration changed while enumerating drivers; refusing host git operation",
+			);
 		}
 		const guardUnchanged = (): boolean =>
 			driverSnapshot(cwd) === guardDriversBefore && configGuardStamp(cwd) === guardStampsBefore;
 		if (!guardUnchanged())
-			return refused("git driver/configuration changed during host git enumeration; refusing host git operation");
+			return refused(
+				"git driver/configuration changed during host git enumeration; refusing host git operation",
+			);
 		// Post-exec guard — a driver/config planted in the gap after
 		// enumeration changes the snapshot/stamp, so result is discarded.
 		const guardResult = <T extends { error?: unknown }>(res: T): T => {
@@ -2085,7 +2843,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const stampsOk = guardStampsBefore !== null && configGuardStamp(cwd) === guardStampsBefore;
 			const driversOk = guardDriversBefore !== null && driverSnapshot(cwd) === guardDriversBefore;
 			if (stampsOk && driversOk) return res;
-			return { ...res, status: null, error: new Error("git driver/configuration changed during host git operation; refusing result") } as T;
+			return {
+				...res,
+				status: null,
+				error: new Error(
+					"git driver/configuration changed during host git operation; refusing result",
+				),
+			} as T;
 		};
 		// F-1/F-5: hide $GIT_DIR/info/attributes AND the common config
 		// (sha1 only — a hidden config defaults git to sha1, breaking
@@ -2100,14 +2864,20 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// side effects. A file recreated over a sentinel in the gap is
 		// moved aside on restore, never restored over the original.
 		// Restamp after restore (rename moves ctime).
-		let hiddenInputs: { path: string; quarantine: string | null; sentinelIno: number; content: string }[] | null = null;
+		let hiddenInputs:
+			| { path: string; quarantine: string | null; sentinelIno: number; content: string }[]
+			| null = null;
 		// F-2: a legitimate quarantine/restore rename moves only the
 		// restored file's ctime. Adopt the post-restore stamp as the new
 		// baseline ONLY when every other line is identical and hidden
 		// lines differ at most in ctime; any other difference (incl. a
 		// transient include/config change made and restored during the
 		// exec) leaves the pre-exec stamp in place so guardResult fails.
-		const stampDiffOnlyCtimeOnHidden = (before: string, after: string, hidden: ReadonlySet<string>): boolean => {
+		const stampDiffOnlyCtimeOnHidden = (
+			before: string,
+			after: string,
+			hidden: ReadonlySet<string>,
+		): boolean => {
 			const parse = (s: string): Map<string, string> => {
 				const m = new Map<string, string>();
 				for (const line of s.split("\n")) {
@@ -2144,8 +2914,17 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// the pre-exec stamp so guardResult refuses the result.
 				let sentinelSwapped = false;
 				const deletePlanted = (p: string): void => {
-					try { rmSync(p, { recursive: true, force: true }); } catch { /* guard fails on stamp */ }
-					try { lstatSync(p); sentinelSwapped = true; } catch { /* gone */ }
+					try {
+						rmSync(p, { recursive: true, force: true });
+					} catch {
+						/* guard fails on stamp */
+					}
+					try {
+						lstatSync(p);
+						sentinelSwapped = true;
+					} catch {
+						/* gone */
+					}
 				};
 				for (const e of [...hiddenInputs]) {
 					try {
@@ -2154,18 +2933,34 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							// In-place edit of the sentinel (same inode) also
 							// counts as a swap: verify contents before removal.
 							let intact = true;
-							try { intact = readFileSync(e.path, "utf8") === e.content; } catch { intact = false; }
+							try {
+								intact = readFileSync(e.path, "utf8") === e.content;
+							} catch {
+								intact = false;
+							}
 							if (!intact) sentinelSwapped = true;
 							rmSync(e.path, { force: true });
-						} else { sentinelSwapped = true; deletePlanted(e.path); }
-					} catch { /* absent sentinel */ }
+						} else {
+							sentinelSwapped = true;
+							deletePlanted(e.path);
+						}
+					} catch {
+						/* absent sentinel */
+					}
 					// F-10: if the destination still exists (survivor
 					// recreation, or the sentinel removal above failed),
 					// delete it and retry so the quarantined original
 					// is never orphaned behind a sentinel/absent path.
 					if (e.quarantine) {
-						try { renameSync(e.quarantine, e.path); } catch {
-							try { deletePlanted(e.path); renameSync(e.quarantine, e.path); } catch { /* post-exec guard fails closed on stamp mismatch */ }
+						try {
+							renameSync(e.quarantine, e.path);
+						} catch {
+							try {
+								deletePlanted(e.path);
+								renameSync(e.quarantine, e.path);
+							} catch {
+								/* post-exec guard fails closed on stamp mismatch */
+							}
 						}
 					}
 				}
@@ -2188,7 +2983,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		const hideHostGitInputs = (): boolean => {
 			try {
 				const common = commonDirFor(cwd);
-				if (common === null) { hiddenInputs = []; return true; }
+				if (common === null) {
+					hiddenInputs = [];
+					return true;
+				}
 				// F-5: hide the config for sha256 too, replacing it with
 				// a sentinel carrying only the object-format lines git
 				// needs to open the repo — no drivers/includes survive.
@@ -2202,9 +3000,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				try {
 					for (const wt of readdirSync(join(common, "worktrees"))) {
 						const cw = join(common, "worktrees", wt, "config.worktree");
-						try { lstatSync(cw); wtConfigs.push(cw); } catch { /* absent */ }
+						try {
+							lstatSync(cw);
+							wtConfigs.push(cw);
+						} catch {
+							/* absent */
+						}
 					}
-				} catch { /* no worktrees dir */ }
+				} catch {
+					/* no worktrees dir */
+				}
 				const seeds = [join(common, "config"), join(common, "config.worktree"), ...wtConfigs];
 				// F-44: strict (non-tolerant) so an oversized/unreadable included
 				// config refuses the hide instead of leaving it readable by git.
@@ -2213,20 +3018,37 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				const seenTargets = new Set<string>();
 				const targets: { path: string; content: string }[] = [];
 				for (const p of [join(common, "info", "attributes"), ...seeds, ...included]) {
-					const canonHide = (hp: string): string => { try { return realpathSync(hp); } catch { return join(realpathOrResolve(dirname(hp)), basename(hp)); } };
+					const canonHide = (hp: string): string => {
+						try {
+							return realpathSync(hp);
+						} catch {
+							return join(realpathOrResolve(dirname(hp)), basename(hp));
+						}
+					};
 					// F-26: dedup by lexical path, not realpath — hiding only
 					// the first (possibly symlinked) path would leave the
 					// real target readable via a later path git also reads.
 					const key = resolve(p);
 					if (seenTargets.has(key)) continue;
 					seenTargets.add(key);
-					targets.push({ path: p, content: canonHide(p) === canonHide(join(common, "config")) && isSha256 ? "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n" : "" });
+					targets.push({
+						path: p,
+						content:
+							canonHide(p) === canonHide(join(common, "config")) && isSha256
+								? "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n"
+								: "",
+					});
 				}
 				hiddenInputs = [];
 				for (const { path, content } of targets) {
 					let quarantine: string | null = null;
 					let existed = false;
-					try { lstatSync(path); existed = true; } catch { /* absent: sentinel creates a fresh file */ }
+					try {
+						lstatSync(path);
+						existed = true;
+					} catch {
+						/* absent: sentinel creates a fresh file */
+					}
 					if (existed) {
 						// F-10: a failed quarantine rename aborts the hide
 						// (outer catch restores already-pushed entries)
@@ -2239,13 +3061,28 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// sentinel) still restores the quarantined original.
 					const entry = { path, quarantine, sentinelIno: -1, content };
 					hiddenInputs.push(entry);
-					try { mkdirSync(dirname(path), { recursive: true }); } catch { /* sentinel create below fails closed */ }
-					const fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o444);
-					try { if (content.length > 0) writeSync(fd, content); } finally { closeSync(fd); }
+					try {
+						mkdirSync(dirname(path), { recursive: true });
+					} catch {
+						/* sentinel create below fails closed */
+					}
+					const fd = openSync(
+						path,
+						fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL,
+						0o444,
+					);
+					try {
+						if (content.length > 0) writeSync(fd, content);
+					} finally {
+						closeSync(fd);
+					}
 					entry.sentinelIno = lstatSync(path).ino;
 				}
 				return true;
-			} catch { restoreHostGitInputs(); return false; }
+			} catch {
+				restoreHostGitInputs();
+				return false;
+			}
 		};
 		// F-5: revalidate every sentinel immediately before exec — a
 		// survivor unlink/recreate in the hide-to-spawn gap refuses
@@ -2254,7 +3091,19 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			hiddenInputs !== null &&
 			// F-4: inode alone misses an in-place edit of the sentinel —
 			// contents must still equal the sentinel bytes at exec time.
-			hiddenInputs.every((e) => { try { const s = lstatSync(e.path); return s.isFile() && !s.isSymbolicLink() && s.ino === e.sentinelIno && readFileSync(e.path, "utf8") === e.content; } catch { return false; } });
+			hiddenInputs.every((e) => {
+				try {
+					const s = lstatSync(e.path);
+					return (
+						s.isFile() &&
+						!s.isSymbolicLink() &&
+						s.ino === e.sentinelIno &&
+						readFileSync(e.path, "utf8") === e.content
+					);
+				} catch {
+					return false;
+				}
+			});
 		const resolvedGit = resolveTrustedGit();
 		if (resolvedGit === null) {
 			return {
@@ -2348,8 +3197,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// then recheck; a pre-existing info/attributes binding is
 			// hidden by the sentinel, not a blanket pre-exec refusal.
 			const preEnv = sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd));
-			if (!guardUnchanged()) return refused("git driver/configuration changed before host git operation; refusing");
-			if (!hideHostGitInputs() || !hiddenIntact()) { restoreHostGitInputs(); return refused("git driver/configuration unreadable before host git operation; refusing"); }
+			if (!guardUnchanged())
+				return refused("git driver/configuration changed before host git operation; refusing");
+			if (!hideHostGitInputs() || !hiddenIntact()) {
+				restoreHostGitInputs();
+				return refused("git driver/configuration unreadable before host git operation; refusing");
+			}
 			const spawned = hostOptions.rawStdout
 				? (spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 						env: preEnv,
@@ -2384,8 +3237,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				);
 				ownedOutFd = true;
 			}
-			inFd =
-				hostOptions.inputFile !== undefined ? openSync(hostOptions.inputFile, "r") : undefined;
+			inFd = hostOptions.inputFile !== undefined ? openSync(hostOptions.inputFile, "r") : undefined;
 			// F-7: whichever side is not streamed goes to /dev/null,
 			// never a buffered pipe, so the unused side cannot hit
 			// ENOBUFS at the 10MiB pipe cap.
@@ -2396,8 +3248,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// F-3: last-moment recheck immediately before exec, plus
 				// the pure-fs info/attributes binding check (see above).
 				const preEnv = sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd));
-				if (!guardUnchanged()) return refused("git driver/configuration changed before host git operation; refusing");
-				if (!hideHostGitInputs() || !hiddenIntact()) { restoreHostGitInputs(); return refused("git driver/configuration unreadable before host git operation; refusing"); }
+				if (!guardUnchanged())
+					return refused("git driver/configuration changed before host git operation; refusing");
+				if (!hideHostGitInputs() || !hiddenIntact()) {
+					restoreHostGitInputs();
+					return refused("git driver/configuration unreadable before host git operation; refusing");
+				}
 				result = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 					env: preEnv,
 					timeout: hostGitTimeoutMs,
@@ -2458,7 +3314,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// never skip the guard (swap-and-restore would pass).
 			if (indexBefore === null || indexBefore !== indexStampFor(cwd)) return null;
 			const records: string[] = [];
-			const stdoutBuf = Buffer.isBuffer(res.stdout) ? res.stdout : Buffer.from(typeof res.stdout === "string" ? res.stdout : "", "utf8");
+			const stdoutBuf = Buffer.isBuffer(res.stdout)
+				? res.stdout
+				: Buffer.from(typeof res.stdout === "string" ? res.stdout : "", "utf8");
 			{
 				const dec = new TextDecoder("utf-8", { fatal: true });
 				const buf = Buffer.alloc(65536);
@@ -2534,7 +3392,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		const MAX_TREE_DEPTH = 1024;
 		const MAX_TREE_BYTES = 256 * 1024 * 1024;
 		const scratch = mkdtempSync(join(tempRoot, "trex-tree-"));
-		try { chmodSync(scratch, 0o700); } catch { /* mkdtemp is 0700 on POSIX */ }
+		try {
+			chmodSync(scratch, 0o700);
+		} catch {
+			/* mkdtemp is 0700 on POSIX */
+		}
 		try {
 			const commitObj = fetchObjectToFile(cwd, "commit", sha, scratch);
 			if (commitObj === null) return null;
@@ -2551,7 +3413,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				while (lineBuf.length <= 128) {
 					const n = readSync(commitObj.fd, one, 0, 1, lineBuf.length);
 					if (n <= 0) break;
-					if (one[0] === 0x0a) { sawLf = true; break; }
+					if (one[0] === 0x0a) {
+						sawLf = true;
+						break;
+					}
 					lineBuf.push(one[0] as number);
 				}
 				const firstLine = Buffer.from(lineBuf).toString("ascii");
@@ -2579,7 +3444,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				{ oid: treeMatch[1] as string, prefix: "", ancestors: [], depth: 0 },
 			];
 			while (stack.length > 0) {
-				const { oid: treeOid, prefix, ancestors, depth } = stack.pop() as {
+				const {
+					oid: treeOid,
+					prefix,
+					ancestors,
+					depth,
+				} = stack.pop() as {
 					oid: string;
 					prefix: string;
 					ancestors: string[];
@@ -2740,13 +3610,33 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		try {
 			const check = spawnSync(
 				gitPath,
-				["--no-replace-objects", "-C", cwd, "cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
-				{ env: sanitisedEnv(emptyTreeForCwd(cwd)), timeout: hostGitTimeoutMs, input: `${oid}\n`, encoding: "utf8", maxBuffer: 1024 * 1024 },
+				[
+					"--no-replace-objects",
+					"-C",
+					cwd,
+					"cat-file",
+					"--batch-check=%(objectname) %(objecttype) %(objectsize)",
+				],
+				{
+					env: sanitisedEnv(emptyTreeForCwd(cwd)),
+					timeout: hostGitTimeoutMs,
+					input: `${oid}\n`,
+					encoding: "utf8",
+					maxBuffer: 1024 * 1024,
+				},
 			);
 			if (check.error || check.status !== 0) return null;
-			const fields = String(check.stdout ?? "").trim().split(/\s+/);
+			const fields = String(check.stdout ?? "")
+				.trim()
+				.split(/\s+/);
 			const declared = Number(fields[2]);
-			if (fields[0] !== oid || fields[1] !== type || !Number.isInteger(declared) || declared < 0 || declared > maxBytes)
+			if (
+				fields[0] !== oid ||
+				fields[1] !== type ||
+				!Number.isInteger(declared) ||
+				declared < 0 ||
+				declared > maxBytes
+			)
 				return null;
 		} catch {
 			return null;
@@ -2792,13 +3682,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const fields = head.subarray(0, nl).toString("utf8").split(" ");
 			if (fields.length !== 3 || fields[0] !== oid || fields[1] !== type) return null;
 			const size = Number(fields[2]);
-			if (!Number.isInteger(size) || size < 0 || size > maxBytes || fstatSync(rawFd).size < nl + 1 + size || fstatSync(rawFd).size > nl + 1 + size + 1)
+			if (
+				!Number.isInteger(size) ||
+				size < 0 ||
+				size > maxBytes ||
+				fstatSync(rawFd).size < nl + 1 + size ||
+				fstatSync(rawFd).size > nl + 1 + size + 1
+			)
 				return null;
-			outFd = openSync(
-				dest,
-				fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL,
-				0o600,
-			);
+			outFd = openSync(dest, fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
 			// F-3: unlink immediately — verification and every caller
 			// read through the returned fd, so no obj-* copy accumulates
 			// in the shared scratch dir; closing the fd frees the bytes.
@@ -3001,7 +3893,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			let root: string | null = dirname(canon);
 			let rootSteps = 0;
 			for (;;) {
-				if (++rootSteps > 64) { root = null; break; }
+				if (++rootSteps > 64) {
+					root = null;
+					break;
+				}
 				try {
 					lstatSync(join(root as string, ".git"));
 					break;
@@ -3021,8 +3916,17 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// F-8: only the pinned source repo itself exempts a plant;
 				// a planter git-init+commit rooted at the plant dir never does.
 				const knownRoots = new Set([...pinnedHeads.keys()].map((p) => realpathOrResolve(p)));
-				const shaPinned = expectedHeadSha !== undefined ? sha === expectedHeadSha : [...pinnedHeads.values()].includes(sha);
-				if (!shaHost.error && shaHost.status === 0 && /^[0-9a-f]{40,64}$/.test(sha) && knownRoots.has(realpathOrResolve(root)) && shaPinned) {
+				const shaPinned =
+					expectedHeadSha !== undefined
+						? sha === expectedHeadSha
+						: [...pinnedHeads.values()].includes(sha);
+				if (
+					!shaHost.error &&
+					shaHost.status === 0 &&
+					/^[0-9a-f]{40,64}$/.test(sha) &&
+					knownRoots.has(realpathOrResolve(root)) &&
+					shaPinned
+				) {
 					const staged = listTree(root, sha);
 					const entry = staged?.find((e) => e.path === rel);
 					if (staged !== null && entry && entry.mode !== "160000") {
@@ -3037,7 +3941,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 										// path preserves the final symlink itself
 										// (realpath(canon) would resolve it away).
 										const linkPath = join(dirname(canon), basename(canon));
-										exempt = target !== null && lstatSync(linkPath).isSymbolicLink() && readlinkSync(linkPath) === target;
+										exempt =
+											target !== null &&
+											lstatSync(linkPath).isSymbolicLink() &&
+											readlinkSync(linkPath) === target;
 									} finally {
 										closeSync(blob.fd);
 									}
@@ -3061,9 +3968,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 									const txt = raw.toString("utf8");
 									const lf = txt.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 									const crlf = lf.replace(/\n/g, "\r\n");
-									exempt = createHash(algo).update(raw).digest("hex") === entry.oid || createHash(algo).update(lf).digest("hex") === entry.oid || createHash(algo).update(crlf).digest("hex") === entry.oid;
+									exempt =
+										createHash(algo).update(raw).digest("hex") === entry.oid ||
+										createHash(algo).update(lf).digest("hex") === entry.oid ||
+										createHash(algo).update(crlf).digest("hex") === entry.oid;
 								}
-							} catch { /* stays false */ }
+							} catch {
+								/* stays false */
+							}
 							if (!exempt) exempt = sourceLeafIntact(root, entry, entry.oid);
 						}
 					}
@@ -3166,7 +4078,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// per git-config semantics), following nested includes from any
 	// included file. includeIf conditions are over-approximated (all
 	// collected). Returns null when depth/count bounds are exceeded.
-	function collectConfigIncludes(seeds: string[], homeOverride?: string, tolerant = false): string[] | null {
+	function collectConfigIncludes(
+		seeds: string[],
+		homeOverride?: string,
+		tolerant = false,
+	): string[] | null {
 		// F-5: bounded reads — a planted oversized included config must
 		// fail closed, never OOM/hang the host fingerprinting it.
 		const MAX_INCLUDE_FILE_BYTES = 1024 * 1024;
@@ -3177,7 +4093,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		const queue: string[] = [...seeds];
 		let depthGuard = 0;
 		while (queue.length > 0) {
-			if (found.length > 128 || depthGuard > 256) { if (!tolerant) return null; break; }
+			if (found.length > 128 || depthGuard > 256) {
+				if (!tolerant) return null;
+				break;
+			}
 			depthGuard += 1;
 			const file = queue.shift() as string;
 			const key = resolve(file);
@@ -3185,18 +4104,33 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			seen.add(key);
 			let text: string;
 			try {
-				if (!statSync(file).isFile()) { if (!tolerant) return null; continue; }
+				if (!statSync(file).isFile()) {
+					if (!tolerant) return null;
+					continue;
+				}
 				const fd = openSync(file, "r");
 				try {
 					const sz = fstatSync(fd).size;
 					includeTotalBytes += sz;
-					if (sz > MAX_INCLUDE_FILE_BYTES || includeTotalBytes > MAX_INCLUDE_TOTAL_BYTES) { if (!tolerant) return null; continue; }
+					if (sz > MAX_INCLUDE_FILE_BYTES || includeTotalBytes > MAX_INCLUDE_TOTAL_BYTES) {
+						if (!tolerant) return null;
+						continue;
+					}
 					const buf = Buffer.alloc(sz);
 					let off = 0;
-					while (off < sz) { const n = readSync(fd, buf, off, sz - off, off); if (n <= 0) break; off += n; }
-					if (off !== sz) { if (!tolerant) return null; continue; }
+					while (off < sz) {
+						const n = readSync(fd, buf, off, sz - off, off);
+						if (n <= 0) break;
+						off += n;
+					}
+					if (off !== sz) {
+						if (!tolerant) return null;
+						continue;
+					}
 					text = buf.toString("utf8");
-				} finally { closeSync(fd); }
+				} finally {
+					closeSync(fd);
+				}
 			} catch (error) {
 				if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") continue;
 				if (tolerant) continue;
@@ -3211,8 +4145,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					cur = continuing ? cur + rawPart : rawPart;
 					const noTrail = cur.replace(/[ \t\r]+$/, "");
 					let trailingBs = 0;
-					while (trailingBs < noTrail.length && noTrail[noTrail.length - 1 - trailingBs] === "\\") trailingBs += 1;
-					if (trailingBs % 2 === 1) { cur = noTrail.slice(0, -1); continuing = true; continue; }
+					while (trailingBs < noTrail.length && noTrail[noTrail.length - 1 - trailingBs] === "\\")
+						trailingBs += 1;
+					if (trailingBs % 2 === 1) {
+						cur = noTrail.slice(0, -1);
+						continuing = true;
+						continue;
+					}
 					logicalLines.push(cur);
 					cur = "";
 					continuing = false;
@@ -3279,11 +4218,22 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					const rest = value.slice(1 + user.length);
 					let home = "";
 					// F-61: fd-bounded read, never unbounded readFileSync.
-					try { for (const ln of (readBoundedBuffer("/etc/passwd", 1024 * 1024)?.toString("utf8") ?? "").split("\n")) { const f = ln.split(":"); if (f[0] === user) { home = f[5] ?? ""; break; } } } catch { /* unresolved */ }
+					try {
+						for (const ln of (
+							readBoundedBuffer("/etc/passwd", 1024 * 1024)?.toString("utf8") ?? ""
+						).split("\n")) {
+							const f = ln.split(":");
+							if (f[0] === user) {
+								home = f[5] ?? "";
+								break;
+							}
+						}
+					} catch {
+						/* unresolved */
+					}
 					if (home.length === 0) continue;
 					target = rest.startsWith("/") ? join(home, rest.slice(1)) : home;
-				}
-				else target = resolve(dirname(key), value);
+				} else target = resolve(dirname(key), value);
 				found.push(target);
 				queue.push(target);
 			}
@@ -3307,61 +4257,101 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	function plantStampFast(p: string): string {
 		return plantStampInner(p, true, new Set<string>(), 0);
 	}
-	function plantStampInner(p: string, fast: boolean, stack: ReadonlySet<string>, depth: number): string {
+	function plantStampInner(
+		p: string,
+		fast: boolean,
+		stack: ReadonlySet<string>,
+		depth: number,
+	): string {
 		try {
 			const st = lstatSync(p, { bigint: true });
 			const base = `${st.dev}:${st.ino}:${st.mode}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
 			if (st.isSymbolicLink()) {
 				const target = readlinkSync(p);
 				let real: string;
-				try { real = realpathSync(p); } catch { return `${base}:${target}:err`; }
+				try {
+					real = realpathSync(p);
+				} catch {
+					return `${base}:${target}:err`;
+				}
 				if (stack.has(real) || depth > 8) return `${base}:${target}:cycle`;
 				return `${base}:${target}:${plantStampInner(real, fast, stack, depth + 1)}`;
 			}
 			if (st.isFile()) {
 				if (fast || st.size > 10n * 1024n * 1024n) return base;
 				const pb = readBoundedBuffer(p, 10 * 1024 * 1024);
-				return pb === null ? `${base}:err` : `${base}:${createHash("sha256").update(pb).digest("hex")}`;
+				return pb === null
+					? `${base}:err`
+					: `${base}:${createHash("sha256").update(pb).digest("hex")}`;
 			}
 			if (st.isDirectory()) {
 				let real = p;
-				try { real = realpathSync(p); } catch { /* keep p */ }
+				try {
+					real = realpathSync(p);
+				} catch {
+					/* keep p */
+				}
 				if (depth > 0 && stack.has(real)) return `${base}:cycle`;
 				const next = new Set<string>([...stack, real]);
-				if (fast) { // F-6: fast stamp = root + immediate entries only (incl. subdir stamps, so create+delete inside a subdir moves it); full walk is post-run only
+				if (fast) {
+					// F-6: fast stamp = root + immediate entries only (incl. subdir stamps, so create+delete inside a subdir moves it); full walk is post-run only
 					try {
-						const parts = readdirSync(p).sort().map((n) => {
-							try {
-								const s2 = lstatSync(join(p, n), { bigint: true });
-								return `${n}:${s2.dev}:${s2.ino}:${s2.mode}:${s2.size}:${s2.mtimeNs}:${s2.ctimeNs}${s2.isSymbolicLink() ? `:${readlinkSync(join(p, n))}` : ""}`;
-							} catch { return `${n}:err`; }
-						});
+						const parts = readdirSync(p)
+							.sort()
+							.map((n) => {
+								try {
+									const s2 = lstatSync(join(p, n), { bigint: true });
+									return `${n}:${s2.dev}:${s2.ino}:${s2.mode}:${s2.size}:${s2.mtimeNs}:${s2.ctimeNs}${s2.isSymbolicLink() ? `:${readlinkSync(join(p, n))}` : ""}`;
+								} catch {
+									return `${n}:err`;
+								}
+							});
 						return `${base}:${parts.join("\0")}`;
-					} catch { return `${base}:err`; }
+					} catch {
+						return `${base}:err`;
+					}
 				}
 				const parts: string[] = [];
 				const walkP = (abs: string, rel: string, d: number): void => {
-					if (d > 64) { parts.push(`${rel}:trunc`); return; }
+					if (d > 64) {
+						parts.push(`${rel}:trunc`);
+						return;
+					}
 					let names: string[];
-					try { names = readdirSync(abs).sort(); } catch { parts.push(`${rel}:err`); return; }
+					try {
+						names = readdirSync(abs).sort();
+					} catch {
+						parts.push(`${rel}:err`);
+						return;
+					}
 					for (const n of names) {
 						const full = join(abs, n);
 						const r = rel === "" ? n : `${rel}/${n}`;
 						try {
 							const s2 = lstatSync(full);
-							if (s2.isDirectory() && !s2.isSymbolicLink()) { const b = lstatSync(full, { bigint: true }); parts.push(`${r}/:${b.dev}:${b.ino}:${b.mode}:${b.size}:${b.mtimeNs}:${b.ctimeNs}`); walkP(full, r, d + 1); }
-							else if (s2.isFile()) {
+							if (s2.isDirectory() && !s2.isSymbolicLink()) {
 								const b = lstatSync(full, { bigint: true });
-								if (parts.length <= 100000) parts.push(`${r}:${b.dev}:${b.ino}:${b.mode}:${b.size}:${b.mtimeNs}:${b.ctimeNs}`);
+								parts.push(`${r}/:${b.dev}:${b.ino}:${b.mode}:${b.size}:${b.mtimeNs}:${b.ctimeNs}`);
+								walkP(full, r, d + 1);
+							} else if (s2.isFile()) {
+								const b = lstatSync(full, { bigint: true });
+								if (parts.length <= 100000)
+									parts.push(
+										`${r}:${b.dev}:${b.ino}:${b.mode}:${b.size}:${b.mtimeNs}:${b.ctimeNs}`,
+									);
 							} else parts.push(`${r}:${plantStampInner(full, fast, next, d + 1)}`);
-						} catch { parts.push(`${r}:err`); }
+						} catch {
+							parts.push(`${r}:err`);
+						}
 					}
 				};
 				walkP(p, "", depth);
 				return `${base}:${parts.join("\0")}`;
 			}
 			return base;
-		} catch { return "absent"; }
+		} catch {
+			return "absent";
+		}
 	}
 	const plantFastPins = new Map<string, string>();
 	// F-2: baseline plants are those present at this host's FIRST
@@ -3387,7 +4377,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				const entries = listTree(src, sha);
 				const entry = entries?.find((e) => e.path === rel);
 				if (!entry || entry.mode === "160000") continue;
-				try { if (sourceLeafIntact(src, entry, entry.oid)) return true; } catch { /* digest fallback below */ }
+				try {
+					if (sourceLeafIntact(src, entry, entry.oid)) return true;
+				} catch {
+					/* digest fallback below */
+				}
 				try {
 					const raw = readBoundedBuffer(canon, 10 * 1024 * 1024);
 					if (raw !== null) {
@@ -3395,10 +4389,19 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						const txt = raw.toString("utf8");
 						const lf = txt.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 						const crlf = lf.replace(/\n/g, "\r\n");
-						if ([raw, Buffer.from(lf), Buffer.from(crlf)].some((b) => createHash(algo).update(b).digest("hex") === entry.oid)) return true;
+						if (
+							[raw, Buffer.from(lf), Buffer.from(crlf)].some(
+								(b) => createHash(algo).update(b).digest("hex") === entry.oid,
+							)
+						)
+							return true;
 					}
-				} catch { /* not intact */ }
-			} catch { continue; }
+				} catch {
+					/* not intact */
+				}
+			} catch {
+				continue;
+			}
 		}
 		return false;
 	}
@@ -3420,10 +4423,23 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// ABOVE tempRoot that already existed at acquire (e.g. the repo's own
 	// package.json when tempRoot is nested under it) is tolerated, while
 	// one appearing during the handle still refuses.
-	function plantedAncestor(startDir: string, knownPlants?: ReadonlySet<string>, fast = false): boolean {
+	function plantedAncestor(
+		startDir: string,
+		knownPlants?: ReadonlySet<string>,
+		fast = false,
+	): boolean {
 		// F-3: prune denied entries whose plant is gone (no forever-brick).
-		for (const c of [...deniedPlants]) { try { lstatSync(c); } catch { deniedPlants.delete(c); } }
-		const known = knownPlants === undefined ? undefined : new Set([...knownPlants].map((p) => canonPlantPath(p)));
+		for (const c of [...deniedPlants]) {
+			try {
+				lstatSync(c);
+			} catch {
+				deniedPlants.delete(c);
+			}
+		}
+		const known =
+			knownPlants === undefined
+				? undefined
+				: new Set([...knownPlants].map((p) => canonPlantPath(p)));
 		return listPlantedAncestorPaths(startDir).some((path) => {
 			const canon = canonPlantPath(path);
 			if (deniedPlants.has(canon)) return true;
@@ -3495,9 +4511,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// THIS handle is never deleted, baseline or not. Filtering to
 		// baselinePlants only deleted a plant created between handles
 		// by an unrelated process (pre-dating this handle) on removal.
-		const skip = new Set<string>(
-			[...(exclude ?? new Set<string>())].map((p) => canonPlantPath(p)),
-		);
+		const skip = new Set<string>([...(exclude ?? new Set<string>())].map((p) => canonPlantPath(p)));
 		// F-1: deletion mirrors detection's full walk to the
 		// filesystem root, so a plant at `dirname(tempRoot)` (or
 		// higher) made during this handle is deleted on removal and
@@ -3602,8 +4616,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			}
 			const transform = (text: string): string => {
 				let out = text;
-				if (applyIdent)
-					out = out.replace(/\$Id(?::[^$\n]*?)?\$/g, () => `$Id: ${entry.oid} $`);
+				if (applyIdent) out = out.replace(/\$Id(?::[^$\n]*?)?\$/g, () => `$Id: ${entry.oid} $`);
 				if (target === "crlf") out = out.replace(/\r\n/g, "\n").replace(/(?<!\r)\n/g, "\r\n");
 				else if (target === "lf") out = out.replace(/\r\n/g, "\n");
 				return out;
@@ -3674,15 +4687,18 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			try {
 				const fst = fstatSync(fd, { bigint: true });
 				if (!fst.isFile()) return null;
-				if (`${fst.dev}:${fst.ino}` !== `${st.dev}:${st.ino}` && `${fst.dev}:${fst.ino}` !== `${BigInt(st.dev)}:${BigInt(st.ino)}`) return null;
+				if (
+					`${fst.dev}:${fst.ino}` !== `${st.dev}:${st.ino}` &&
+					`${fst.dev}:${fst.ino}` !== `${BigInt(st.dev)}:${BigInt(st.ino)}`
+				)
+					return null;
 				const rootReal = realpathSync(dir);
 				const fileReal = realpathSync(full);
 				if (fileReal !== rootReal && !fileReal.startsWith(`${rootReal}/`)) return null;
 				const hash = createHash(oid.length === 64 ? "sha256" : "sha1");
 				const buf = Buffer.alloc(65536);
 				let n = 0;
-				while ((n = readSync(fd, buf, 0, buf.length, null)) > 0)
-					hash.update(buf.subarray(0, n));
+				while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) hash.update(buf.subarray(0, n));
 				// F-2: stable-stamp recheck — a parent/leaf swap during the
 				// read changes the path stamp (or breaks containment) and
 				// must fail closed, not hash whatever the fd resolved to.
@@ -3943,18 +4959,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// directory do not inherit to descendant files in git,
 					// so binding them would convert wrong leaves' bytes.
 					const parts = rel.split("/");
-					const hit = parts
-						.slice(0, -1)
-						.some((_, i) => {
-							const anc = parts.slice(0, i + 1).join("/");
-							return rule.regex.test(
-								rule.anchored ? anc : anc.slice(anc.lastIndexOf("/") + 1),
-							);
-						});
+					const hit = parts.slice(0, -1).some((_, i) => {
+						const anc = parts.slice(0, i + 1).join("/");
+						return rule.regex.test(rule.anchored ? anc : anc.slice(anc.lastIndexOf("/") + 1));
+					});
 					if (!hit) continue;
 					for (const [name, state] of rule.assignments) {
-						if (name === "filter" || name === "working-tree-encoding")
-							record[name] = state;
+						if (name === "filter" || name === "working-tree-encoding") record[name] = state;
 					}
 					continue;
 				}
@@ -4078,7 +5089,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// HEAD form — which rev-parse/worktree-remove accept.
 		const commonDirRaw = typeof commonHost.stdout === "string" ? commonHost.stdout.trim() : "";
 		let commonDir = commonDirRaw;
-		try { if (commonDirRaw.length > 0) commonDir = realpathSync(commonDirRaw); } catch { /* keep raw; checks fail closed */ }
+		try {
+			if (commonDirRaw.length > 0) commonDir = realpathSync(commonDirRaw);
+		} catch {
+			/* keep raw; checks fail closed */
+		}
 		if (commonHost.error || commonHost.status !== 0 || commonDir.length === 0) {
 			throw new Error(
 				commonHost.error?.message ??
@@ -4149,11 +5164,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			else {
 				// F-8: workdir `.git` — parent (fresh mkdtemp) must be a real dir.
 				const pst = lstatSync(dirname(path));
-				if (!pst.isDirectory() || pst.isSymbolicLink()) throw new Error(`unsafe parent directory for ${path}`);
+				if (!pst.isDirectory() || pst.isSymbolicLink())
+					throw new Error(`unsafe parent directory for ${path}`);
 			}
 			const fd = openSync(
 				path,
-				fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0),
+				fsConstants.O_WRONLY |
+					fsConstants.O_CREAT |
+					fsConstants.O_EXCL |
+					(fsConstants.O_NOFOLLOW ?? 0),
 				0o600,
 			);
 			try {
@@ -4167,134 +5186,139 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// cleaned up on throw (scratch dir + partial admin registration).
 		let adminCreated = false;
 		try {
-		try {
-			mkdirSync(worktreesParent, { mode: 0o755 });
-		} catch (e) {
-			const st = lstatSync(worktreesParent);
-			if (st.isSymbolicLink() || !st.isDirectory()) throw e;
-		}
-		mkdirSync(adminDir, { mode: 0o755 });
-		adminCreated = true;
-		const adminStat = lstatSync(adminDir);
-		if (adminStat.isSymbolicLink() || !adminStat.isDirectory())
-			throw new Error(`unsafe worktree admin dir for ${token}`);
-		chmodSync(adminDir, 0o755);
-		assertAdminChain();
-		// F-5: recursive mkdir may have created the worktrees parent with
-		// a umask-masked mode; pin it explicitly so pristine's mode check
-		// never refuses our own materialised layout under umask 002.
-		try {
-			chmodSync(dirname(adminDir), 0o755);
-		} catch {
-			// parent pre-existed outside our control; adminDir itself is pinned
-		}
-		try {
-			writeNewFile(join(adminDir, "commondir"), `${commonDir}\n`);
-			writeNewFile(join(adminDir, "gitdir"), `${join(resolve(dir), ".git")}\n`);
-			writeNewFile(join(adminDir, "HEAD"), `${sha}\n`);
-			mkdirSync(dir, { mode: 0o755 });
-			chmodSync(dir, 0o755);
-			chmodSync(dirname(dir), 0o700);
-			writeNewFile(join(dir, ".git"), `gitdir: ${adminDir}\n`);
-			for (const entry of entries) {
-				const full = join(dir, entry.path);
-				if (entry.path.includes("/")) {
-					let cur = dir;
-					for (const seg of entry.path.split("/").slice(0, -1)) {
-						cur = join(cur, seg);
-						try {
-							const st = lstatSync(cur);
-							if (!st.isDirectory() || st.isSymbolicLink())
-								throw new Error(`unsafe parent directory for ${entry.path}`);
-							// F-5: pin every parent (incl. gitlink parents) to 0755
-							// regardless of umask, so pristine cannot refuse our
-							// own materialised tree under umask 002.
-							chmodSync(cur, 0o755);
-						} catch (e) {
-							if (e instanceof Error && e.message.startsWith("unsafe")) throw e;
-							mkdirSync(cur, { mode: 0o755 });
-							chmodSync(cur, 0o755);
-						}
-					}
-				}
-				assertSafeParents(dir, entry.path);
-				if (entry.mode === "160000") {
-					mkdirSync(full, { recursive: true, mode: 0o755 });
-					// F-5: recursive creation may have made intermediates with
-					// a umask-masked mode; pin the leaf and re-pin parents.
-					chmodSync(full, 0o755);
+			try {
+				mkdirSync(worktreesParent, { mode: 0o755 });
+			} catch (e) {
+				const st = lstatSync(worktreesParent);
+				if (st.isSymbolicLink() || !st.isDirectory()) throw e;
+			}
+			mkdirSync(adminDir, { mode: 0o755 });
+			adminCreated = true;
+			const adminStat = lstatSync(adminDir);
+			if (adminStat.isSymbolicLink() || !adminStat.isDirectory())
+				throw new Error(`unsafe worktree admin dir for ${token}`);
+			chmodSync(adminDir, 0o755);
+			assertAdminChain();
+			// F-5: recursive mkdir may have created the worktrees parent with
+			// a umask-masked mode; pin it explicitly so pristine's mode check
+			// never refuses our own materialised layout under umask 002.
+			try {
+				chmodSync(dirname(adminDir), 0o755);
+			} catch {
+				// parent pre-existed outside our control; adminDir itself is pinned
+			}
+			try {
+				writeNewFile(join(adminDir, "commondir"), `${commonDir}\n`);
+				writeNewFile(join(adminDir, "gitdir"), `${join(resolve(dir), ".git")}\n`);
+				writeNewFile(join(adminDir, "HEAD"), `${sha}\n`);
+				mkdirSync(dir, { mode: 0o755 });
+				chmodSync(dir, 0o755);
+				chmodSync(dirname(dir), 0o700);
+				writeNewFile(join(dir, ".git"), `gitdir: ${adminDir}\n`);
+				for (const entry of entries) {
+					const full = join(dir, entry.path);
 					if (entry.path.includes("/")) {
 						let cur = dir;
 						for (const seg of entry.path.split("/").slice(0, -1)) {
 							cur = join(cur, seg);
-							chmodSync(cur, 0o755);
+							try {
+								const st = lstatSync(cur);
+								if (!st.isDirectory() || st.isSymbolicLink())
+									throw new Error(`unsafe parent directory for ${entry.path}`);
+								// F-5: pin every parent (incl. gitlink parents) to 0755
+								// regardless of umask, so pristine cannot refuse our
+								// own materialised tree under umask 002.
+								chmodSync(cur, 0o755);
+							} catch (e) {
+								if (e instanceof Error && e.message.startsWith("unsafe")) throw e;
+								mkdirSync(cur, { mode: 0o755 });
+								chmodSync(cur, 0o755);
+							}
 						}
 					}
-					continue;
-				}
-				const blobObj = fetchBlobToFile(sourceRoot, entry.oid, scratchDir);
-				if (blobObj === null) throw new Error(`missing blob ${entry.oid} for ${entry.path}`);
-				try {
-					// F3: re-assert parents AFTER the fetch window and verify
-					// parent realpath containment immediately before writing.
 					assertSafeParents(dir, entry.path);
-					const rootReal = realpathSync(dir);
-					const parentReal = realpathSync(dirname(full));
-					if (parentReal !== rootReal && !parentReal.startsWith(`${rootReal}/`))
-						throw new Error(`unsafe parent directory for ${entry.path}`);
-					if (entry.mode === "120000") {
-						const target = readLimitedTextFd(blobObj);
-						if (target === null || !symlinkTargetResolvesContained(dir, entry.path, target))
-							throw new Error(`unsafe symlink target in pinned tree: ${entry.path}`);
-						symlinkSync(target, full);
-					} else {
-						const outFd = openSync(full, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
-						try {
-							if (!fstatSync(outFd).isFile()) throw new Error(`unsafe leaf for ${entry.path}`);
-							const fileReal = realpathSync(full);
-							if (fileReal !== rootReal && !fileReal.startsWith(`${rootReal}/`))
-								throw new Error(`unsafe parent directory for ${entry.path}`);
-							streamConvertedBlob(blobObj, entry, attrs.get(entry.path) as AttrMap, (chunk) =>
-								writeSync(outFd, chunk),
-							);
-							// F-8/F-2: re-assert containment after the stream,
-							// still at 0600, before widening the mode.
-							assertSafeParents(dir, entry.path);
-							const fileReal2 = realpathSync(full);
-							if (fileReal2 !== rootReal && !fileReal2.startsWith(`${rootReal}/`))
-								throw new Error(`unsafe parent directory for ${entry.path}`);
-							fchmodSync(outFd, entry.mode === "100755" ? 0o755 : 0o644);
-						} finally {
-							closeSync(outFd);
+					if (entry.mode === "160000") {
+						mkdirSync(full, { recursive: true, mode: 0o755 });
+						// F-5: recursive creation may have made intermediates with
+						// a umask-masked mode; pin the leaf and re-pin parents.
+						chmodSync(full, 0o755);
+						if (entry.path.includes("/")) {
+							let cur = dir;
+							for (const seg of entry.path.split("/").slice(0, -1)) {
+								cur = join(cur, seg);
+								chmodSync(cur, 0o755);
+							}
 						}
+						continue;
 					}
-				} finally {
-					closeSync(blobObj.fd);
+					const blobObj = fetchBlobToFile(sourceRoot, entry.oid, scratchDir);
+					if (blobObj === null) throw new Error(`missing blob ${entry.oid} for ${entry.path}`);
+					try {
+						// F3: re-assert parents AFTER the fetch window and verify
+						// parent realpath containment immediately before writing.
+						assertSafeParents(dir, entry.path);
+						const rootReal = realpathSync(dir);
+						const parentReal = realpathSync(dirname(full));
+						if (parentReal !== rootReal && !parentReal.startsWith(`${rootReal}/`))
+							throw new Error(`unsafe parent directory for ${entry.path}`);
+						if (entry.mode === "120000") {
+							const target = readLimitedTextFd(blobObj);
+							if (target === null || !symlinkTargetResolvesContained(dir, entry.path, target))
+								throw new Error(`unsafe symlink target in pinned tree: ${entry.path}`);
+							symlinkSync(target, full);
+						} else {
+							const outFd = openSync(
+								full,
+								fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL,
+								0o600,
+							);
+							try {
+								if (!fstatSync(outFd).isFile()) throw new Error(`unsafe leaf for ${entry.path}`);
+								const fileReal = realpathSync(full);
+								if (fileReal !== rootReal && !fileReal.startsWith(`${rootReal}/`))
+									throw new Error(`unsafe parent directory for ${entry.path}`);
+								streamConvertedBlob(blobObj, entry, attrs.get(entry.path) as AttrMap, (chunk) =>
+									writeSync(outFd, chunk),
+								);
+								// F-8/F-2: re-assert containment after the stream,
+								// still at 0600, before widening the mode.
+								assertSafeParents(dir, entry.path);
+								const fileReal2 = realpathSync(full);
+								if (fileReal2 !== rootReal && !fileReal2.startsWith(`${rootReal}/`))
+									throw new Error(`unsafe parent directory for ${entry.path}`);
+								fchmodSync(outFd, entry.mode === "100755" ? 0o755 : 0o644);
+							} finally {
+								closeSync(outFd);
+							}
+						}
+					} finally {
+						closeSync(blobObj.fd);
+					}
 				}
-			}
-			const indexPath = join(scratchDir, `index-info-${randomUUID()}`);
-			const ifd = openSync(indexPath, "wx", 0o600);
-			try {
-				for (const entry of entries) writeSync(ifd, `${entry.mode} ${entry.oid}\t${entry.path}\0`);
+				const indexPath = join(scratchDir, `index-info-${randomUUID()}`);
+				const ifd = openSync(indexPath, "wx", 0o600);
+				try {
+					for (const entry of entries)
+						writeSync(ifd, `${entry.mode} ${entry.oid}\t${entry.path}\0`);
+				} finally {
+					closeSync(ifd);
+				}
+				const indexed = hostGit(["update-index", "-z", "--index-info"], dir, {
+					inputFile: indexPath,
+				});
+				if (indexed.error || indexed.status !== 0) {
+					throw new Error(
+						indexed.error?.message ??
+							String(indexed.stderr ?? "").trim() ??
+							"failed to build worktree index",
+					);
+				}
+			} catch (err) {
+				rmSync(adminDir, { recursive: true, force: true });
+				throw err;
 			} finally {
-				closeSync(ifd);
+				rmSync(scratchDir, { recursive: true, force: true });
 			}
-			const indexed = hostGit(["update-index", "-z", "--index-info"], dir, {
-				inputFile: indexPath,
-			});
-			if (indexed.error || indexed.status !== 0) {
-				throw new Error(
-					indexed.error?.message ??
-						String(indexed.stderr ?? "").trim() ??
-						"failed to build worktree index",
-				);
-			}
-		} catch (err) {
-			rmSync(adminDir, { recursive: true, force: true });
-			throw err;
-		} finally {
-			rmSync(scratchDir, { recursive: true, force: true });
-		}
 		} catch (err) {
 			// F-4: admin creation/assertion throws land here.
 			if (adminCreated) rmSync(adminDir, { recursive: true, force: true });
@@ -4328,7 +5352,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * converted form materialisation uses; anything else, a missing
 	 * file, a type change, or an exec-category flip fails closed.
 	 */
-	function sourceLeafIntact(sourceRoot: string, entry: TreeEntry, convertedDigest: string): boolean {
+	function sourceLeafIntact(
+		sourceRoot: string,
+		entry: TreeEntry,
+		convertedDigest: string,
+	): boolean {
 		try {
 			const full = join(sourceRoot, entry.path);
 			const st = lstatSync(full);
@@ -4364,7 +5392,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	function pinnedSourceFor(sourceRoot: string): Map<string, string> | undefined {
 		return pinnedSourceLeaves.get(realpathOrResolve(sourceRoot));
 	}
-	function sourceFileIntact(sourceRoot: string, entry: TreeEntry, convertedDigest: string): boolean {
+	function sourceFileIntact(
+		sourceRoot: string,
+		entry: TreeEntry,
+		convertedDigest: string,
+	): boolean {
 		// F-2: never pin on first use inside verifyPristine — that
 		// self-baselines tampering landing before the leaf is first
 		// checked. Pins are established once, at acquire (see acquire);
@@ -4373,13 +5405,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// pin an earlier unanchored host may have recorded for this leaf.
 		if (expectedHeadSha !== undefined) return sourceLeafIntact(sourceRoot, entry, convertedDigest);
 		const pinned = pinnedSourceFor(sourceRoot);
-		if (pinned !== undefined) return pinned.get(entry.path) === sourceLeafDescriptor(sourceRoot, entry);
+		if (pinned !== undefined)
+			return pinned.get(entry.path) === sourceLeafDescriptor(sourceRoot, entry);
 		return sourceLeafIntact(sourceRoot, entry, convertedDigest);
 	}
 	function sourceLinkMatchesPin(sourceRoot: string, entry: TreeEntry, target: string): boolean {
 		if (expectedHeadSha !== undefined) return sourceLinkIntact(sourceRoot, entry, target);
 		const pinned = pinnedSourceFor(sourceRoot);
-		if (pinned !== undefined) return pinned.get(entry.path) === sourceLeafDescriptor(sourceRoot, entry);
+		if (pinned !== undefined)
+			return pinned.get(entry.path) === sourceLeafDescriptor(sourceRoot, entry);
 		return sourceLinkIntact(sourceRoot, entry, target);
 	}
 	/**
@@ -4426,12 +5460,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const dotMatch = /^gitdir:\s*(.+)$/.exec(dotText);
 			if (dotMatch === null) return false;
 			const gitdir = resolve((dotMatch[1] as string).trim());
-			if (canon(dirname(gitdir)) !== canon(join(expectedCommon, "worktrees")))
-				return false;
-			if (
-				canon(resolve(gitdir, readBoundedText(join(gitdir, "gitdir")).trim())) !==
-				canon(dotPath)
-			)
+			if (canon(dirname(gitdir)) !== canon(join(expectedCommon, "worktrees"))) return false;
+			if (canon(resolve(gitdir, readBoundedText(join(gitdir, "gitdir")).trim())) !== canon(dotPath))
 				return false;
 			if (
 				canon(resolve(gitdir, readBoundedText(join(gitdir, "commondir")).trim())) !==
@@ -4547,9 +5577,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// total path segments, not just entries - a single deep
 			// chain otherwise exceeds entries*2+64 and falsely fails.
 			const maxVisited =
-				entries.length +
-				entries.reduce((sum, e) => sum + e.path.split("/").length, 0) +
-				64;
+				entries.length + entries.reduce((sum, e) => sum + e.path.split("/").length, 0) + 64;
 			let visited = 0;
 			const walk = (abs: string, base: string): boolean => {
 				let names: string[];
@@ -4589,8 +5617,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						if ((stat.mode & 0o7000) !== 0 || !hasExpectedOwnership(stat)) return false;
 						if ((stat.mode & 0o777) !== 0o644 && (stat.mode & 0o777) !== 0o755) return false;
 						leaves.set(rel, { symlink: false, mode: stat.mode, uid: stat.uid });
-					}
-					else return false;
+					} else return false;
 				}
 				return true;
 			};
@@ -4638,11 +5665,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						if (actual.symlink) return false;
 						if (!exactMode(actual, expectedLeafMode(entry))) return false;
 						const expectedHash = createHash(entry.oid.length === 64 ? "sha256" : "sha1");
-						streamConvertedBlob(
-							blobObj,
-							entry,
-							attrs.get(entry.path) as AttrMap,
-							(chunk) => expectedHash.update(chunk),
+						streamConvertedBlob(blobObj, entry, attrs.get(entry.path) as AttrMap, (chunk) =>
+							expectedHash.update(chunk),
 						);
 						const digest = hashFile(dir, entry.path, entry.oid);
 						const expected1 = expectedHash.digest("hex");
@@ -4712,8 +5736,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					if (entry.mode === "120000") {
 						if (!actual2.symlink) return false;
 						const target2 = readLimitedTextFd(blob2);
-						if (target2 === null || readlinkSync(join(dir, entry.path)) !== target2)
-							return false;
+						if (target2 === null || readlinkSync(join(dir, entry.path)) !== target2) return false;
 						if (!sourceLinkMatchesPin(sourceRoot, entry, target2)) return false;
 					} else {
 						if (actual2.symlink) return false;
@@ -4767,16 +5790,26 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					let wantHash = "";
 					try {
 						const h3 = createHash(entry.oid.length === 64 ? "sha256" : "sha1");
-						streamConvertedBlob(blob3, entry, attrs.get(entry.path) as AttrMap, (c) => h3.update(c));
+						streamConvertedBlob(blob3, entry, attrs.get(entry.path) as AttrMap, (c) =>
+							h3.update(c),
+						);
 						wantHash = h3.digest("hex");
-					} finally { closeSync(blob3.fd); }
-					if (wantHash !== verified.get(entry.path) || hashFile(dir, entry.path, entry.oid) !== wantHash)
+					} finally {
+						closeSync(blob3.fd);
+					}
+					if (
+						wantHash !== verified.get(entry.path) ||
+						hashFile(dir, entry.path, entry.oid) !== wantHash
+					)
 						return false;
 					// R2 F-1: stamp-pin this leaf at hash time; rechecked
 					// after all final git/index/ancestor rechecks below.
 					{
 						const ls = lstatSync(join(dir, entry.path), { bigint: true });
-						finalLeafStamps.set(entry.path, `${ls.dev}:${ls.ino}:${ls.mode}:${ls.size}:${ls.mtimeNs}:${ls.ctimeNs}`);
+						finalLeafStamps.set(
+							entry.path,
+							`${ls.dev}:${ls.ino}:${ls.mode}:${ls.size}:${ls.mtimeNs}:${ls.ctimeNs}`,
+						);
 					}
 					if (!sourceFileIntact(sourceRoot, entry, wantHash)) return false;
 				}
@@ -4795,10 +5828,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				canon(expectedCommon)
 			)
 				return false;
-			if (
-				canon(resolve(gitdir, readBoundedText(join(gitdir, "gitdir")).trim())) !==
-				canon(dotPath)
-			)
+			if (canon(resolve(gitdir, readBoundedText(join(gitdir, "gitdir")).trim())) !== canon(dotPath))
 				return false;
 			if (readBoundedText(join(gitdir, "HEAD")).trim() !== sha) return false;
 			if (configSnapshot(dir, sourceRoot) !== configBaseline) return false;
@@ -4829,7 +5859,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				const wantStamp = finalLeafStamps.get(entry.path);
 				if (wantStamp === undefined) return false;
 				const ls2 = lstatSync(join(dir, entry.path), { bigint: true });
-				if (wantStamp !== `${ls2.dev}:${ls2.ino}:${ls2.mode}:${ls2.size}:${ls2.mtimeNs}:${ls2.ctimeNs}`)
+				if (
+					wantStamp !==
+					`${ls2.dev}:${ls2.ino}:${ls2.mode}:${ls2.size}:${ls2.mtimeNs}:${ls2.ctimeNs}`
+				)
 					return false;
 			}
 			if (!commonInputsIntact()) return false;
@@ -4856,8 +5889,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (typeof s !== "string") return [];
 			try {
 				const v = JSON.parse(s);
-				return Array.isArray(v) ? v.filter((e) => Array.isArray(e) && typeof e[0] === "string") as [string, string][] : [];
-			} catch { return []; }
+				return Array.isArray(v)
+					? (v.filter((e) => Array.isArray(e) && typeof e[0] === "string") as [string, string][])
+					: [];
+			} catch {
+				return [];
+			}
 		};
 		// F-8: excess is a multiset of (key,value) pairs, not key names:
 		// a second line for, or a rewritten value of, an already-
@@ -4865,11 +5902,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// legitimate baseline line(s) sharing that key.
 		const excessOf = (cur: [string, string][], base: [string, string][]): Map<string, number> => {
 			const counts = new Map<string, number>();
-			for (const [k, v] of base) { const id = `${k}\0${v}`; counts.set(id, (counts.get(id) ?? 0) + 1); }
+			for (const [k, v] of base) {
+				const id = `${k}\0${v}`;
+				counts.set(id, (counts.get(id) ?? 0) + 1);
+			}
 			const excess = new Map<string, number>();
 			for (const [k, v] of cur) {
-				const id = `${k}\0${v}`; const c = counts.get(id) ?? 0;
-				if (c > 0) counts.set(id, c - 1); else excess.set(id, (excess.get(id) ?? 0) + 1);
+				const id = `${k}\0${v}`;
+				const c = counts.get(id) ?? 0;
+				if (c > 0) counts.set(id, c - 1);
+				else excess.set(id, (excess.get(id) ?? 0) + 1);
 			}
 			return excess;
 		};
@@ -4886,19 +5928,33 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					value += nxt === "n" ? "\n" : nxt === "t" ? "\t" : nxt === "b" ? "\b" : nxt;
 					continue;
 				}
-				if (ch === '"') { inQuotes = !inQuotes; continue; }
+				if (ch === '"') {
+					inQuotes = !inQuotes;
+					continue;
+				}
 				if (!inQuotes && (ch === ";" || ch === "#")) break;
 				value += ch;
 			}
 			return inQuotes ? value : value.trim();
 		};
 		let baseline: unknown[] = [];
-		try { const outer = JSON.parse(record.configFingerprint); if (Array.isArray(outer)) baseline = outer; } catch { /* no baseline: strip nothing */ }
+		try {
+			const outer = JSON.parse(record.configFingerprint);
+			if (Array.isArray(outer)) baseline = outer;
+		} catch {
+			/* no baseline: strip nothing */
+		}
 		const curSnap = dangerousConfigSnapshot(record.source);
 		const snapWasNull = curSnap === null;
-		let excess = snapWasNull ? new Map<string, number>() : excessOf(parseSnap(curSnap), parseSnap(baseline[0] as string | undefined));
+		let excess = snapWasNull
+			? new Map<string, number>()
+			: excessOf(parseSnap(curSnap), parseSnap(baseline[0] as string | undefined));
 		const common = commonDirFor(record.source);
-		if (common === null) throw new SandboxError("transport", "runner config cleanup failed: common dir unresolvable; refusing incomplete cleanup");
+		if (common === null)
+			throw new SandboxError(
+				"transport",
+				"runner config cleanup failed: common dir unresolvable; refusing incomplete cleanup",
+			);
 		// F-2: dangerousConfigSnapshot follows include.path chains, so
 		// excess entries may live in included files (or config.worktree),
 		// not only in the common config. Strip from every file git reads
@@ -4911,9 +5967,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		try {
 			for (const wt of readdirSync(join(common, "worktrees"))) {
 				const cw = join(common, "worktrees", wt, "config.worktree");
-				try { lstatSync(cw); worktreeConfigs.push(cw); } catch { /* absent */ }
+				try {
+					lstatSync(cw);
+					worktreeConfigs.push(cw);
+				} catch {
+					/* absent */
+				}
 			}
-		} catch { /* no worktrees dir */ }
+		} catch {
+			/* no worktrees dir */
+		}
 		// F-6: tolerant-collect first and strip seed files before included
 		// ones, so a planted include.path to an oversized file is removed
 		// from the small common config without reading that file. The
@@ -4927,7 +5990,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const parsedCur: [string, string][] = [];
 			for (const file of [...new Set(stripFiles.map((f) => resolve(f)))]) {
 				let ftext: string;
-				try { const fb = readBoundedBuffer(file, 64 * 1024 * 1024); if (fb === null) continue; ftext = fb.toString("utf8"); } catch { continue; }
+				try {
+					const fb = readBoundedBuffer(file, 64 * 1024 * 1024);
+					if (fb === null) continue;
+					ftext = fb.toString("utf8");
+				} catch {
+					continue;
+				}
 				let fsection = "";
 				let fcont = "";
 				for (const raw0 of ftext.split("\n")) {
@@ -4935,12 +6004,28 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					const noTrail0 = joined0.replace(/[ \t]+$/, "");
 					let tbs = 0;
 					while (tbs < noTrail0.length && noTrail0[noTrail0.length - 1 - tbs] === "\\") tbs += 1;
-					if (tbs % 2 === 1) { fcont = noTrail0.slice(0, -1); continue; }
+					if (tbs % 2 === 1) {
+						fcont = noTrail0.slice(0, -1);
+						continue;
+					}
 					fcont = "";
 					const hdr0 = /^\s*\[\s*([^\]\s"]+)(?:\s+"((?:\\.|[^"\\])*)")?\s*\]/.exec(joined0);
-					if (hdr0) { let sec0 = (hdr0[1] as string).toLowerCase(); let sub0 = hdr0[2] !== undefined ? (hdr0[2] as string).replace(/\\(.)/g, "$1") : ""; if (hdr0[2] === undefined && sec0.includes(".")) { const ix0 = sec0.indexOf("."); sub0 = sec0.slice(ix0 + 1); sec0 = sec0.slice(0, ix0); } fsection = sub0 ? `${sec0}.${sub0.toLowerCase()}` : sec0; continue; }
+					if (hdr0) {
+						let sec0 = (hdr0[1] as string).toLowerCase();
+						let sub0 = hdr0[2] !== undefined ? (hdr0[2] as string).replace(/\\(.)/g, "$1") : "";
+						if (hdr0[2] === undefined && sec0.includes(".")) {
+							const ix0 = sec0.indexOf(".");
+							sub0 = sec0.slice(ix0 + 1);
+							sec0 = sec0.slice(0, ix0);
+						}
+						fsection = sub0 ? `${sec0}.${sub0.toLowerCase()}` : sec0;
+						continue;
+					}
 					const kv0 = /^\s*([A-Za-z0-9-]+)\s*(=|$|;|#)/.exec(joined0);
-					if (kv0) { const k0 = `${fsection}.${(kv0[1] as string).toLowerCase()}`; if (isDangerousConfigKey(k0)) parsedCur.push([k0, parseConfigValue(joined0)]); }
+					if (kv0) {
+						const k0 = `${fsection}.${(kv0[1] as string).toLowerCase()}`;
+						if (isDangerousConfigKey(k0)) parsedCur.push([k0, parseConfigValue(joined0)]);
+					}
 				}
 			}
 			excess = excessOf(parsedCur, parseSnap(baseline[0] as string | undefined));
@@ -4951,7 +6036,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// F-7: scan every enumerated file even after excess is consumed
 			// (or was zero) so oversized/broken-symlink unscanned files brick.
 			let st: ReturnType<typeof lstatSync>;
-			try { st = lstatSync(file); } catch { continue; }
+			try {
+				st = lstatSync(file);
+			} catch {
+				continue;
+			}
 			// F-5: never abort cleanup before checking whether this file
 			// even holds excess entries. Symlinks are stripped through
 			// their real target; oversized files are read (bounded)
@@ -4968,31 +6057,69 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// scan (reads through the link; writes only when excess
 				// lines are actually stripped) instead of failing
 				// cleanup unconditionally. A broken link is unscanned.
-				try { statSync(file); } catch { unscanned.push(file); continue; }
+				try {
+					statSync(file);
+				} catch {
+					unscanned.push(file);
+					continue;
+				}
+			} else if (!st.isFile() || st.size > 64 * 1024 * 1024) {
+				unscanned.push(file);
+				continue;
 			}
-			else if (!st.isFile() || st.size > 64 * 1024 * 1024) { unscanned.push(file); continue; }
 			let text: string;
-			try { const tb = readBoundedBuffer(stripTarget, 64 * 1024 * 1024); if (tb === null) { unscanned.push(file); continue; } text = tb.toString("utf8"); } catch (readErr) { if ((readErr as NodeJS.ErrnoException | undefined)?.code === "ENOENT") continue; unscanned.push(file); continue; }
+			try {
+				const tb = readBoundedBuffer(stripTarget, 64 * 1024 * 1024);
+				if (tb === null) {
+					unscanned.push(file);
+					continue;
+				}
+				text = tb.toString("utf8");
+			} catch (readErr) {
+				if ((readErr as NodeJS.ErrnoException | undefined)?.code === "ENOENT") continue;
+				unscanned.push(file);
+				continue;
+			}
 			let section = "";
 			let changed = false;
 			const out: string[] = [];
 			// F-43: group backslash-continued physical lines into logical lines first, so a planted entry split across a continuation matches the excess multiset (computed on joined lines) and is stripped whole.
 			const groups43: string[][] = [];
-			{ let cur43: string[] = []; for (const pl of text.split("\n")) { cur43.push(pl); const nt43 = pl.replace(/[ \t\r]+$/, ""); let tb43 = 0; while (tb43 < nt43.length && nt43[nt43.length - 1 - tb43] === "\\") tb43 += 1; if (tb43 % 2 === 1) continue; groups43.push(cur43); cur43 = []; } if (cur43.length > 0) groups43.push(cur43); }
+			{
+				let cur43: string[] = [];
+				for (const pl of text.split("\n")) {
+					cur43.push(pl);
+					const nt43 = pl.replace(/[ \t\r]+$/, "");
+					let tb43 = 0;
+					while (tb43 < nt43.length && nt43[nt43.length - 1 - tb43] === "\\") tb43 += 1;
+					if (tb43 % 2 === 1) continue;
+					groups43.push(cur43);
+					cur43 = [];
+				}
+				if (cur43.length > 0) groups43.push(cur43);
+			}
 			for (const grp of groups43) {
 				let line = "";
-				grp.forEach((pl, idx) => { line += idx < grp.length - 1 ? pl.replace(/[ \t\r]+$/, "").replace(/\\$/, "") : pl; });
+				grp.forEach((pl, idx) => {
+					line += idx < grp.length - 1 ? pl.replace(/[ \t\r]+$/, "").replace(/\\$/, "") : pl;
+				});
 				const hdr = /^\s*\[\s*([^\]\s"]+)(?:\s+"((?:\\.|[^"\\])*)")?\s*\]/.exec(line);
 				if (hdr) {
 					let sec = (hdr[1] as string).toLowerCase();
 					let sub = hdr[2] !== undefined ? (hdr[2] as string).replace(/\\(.)/g, "$1") : "";
-					if (hdr[2] === undefined && sec.includes(".")) { const i = sec.indexOf("."); sub = sec.slice(i + 1); sec = sec.slice(0, i); }
+					if (hdr[2] === undefined && sec.includes(".")) {
+						const i = sec.indexOf(".");
+						sub = sec.slice(i + 1);
+						sec = sec.slice(0, i);
+					}
 					section = sub ? `${sec}.${sub.toLowerCase()}` : sec;
 					out.push(...grp);
 					continue;
 				}
 				const kv = /^\s*([A-Za-z0-9-]+)\s*(=|$|;|#)/.exec(line);
-				const excessId = kv ? `${section}.${(kv[1] as string).toLowerCase()}\0${parseConfigValue(line)}` : "";
+				const excessId = kv
+					? `${section}.${(kv[1] as string).toLowerCase()}\0${parseConfigValue(line)}`
+					: "";
 				if (kv && (excess.get(excessId) ?? 0) > 0) {
 					excess.set(excessId, (excess.get(excessId) as number) - 1);
 					changed = true;
@@ -5008,21 +6135,56 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			try {
 				writeFileSync(tmp, out.join("\n"), { mode: 0o600, flag: "wx" });
 				// F-27: stat (not lstat) the strip target — a symlink's lstat mode 0o120777 would leave the stripped config world-writable.
-				try { chmodSync(tmp, statSync(stripTarget).mode & 0o7777); } catch { /* keep 0600 */ }
+				try {
+					chmodSync(tmp, statSync(stripTarget).mode & 0o7777);
+				} catch {
+					/* keep 0600 */
+				}
 				renameSync(tmp, stripTarget);
 			} catch (writeErr) {
-				try { rmSync(tmp, { force: true }); } catch { /* best effort */ }
-				if ((writeErr as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") unscanned.push(file);
+				try {
+					rmSync(tmp, { force: true });
+				} catch {
+					/* best effort */
+				}
+				if ((writeErr as NodeJS.ErrnoException | undefined)?.code !== "ENOENT")
+					unscanned.push(file);
 			}
 		}
 		try {
 			const attrPath = join(common, "info", "attributes");
 			const attrBase = record.infoAttrsBaseline ?? null;
 			let attrCur: string | null = null;
-			try { const ab = readBoundedBuffer(attrPath, 10 * 1024 * 1024); if (ab !== null) attrCur = ab.toString("base64"); } catch { attrCur = null; }
-			if (attrBase === INFO_ATTRS_UNBASELINABLE) { try { lstatSync(attrPath); unscanned.push(attrPath); } catch { /* absent: nothing to clean, nothing deleted */ } } else if (attrBase === null) { try { const lst0 = lstatSync(attrPath); if (lst0.isDirectory()) unscanned.push(attrPath); else rmSync(attrPath, { recursive: false, force: true }); } catch { /* absent */ } }
-			else if (attrCur !== attrBase) { mkdirSync(dirname(attrPath), { recursive: true }); const atmp = join(dirname(attrPath), `.trex-attrs-${randomUUID()}`); writeFileSync(atmp, Buffer.from(attrBase, "base64"), { mode: 0o644, flag: "wx" }); renameSync(atmp, attrPath); }
-		} catch { unscanned.push(join(common, "info", "attributes")); }
+			try {
+				const ab = readBoundedBuffer(attrPath, 10 * 1024 * 1024);
+				if (ab !== null) attrCur = ab.toString("base64");
+			} catch {
+				attrCur = null;
+			}
+			if (attrBase === INFO_ATTRS_UNBASELINABLE) {
+				try {
+					lstatSync(attrPath);
+					unscanned.push(attrPath);
+				} catch {
+					/* absent: nothing to clean, nothing deleted */
+				}
+			} else if (attrBase === null) {
+				try {
+					const lst0 = lstatSync(attrPath);
+					if (lst0.isDirectory()) unscanned.push(attrPath);
+					else rmSync(attrPath, { recursive: false, force: true });
+				} catch {
+					/* absent */
+				}
+			} else if (attrCur !== attrBase) {
+				mkdirSync(dirname(attrPath), { recursive: true });
+				const atmp = join(dirname(attrPath), `.trex-attrs-${randomUUID()}`);
+				writeFileSync(atmp, Buffer.from(attrBase, "base64"), { mode: 0o644, flag: "wx" });
+				renameSync(atmp, attrPath);
+			}
+		} catch {
+			unscanned.push(join(common, "info", "attributes"));
+		}
 		// symlinked files are deferred to the re-snapshot check below (like oversized files): pass only when no excess remains visible to git
 		// F-4/F-6: any excess not stripped from an enumerated file, or
 		// any file that had to be skipped unscanned, fails closed
@@ -5032,10 +6194,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// include — a strict re-collect now succeeds and no excess
 			// dangerous entries remain visible to git.
 			const reSnap = dangerousConfigSnapshot(record.source);
-			const reExcess = reSnap === null ? null : excessOf(parseSnap(reSnap), parseSnap(baseline[0] as string | undefined));
+			const reExcess =
+				reSnap === null
+					? null
+					: excessOf(parseSnap(reSnap), parseSnap(baseline[0] as string | undefined));
 			const stillUncollectable = collectConfigIncludes(seedFiles, undefined, false) === null;
 			if (reExcess === null || [...reExcess.values()].some((n) => n > 0) || stillUncollectable)
-				throw new SandboxError("transport", "runner config cleanup failed: planted config entries remain in included files; refusing incomplete cleanup");
+				throw new SandboxError(
+					"transport",
+					"runner config cleanup failed: planted config entries remain in included files; refusing incomplete cleanup",
+				);
 		}
 	}
 
@@ -5096,7 +6264,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		cleanPlantedAncestors(dirname(resolve(record.workdirParent)), tempRoot, record.plantsAtAcquire);
 		// F-3: strip dangerous config keys planted during this handle
 		// from the shared common config, or they brick every later run.
-		try { cleanPlantedConfig(record); sharedBrickedSources.delete(realpathOrResolve(record.source)); } catch (error) { failures.push(error instanceof Error ? error.message : String(error)); }
+		try {
+			cleanPlantedConfig(record);
+			sharedBrickedSources.delete(realpathOrResolve(record.source));
+		} catch (error) {
+			failures.push(error instanceof Error ? error.message : String(error));
+		}
 		// Re-verify the source HEAD still resolves to the SHA pinned at
 		// first acquire: payload code reaching the shared common dir may
 		// have rewritten HEAD/a loose ref during this handle. Removal
@@ -5243,7 +6416,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
 			}
 			if (sharedBrickedSources.has(sourceRoot)) {
-				throw new SandboxError("transport", "runner worktree materialisation failed: source config cleanup previously failed; refusing to re-baseline a bricked source");
+				throw new SandboxError(
+					"transport",
+					"runner worktree materialisation failed: source config cleanup previously failed; refusing to re-baseline a bricked source",
+				);
 			}
 			// Pin the commit: resolve HEAD^{commit} once and check out
 			// that SHA (never the moving name HEAD). The first acquire
@@ -5295,7 +6471,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// F-2: fail closed if leaves cannot be pinned at
 				// acquire; never defer pinning into verifyPristine.
 				if (pinEntries === null) {
-					throw new SandboxError("transport", "runner worktree materialisation failed: cannot pin source leaves at acquire");
+					throw new SandboxError(
+						"transport",
+						"runner worktree materialisation failed: cannot pin source leaves at acquire",
+					);
 				}
 				if (pinEntries !== null) {
 					const leaves = new Map(
@@ -5315,9 +6494,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 								const blob = hostGit(["cat-file", "blob", e.oid], sourceRoot);
 								const txt = typeof blob.stdout === "string" ? blob.stdout : "";
 								if (blob.error || blob.status !== 0 || desc !== `link:${txt}`)
-									throw new SandboxError("transport", "runner worktree materialisation failed: source link does not match the anchored tree; refusing to pin it");
+									throw new SandboxError(
+										"transport",
+										"runner worktree materialisation failed: source link does not match the anchored tree; refusing to pin it",
+									);
 							} else if (!desc.startsWith("file:") || !desc.endsWith(`:${e.oid}`)) {
-								throw new SandboxError("transport", "runner worktree materialisation failed: source leaf does not match the anchored tree; refusing to pin it");
+								throw new SandboxError(
+									"transport",
+									"runner worktree materialisation failed: source leaf does not match the anchored tree; refusing to pin it",
+								);
 							}
 						}
 					}
@@ -5345,7 +6530,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const dir = join(parent, `${free}-${token}`);
 			// F-4: snapshot pre-acquire plants; cleanup never deletes them.
 			const plantsAtAcquireStart = new Set(listPlantedAncestorPaths(dirname(resolve(dir))));
-			if (baselinePlants === null) baselinePlants = new Set([...plantsAtAcquireStart].map((p) => canonPlantPath(p)));
+			if (baselinePlants === null)
+				baselinePlants = new Set([...plantsAtAcquireStart].map((p) => canonPlantPath(p)));
 			pinPlantPaths(plantsAtAcquireStart);
 			// A null (unreadable/oversized) driver listing is a refused
 			// acquisition, never a skipped comparison: proceeding
@@ -5388,7 +6574,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				discardPartial();
 				const detail = error instanceof Error ? error.message : "materialisation failed";
 				if (error instanceof FilterAttrError)
-					throw new SandboxError("filter", `runner worktree materialisation failed: ${detail}`, undefined, error.code);
+					throw new SandboxError(
+						"filter",
+						`runner worktree materialisation failed: ${detail}`,
+						undefined,
+						error.code,
+					);
 				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
 			}
 			const driversAfter = driverSnapshot(sourceRoot);
@@ -5418,7 +6609,25 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				);
 			}
 			// F-70: distinguish absent (ENOENT -> null baseline) from oversized/non-file/unreadable pre-existing attributes (UNBASELINABLE, never deleted and never conflated with absent).
-			const infoAttrsBaseline: string | null = (() => { try { const c0 = commonDirFor(sourceRoot); if (c0 === null) return INFO_ATTRS_UNBASELINABLE; const p0 = join(c0, "info", "attributes"); let st0: ReturnType<typeof statSync>; try { st0 = statSync(p0); } catch (e0) { const cde0 = (e0 as NodeJS.ErrnoException | undefined)?.code; return cde0 === "ENOENT" || cde0 === "ENOTDIR" ? null : INFO_ATTRS_UNBASELINABLE; } if (!st0.isFile() || st0.size > 10 * 1024 * 1024) return INFO_ATTRS_UNBASELINABLE; const b0 = readBoundedBuffer(p0, 10 * 1024 * 1024); return b0 === null ? INFO_ATTRS_UNBASELINABLE : b0.toString("base64"); } catch { return INFO_ATTRS_UNBASELINABLE; } })();
+			const infoAttrsBaseline: string | null = (() => {
+				try {
+					const c0 = commonDirFor(sourceRoot);
+					if (c0 === null) return INFO_ATTRS_UNBASELINABLE;
+					const p0 = join(c0, "info", "attributes");
+					let st0: ReturnType<typeof statSync>;
+					try {
+						st0 = statSync(p0);
+					} catch (e0) {
+						const cde0 = (e0 as NodeJS.ErrnoException | undefined)?.code;
+						return cde0 === "ENOENT" || cde0 === "ENOTDIR" ? null : INFO_ATTRS_UNBASELINABLE;
+					}
+					if (!st0.isFile() || st0.size > 10 * 1024 * 1024) return INFO_ATTRS_UNBASELINABLE;
+					const b0 = readBoundedBuffer(p0, 10 * 1024 * 1024);
+					return b0 === null ? INFO_ATTRS_UNBASELINABLE : b0.toString("base64");
+				} catch {
+					return INFO_ATTRS_UNBASELINABLE;
+				}
+			})();
 			const handle: LiveHandle = {
 				slot: free,
 				token,
@@ -5540,7 +6749,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// dirs in this run's fingerprints are not yet pinned,
 					// so the first directory run can pin its contents.
 					for (const pinKey of commandPins.keys()) {
-						try { if (statSync(pinKey).isDirectory()) { pinnedDirs.add(resolve(pinKey)); pinnedDirs.add(realpathOrResolve(pinKey)); } } catch { /* pinned dir since removed */ }
+						try {
+							if (statSync(pinKey).isDirectory()) {
+								pinnedDirs.add(resolve(pinKey));
+								pinnedDirs.add(realpathOrResolve(pinKey));
+							}
+						} catch {
+							/* pinned dir since removed */
+						}
 					}
 					for (const fp of commandFingerprints) {
 						const leafKey = resolve(fp.path);
@@ -5549,7 +6765,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						// spelling governs both — an alias spelling must
 						// never re-enter as unpinned first-use.
 						const pin = commandPins.get(leafKey) ?? commandPins.get(realKey);
-						if (pin !== undefined && pin !== fp.stamp) { commandFingerprints = null; break; }
+						if (pin !== undefined && pin !== fp.stamp) {
+							commandFingerprints = null;
+							break;
+						}
 						// F-1: writability recheck on every run for the interpreter,
 						// even when pinned at creation: a now group/world-writable
 						// interpreter (or its directory) is refused, not trusted
@@ -5568,8 +6787,19 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						// fingerprints govern them (a 0644 tracked script
 						// must not brick its own second run).
 						const wdReal = realpathOrResolve(record.workdir);
-						const pinInWorkdir = realKey.startsWith(`${wdReal}/`) || leafKey.startsWith(`${wdReal}/`) || realKey.startsWith(`${resolve(record.workdir)}/`) || leafKey.startsWith(`${resolve(record.workdir)}/`);
-						if (pin !== undefined && realKey === execRealPath && (anchoredWritableFile(execRealPath) || anchoredWritableDir(dirname(execRealPath)))) { commandFingerprints = null; break; }
+						const pinInWorkdir =
+							realKey.startsWith(`${wdReal}/`) ||
+							leafKey.startsWith(`${wdReal}/`) ||
+							realKey.startsWith(`${resolve(record.workdir)}/`) ||
+							leafKey.startsWith(`${resolve(record.workdir)}/`);
+						if (
+							pin !== undefined &&
+							realKey === execRealPath &&
+							(anchoredWritableFile(execRealPath) || anchoredWritableDir(dirname(execRealPath)))
+						) {
+							commandFingerprints = null;
+							break;
+						}
 						// F-42: pin-present recheck for external files uses the mode's writability test — same-uid (owner-inclusive) only in anchored mode; unanchored, a normal 0644 owner-writable script pinned on run 1 must pass run 2 (stamp governs, group/world writability still refuses).
 						// F-60: pin-present recheck is stamp-governed in BOTH
 						// modes (group/world writability still refuses): the
@@ -5577,7 +6807,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						// legitimately pinned 0644 driver that anchored
 						// first-use had accepted read-only, while adding no
 						// protection beyond the stamp equality above.
-						if (pin !== undefined && realKey !== execRealPath && !pinInWorkdir && (writableByNonOwner(fp.path) || nonOwnerWritableDir(dirname(realKey)))) { commandFingerprints = null; break; }
+						if (
+							pin !== undefined &&
+							realKey !== execRealPath &&
+							!pinInWorkdir &&
+							(writableByNonOwner(fp.path) || nonOwnerWritableDir(dirname(realKey)))
+						) {
+							commandFingerprints = null;
+							break;
+						}
 						if (pin === undefined) {
 							// F-2/F-3: the interpreter is pinned at host
 							// creation (no first-use self-baselining of
@@ -5599,20 +6837,40 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 								let insidePinnedDir = false;
 								for (const startKey of [leafKey, realKey]) {
 									let anc = dirname(startKey);
-									for (;;) { if (pinnedDirs.has(anc)) { insidePinnedDir = true; break; } const par = dirname(anc); if (par === anc) break; anc = par; }
+									for (;;) {
+										if (pinnedDirs.has(anc)) {
+											insidePinnedDir = true;
+											break;
+										}
+										const par = dirname(anc);
+										if (par === anc) break;
+										anc = par;
+									}
 								}
-								if (insidePinnedDir && !pinnedDirs.has(leafKey) && !pinnedDirs.has(realKey)) { commandFingerprints = null; break; }
+								if (insidePinnedDir && !pinnedDirs.has(leafKey) && !pinnedDirs.has(realKey)) {
+									commandFingerprints = null;
+									break;
+								}
 							}
 							const trusted =
 								inWorkdir ||
 								(realKey === execRealPath
-									? (!anchoredWritableFile(execRealPath) && !anchoredWritableDir(dirname(execRealPath)))
-									// F-52: anchored first-use is allowed for a same-uid
-									// non-writable (file + dir) external driver, instead of
-									// being transport-refused solely for being anchored.
-									// F-69: first-use trust is not a point-in-time mode test alone. Both modes require owner-inclusive non-writability (unanchored previously ignored the owner bit, so a 0644 same-uid file first-pinned); anchored mode additionally requires a different owner uid for file and dir, so forged bytes chmodded 0444/0555 by a same-uid survivor are never adopted as the trusted baseline.
-									: expectedHeadSha !== undefined ? (!anchoredWritableFile(fp.path) && !anchoredWritableDir(dirname(realKey)) && !ownerIsSameUid(fp.path) && !ownerIsSameUid(dirname(realKey), false)) : (!anchoredWritableFile(fp.path) && !anchoredWritableDir(dirname(realKey))));
-							if (!trusted) { commandFingerprints = null; break; }
+									? !anchoredWritableFile(execRealPath) &&
+										!anchoredWritableDir(dirname(execRealPath))
+									: // F-52: anchored first-use is allowed for a same-uid
+										// non-writable (file + dir) external driver, instead of
+										// being transport-refused solely for being anchored.
+										// F-69: first-use trust is not a point-in-time mode test alone. Both modes require owner-inclusive non-writability (unanchored previously ignored the owner bit, so a 0644 same-uid file first-pinned); anchored mode additionally requires a different owner uid for file and dir, so forged bytes chmodded 0444/0555 by a same-uid survivor are never adopted as the trusted baseline.
+										expectedHeadSha !== undefined
+										? !anchoredWritableFile(fp.path) &&
+											!anchoredWritableDir(dirname(realKey)) &&
+											!ownerIsSameUid(fp.path) &&
+											!ownerIsSameUid(dirname(realKey), false)
+										: !anchoredWritableFile(fp.path) && !anchoredWritableDir(dirname(realKey)));
+							if (!trusted) {
+								commandFingerprints = null;
+								break;
+							}
 							pendingCommandPins.set(leafKey, fp.stamp);
 							if (realKey !== leafKey) pendingCommandPins.set(realKey, fp.stamp);
 						}
@@ -5632,7 +6890,24 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// value-only rewrite or a per-worktree config.worktree plant
 			// landing between acquire and run fails here (verifyPristine's
 			// own baseline would otherwise re-baseline it).
-			{ const gateCommon = commonDirFor(record.source); if (gateCommon === null || collectConfigIncludes([join(gateCommon, "config"), join(gateCommon, "config.worktree")], undefined, false) === null) { live.delete(record.slot); releaseRecord(record, true); throw new SandboxError("transport", "runner worktree git configuration is unreadable or oversized; refusing to run in a tampered checkout"); } }
+			{
+				const gateCommon = commonDirFor(record.source);
+				if (
+					gateCommon === null ||
+					collectConfigIncludes(
+						[join(gateCommon, "config"), join(gateCommon, "config.worktree")],
+						undefined,
+						false,
+					) === null
+				) {
+					live.delete(record.slot);
+					releaseRecord(record, true);
+					throw new SandboxError(
+						"transport",
+						"runner worktree git configuration is unreadable or oversized; refusing to run in a tampered checkout",
+					);
+				}
+			}
 			if (configSnapshot(record.workdir, record.source) !== record.configFingerprint) {
 				live.delete(record.slot);
 				releaseRecord(record, true);
@@ -5641,7 +6916,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					"runner worktree git configuration changed since acquire; refusing to run in a tampered checkout",
 				);
 			}
-			if (!verifyPristine(record.workdir, record.pinnedSha, record.source, record.plantsAtAcquire)) {
+			if (
+				!verifyPristine(record.workdir, record.pinnedSha, record.source, record.plantsAtAcquire)
+			) {
 				live.delete(record.slot);
 				releaseRecord(record, true);
 				throw new SandboxError(
@@ -5708,7 +6985,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						}
 						// F-13: a frozen function clock (checkNow === baseNow on
 						// fire) must expire, not re-arm forever.
-						if (live.get(record.slot) === record && !record.killed && checkNow < record.expiresAt && checkNow !== baseNow) {
+						if (
+							live.get(record.slot) === record &&
+							!record.killed &&
+							checkNow < record.expiresAt &&
+							checkNow !== baseNow
+						) {
 							armExpiry(record.expiresAt, checkNow);
 							return;
 						}
@@ -5776,10 +7058,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// ctime moves even when file stamps restore) is caught.
 				const commonDir = pinnedGitFinal.GIT_COMMON_DIR;
 				const gitDir = pinnedGitFinal.GIT_DIR;
-				const included = collectConfigIncludes([
-					join(commonDir, "config"),
-					join(gitDir, "config.worktree"),
-				], trustedHome, false);
+				const included = collectConfigIncludes(
+					[join(commonDir, "config"), join(gitDir, "config.worktree")],
+					trustedHome,
+					false,
+				);
 				if (included !== null) {
 					const optional = [
 						join(commonDir, "config"),
@@ -5791,7 +7074,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						...included.map((p) => realpathOrResolve(p)),
 					];
 					const optSet = new Set(optional);
-					for (const p of included) { optSet.add(dirname(p)); const rp = realpathOrResolve(p); optSet.add(rp); optSet.add(dirname(rp)); }
+					for (const p of included) {
+						optSet.add(dirname(p));
+						const rp = realpathOrResolve(p);
+						optSet.add(rp);
+						optSet.add(dirname(rp));
+					}
 					optSet.add(join(commonDir, "info"));
 					const workdirFiles = tamperEntries
 						.filter((entry) => entry.mode !== "160000")
@@ -5819,11 +7107,20 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							const [d0, dep0] = stack0.pop() as [string, number];
 							if (dep0 > 64) continue;
 							let names0: string[];
-							try { names0 = readdirSync(d0); } catch { continue; }
+							try {
+								names0 = readdirSync(d0);
+							} catch {
+								continue;
+							}
 							for (const n0 of names0) {
 								const full0 = join(d0, n0);
 								gitlinkContents.push(full0);
-								try { const s0 = lstatSync(full0); if (s0.isDirectory() && !s0.isSymbolicLink()) stack0.push([full0, dep0 + 1]); } catch { /* raced: parent stamps catch */ }
+								try {
+									const s0 = lstatSync(full0);
+									if (s0.isDirectory() && !s0.isSymbolicLink()) stack0.push([full0, dep0 + 1]);
+								} catch {
+									/* raced: parent stamps catch */
+								}
 							}
 						}
 					}
@@ -5848,27 +7145,71 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// source root (upward resolution climbs all three), so a
 					// transient plant create+delete moves a dir ctime and is
 					// caught post-run even if it evades the poll interval.
-					for (const startAnc of [dirname(resolve(record.workdir)), tempRootReal, resolve(record.source)]) { let a = startAnc; for (;;) { if (a !== dirname(resolve(record.workdir))) parents.add(a); for (const n of ANCESTOR_PLANTS) optSet.add(join(a, n)); const p = dirname(a); if (p === a) break; a = p; } }
+					for (const startAnc of [
+						dirname(resolve(record.workdir)),
+						tempRootReal,
+						resolve(record.source),
+					]) {
+						let a = startAnc;
+						for (;;) {
+							if (a !== dirname(resolve(record.workdir))) parents.add(a);
+							for (const n of ANCESTOR_PLANTS) optSet.add(join(a, n));
+							const p = dirname(a);
+							if (p === a) break;
+							a = p;
+						}
+					}
 					// F-4: fingerprint subdirectories of ancestor plant
 					// dirs too, so creating+deleting a file deep inside a
 					// plant moves a tracked subdir ctime at poll/post-run.
 					for (const plantPath of [...optSet]) {
 						if (!ANCESTOR_PLANTS.includes(basename(plantPath))) continue;
 						let pst: ReturnType<typeof lstatSync>;
-						try { pst = lstatSync(plantPath); } catch { continue; }
-						if (!pst.isDirectory() && !pst.isSymbolicLink()) continue; if (pst.isSymbolicLink()) { try { if (!statSync(plantPath).isDirectory()) continue; } catch { continue; } } parents.add(plantPath);
+						try {
+							pst = lstatSync(plantPath);
+						} catch {
+							continue;
+						}
+						if (!pst.isDirectory() && !pst.isSymbolicLink()) continue;
+						if (pst.isSymbolicLink()) {
+							try {
+								if (!statSync(plantPath).isDirectory()) continue;
+							} catch {
+								continue;
+							}
+						}
+						parents.add(plantPath);
 						const stackDirs = [plantPath];
-						while (stackDirs.length > 0) { // every subdir of a tolerated plant is fingerprinted, no arbitrary cap
+						while (stackDirs.length > 0) {
+							// every subdir of a tolerated plant is fingerprinted, no arbitrary cap
 							const d0 = stackDirs.pop() as string;
 							let names0: string[];
-							try { names0 = readdirSync(d0); } catch { continue; }
+							try {
+								names0 = readdirSync(d0);
+							} catch {
+								continue;
+							}
 							for (const n0 of names0) {
 								const sub = join(d0, n0);
-								try { const ss = lstatSync(sub); if (ss.isDirectory() && !ss.isSymbolicLink()) { parents.add(sub); optSet.add(sub); stackDirs.push(sub); } } catch { /* raced: parent stamps catch */ }
+								try {
+									const ss = lstatSync(sub);
+									if (ss.isDirectory() && !ss.isSymbolicLink()) {
+										parents.add(sub);
+										optSet.add(sub);
+										stackDirs.push(sub);
+									}
+								} catch {
+									/* raced: parent stamps catch */
+								}
 							}
 						}
 					}
-					for (const dir of currentTrustedPath().split(":")) { if (dir.length === 0) continue; parents.add(dir); optSet.add(dir); optSet.add(join(dir, "git")); }
+					for (const dir of currentTrustedPath().split(":")) {
+						if (dir.length === 0) continue;
+						parents.add(dir);
+						optSet.add(dir);
+						optSet.add(join(dir, "git"));
+					}
 					// F-1: the index and its containing gitDir are NOT
 					// raw-fingerprinted: a legitimate pinned-code
 					// `git status`/`update-index --refresh` creates
@@ -5931,13 +7272,20 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					const enumFiles = (root0: string, depth: number): void => {
 						if (depth > 8) return;
 						let names: string[];
-						try { names = readdirSync(root0); } catch { return; }
+						try {
+							names = readdirSync(root0);
+						} catch {
+							return;
+						}
 						for (const n of names) {
 							const full = join(root0, n);
-							try { const s3 = lstatSync(full);
+							try {
+								const s3 = lstatSync(full);
 								if (s3.isDirectory() && !s3.isSymbolicLink()) enumFiles(full, depth + 1);
 								else if (s3.isFile()) looseObjects.push(full);
-							} catch { /* raced removal: parent stamp catches */ }
+							} catch {
+								/* raced removal: parent stamp catches */
+							}
 						}
 					};
 					enumFiles(join(commonDir, "objects"), 0);
@@ -5960,19 +7308,29 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					if (indexBaselineOk) {
 						const stageNow = hostGitRecords(record.workdir, ["ls-files", "--stage", "-z"]);
 						const flagsNow = hostGitRecords(record.workdir, ["ls-files", "-v", "-z"]);
-						const normStage = (rs: string[] | null): string[] | null => rs === null ? null : rs.filter((r) => r.length > 0).map((r) => (r.startsWith("100664 ") ? `100644 ${r.slice(7)}` : r));
+						const normStage = (rs: string[] | null): string[] | null =>
+							rs === null
+								? null
+								: rs
+										.filter((r) => r.length > 0)
+										.map((r) => (r.startsWith("100664 ") ? `100644 ${r.slice(7)}` : r));
 						const sNow = normStage(stageNow);
 						const fNow = flagsNow?.filter((r) => r.length > 0) ?? null;
 						const expectedStage = tamperEntries.map((e) => `${e.mode} ${e.oid}\t${e.path}`);
-						indexBaselineOk = sNow !== null && fNow !== null &&
+						indexBaselineOk =
+							sNow !== null &&
+							fNow !== null &&
 							[...sNow].sort().join("\0") === [...expectedStage].sort().join("\0") &&
 							fNow.every((r) => r[0] === "H" && (r[1] === " " || r[1] === "\t")) &&
-							[...fNow.map((r) => r.slice(2))].sort().join("\0") === [...tamperEntries.map((e) => e.path)].sort().join("\0");
+							[...fNow.map((r) => r.slice(2))].sort().join("\0") ===
+								[...tamperEntries.map((e) => e.path)].sort().join("\0");
 					}
 					indexStampAtSpawn = indexBaselineOk ? indexStampFor(record.workdir) : null;
 					if (indexBaselineOk && indexStampAtSpawn === null) indexBaselineOk = false;
-					indexDigestAtSpawn = indexBaselineOk ? indexDigest(join(gitDir, "index"), record.pinnedSha.length) : null;
-					
+					indexDigestAtSpawn = indexBaselineOk
+						? indexDigest(join(gitDir, "index"), record.pinnedSha.length)
+						: null;
+
 					// F-2: gitDir and the raw index stay fingerprinted —
 					// a swapped-in forged index restored within one poll
 					// slice still moves index/gitDir ctime, so the
@@ -5982,7 +7340,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						join(record.workdir, ".git"),
 						join(gitDir, "index"),
 						join(gitDir, "HEAD"),
-						
+
 						join(gitDir, "commondir"),
 						join(gitDir, "gitdir"),
 						...optional,
@@ -6023,10 +7381,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				commandFingerprints === null ||
 				pinnedGitFinal === null ||
 				tamperFingerprints === null ||
-				JSON.stringify(pinnedGitEnv(record.workdir, record.source)) !== JSON.stringify(pinnedGitFinal) ||
+				JSON.stringify(pinnedGitEnv(record.workdir, record.source)) !==
+					JSON.stringify(pinnedGitFinal) ||
 				(indexDigestAtSpawn !== null &&
 					pinnedGitFinal !== null &&
-					indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn) ||
+					indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !==
+						indexDigestAtSpawn) ||
 				!fingerprintsUnchanged(tamperFingerprints) ||
 				(commandFingerprints.length > 0 && !fingerprintsUnchanged(commandFingerprints)) ||
 				plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
@@ -6051,7 +7411,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					return await spawn({
 						cmd: [...cmd],
 						cwd: record.workdir,
-						env: trustedRunEnv(trustedHome, configPairs, pinnedGit, emptyTreeForOid(record.pinnedSha)),
+						env: trustedRunEnv(
+							trustedHome,
+							configPairs,
+							pinnedGit,
+							emptyTreeForOid(record.pinnedSha),
+						),
 						timeoutMs: runOptions.timeoutMs,
 						signal: controller.signal,
 						// F-1: child.ts CappedBuffer enforces these caps streaming
@@ -6107,7 +7472,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			let tamperPollOffset = 0;
 			let cmdPollOffset = 0;
 			const fpUnchangedOne = (fp: FileFingerprint): boolean => {
-				try { return fingerprintStampOf(fp.path) === fp.stamp; } catch (e) { return fp.stamp === "absent" && (e as NodeJS.ErrnoException | undefined)?.code === "ENOENT"; }
+				try {
+					return fingerprintStampOf(fp.path) === fp.stamp;
+				} catch (e) {
+					return (
+						fp.stamp === "absent" && (e as NodeJS.ErrnoException | undefined)?.code === "ENOENT"
+					);
+				}
 			};
 			while (!spawnSettled) {
 				await Promise.race([
@@ -6137,20 +7508,27 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							if (!pollTampered && commandFingerprints !== null && commandFingerprints.length > 0) {
 								const cEnd = Math.min(cmdPollOffset + 256, commandFingerprints.length);
 								for (let i = cmdPollOffset; i < cEnd && !pollTampered; i += 1)
-									if (!fpUnchangedOne(commandFingerprints[i] as FileFingerprint)) pollTampered = true;
+									if (!fpUnchangedOne(commandFingerprints[i] as FileFingerprint))
+										pollTampered = true;
 								cmdPollOffset = cEnd >= commandFingerprints.length ? 0 : cEnd;
 							}
 							if (!pollTampered && tamperSweepDone)
 								pollTampered =
 									(indexDigestAtSpawn !== null &&
 										pinnedGitFinal !== null &&
-										indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn) ||
+										indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !==
+											indexDigestAtSpawn) ||
 									sourcePlantsViolated(record.source, trackedPaths);
 						}
 						if (!pollTampered && doFullPoll) {
 							const ciSnapPoll = commonInputsSnapshot(record.source);
 							const ciPinPoll = sharedPinnedCommonInputs.get(resolve(record.source));
-							pollTampered = configSnapshot(record.workdir, record.source) !== record.configFingerprint || plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) || ciSnapPoll === null || (ciPinPoll !== undefined && ciSnapPoll !== ciPinPoll) || (expectedHeadSha !== undefined && !anchoredCommonInputsInert(record.source));
+							pollTampered =
+								configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
+								plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
+								ciSnapPoll === null ||
+								(ciPinPoll !== undefined && ciSnapPoll !== ciPinPoll) ||
+								(expectedHeadSha !== undefined && !anchoredCommonInputsInert(record.source));
 						}
 					} catch {
 						pollTampered = true; // a throwing check must never bypass the tamper judgement below
@@ -6185,9 +7563,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			try {
 				tampered =
 					tamperDuringRun ||
-					(commandFingerprints !== null && commandFingerprints.length > 0 && !fingerprintsUnchanged(commandFingerprints)) ||
+					(commandFingerprints !== null &&
+						commandFingerprints.length > 0 &&
+						!fingerprintsUnchanged(commandFingerprints)) ||
 					!fingerprintsUnchanged(tamperFingerprints) ||
-					!verifyPristine(record.workdir, record.pinnedSha, record.source, record.plantsAtAcquire) ||
+					!verifyPristine(
+						record.workdir,
+						record.pinnedSha,
+						record.source,
+						record.plantsAtAcquire,
+					) ||
 					configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
 					plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
 					sourcePlantsViolated(record.source, trackedPaths) ||
@@ -6195,11 +7580,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					(indexStampAtSpawn !== null && indexStampFor(record.workdir) !== indexStampAtSpawn) ||
 					(indexDigestAtSpawn !== null &&
 						pinnedGitFinal !== null &&
-						indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn);
+						indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !==
+							indexDigestAtSpawn);
 			} catch {
 				tampered = true; // fail closed: a throwing check burns the handle, never recaptures on retry
 			}
-			try { disposeTrustedHome(trustedHome); } catch { /* judgement already made; disposal must not bypass the burn below */ }
+			try {
+				disposeTrustedHome(trustedHome);
+			} catch {
+				/* judgement already made; disposal must not bypass the burn below */
+			}
 			// Burned on every rejection path: tampered, or spawn rejected after poll set tamperDuringRun.
 			if (tampered || (spawnError !== null && tamperDuringRun)) {
 				live.delete(record.slot);

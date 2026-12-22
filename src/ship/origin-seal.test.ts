@@ -103,12 +103,10 @@ describe("origin seal stamp / verify", () => {
 			// F-6: editing only plan body / result / decisions breaks the seal.
 			const plantedPlan = { ...stamped, plan: { task: { repo: "o/r" }, body: "planted" } };
 			expect(verifyOriginSeal(plantedPlan, "s", dir)).toBe(false);
-			expect(
-				verifyOriginSeal({ ...stamped, result: { xml: "planted" } }, "s", dir),
-			).toBe(false);
-			expect(
-				verifyOriginSeal({ ...stamped, decisions: [{ planted: true }] }, "s", dir),
-			).toBe(false);
+			expect(verifyOriginSeal({ ...stamped, result: { xml: "planted" } }, "s", dir)).toBe(false);
+			expect(verifyOriginSeal({ ...stamped, decisions: [{ planted: true }] }, "s", dir)).toBe(
+				false,
+			);
 			// F-4: editing repoMismatch (non-array edited, or a set suppressing
 			// the warning) in a genuinely sealed record breaks the seal.
 			const withMismatch = withOriginSeal(
@@ -119,7 +117,10 @@ describe("origin seal stamp / verify", () => {
 			expect(verifyOriginSeal(withMismatch, "s", dir)).toBe(true);
 			expect(
 				verifyOriginSeal(
-					{ ...withMismatch, repoMismatch: { labelled: "o/r", edited: "o/r" } } as unknown as typeof withMismatch,
+					{
+						...withMismatch,
+						repoMismatch: { labelled: "o/r", edited: "o/r" },
+					} as unknown as typeof withMismatch,
 					"s",
 					dir,
 				),
@@ -181,9 +182,9 @@ describe("origin seal stamp / verify", () => {
 			const stamped = withOriginSeal({ workRepos: ["o/r"] }, "s", dir);
 			expect(verifyOriginSeal(stamped, "s", dir)).toBe(true);
 			const roundTripped = JSON.parse(JSON.stringify({ $undefined: true }));
-			expect(
-				verifyOriginSeal({ ...stamped, ship: roundTripped } as typeof stamped, "s", dir),
-			).toBe(false);
+			expect(verifyOriginSeal({ ...stamped, ship: roundTripped } as typeof stamped, "s", dir)).toBe(
+				false,
+			);
 			expect(
 				verifyOriginSeal(
 					{ ...stamped, plan: JSON.parse(JSON.stringify({ $nonJson: true })) } as typeof stamped,
@@ -314,7 +315,8 @@ describe("writer audit (V3-4): every writer of the origin fields re-stamps", () 
 			/\.decisions\s*=/,
 			/\.ship\s*=/,
 		];
-		const sessionWriter = /SessionRecord|updateSession\(|writeSession\(|savePlanRecord|recordEditAttribution|stampRecord|writeShip\(/;
+		const sessionWriter =
+			/SessionRecord|updateSession\(|writeSession\(|savePlanRecord|recordEditAttribution|stampRecord|writeShip\(/;
 		const bad: string[] = [];
 		const walk2 = (dir: string) => {
 			for (const name of readdirSync(dir)) {
@@ -326,8 +328,7 @@ describe("writer audit (V3-4): every writer of the origin fields re-stamps", () 
 						: path.slice(srcRoot.length + 1);
 					if (allowed.has(rel)) continue;
 					const text = readFileSync(path, "utf8");
-					if (sessionWriter.test(text) && writerPatterns.some((re) => re.test(text)))
-						bad.push(rel);
+					if (sessionWriter.test(text) && writerPatterns.some((re) => re.test(text))) bad.push(rel);
 				}
 			}
 		};

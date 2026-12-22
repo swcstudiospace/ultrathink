@@ -68,11 +68,7 @@ function stampRecord(
 	// key-present dir is indistinguishable from a stripped seal and
 	// never reseals here; only a prior verified under this captured key
 	// may be resealed (see the fail-closed block above).
-	if (
-		anchorKey !== null &&
-		anchorKey !== undefined &&
-		priorVerified !== true
-	) {
+	if (anchorKey !== null && anchorKey !== undefined && priorVerified !== true) {
 		const { originSeal: _dropped, ...rest } = record;
 		return rest;
 	}
@@ -437,7 +433,12 @@ function writeRecordConfined(
 				// after the caller's snapshot cannot be laundered by the seal.
 				if (bound.dirDev !== undefined && bound.dirIno !== undefined) {
 					const dl = lstatSync(dir);
-					if (dl.isSymbolicLink() || !dl.isDirectory() || dl.dev !== bound.dirDev || dl.ino !== bound.dirIno)
+					if (
+						dl.isSymbolicLink() ||
+						!dl.isDirectory() ||
+						dl.dev !== bound.dirDev ||
+						dl.ino !== bound.dirIno
+					)
 						throw new Error("record parent changed before rename");
 				}
 				{
@@ -1241,8 +1242,7 @@ export function markShipMerged(
 				opts.expectedPr === undefined ||
 				isValidPrRef(opts.expectedPr) ||
 				isLegacyPrRef(opts.expectedPr);
-			if (!prOk || !expOk)
-				return { outcome: opts.expectedPr ? "mismatch" : "unbound" };
+			if (!prOk || !expOk) return { outcome: opts.expectedPr ? "mismatch" : "unbound" };
 			// The caller verified a snapshot on GitHub before this locked write; only stamp the
 			// merge when the bound PR is still that verified one (number/repo/head/author/base/
 			// url) and the locked record still proves exactly the origin repos verified then.
@@ -1334,9 +1334,7 @@ export function markShipMerged(
 							// F-13: preserve the recorded GitHub hex head over a
 							// legacy branch-style pr.head (see detection above).
 							headSha:
-								isValidHead(pr.head) || !isValidHead(recorded.headSha)
-									? pr.head
-									: recorded.headSha,
+								isValidHead(pr.head) || !isValidHead(recorded.headSha) ? pr.head : recorded.headSha,
 							outcome: "passed",
 							...(typeof effectiveDetail === "string" && effectiveDetail !== ""
 								? {
