@@ -209,6 +209,8 @@ export interface TrexLoopInput {
 	now?: () => number;
 	/** F-28: caller abort (e.g. ci-suites timeout) forwarded to runner + fixer; loop stops between stages. */
 	signal?: AbortSignal;
+	/** Credential values fixer edits are audited against. Defaults to {@link trexHostSecretValues}, which reads this host's environment and credential files. */
+	hostSecretValues?: (cwd: string) => readonly string[];
 }
 
 type CheckClassification =
@@ -8555,7 +8557,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		try {
 			fixerResults.push({
 				...fixerResult,
-				summary: redactSecrets(fixerResult.summary ?? "", ...trexHostSecretValues(input.cwd)),
+				summary: redactSecrets(
+					fixerResult.summary ?? "",
+					...(input.hostSecretValues ?? trexHostSecretValues)(input.cwd),
+				),
 			});
 		} catch {
 			fixerResults.push(fixerResult);
@@ -8641,7 +8646,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// only values whose NAME passes isCredentialEnvName (proxy/host/
 		// endpoint-named values carry secrets too), minus innocent names.
 		// F-46/F-49: shared harvest (env + same-uid host files), boolean only.
-		const hostSecretValues = trexHostSecretValues(input.cwd);
+		const hostSecretValues = (input.hostSecretValues ?? trexHostSecretValues)(input.cwd);
 		// F-50: encoded/fragmented exfiltration must not pass: raw, reversed,
 		// base64/base64url, hex, and separator-stripped (fragmented across
 		// lines/pieces, case-folded) forms of each host secret, in the FULL

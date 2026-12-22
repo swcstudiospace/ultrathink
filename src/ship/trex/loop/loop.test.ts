@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { resolveTrexLoopConfig, type TrexLoopConfig } from "./config.ts";
 import {
 	clearTrexQuarantineMarker,
-	runTrexLoop,
+	runTrexLoop as runLoop,
 	trexQuarantineMarkerExists,
 	trexGitConfigOverrideArgs,
 	trexGitSurfaceDigest,
@@ -27,6 +27,9 @@ import {
 } from "./loop.ts";
 import { SandboxRefusal, type SandboxedRunResult, type TrexCommandRunner } from "./sandbox.ts";
 import { buildFixerSessionInput, type FixerSessionInput, type TrexFixer } from "./fixer.ts";
+
+/** The loop, audited against no credentials: the machine's own would set how long each test takes. */
+const runTrexLoop: typeof runLoop = (input) => runLoop({ hostSecretValues: () => [], ...input });
 
 const config: TrexLoopConfig = resolveTrexLoopConfig({
 	configVersion: "trex-loop/test",
