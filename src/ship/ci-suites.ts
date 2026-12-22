@@ -38,7 +38,7 @@
  * Artifacts (best-effort writes under `.muse-review-artifacts/`):
  * `shadow-<round>.json`, `trex-<round>.json`, `certificate.json`.
  */
-import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createMuseCompleter, type MuseCompleter } from "../muse/complete.ts";
 import { redactSecrets } from "../redact.ts";
@@ -67,6 +67,7 @@ import {
 	type PilotEvidenceRecord,
 } from "./enforcement.ts";
 import type { RawFinding, StageRun } from "./findings.ts";
+import { SAFE_DIFF_FLAGS } from "./git-safe-diff.ts";
 import { MUSE_REVIEW_MODEL } from "./muse-review.ts";
 import {
 	adversaryAdapter,
@@ -1032,7 +1033,7 @@ function fetchPrDiff(input: {
 		// A failed fetch surfaces as an empty/failed diff below.
 	}
 	try {
-		const diffRun = input.run(["git", "diff", `origin/${base}...${input.headSha}`], {
+		const diffRun = input.run(["git", "diff", ...SAFE_DIFF_FLAGS, `origin/${base}...${input.headSha}`], {
 			cwd: input.cwd,
 			timeoutMs: input.timeoutMs,
 		});

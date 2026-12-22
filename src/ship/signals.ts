@@ -8,6 +8,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { SessionRecord } from "../claude/state.ts";
+import { SAFE_DIFF_FLAGS } from "./git-safe-diff.ts";
 import { defaultRun } from "./run.ts";
 import type { GitSignals, GsdSignals, MilestoneEvidence, Run, ShipSignals } from "./types.ts";
 
@@ -383,11 +384,11 @@ const LOCKFILES = [
 export function gatherDiff(input: { cwd: string; base: string; run?: Run }): ShipDiff {
 	const run = input.run ?? defaultRun;
 	const range = `origin/${input.base}...HEAD`;
-	const stat = cap(out(run, ["git", "diff", "--stat", range], input.cwd) ?? "");
+	const stat = cap(out(run, ["git", "diff", ...SAFE_DIFF_FLAGS, "--stat", range], input.cwd) ?? "");
 	const log = cap(
 		out(run, ["git", "log", "--oneline", `origin/${input.base}..HEAD`], input.cwd) ?? "",
 	);
-	const patch = out(run, ["git", "diff", range, "--", ".", ...LOCKFILES], input.cwd) ?? "";
+	const patch = out(run, ["git", "diff", ...SAFE_DIFF_FLAGS, range, "--", ".", ...LOCKFILES], input.cwd) ?? "";
 	return {
 		stat,
 		log,

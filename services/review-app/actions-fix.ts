@@ -52,6 +52,7 @@ import {
 import { redactSecrets } from "../../src/redact.ts";
 import { completerForReviewSelection } from "../../src/review/openrouter.ts";
 import type { ProverRunner } from "../../src/review/prover.ts";
+import { SAFE_DIFF_FLAGS } from "../../src/ship/git-safe-diff.ts";
 import { runFixPipeline, type FixPipelineOutcome } from "./fix-pipeline.ts";
 import { evaluatePatch, parsePatch } from "./patch-policy.ts";
 import {
@@ -518,7 +519,7 @@ export async function runActionsFix(
 		let botFiles: string[] = [];
 		let botLines = 0;
 		if (botShas.length > 0) {
-			const numstat = await git(["show", "--format=", "--numstat", ...botShas]);
+			const numstat = await git(["show", ...SAFE_DIFF_FLAGS, "--format=", "--numstat", ...botShas]);
 			if (numstat.exitCode !== 0) {
 				return handoff(
 					"git_objects_unavailable",
@@ -528,7 +529,7 @@ export async function runActionsFix(
 			({ files: botFiles, lines: botLines } = numstatTotals(numstat.stdout));
 		}
 
-		const diffResult = await git(["diff", "--no-color", mergeBase, input.expectedHeadSha]);
+		const diffResult = await git(["diff", ...SAFE_DIFF_FLAGS, "--no-color", mergeBase, input.expectedHeadSha]);
 		if (diffResult.exitCode !== 0) {
 			return handoff(
 				"git_objects_unavailable",

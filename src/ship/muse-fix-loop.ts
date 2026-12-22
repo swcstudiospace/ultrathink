@@ -24,6 +24,7 @@ import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
 import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
 import { normaliseFindingPath } from "./findings.ts";
+import { SAFE_DIFF_FLAGS } from "./git-safe-diff.ts";
 import { MUSE_REVIEW_MODEL } from "./muse-review.ts";
 import { defaultRun } from "./run.ts";
 import type { ReviewComment, ReviewResult, Run, ShipAttempt } from "./types.ts";
@@ -411,7 +412,7 @@ export async function fixMuseFindings(input: {
  * fixer wrote them (CI reports them); only a git failure is returned.
  */
 function formatStagedFiles(run: Run, cwd: string, timeoutMs: number): string | undefined {
-	const staged = run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"], {
+	const staged = run(["git", "diff", ...SAFE_DIFF_FLAGS, "--cached", "--name-only", "--diff-filter=ACMR", "-z"], {
 		cwd,
 		timeoutMs,
 	});

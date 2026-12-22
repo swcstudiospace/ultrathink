@@ -48,6 +48,7 @@ import {
 } from "./findings.ts";
 import { type ChangedRanges, changedRangesFromDiff } from "./finding-evidence.ts";
 import { hasSecretShape } from "../redact.ts";
+import { SAFE_DIFF_FLAGS, withSafeDiffFlags } from "./git-safe-diff.ts";
 import { createGithub, failedCheckNames, type Github } from "./github.ts";
 import {
 	buildKbRequestMarker,
@@ -628,7 +629,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			for (let i = 0; i + 1 < overrides.length; i += 1) {
 				if ((overrides[i] === "-c" || overrides[i] === "--config") && overrides[i + 1]) overrideKeys.add((overrides[i + 1] as string).split("=")[0]?.toLowerCase() ?? "");
 			}
-			const dangerousKey = (k: string): boolean => /^(credential(\..*)?\.helper|core\.(sshcommand|askpass|gitproxy|editor|fsmonitor|pager|hookspath|alternaterefscommand|attributesfile)|gpg(\..*)?\.program|alias\..+|sequence\.editor|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command|binary)|merge\..*\.driver|mergetool\..*\.cmd|merge\.tool|protocol\..*(\.allow)?|pager\..+|include(\..*)?\.path|includeif\..*\.path|url\..+\.(insteadof|pushinsteadof)|(http|https)(\..+)?\.(proxy|sslverify|proxysslverify)|remote\..+\.(uploadpack|receivepack|proxy)|uploadpack\.packobjectshook|receive\.packobjectshook|gc\..*|core\.compression)/i.test(k.trim());
+			const dangerousKey = (k: string): boolean => /^(credential(\..*)?\.helper|core\.(sshcommand|askpass|gitproxy|editor|fsmonitor|pager|hookspath|alternaterefscommand|attributesfile)|gpg(\..*)?\.program|alias\..+|sequence\.editor|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command|binary)|merge\..*\.driver|mergetool\..*\.cmd|merge\.tool|protocol\..*(\.allow)?|pager\..+|include(\..*)?\.path|includeif\..*\.path|url\..+\.(insteadof|pushinsteadof)|(http|https)(\..+)?\.(proxy|sslverify|proxysslverify)|diff\.external|remote\..+\.(uploadpack|receivepack|proxy)|uploadpack\.packobjectshook|receive\.packobjectshook|gc\..*|core\.compression)/i.test(k.trim());
 			const dropKv = (kv: string): boolean => { const k = kv.split("=")[0]?.toLowerCase() ?? ""; return overrideKeys.has(k) || dangerousKey(k); };
 			const rest: string[] = [];
 			const valueGlobals = new Set(["-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "-p", "--paginate", "--no-pager", "--no-replace-objects", "--bare", "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-optional-locks", "--html-path", "--man-path", "--info-path"]);
@@ -646,7 +647,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				if (preSubcommand && /^-[A-Za-z]*C$/.test(a) && a !== "-C" && argv[i + 1] !== undefined) { rest.push(argv[i + 1] as string); i += 1; continue; } // F-74 (round 3): combined short globals ending in -C (e.g. -pC) take the next token as the -C value -- consuming it keeps preSubcommand true (attached -C<path>/-pC<path> need no consumption and already keep it true)
 				if (preSubcommand && !a.startsWith("-")) preSubcommand = false; // first bare token is the subcommand
 			}
-			return botOrBase(["git", ...overrides, ...rest], opts);
+			return botOrBase(withSafeDiffFlags(["git", ...overrides, ...rest]), opts);
 		}
 		return botOrBase(argv, opts);
 	};
@@ -1183,8 +1184,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			"-c",
 			"core.quotePath=false",
 			"diff",
-			"--no-ext-diff",
-			"--no-textconv",
+			...SAFE_DIFF_FLAGS,
 			"-U0",
 			// Whitespace-only edits produce no hunk; without -w they would count as evidence.
 			"-w",
@@ -1747,7 +1747,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				if (status.exitCode !== 0 || status.stdout.trim()) return false;
 				// F-68: never pin the fix commit's own digest as trusted without auditing the commit range itself -- a helper rename/commit of a forbidden file during fixMuseFindings would otherwise become the trusted reference. Verify base..expectedHeadSha touches no forbidden path (renames checked via --find-renames destinations) BEFORE any pinning.
 				if (!baseSha || !/^[0-9a-f]{40}$/.test(baseSha) || !/^[0-9a-f]{40}$/.test(expectedHeadSha)) return false;
-				const range = run([...safeGit, "diff", "--name-status", "--find-renames", `${baseSha}..${expectedHeadSha}`], { cwd: input.cwd, timeoutMs });
+				const range = run([...safeGit, "diff", ...SAFE_DIFF_FLAGS, "--name-status", "--find-renames", `${baseSha}..${expectedHeadSha}`], { cwd: input.cwd, timeoutMs });
 				if (range.exitCode !== 0) return false;
 				for (const line of range.stdout.split("\n")) {
 					if (!line.trim()) continue;
@@ -2106,7 +2106,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				const commitObjectTexts: string[] = [];
 				const changedPathsAll = new Set<string>();
 				for (const sha of auditCommits.length ? auditCommits : [fixed.headSha]) {
-					const show = run([...safeAuditGit, "show", "-m", "--format=", "--patch", "--no-ext-diff", "--no-textconv", "--find-renames", sha], { cwd: input.cwd, timeoutMs });
+					const show = run([...safeAuditGit, "show", "-m", "--format=", "--patch", ...SAFE_DIFF_FLAGS, "--find-renames", sha], { cwd: input.cwd, timeoutMs });
 					if (show.exitCode !== 0) {
 						ciSuitesBlocked = true;
 						return { ok: false, error: "trex quarantine: secret-content audit of fix commit failed; refusing to push" };

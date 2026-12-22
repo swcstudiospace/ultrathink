@@ -77,6 +77,7 @@ import * as nodeWorker from "node:worker_threads";
 import * as nodeDgram from "node:dgram";
 import * as nodeTimers from "node:timers";
 import { dirname, join } from "node:path";
+import { SAFE_DIFF_FLAGS } from "../../git-safe-diff.ts";
 import {
 	isCredentialEnvName,
 	isForbiddenRequiredArtifact,
@@ -1882,7 +1883,7 @@ async function trexDigestWithCurrentArtefactRestoredToHead(cwd: string): Promise
 		saved = readFileSync(p);
 	} catch { return plain; }
 	try {
-		const atHead = spawnSync("git", [...trexGitConfigOverrideArgs(cwd), "-c", "core.quotePath=false", "show", `HEAD:.muse-review-artifacts/${name}`], { cwd, timeout: 10_000, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+		const atHead = spawnSync("git", [...trexGitConfigOverrideArgs(cwd), "-c", "core.quotePath=false", "show", ...SAFE_DIFF_FLAGS, `HEAD:.muse-review-artifacts/${name}`], { cwd, timeout: 10_000, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
 		if (atHead.status === 0 && typeof atHead.stdout === "string") writeFileNoFollow(p, Buffer.from(atHead.stdout));
 		else rmSync(p, { force: true });
 		return await trexTreeDigest(cwd);
@@ -2288,7 +2289,7 @@ export function trexGitSurfaceFingerprints(cwd: string): Map<string, string> {
 	}
 	hashHookDir("git-surface:hooks:common", join(commonDir, "hooks"));
 	if (commonDir !== gitDir) hashHookDir("git-surface:hooks:worktree", join(gitDir, "hooks"));
-	const progRe = /^(core\.(fsmonitor|pager|sshcommand|askpass|gitproxy|alternaterefscommand)|gpg(\..*)?\.program|credential(\..*)?\.helper|protocol\..*\.ext|alias\..+|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|mergetool\..*\.cmd|merge\.tool|pager\..+)$/i; // F-67: core.askPass/gpg.program/alternateRefsCommand/mergetool targets are program surfaces too -- fingerprint their target bytes
+	const progRe = /^(diff\.external|core\.(fsmonitor|pager|sshcommand|askpass|gitproxy|alternaterefscommand)|gpg(\..*)?\.program|credential(\..*)?\.helper|protocol\..*\.ext|alias\..+|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|mergetool\..*\.cmd|merge\.tool|pager\..+)$/i; // F-67: core.askPass/gpg.program/alternateRefsCommand/mergetool targets are program surfaces too -- fingerprint their target bytes
 	const seenProg = new Set<string>();
 	for (const e of entries) {
 		if (!progRe.test(e.key)) continue;
@@ -2321,9 +2322,9 @@ export function trexGitSurfaceDigest(cwd: string): string | null {
 		return h.digest("hex");
 	} catch { return null; }
 }
-/** F-70: safe `-c` overrides for driver git invocations: generic dangerous keys plus per-driver keys actually present in the resolved config surface (credential.<url>.helper, core.sshCommand, filter/diff/merge drivers, protocol.ext), so a planted included-config driver never executes on validation/push. */
+/** No `diff.external` entry on purpose: an empty value makes every plain `git diff` die instead of clearing it, so callers that render patches go through withSafeDiffFlags (git-safe-diff.ts). F-70: safe `-c` overrides for driver git invocations: generic dangerous keys plus per-driver keys actually present in the resolved config surface (credential.<url>.helper, core.sshCommand, filter/diff/merge drivers, protocol.ext), so a planted included-config driver never executes on validation/push. */
 export function trexGitConfigOverrideArgs(cwd: string): string[] {
-	const args = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "core.askPass=", "-c", "core.sshCommand=ssh", "-c", "core.gitProxy=", "-c", "core.alternateRefsCommand=true", "-c", "merge.tool=", "-c", "mergetool.prompt=false", "-c", "core.editor=true", "-c", "sequence.editor=true", "-c", "gpg.program=gpg", "-c", "gpg.ssh.program=ssh-keygen", "-c", "protocol.ext.allow=never", "-c", "diff.external=", "-c", "http.proxy=", "-c", "https.proxy=", "-c", "http.sslVerify=true", "-c", "http.proxySSLVerify=true", "-c", "https.sslVerify=true", "-c", "https.proxySSLVerify=true"]; // F-67/F-68: askPass/gpg/editor/alternateRefsCommand/mergetool cleared generically so an empty credential.helper cannot fall back to a planted askPass. F-69: generic http(s).proxy/sslVerify/proxySSLVerify clears neutralize a pre-window poisoned baseline adopted as trusted.
+	const args = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "core.askPass=", "-c", "core.sshCommand=ssh", "-c", "core.gitProxy=", "-c", "core.alternateRefsCommand=true", "-c", "merge.tool=", "-c", "mergetool.prompt=false", "-c", "core.editor=true", "-c", "sequence.editor=true", "-c", "gpg.program=gpg", "-c", "gpg.ssh.program=ssh-keygen", "-c", "protocol.ext.allow=never", "-c", "http.proxy=", "-c", "https.proxy=", "-c", "http.sslVerify=true", "-c", "http.proxySSLVerify=true", "-c", "https.sslVerify=true", "-c", "https.proxySSLVerify=true"]; // F-67/F-68: askPass/gpg/editor/alternateRefsCommand/mergetool cleared generically so an empty credential.helper cannot fall back to a planted askPass. F-69: generic http(s).proxy/sslVerify/proxySSLVerify clears neutralize a pre-window poisoned baseline adopted as trusted.
 	const pushed = new Set<string>();
 	const pushKey = (k: string): void => {
 		const key = k.trim();
