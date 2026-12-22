@@ -194,7 +194,11 @@ describe("guardrail", () => {
 		const accounting = new RouterAccounting();
 		const rogue = {
 			...routeTurn({ prompt: "x", classifier: { status: "unavailable" } }, cfg, { id: "rogue" }),
+			// A Wonder turn in every other respect: only the escalation record is missing.
 			tier: "high" as const,
+			phase: "planning" as const,
+			model: cfg.tiers.high.model,
+			modelLabel: cfg.tiers.high.label,
 			escalationId: undefined,
 		};
 		accounting.record(rogue);

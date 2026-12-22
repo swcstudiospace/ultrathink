@@ -52,7 +52,7 @@ export function validateCorpusCases(value: unknown): CorpusCase[] {
 	const seenIds = new Set<string>();
 	for (let i = 0; i < value.length; i++) {
 		const c = value[i] as Record<string, unknown>;
-		const bad = (f: string): never => {
+		const bad: (f: string) => never = (f) => {
 			throw new TypeError(`corpus case[${i}] (${String(c?.id ?? "?").replace(/[\r\n]/g, " ")}): invalid ${f}`);
 		};
 		if (!c || typeof c !== "object") bad("case");

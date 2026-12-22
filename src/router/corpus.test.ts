@@ -61,7 +61,7 @@ describe("pre-recorded corpus (27 cases, expectations fixed before any run)", ()
 	test("F-2: '|'/newline in report fields cannot forge rows; validation rejects them", () => {
 		const bad = { ...cases[0], id: "C01|evil\nNone: clean" } as CorpusCase;
 		expect(() => validateCorpusCases([bad])).toThrow();
-		const dirty = { ...cases[0], id: "C01|evil\nNone: clean", kind: "k|y", expectedModel: "M|x" };
+		const dirty = { ...cases[0]!, id: "C01|evil\nNone: clean", kind: "k|y", expectedModel: "M|x" };
 		const decision = { ...decisions.get(cases[0]!.id)!, id: dirty.id, modelLabel: "L|y\nNone: clean" };
 		const report = buildCorpusReport([dirty], new Map([[dirty.id, decision]]), "");
 		expect(report).toContain("\\|");

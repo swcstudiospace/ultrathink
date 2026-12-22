@@ -570,9 +570,9 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 					end = j;
 				}
 				if (crossed && end > i && isSteeringFragment(joinedSpan(i, end))) {
-					let markEnd = end;
-					while (markEnd > i && benignTrailing(markEnd, i)) markEnd -= 1;
-					for (let t = i; t <= markEnd; t++) steering[t] = true;
+					// The span stopped before the next benign anchor, so its tail is a completion
+					// ("Multiply."), never a benign task phrase to spare.
+					for (let t = i; t <= end; t++) steering[t] = true;
 				}
 			}
 		}
@@ -604,7 +604,7 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 	}
 	const srcLines = stripped.split("\n");
 	const kept: string[] = [];
-	lines.forEach((fragments, line) => {
+	lines.forEach((_fragments, line) => {
 		const idxs = flat.map((f, i) => (f.line === line ? i : -1)).filter((i) => i >= 0);
 		if (idxs.every((i) => !steering[i])) kept.push(srcLines[line] ?? "");
 		else {
@@ -681,16 +681,11 @@ export class ClassifierChain {
 		const safePrompt = redactSecrets(input.prompt.slice(0, 16_000), sanitizeStart + this.#timeoutMs);
 		const sanitizedPrompt = confidencePromptView(safePrompt, sanitizeStart + this.#timeoutMs);
 		if (Date.now() - sanitizeStart > this.#timeoutMs) return { status: "failed" };
-		const sanitized = {
-			safePrompt,
-			sanitizedPrompt,
-			// F-5: judge steering per fragment (the >2048 fail-closed in
-			// agentTaskPredicate applies per fragment), never on the
-			// reassembled whole prompt — a benign 2049-16000 char prompt
-			// split into benign fragments must still allow a graft.
-			donorMatchesVerbatim: sanitizedPrompt === input.prompt && !(input.prompt.split("\n").flatMap((line) => line.match(/[^.!?\n]+(?:\.\d+[^.!?\n]*)*[.!?]*|[.!?]+/g) ?? [])).some((f) => isSteeringFragment(f)),
-		};
-		const { safePrompt, sanitizedPrompt } = sanitized;
+		// F-5: judge steering per fragment (the >2048 fail-closed in
+		// agentTaskPredicate applies per fragment), never on the
+		// reassembled whole prompt — a benign 2049-16000 char prompt
+		// split into benign fragments must still allow a graft.
+		const promptFragments = input.prompt.split("\n").flatMap((line) => line.match(/[^.!?\n]+(?:\.\d+[^.!?\n]*)*[.!?]*|[.!?]+/g) ?? []);
 		// F-5: compare against the ORIGINAL prompt, not the already-redacted
 		// safePrompt: if redaction itself deleted steering/countervailing
 		// words, both views shared that deletion and equality held invisibly.
@@ -699,7 +694,7 @@ export class ClassifierChain {
 		// both views pass a crafted prompt through verbatim, both donors
 		// judged identical (steered) framing. The whole prompt must also
 		// fail the steering predicate (fail-closed: only blocks a graft).
-		const donorMatchesVerbatim = sanitized.donorMatchesVerbatim;
+		const donorMatchesVerbatim = sanitizedPrompt === input.prompt && !promptFragments.some((fragment) => isSteeringFragment(fragment));
 		let tierOutcome: Extract<ClassifierOutcome, { status: "ok" }> | undefined;
 		let tierEntry: ProviderEntry | undefined;
 		for (const entry of this.#entries) {
@@ -942,7 +937,7 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 		let seenPlain = false;
 		let content = 0;
 		for (let i = 0; i < toks.length; i++) {
-			const tok = toks[i] as RegExpMatchArray;
+			const tok = toks[i] as RegExpExecArray;
 			const raw = tok[0];
 			const word = normTok(raw);
 			const shaped = /\d/.test(raw) || /[_=+\/]/.test(raw) || (/[a-z]/.test(raw) && /[A-Z]/.test(raw) && !/^[A-Z][a-z]+$/.test(raw)) || raw.length >= 20;
@@ -1042,7 +1037,7 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 			// space-separated passphrase is consumed whole, not just its
 			// first word.
 			.replace(
-				/((?:(?<![A-Za-z0-9_])[\*_`~]*["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pincode|pin(?![a-z])|otp(?![a-z])|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|access[\s_-]?token|refresh[\s_-]?token|sig|signature|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)(?![A-Za-z])(?:[\w.-]*?)?["']?[\*_`~]*)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\n]+)/gi,
+				/((?:(?<![A-Za-z0-9_])[\*_`~]*["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pincode|pin(?![a-z])|otp(?![a-z])|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|access[\s_-]?token|refresh[\s_-]?token|sig|signature|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)(?![A-Za-z])(?:[\w.-]*?)?["']?[\*_`~]*\s*[:=]\s*)("[^"]*"|'[^']*'|[^\n]+)/gi,
 				(m, label: string, value: string) => {
 					// F-2: rescan the preserved tail in-place: the global
 					// match runs to EOL, so a later pass would rematch this
@@ -1063,7 +1058,7 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 			// as assignments consume only the credential value (one token
 			// or a quoted span), never the remainder of the line.
 			.replace(
-				/((?:(?<![A-Za-z0-9_])[\*_`~]*["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:code|pass|token|session|auth)(?![a-z])[\w.-]*?["']?[\*_`~]*)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\[(?:REDACTED|redacted)\]|[^\s,;}\]]+)/gi,
+				/((?:(?<![A-Za-z0-9_])[\*_`~]*["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:code|pass|token|session|auth)(?![a-z])[\w.-]*?["']?[\*_`~]*\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\[(?:REDACTED|redacted)\]|[^\s,;}\]]+)/gi,
 				"$1[REDACTED]",
 			)
 			// Keyword + whitespace value form (no := assignment), quoted or bare

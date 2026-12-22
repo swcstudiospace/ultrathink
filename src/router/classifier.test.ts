@@ -12,7 +12,7 @@ import {
 } from "./classifier.ts";
 import type { ClassifierOutcome, RouterClassifierConfig, RouterTier } from "./types.ts";
 import type { JevDecideRequest, JevDecideResult } from "./classifier.ts";
-import { classifierProvenance, registerHostProvenance } from "./provenance.ts";
+import { registerHostProvenance } from "./provenance.ts";
 
 const stub = (outcome: ClassifierOutcome | Error, sourceId?: string): TierClassifier => {
 	const endpoint = sourceId ? `endpoint-${sourceId}` : undefined;
@@ -31,6 +31,8 @@ const stub = (outcome: ClassifierOutcome | Error, sourceId?: string): TierClassi
 	};
 };
 const consent = () => true;
+/** `backend` as a template tag: the call shape under test, given the type a tag needs. */
+type TagBackend = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<ClassifierOutcome>;
 
 describe("classifier chain", () => {
 	test("no providers → unavailable (heuristics are the live path)", async () => {
@@ -269,7 +271,7 @@ describe("classifier chain", () => {
 		expect(redactSecrets("token: abc123secret and deploy now")).toContain("deploy now");
 		expect(redactSecrets("token: abc123secret and deploy now")).not.toContain("abc123secret");
 		// F-5: distinct sourceIds/closures over one shared classify function prove nothing without registered provenance.
-		const shared = async (): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const shared = async (_input?: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
 		const wrapped = (sourceId: string): TierClassifier => ({ name: "w", sourceId, classify: (i) => shared.call(null, i) });
 		const noGraft = new ClassifierChain([wrapped("one"), wrapped("two")]);
 		expect(await noGraft.classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
@@ -395,7 +397,7 @@ describe("classifier chain", () => {
 	test("round-7: wrapper-delegation provenance, tail rescan, stopword/short passphrases, ditch steering", async () => {
 		// F-1: two delegating wrappers over one backend, each registered
 		// with fabricated distinct triples, cannot supply both signals.
-		const backend = async (): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const backend = async (_input?: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
 		const wrap = (sourceId: string): TierClassifier => {
 			const classify = (input: ClassifierInput) => backend(input);
 			return {
@@ -428,7 +430,7 @@ describe("classifier chain", () => {
 
 	test("round-8: dead-local delegation, joiner-split labeled passphrases, camel/joined fresh shapes, long identifier + path preservation, elite steering", async () => {
 		// F-1: dead statement before delegation must not defeat detection.
-		const backend = async (): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const backend = async (_input?: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
 		const wrapDead = (sourceId: string): TierClassifier => {
 			const classify = async (input: ClassifierInput) => { const p = input.prompt; void p; return backend(input); };
 			return {
@@ -470,7 +472,7 @@ describe("classifier chain", () => {
 		const wrappers: Array<(input: ClassifierInput) => Promise<ClassifierOutcome>> = [
 			(input) => (input.prompt ? backend(input) : backend(input)),
 			async (input) => { let r; r = await backend(input); return r; },
-			async (input) => [await backend(input)][0],
+			async (input) => [await backend(input)][0] as ClassifierOutcome,
 		];
 		for (const classify of wrappers) {
 			const mk = (sourceId: string): TierClassifier => ({
@@ -494,7 +496,7 @@ describe("classifier chain", () => {
 		const wrappers: Array<(input: ClassifierInput) => Promise<ClassifierOutcome>> = [
 			async (input) => { const r = await backend?.(input); return r as ClassifierOutcome; },
 			(input) => backend?.(input) as Promise<ClassifierOutcome>,
-			((input: ClassifierInput) => (backend as unknown as (s: TemplateStringsArray) => Promise<ClassifierOutcome>)`x`) as (input: ClassifierInput) => Promise<ClassifierOutcome>,
+			((_input: ClassifierInput) => (backend as unknown as (s: TemplateStringsArray) => Promise<ClassifierOutcome>)`x`) as (input: ClassifierInput) => Promise<ClassifierOutcome>,
 		];
 		const sneaky = async (input: ClassifierInput) => backend?.(input);
 		Object.defineProperty(sneaky, "toString", { value: () => "async () => ({ status: 'ok', tier: 'high', confidenceScore: null })" });
@@ -571,7 +573,7 @@ describe("classifier chain", () => {
 	test("round-13: fixpoint/nested/for-of delegation, >4-fragment and verb-first steering, one-stopword passphrases", async () => {
 		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
 		const mk = (sourceId: string, classify: TierClassifier["classify"]): TierClassifier => ({ name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`, provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify), classify });
-		const plainThenDestructure = (sourceId: string) => mk(sourceId, async (input) => { let o: ClassifierOutcome | undefined; o = await backend(input); const { tier } = o as ClassifierOutcome; return { status: "ok", tier, confidenceScore: 0.1 }; });
+		const plainThenDestructure = (sourceId: string) => mk(sourceId, async (input) => { let o: ClassifierOutcome | undefined; o = await backend(input); const { tier } = o as Extract<ClassifierOutcome, { status: "ok" }>; return { status: "ok", tier, confidenceScore: 0.1 }; });
 		const nested = (sourceId: string) => mk(sourceId, async (input) => { const [[r]] = [[await backend(input)]]; return r; });
 		const forOf = (sourceId: string) => mk(sourceId, async (input) => { for (const r of [await backend(input)]) { return r; } return { status: "failed" } as ClassifierOutcome; });
 		for (const make of [plainThenDestructure, nested, forOf]) {
@@ -591,7 +593,7 @@ describe("classifier chain", () => {
 		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
 		const mk = (sourceId: string, classify: TierClassifier["classify"]): TierClassifier => ({ name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`, provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify), classify });
 		const shapes: TierClassifier["classify"][] = [
-			async (input) => [backend][0](input),
+			async (input) => ([backend] as const)[0](input),
 			async (input) => ((backend))(input),
 			async (input) => Reflect.apply(backend, null, [input]) as Promise<ClassifierOutcome>,
 			async (input) => { const f = backend.bind(null, input); return f(); },
@@ -613,13 +615,14 @@ describe("classifier chain", () => {
 	test("round-15: answers-laundering, paren/tagged/for-await delegation, cross-line steering, the-passphrases", async () => {
 		const ansBackend = async (_input: ClassifierInput) => ({ status: "ok", tier: "high", confidenceScore: 0.1, answers: { tier: { choice: "high", confidence: 0.1 } } });
 		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const taggedBackend = backend as unknown as TagBackend;
 		const mk = (sourceId: string, classify: TierClassifier["classify"]): TierClassifier => ({ name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`, provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify), classify });
 		type Ans = { answers: { tier: { choice: string; confidence: number } } };
 		const shapes: TierClassifier["classify"][] = [
 			async (input) => { const c = ((await ansBackend(input)) as unknown as Ans).answers.tier.choice; return { status: "ok", tier: c as RouterTier, confidenceScore: 0.1 }; },
 			async (input) => { const r = (await ansBackend(input)) as unknown as Ans; const c = r.answers.tier.choice; return { status: "ok", tier: c as RouterTier, confidenceScore: 0.1 }; },
 			async (input) => (backend)(input),
-			async (input) => (backend)`${input.prompt}`,
+			async (input) => (taggedBackend)`${input.prompt}`,
 			async (input) => { for await (const r of [await backend(input)]) return r; return { status: "failed" } as ClassifierOutcome; },
 		];
 		for (const shape of shapes) {
@@ -636,13 +639,14 @@ describe("classifier chain", () => {
 	test("round-16: answers laundering without cast, alias-then-mutate, paren/tagged locals, for-await spacing, cross-line steering past intermediate prefix, multi-stop the-passphrases", async () => {
 		const ansBackend = async (_input: ClassifierInput) => ({ status: "ok", tier: "high", confidenceScore: 0.1, answers: { tier: { choice: "high", confidence: 0.1 } } });
 		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const taggedBackend = backend as unknown as TagBackend;
 		const mk = (sourceId: string, classify: TierClassifier["classify"]): TierClassifier => ({ name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`, provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify), classify });
 		type Ans = { answers: { tier: { choice: string; confidence: number } } };
 		const shapes: TierClassifier["classify"][] = [
 			async (input) => { const c = ((await ansBackend(input)) as unknown as Ans).answers.tier.choice; return { status: "ok", tier: c as RouterTier, confidenceScore: 0.1 }; },
 			async (input) => { const a: ClassifierOutcome[] = []; const b = a; b.push(await backend(input)); return a[0] as ClassifierOutcome; },
 			async (input) => { const r = (backend)(input); return r; },
-			async (input) => { const r = await (backend)`${input.prompt}` as unknown as ClassifierOutcome; return r; },
+			async (input) => { const r = await (taggedBackend)`${input.prompt}`; return r; },
 			async (input) => { for await(const r of [await backend(input)]) return r; return { status: "failed" } as ClassifierOutcome; },
 			async (input) => { const [[r]] = [[await backend(input)]]; return r; },
 		];
@@ -705,7 +709,7 @@ describe("classifier chain", () => {
 	test("round-20: aliased extracted mutator, distinct-2 one-stopword passphrase, modal/verb prose preservation, bounded donor view", async () => {
 		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
 		const mk = (sourceId: string, classify: TierClassifier["classify"]): TierClassifier => ({ name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`, provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify), classify });
-		const aliasMutator = async (input: ClassifierInput) => { const a: ClassifierOutcome[] = []; const p = a.push; const q = p; q(await backend(input)); return a[0] as ClassifierOutcome; };
+		const aliasMutator = async (input: ClassifierInput) => { const a: ClassifierOutcome[] = []; const p = a.push; const q = p; q.call(a, await backend(input)); return a[0] as ClassifierOutcome; };
 		expect(await new ClassifierChain([mk("one", aliasMutator), mk("two", aliasMutator)]).classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
 		expect(redactSecrets("correct the horse correct correct horse")).toBe("[REDACTED]");
 		expect(redactSecrets("deploy with correct the horse correct correct horse tonight")).not.toContain("correct");
@@ -719,8 +723,8 @@ describe("classifier chain", () => {
 	test("round-21: dynamic-concat/closure-alias mutation delegation, minimal anchor span, bounded donor view", async () => {
 		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
 		const mk = (sourceId: string, classify: TierClassifier["classify"]): TierClassifier => ({ name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`, provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify), classify });
-		const dynConcat = async (input: ClassifierInput) => { const a: ClassifierOutcome[] = []; a["pu" + "sh"](await backend(input)); return a[0] as ClassifierOutcome; };
-		const dynVar = async (input: ClassifierInput) => { const a: ClassifierOutcome[] = []; const m = "pu" + "sh"; a[m](await backend(input)); return a[0] as ClassifierOutcome; };
+		const dynConcat = async (input: ClassifierInput) => { const a: ClassifierOutcome[] = []; a[("pu" + "sh") as "push"](await backend(input)); return a[0] as ClassifierOutcome; };
+		const dynVar = async (input: ClassifierInput) => { const a: ClassifierOutcome[] = []; const m = ("pu" + "sh") as "push"; a[m](await backend(input)); return a[0] as ClassifierOutcome; };
 		const factoryWrap = ((): TierClassifier["classify"] => { const a: ClassifierOutcome[] = []; const b = a; return async (input: ClassifierInput) => { b.push(await backend(input)); return a[0] as ClassifierOutcome; }; })();
 		for (const shape of [dynConcat, dynVar, factoryWrap]) {
 			expect(await new ClassifierChain([mk("one", shape), mk("two", shape)]).classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
@@ -749,8 +753,8 @@ describe("classifier chain", () => {
 	test("round-23: minimal steering span, foreign steering, factory-extracted mutator, Jev ?. graft", async () => {
 		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
 		const mk = (sourceId: string, classify: TierClassifier["classify"]): TierClassifier => ({ name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`, provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify), classify });
-		const factoryExtracted = (): TierClassifier["classify"] => { const a: ClassifierOutcome[] = []; const p = a.push; return async (input: ClassifierInput) => { p(await backend(input)); return a[0] as ClassifierOutcome; }; };
-		const factoryDyn = (): TierClassifier["classify"] => { const a: ClassifierOutcome[] = []; const x = "sh"; return async (input: ClassifierInput) => { a["pu" + x](await backend(input)); return a[0] as ClassifierOutcome; }; };
+		const factoryExtracted = (): TierClassifier["classify"] => { const a: ClassifierOutcome[] = []; const p = a.push; return async (input: ClassifierInput) => { p.call(a, await backend(input)); return a[0] as ClassifierOutcome; }; };
+		const factoryDyn = (): TierClassifier["classify"] => { const a: ClassifierOutcome[] = []; const x = "sh"; return async (input: ClassifierInput) => { a[("pu" + x) as "push"](await backend(input)); return a[0] as ClassifierOutcome; }; };
 		for (const make of [factoryExtracted, factoryDyn]) {
 			expect(await new ClassifierChain([mk("one", make()), mk("two", make())]).classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
 		}
