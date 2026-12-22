@@ -220,7 +220,7 @@ describe("runSubIssueCloseout (production)", () => {
 		expect(outcome).toEqual({
 			status: "unavailable",
 			key: KEY,
-			note: `Sub-Issue ${KEY} closeout unavailable: Linear and Notion tracker is not configured; no tracker call was made`,
+			note: `Sub-Issue ${KEY} closeout unavailable: no tracker is configured; no tracker call was made`,
 		});
 	});
 
