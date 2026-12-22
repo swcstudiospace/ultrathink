@@ -420,7 +420,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 			let taintedMutation = false;
 			// F-2 (round-21): a mutator name may be built by string-literal
 			// concatenation (`a['pu'+'sh']`, `const m='pu'+'sh'; a[m](...)`),
-			// not only a lone literal — evaluate literal/identifier concat
+			// not only a lone literal; evaluate literal/identifier concat
 			// chains (nothing else) to recover the name.
 			const evalStringConcat = (expr: string, vars: Map<string, string>): string | undefined => {
 				const toks = [
@@ -504,7 +504,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 						mm && mm[1] !== "Array" ? (mm[1] as string) : undefined,
 					);
 			}
-			// F-1: extracted mutators bound through any shape — destructured
+			// F-1: extracted mutators bound through any shape; destructured
 			// (`const [p] = [a.push]`, `const {push: p} = a`), wrapped
 			// (`const p = [a.push][0]`, `const p = a?.push`), or computed
 			// (`const p = a[m]` with m a mutator-name string var): every bound
@@ -610,7 +610,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 				(args.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id)) || callRe.test(args);
 			// F-3: free variables (factory-closure mutators/aliases and
 			// string fragments bound outside this body) are unknown
-			// callees — a tainted call through one, or through a local
+			// callees; a tainted call through one, or through a local
 			// aliased from one, is a potential mutation of its receiver.
 			const freeIds = new Set<string>();
 			const aliasFreeRoots = new Set<string>();
@@ -723,7 +723,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 			const freeOrAlias = (id: string): boolean => freeIds.has(id) || aliasFreeRoots.has(id);
 			for (let stmt of body.split(";")) {
 				// F-2: block-wrapped mutations (`{ a.push(await backend(x)); }`)
-				// must not hide behind a leading brace — strip block openers so
+				// must not hide behind a leading brace; strip block openers so
 				// the anchored patterns below see the statement-initial call.
 				stmt = stmt.trim().replace(/^(?:[\s{(]+|await\s+)+/, "");
 				const mut =
@@ -754,7 +754,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 						taintedMutation = true;
 					} else if (mutTainted(dynStrM[3] as string)) {
 						// F-3/F-7: computed name unresolvable in-body (bound
-						// outside) or a non-enumerated method name — any
+						// outside) or a non-enumerated method name; any
 						// computed call with tainted args may mutate.
 						derived.add(dynStrM[1] as string);
 						taintedMutation = true;
@@ -863,7 +863,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 				) {
 					// F-1: a statement-initial direct call with tainted args is a
 					// potential mutation whatever callee binding shape delivered
-					// it (destructured/extracted/local helper/free) — the old
+					// it (destructured/extracted/local helper/free); the old
 					// unbound-only fallback missed bound extracted mutators.
 					taintedMutation = true;
 				}
@@ -949,12 +949,12 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 			}
 			// F-5: alias-then-mutate via any binding shape: a tainted
 			// mutation may target an alias of any bound local, so derive
-			// every bound local — returning any of them is delegation.
+			// every bound local; returning any of them is delegation.
 			if (taintedMutation) {
 				for (const n of boundLocals) derived.add(n);
 				// F-2 (round-21): free closure variables (factory alias
 				// `const b=a` outside the returned classify) may alias the
-				// mutated receiver — derive every referenced name not bound
+				// mutated receiver; derive every referenced name not bound
 				// in this body (params/globals/properties/keys excluded).
 				const paramText = arrow >= 0 ? src.slice(0, arrow) : src.slice(0, src.indexOf("{"));
 				const params = new Set<string>();
@@ -1036,7 +1036,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 					derived.add(id);
 				}
 			}
-			// F-3/F-4 (round-17): alias fixpoint — `const b = a; b.push(await
+			// F-3/F-4 (round-17): alias fixpoint; `const b = a; b.push(await
 			// backend(x))` derives b by mutation; a (same object) derives too,
 			// so returning `a[0]` is delegation even though a was bound before
 			// b mutated. Alias pairs are collected per statement (anchored,

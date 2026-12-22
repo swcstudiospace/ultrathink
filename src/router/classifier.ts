@@ -1138,7 +1138,7 @@ export class ClassifierChain {
 		if (Date.now() - sanitizeStart > this.#timeoutMs) return { status: "failed" };
 		// F-5: judge steering per fragment (the >2048 fail-closed in
 		// agentTaskPredicate applies per fragment), never on the
-		// reassembled whole prompt — a benign 2049-16000 char prompt
+		// reassembled whole prompt; a benign 2049-16000 char prompt
 		// split into benign fragments must still allow a graft.
 		const promptFragments = input.prompt
 			.split("\n")
@@ -1575,7 +1575,7 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 					.replace(/(\/\/)[^\s/@:]+:[^\s/@]+@/gi, "$1[REDACTED]@")
 					.replace(/\b[\w.%+-]+:[^\s/@]{2,}@/g, "[REDACTED]@")
 					// Authorization scheme form: the scheme word (Token/Bearer/...) is
-					// not the secret — the credential after it is. Consume both so a
+					// not the secret; the credential after it is. Consume both so a
 					// scheme word never eats the redaction slot.
 					.replace(
 						/\b(authorization\s*[:=]\s*)(?:bearer|basic|token|digest|negotiate|apikey|api-key)\s+(?:"[^"]+"|'[^']+'|\[(?:REDACTED|redacted)\]|[^\s,;}\]"']+)/gi,
@@ -1861,7 +1861,7 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 						},
 					)
 					// Unlabeled multi-word mnemonics: 12+ consecutive short words
-					// (any case — a capitalized mnemonic is still a mnemonic;
+					// (any case; a capitalized mnemonic is still a mnemonic;
 					// words may wrap across lines) with no function words and
 					// (near-)no repeats. Ordinary prose carries stopwords/
 					// repeats, a seed phrase does not; fail closed on the
@@ -2085,7 +2085,7 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 						) {
 							return "[REDACTED]";
 						}
-						// F-3 (round-17): mirror the hyphenated rule — 4+ content
+						// F-3 (round-17): mirror the hyphenated rule; 4+ content
 						// words with exactly one stopword and at most one repeat
 						// ("correct the horse correct staple": 3 distinct of 4)
 						// is a passphrase; the >=90%-distinct checks miss it.
@@ -2131,7 +2131,7 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 								let end = -1;
 								// F-4: incremental distinct tracking (no per-step Set
 								// construction over the growing content array) and a
-								// bounded window — a passphrase run is short, and the
+								// bounded window; a passphrase run is short, and the
 								// segment rescues above already redact long distinct runs.
 								for (let j = s; j < toks2.length && j < s + 64; j++) {
 									if (expired()) return "[REDACTED]";
@@ -2191,7 +2191,7 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 					})
 					// Bare opaque secrets: mixed letter+digit tokens, incl. base64
 					// bodies ending in +/= padding at a boundary. Short (>=6) bare
-					// credentials in pasted blobs are redacted too — no keyword
+					// credentials in pasted blobs are redacted too; no keyword
 					// required (fail-closed).
 					.replace(
 						/\b(?=[A-Za-z0-9_\-+/=]{6,}(?![A-Za-z0-9_\-+/=]))(?=[A-Za-z0-9_\-+/=]*[A-Za-z])(?=[A-Za-z0-9_\-+/=]*\d)[A-Za-z0-9_\-+/=]{6,}/g,

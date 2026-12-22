@@ -6981,7 +6981,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 									: // F-52: anchored first-use is allowed for a same-uid
 										// non-writable (file + dir) external driver, instead of
 										// being transport-refused solely for being anchored.
-										// F-69: first-use trust is not a point-in-time mode test alone. Both modes require owner-inclusive non-writability (unanchored previously ignored the owner bit, so a 0644 same-uid file first-pinned); anchored mode additionally requires a different owner uid for file and dir, so forged bytes chmodded 0444/0555 by a same-uid survivor are never adopted as the trusted baseline.
+										// F-69: first-use trust is not a point-in-time mode test alone. Both modes require owner-inclusive non-writability (unanchored previously ignored the owner bit, so a 0644 same-uid file first-pinned); anchored mode also requires a different owner uid for file and dir, so forged bytes chmodded 0444/0555 by a same-uid survivor are never adopted as the trusted baseline.
 										expectedHeadSha !== undefined
 										? !anchoredWritableFile(fp.path) &&
 											!anchoredWritableDir(dirname(realKey)) &&
@@ -7558,11 +7558,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// A kill, an expiry or a yield schedules the worktree's removal, which
 			// waits for pending runs. The run stays pending until its verdict is
 			// in: removing the tree under the checks below reads as tampering.
-			let markJudged = (): void => {};
-			const judged = new Promise<void>((done) => {
-				markJudged = done;
-			});
-			record.pendingRuns.add(judged);
+			const verdict = Promise.withResolvers<void>();
+			record.pendingRuns.add(verdict.promise);
 			try {
 				let result!: ChildResult;
 				let spawnError: unknown = null;
@@ -7678,7 +7675,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				record.expiryRearm.delete(rearmExpiry);
 				clearExpiry();
 				// F-5: recheck BEFORE disposing the trusted HOME, exactly
-				// once — verifyPristine/plantedAncestor must see the HOME
+				// once; verifyPristine/plantedAncestor must see the HOME
 				// actually used during the spawn, not an already-wiped dir.
 				// F-2: tamper evidence is judged even when the run was
 				// aborted (kill/expiry/timer race): a tampered+restored
@@ -7687,7 +7684,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// null-exit result a caller could read as a verdict.
 				// An untouched killed run still passes every check here
 				// and returns exitCode null below.
-				// F-4: judge tamper evidence even on timedOut runs — a
+				// F-4: judge tamper evidence even on timedOut runs; a
 				// spawn that tampers then times out must throw, not
 				// return a verdict-shaped result from forged state.
 				let tampered = false;
@@ -7740,8 +7737,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					timedOut: result.timedOut,
 				};
 			} finally {
-				record.pendingRuns.delete(judged);
-				markJudged();
+				record.pendingRuns.delete(verdict.promise);
+				verdict.resolve();
 			}
 		},
 		kill(handle: SandboxHandle): void {
