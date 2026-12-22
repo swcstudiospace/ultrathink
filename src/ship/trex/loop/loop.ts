@@ -1900,7 +1900,36 @@ let trexCaughtSignalBaseline: bigint | undefined; // F-71 (round 4): JS Timeout/
 function trexPosixTimerIds(): Set<string> { const s = new Set<string>(); const addFile = (p: string): void => { try { for (const l of readFileSync(p, "utf8").split("\n")) { const m = /ID:\s*(\S+).*?(?:signo|sigev_signo):\s*(\d+)/i.exec(l) ?? /ID:\s*(\S+)/i.exec(l); if (m) s.add(`${m[1]}:${m[2] ?? ""}`); } } catch { /* no timers surface */ } }; addFile("/proc/self/timers"); try { for (const t of readdirSync("/proc/self/task")) addFile(`/proc/self/task/${t}/timers`); } catch { /* no /proc */ } return s; } // F-69(new): POSIX timer_create timers enumerated via /proc -- they need no thread and no JS handle while pending
 function trexTimerFdCount(): number { let n = 0; try { for (const fd of readdirSync("/proc/self/fd")) { try { if (readlinkSync(`/proc/self/fd/${fd}`) === "anon_inode:[timerfd]") n += 1; } catch { /* raced */ } } } catch { /* no /proc */ } return n; }
 function trexCaughtSignalMask(): bigint { try { for (const l of readFileSync("/proc/self/status", "utf8").split("\n")) if (l.startsWith("SigCgt:")) return BigInt(`0x${l.slice(7).trim()}`); } catch { /* no /proc */ } return 0n; }
-function trexNativeTaskIds(): Set<string> { const s = new Set<string>(); try { for (const n of readdirSync("/proc/self/task")) s.add(String(n)); } catch { /* no /proc */ } return s; }
+/**
+ * Threads the JS runtime starts for itself, by kernel thread name: the engine's GC and JIT
+ * helpers, the allocator's scavenger, and Bun's I/O pool, DNS and HTTP client threads. Bun starts
+ * them lazily and retires them when idle, so an honest driver always has threads its entry
+ * baseline does not list; counting them as evidence made every fix refuse its own push. A thread
+ * made by a captured pthread_create inherits its creator's name ("bun") and is still foreign, and
+ * so are the two kinds a fixer can start from JS, "Worker" and "fs.watch".
+ */
+const RUNTIME_THREAD_NAME =
+	/^(?:HelperThread|HeapHelper|JITWorker|JSCWarmUp|ollector Thread|mi-scavenger|HTTP Client|Bun (?:Pool|DNS) \d+)$/;
+/** Ids of this process's threads that the JS runtime did not start for itself. A thread that ends while it is read is gone, not evidence; one whose name cannot be read otherwise counts as foreign. */
+function trexNativeTaskIds(): Set<string> {
+	const foreign = new Set<string>();
+	let ids: string[] = [];
+	try { ids = readdirSync("/proc/self/task"); } catch { return foreign; /* no /proc */ }
+	for (const id of ids) {
+		try {
+			if (!RUNTIME_THREAD_NAME.test(readFileSync(`/proc/self/task/${id}/comm`, "utf8").trim())) foreign.add(id);
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException | undefined)?.code;
+			if (code !== "ENOENT" && code !== "ESRCH") foreign.add(id);
+		}
+	}
+	return foreign;
+}
+/** Number of {@link trexNativeTaskIds}; undefined when /proc cannot be read. The main thread is always one of them, so an empty set means no answer, never "no threads". */
+export function trexNativeTaskCount(): number | undefined {
+	const count = trexNativeTaskIds().size;
+	return count > 0 ? count : undefined;
+}
 function trexTimerHandlesNow(): Set<unknown> { const s = new Set<unknown>(); try { const hs = (process as unknown as { _getActiveHandles?: () => unknown[] })._getActiveHandles?.call(process) ?? []; for (const h of hs) { try { const cn = (h as { constructor?: { name?: string } }).constructor?.name; if (cn === "Timeout" || cn === "Immediate") s.add(h); } catch { /* ignore */ } } } catch { /* no handle surface */ } return s; }
 function trexEnsureNativeTaskBaseline(): void { if (trexNativeTaskBaseline === undefined) { const ids = trexNativeTaskIds(); if (ids.size > 0) trexNativeTaskBaseline = ids; } if (trexTimerHandleBaseline === undefined) trexTimerHandleBaseline = trexTimerHandlesNow(); if (trexPosixTimerBaseline === undefined) trexPosixTimerBaseline = trexPosixTimerIds(); if (trexTimerFdBaseline === undefined) trexTimerFdBaseline = trexTimerFdCount(); if (trexCaughtSignalBaseline === undefined) trexCaughtSignalBaseline = trexCaughtSignalMask(); }
 export function trexDriverThreadsClean(): boolean { trexEnsureNativeTaskBaseline(); if (trexNativeTaskBaseline !== undefined) { const ids = trexNativeTaskIds(); if (ids.size > 0) for (const id of ids) if (!trexNativeTaskBaseline.has(id)) return false; } if (trexTimerHandleBaseline !== undefined) for (const h of trexTimerHandlesNow()) if (!trexTimerHandleBaseline.has(h)) return false; if (trexPosixTimerBaseline !== undefined) for (const id of trexPosixTimerIds()) if (!trexPosixTimerBaseline.has(id)) return false; /* F-69(new): a POSIX/timerfd timer armed via captured FFI needs no thread/JS handle while pending (it fires via a caught signal) -- /proc timers, timerfd fd count, and newly caught signals vs the first-entry baseline close the laundering path through a later clean finish mint */ if (trexTimerFdBaseline !== undefined && trexTimerFdCount() > trexTimerFdBaseline) return false; if (trexCaughtSignalBaseline !== undefined && (trexCaughtSignalMask() & ~trexCaughtSignalBaseline) !== 0n) return false; return true; } // F-71 (round 4): mint/revalidate also require no NON-BASELINE pending JS timer handles (POSIX timers armed via captured FFI that materialise a Timeout/handle or a helper thread are caught here/thread ledger; a bare signal timer with no handle/thread remains a documented residual closed by the settle syscr/thread audits in-session)
@@ -2149,7 +2178,6 @@ function gitFileFingerprint(p: string): string {
 }
 interface GitConfigEntry { key: string; value: string }
 /** F-67: entries from the last synchronous surface resolution, so override construction can counter url rewrites with their actual prefixes (empty -c values never cancel a longest-match rewrite). */
-let lastResolvedGitConfigEntries: GitConfigEntry[] = [];
 function parseGitConfigFile(file: string, entries: GitConfigEntry[], fps: Map<string, string>, visited: Set<string>, depth: number): void {
 	let real = file;
 	try { real = realpathSync(file); } catch { /* lexical */ }
@@ -2216,8 +2244,15 @@ function parseGitConfigFile(file: string, entries: GitConfigEntry[], fps: Map<st
 		}
 	}
 }
-/** F-56/F-57/F-63: fingerprints of the whole git execution surface git resolves: system/global/local/worktree config (in precedence order), recursively included files, last-wins core.hooksPath resolved from cwd, default hooks, and external programs named by dangerous config keys. */
-export function trexGitSurfaceFingerprints(cwd: string): Map<string, string> {
+/** The git config a checkout resolves to: every entry in precedence order, the fingerprints of the files and environment they came from, and where the repository keeps its state. */
+interface GitConfigSurface {
+	entries: GitConfigEntry[];
+	fps: Map<string, string>;
+	gitDir: string;
+	commonDir: string;
+}
+/** Resolves the git config surface of `cwd` without reading any program it names; undefined when `cwd` is not a checkout. The driver asks for this on every git command, so it must stay cheap. */
+function resolveGitConfigSurface(cwd: string): GitConfigSurface | undefined {
 	const fps = new Map<string, string>();
 	const entries: GitConfigEntry[] = [];
 	const visited = new Set<string>();
@@ -2225,11 +2260,11 @@ export function trexGitSurfaceFingerprints(cwd: string): Map<string, string> {
 	try {
 		if (!statSync(gitDir).isDirectory()) {
 			const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitDir, "utf8"));
-			if (!m) return fps;
+			if (!m) return undefined;
 			const t = (m[1] as string).trim();
 			gitDir = t.startsWith("/") ? t : join(cwd, t);
 		}
-	} catch { return fps; }
+	} catch { return undefined; }
 	let commonDir = gitDir;
 	try {
 		const cd = readFileSync(join(gitDir, "commondir"), "utf8").trim().split(/\r?\n/)[0]?.trim();
@@ -2271,9 +2306,15 @@ export function trexGitSurfaceFingerprints(cwd: string): Map<string, string> {
 			if (ek) entries.push({ key: ek, value: process.env[vn] ?? "" });
 		}
 	}
-	lastResolvedGitConfigEntries = [...entries];
 	// F-72: exclude the driver's own quarantine section from the surface fingerprint -- clearTrexQuarantineMarker rewriting .git/config to remove it must never invalidate a baseline captured before the clear.
 	entries.filter((e) => !/^ultrathink\.trex-quarantine-/i.test(e.key)).forEach((e, i) => fps.set(`git-surface:cfg:${i}:${e.key}`, createHash("sha256").update(e.value).digest("hex")));
+	return { entries, fps, gitDir, commonDir };
+}
+/** F-56/F-57/F-63: fingerprints of the whole git execution surface git resolves: system/global/local/worktree config (in precedence order), recursively included files, last-wins core.hooksPath resolved from cwd, default hooks, and external programs named by dangerous config keys. */
+export function trexGitSurfaceFingerprints(cwd: string): Map<string, string> {
+	const surface = resolveGitConfigSurface(cwd);
+	if (!surface) return new Map();
+	const { entries, fps, gitDir, commonDir } = surface;
 	let hooksPathVal: string | undefined;
 	for (const e of entries) if (e.key === "core.hookspath") hooksPathVal = e.value;
 	const hashHookDir = (label: string, dir: string): void => {
@@ -2336,8 +2377,10 @@ export function trexGitConfigOverrideArgs(cwd: string): string[] {
 		const safeValue = /^core\.sshcommand$/i.test(key) ? "ssh" : /^gpg\.program$/i.test(key) ? "gpg" : /^gpg\.ssh\.program$/i.test(key) ? "ssh-keygen" : /^(core|sequence)\.editor$/i.test(key) ? "true" : /^core\.hookspath$/i.test(key) ? "/dev/null" : /^core\.fsmonitor$/i.test(key) ? "false" : /^core\.pager$/i.test(key) ? "cat" : /^core\.alternaterefscommand$/i.test(key) || /^mergetool\..*\.cmd$/i.test(key) || /^merge\.tool$/i.test(key) || /^(http|https)(\..+)?\.(sslverify|proxysslverify)$/i.test(key) ? "true" : "";
 		args.push("-c", `${key}=${safeValue}`);
 	};
+	let resolvedEntries: GitConfigEntry[] = [];
 	try {
-		for (const k of trexGitSurfaceFingerprintsResolveKeys(cwd)) pushKey(k);
+		resolvedEntries = resolveGitConfigSurface(cwd)?.entries ?? [];
+		for (const k of overridableConfigKeys(resolvedEntries)) pushKey(k);
 	} catch { /* static generic overrides still apply */ }
 	// F-69: env-sourced GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n (any n, incl. beyond GIT_CONFIG_COUNT) must reach overrides directly -- fingerprint resolution alone can miss a URL-scoped credential.<url>.helper/core.sshCommand supplied only via env, which would survive the generic credential.helper= clear and execute on push/fetch.
 	{
@@ -2356,7 +2399,7 @@ export function trexGitConfigOverrideArgs(cwd: string): string[] {
 	}
 	// F-67: counter every resolved url rewrite with an identity rewrite of equal prefix length (command-line scope wins the tie) plus an exact-remote-URL identity rewrite (strictly longest match for every configured remote), so a planted rewrite in included/global/local config cannot rewire fetch/push. Included files' dangerous keys are enumerated above, which is what makes include.path itself inert.
 	{
-		const allEntries: GitConfigEntry[] = [...lastResolvedGitConfigEntries];
+		const allEntries: GitConfigEntry[] = [...resolvedEntries];
 		for (const name of Object.keys(process.env)) {
 			const m = /^GIT_CONFIG_KEY_(\d+)$/.exec(name);
 			if (m && process.env[name]) allEntries.push({ key: process.env[name] as string, value: process.env[`GIT_CONFIG_VALUE_${m[1]}`] ?? "" });
@@ -2378,12 +2421,12 @@ export function trexGitConfigOverrideArgs(cwd: string): string[] {
 	}
 	return args;
 }
-function trexGitSurfaceFingerprintsResolveKeys(cwd: string): string[] {
+/** Keys of the resolved config that name a program, a rewrite or a transport setting, in first-seen order. */
+function overridableConfigKeys(entries: readonly GitConfigEntry[]): string[] {
 	const out: string[] = [];
-	for (const k of trexGitSurfaceFingerprints(cwd).keys()) {
-		const m = /^git-surface:cfg:\d+:(.+)$/.exec(k);
-		if (m && /^(credential(\..*)?\.helper|core\.(sshcommand|askpass|gitproxy|editor|fsmonitor|pager|hookspath|alternaterefscommand)|gpg(\..*)?\.program|alias\..+|sequence\.editor|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|mergetool\..*\.cmd|merge\.tool|protocol\..*(\.allow)?|pager\..+|include(\..*)?\.path|includeif\..*\.path|url\..+\.(insteadof|pushinsteadof)|(http|https)(\..+)?\.(proxy|sslverify|proxysslverify))$/i.test(m[1] as string) && !out.includes(m[1] as string)) // F-67/F-68: same broadened class as the env path. F-69: url.*.insteadOf/pushInsteadOf + http(s).proxy/sslVerify/proxySSLVerify enumerated from the resolved surface
-			out.push(m[1] as string);
+	for (const { key } of entries) {
+		if (/^(credential(\..*)?\.helper|core\.(sshcommand|askpass|gitproxy|editor|fsmonitor|pager|hookspath|alternaterefscommand)|gpg(\..*)?\.program|alias\..+|sequence\.editor|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|mergetool\..*\.cmd|merge\.tool|protocol\..*(\.allow)?|pager\..+|include(\..*)?\.path|includeif\..*\.path|url\..+\.(insteadof|pushinsteadof)|(http|https)(\..+)?\.(proxy|sslverify|proxysslverify))$/i.test(key) && !out.includes(key)) // F-67/F-68: same broadened class as the env path. F-69: url.*.insteadOf/pushInsteadOf + http(s).proxy/sslVerify/proxySSLVerify enumerated from the resolved surface
+			out.push(key);
 	}
 	return out;
 }
@@ -2391,8 +2434,7 @@ function trexGitSurfaceFingerprintsResolveKeys(cwd: string): string[] {
 export function trexValidatedRemoteUrls(cwd: string): Map<string, string> {
 	const out = new Map<string, string>();
 	try {
-		trexGitSurfaceFingerprints(cwd);
-		for (const e of lastResolvedGitConfigEntries) {
+		for (const e of resolveGitConfigSurface(cwd)?.entries ?? []) {
 			const m = /^remote\.(.+)\.url$/i.exec(e.key.trim());
 			if (m && e.value.trim()) out.set(m[1] as string, e.value.trim());
 		}
@@ -5704,12 +5746,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const selfFdBefore = new Set<string>();
 			try { for (const n of origReaddirForAudit("/proc/self/fd")) selfFdBefore.add(String(n)); } catch { /* no /proc */ }
 			// F-67: native-activity baseline for captured Bun.dlopen/process.dlopen refs (property patches cannot intercept a captured function): driver-pid thread ids + loaded-object map. A surviving FFI pthread or a newly dlopen-ed library is visible here at settle/in-session even though no JS handle, pid, or socket row ever existed.
-			const nativeTasksBefore = new Set<string>();
-			try { for (const n of origReaddirForAudit("/proc/self/task")) nativeTasksBefore.add(String(n)); } catch { /* no /proc */ }
+			const nativeTasksBefore = trexNativeTaskIds();
 			const nativeMapsBefore = new Set<string>();
 			try { for (const line of readFileSync("/proc/self/maps", "utf8").split("\n")) { const p = line.trim().split(/\s+/).slice(5).join(" "); if (p && !p.startsWith("[") && !nativeMapsBefore.has(p)) nativeMapsBefore.add(p); } } catch { /* no /proc */ }
 			const posixTimersBefore = trexPosixTimerIds(); const timerFdBefore = trexTimerFdCount(); const caughtSignalsBefore = trexCaughtSignalMask(); // F-69(new): session baselines for the settle POSIX-timer ledger
-			const nativeTaskSet = (): Set<string> => { const s = new Set<string>(); try { for (const n of origReaddirForAudit("/proc/self/task")) s.add(String(n)); } catch { /* no /proc */ } return s; };
 			// F-67: mediation state is declared before setup and restored by an outer finally, so a setup failure cannot poison the driver process.
 			let mediationViolated = "";
 			// F-67: bytes the mediated guards legitimately returned to the fixer (fs reads) or the sanctioned runner handed back (sandbox stdout/stderr) -- subtracted from the /proc/self/io rchar ledger at settle so only unmediated (captured-FFI) reads remain.
@@ -6127,7 +6167,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			try { for (const n of origReaddirForAudit("/proc/self/fd")) { try { const t = origReadlinkForAudit(join("/proc/self/fd", String(n))); if (t.startsWith("socket:")) socketInodesBefore.add(t); } catch { /* raced */ } } } catch { /* no /proc */ }
 			const seenSocketInodes = new Set<string>(socketInodesBefore);
 			let sessionSampler: ReturnType<typeof setInterval> | undefined;
-			try { sessionSampler = origSetIntervalForSampler(() => { creditDriverIo(() => { try { for (const row of netTableSnapshot()) if (!netBefore.has(row) && !row.endsWith(":0A") && !seenSocketInodes.has(row)) { seenSocketInodes.add(row); mediationViolated = mediationViolated || "fixer used a captured network binding during session (in-session net ledger)"; } } catch { /* ledger best-effort */ } try { for (const n of origReaddirForAudit("/proc/self/fd")) { try { const t = origReadlinkForAudit(join("/proc/self/fd", String(n))); if (t.startsWith("socket:") && !seenSocketInodes.has(t)) { seenSocketInodes.add(t); mediationViolated = mediationViolated || "fixer opened a socket via a captured binding during session (in-session fd ledger)"; } } catch { /* raced close */ } } } catch { /* no /proc */ } try { for (const tid of nativeTaskSet()) if (!nativeTasksBefore.has(tid)) mediationViolated = mediationViolated || "fixer created a native thread in the driver pid via a captured FFI/dloopen binding during session (in-session thread ledger)"; } catch { /* no /proc */ } try { sweepUntrackedTimers(); } catch { /* sweep best-effort */ } }); }, 10); /* F-69 (round 4): sampler reads credited via creditDriverIo above */ (sessionSampler as { unref?: () => void }).unref?.(); } catch { /* sampler unavailable */ }
+			try { sessionSampler = origSetIntervalForSampler(() => { creditDriverIo(() => { try { for (const row of netTableSnapshot()) if (!netBefore.has(row) && !row.endsWith(":0A") && !seenSocketInodes.has(row)) { seenSocketInodes.add(row); mediationViolated = mediationViolated || "fixer used a captured network binding during session (in-session net ledger)"; } } catch { /* ledger best-effort */ } try { for (const n of origReaddirForAudit("/proc/self/fd")) { try { const t = origReadlinkForAudit(join("/proc/self/fd", String(n))); if (t.startsWith("socket:") && !seenSocketInodes.has(t)) { seenSocketInodes.add(t); mediationViolated = mediationViolated || "fixer opened a socket via a captured binding during session (in-session fd ledger)"; } } catch { /* raced close */ } } } catch { /* no /proc */ } try { for (const tid of trexNativeTaskIds()) if (!nativeTasksBefore.has(tid)) mediationViolated = mediationViolated || "fixer created a native thread in the driver pid via a captured FFI/dloopen binding during session (in-session thread ledger)"; } catch { /* no /proc */ } try { sweepUntrackedTimers(); } catch { /* sweep best-effort */ } }); }, 10); /* F-69 (round 4): sampler reads credited via creditDriverIo above */ (sessionSampler as { unref?: () => void }).unref?.(); } catch { /* sampler unavailable */ }
 			// F-67: a Worker/child created via a binding captured before mediation and exited between sampler polls leaves no prototype record, active handle, or net-ledger row -- but its async-resource init is synchronous at construction. Record it in a hook (exempt only inside the sanctioned runner) so detection never depends on poll timing; any such resource voids trust regardless of what it read (/proc/<pid>/environ initial block) or sent (UDP send+close).
 			let capturedAsyncResource = false;
 			let asyncHookEnabled = false; // F-67 (overlap): RUSAGE_CHILDREN sanctioned subtraction is allowed only when this deterministic hook was live for the whole session
@@ -6168,7 +6208,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				try { const udpNow = udpOutNow(); if (udpNow !== null && udpOutBefore !== null && udpNow > udpOutBefore) mediationViolated = mediationViolated || "fixer sent UDP via a captured binding during session (snmp OutDatagrams ledger)"; } catch { /* audit best-effort */ } // F-67: catches sync FFI sendto+close that left no fd/net row
 				try { const childNow = childUsageNow(); if (childNow !== null && childrenUsageBefore !== null) { const unattributedTime = childNow.time - childrenUsageBefore.time - sanctionedChildUsage.time; const unattributedSwitches = childNow.switches - childrenUsageBefore.switches - sanctionedChildUsage.switches; if (unattributedTime > 0.0005 || unattributedSwitches >= 3) mediationViolated = mediationViolated || "fixer spawned a host process via a captured binding during session (children resource-usage audit)"; } } catch { /* audit best-effort */ } // F-70: catches short-lived captured-spawnSync helpers that exited before any pid poll/sweep and left no net-ledger row
 				// F-67/F-68: settle native audit -- a captured Bun.dlopen/process.dlopen FFI block (open/read/sendto/close in one synchronous native call) leaves no JS handle/pid/socket row, but a surviving native thread, any thread the in-session sampler ever saw, a newly loaded shared object in /proc/self/maps, or a reassigned builtin module export (module objects are in protoSnapshot) is durable evidence. MEDIATION failures above already void trust; this closes the captured-FFI path.
-				try { for (const tid of nativeTaskSet()) if (!nativeTasksBefore.has(tid)) mediationViolated = mediationViolated || "fixer created a native thread in the driver pid via a captured FFI binding during session (thread ledger)"; } catch { /* no /proc */ }
+				try { for (const tid of trexNativeTaskIds()) if (!nativeTasksBefore.has(tid)) mediationViolated = mediationViolated || "fixer created a native thread in the driver pid via a captured FFI binding during session (thread ledger)"; } catch { /* no /proc */ }
 				try { for (const line of readFileSync("/proc/self/maps", "utf8").split("\n")) { const p = line.trim().split(/\s+/).slice(5).join(" "); if (p && !p.startsWith("[") && !nativeMapsBefore.has(p)) { mediationViolated = mediationViolated || "fixer loaded a native library via a captured dlopen binding during session (maps ledger)"; break; } } } catch { /* no /proc */ }
 				if (prototypePolluted()) mediationViolated = mediationViolated || "fixer reassigned builtin module exports or shared prototypes during session (module-exports audit)";
 				// F-67: captured-FFI settle ledger -- an unmediated FFI read (rchar beyond every mediated/sanctioned byte) or sync TCP connect in one native block left no handle for the sampler; either delta voids trust even though maps/thread ledgers are unchanged (already-mapped libc).

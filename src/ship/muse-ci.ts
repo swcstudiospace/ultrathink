@@ -96,6 +96,7 @@ import {
 	trexGitConfigOverrideArgs,
 	trexHostSecretValues,
 	trexDriverThreadsClean,
+	trexNativeTaskCount,
 	trexValidatedRemoteUrls,
 	trexExpectedRemoteUrl,
 	trexRemoteUrlMatchesRepo,
@@ -196,6 +197,8 @@ export interface MuseCiInput {
 	readKbPack?: () => KbPackHeader | undefined;
 	/** Posts line-level comments for located findings; the default shells out to `gh`. */
 	postLineComments?: typeof postFindingLineComments;
+	/** Credential values a fix commit is audited against before it is pushed. Defaults to {@link trexHostSecretValues}, which reads this host's environment and credential files. */
+	hostSecretValues?: (cwd: string) => readonly string[];
 	/**
 	 * Runs the security stages for a round (Greptile-Parity Phase 4); the
 	 * default is the real stage fan-out (async: the AI pass runs the
@@ -616,7 +619,7 @@ function readDispositionCommentsWithGh(input: {
  */
 export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome> {
 	// F-69 (round 3): capture the driver thread baseline at entry, BEFORE any review/TREX round can create a dormant same-pid native thread via captured FFI -- a baseline first taken at a later pre-fix check would adopt that thread as trusted.
-	const driverThreadBaselineEarly = ((): number | undefined => { try { const n = readdirSync("/proc/self/task").length; return n > 0 ? n : undefined; } catch { return undefined; } })();
+	const driverThreadBaselineEarly = trexNativeTaskCount();
 	const baseRun = input.run ?? defaultRun;
 	const botOrBase = input.bot ? botRun(baseRun, input.bot.token) : baseRun;
 	// F-76: every git argv through this driver carries safe -c overrides, even bare calls that predate the validated paths.
@@ -1690,7 +1693,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	let finishBaselineVerifiedAtPre = false;
 	// F-69: driver-pid thread count at the verified pre-fix point. A native thread created via captured FFI during the fix window runs under this pid with no JS handle and survives every pid sweep -- its presence at post time (count above the pre-fix baseline) means committed content can still be rewritten after the fix commit, so pinning its tree digest as trusted is refused.
 	let driverThreadBaseline: number | undefined = driverThreadBaselineEarly; // F-69 (round 3): entry-captured baseline, never first taken at a post-round-1 pre-check
-	const selfThreadCount = (): number => { try { return readdirSync("/proc/self/task").length; } catch { return -1; } };
+	const selfThreadCount = (): number => trexNativeTaskCount() ?? -1;
 	// F-71: ci-suites writes .muse-review-artifacts/trex-loop-<round>.json AFTER finish() captures its baseline, and trexTreeDigest fingerprints it -- so a plain digest here always differs from the finish baseline whenever the trexLoop seam ran. Restore that artefact to its HEAD (prior) state around the digest (mirroring the ci-suites late audit), then put the driver's written bytes back.
 	const trexDigestWithArtefactRestoredToHead = async (): Promise<string> => {
 		// F-70: only the CURRENT round's artefact is restored to its HEAD/pre-write state -- the finish baseline fingerprinted prior rounds' artefacts as they existed at finish, so restoring/deleting every trex-loop-*.json could never match from round 2 onward (prior untracked artefacts were deleted around the digest). Current = highest round number present (rounds increase monotonically; ci-suites writes trex-loop-<round>.json after finish()). Plain digest first when it already matches the baseline (artefact not yet written).
@@ -2178,7 +2181,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				const added = patchLines.filter((l) => l.startsWith("+")).join("\n");
 				// F-71: audit added AND context content (a secret smuggled onto a modified/context line must not ride uninspected); removed ('-') lines are pre-existing content being deleted, not published by this commit.
 				const audited = [patchLines.filter((l) => l.startsWith("+") || l.startsWith(" ")).map((l) => l.slice(1)).join("\n"), ...commitObjectTexts, ...changedPathsAll].join("\n");
-				const hostSecrets = trexHostSecretValues(input.cwd).filter((s) => s.trim().length >= 1); // F-73 (round 3): audit host values down to length 1 like loop.ts -- a 1-3 char credential (exact/encoded/fragmented/XOR) must not be excluded from this last-gate audit
+				const hostSecrets = (input.hostSecretValues ?? trexHostSecretValues)(input.cwd).filter((s) => s.trim().length >= 1); // F-73 (round 3): audit host values down to length 1 like loop.ts -- a 1-3 char credential (exact/encoded/fragmented/XOR) must not be excluded from this last-gate audit
 				// F-75: also audit decoded/reversed/fragmented forms, not only added lines verbatim.
 				// F-71: decode over the audited (added+context) text, including rot13, base32, and single-byte-xor decimal sequences -- forms the previous added-only list missed.
 				const rot13 = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode(((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26) + (c <= "Z" ? 65 : 97)));
@@ -2201,6 +2204,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				const revLines = (x: string): string => x.split("\n").map((l) => [...l].reverse().join("")).join("\n");
 				const revLineOrder = (x: string): string => x.split("\n").reverse().join("\n"); // F-67 (round 3): reversed LINE order (suffix fragment first) -- distinct from revLines (chars within lines)
 				// F-74: async chunked decode on ONE shared deadline (passed in), yielding every chunk so heartbeat timers run; never three sequential sync deadlines.
+				// The number of distinct decodings grows about tenfold per round on ordinary text, so a form cap that reads as "incomplete" refuses every commit. The first two rounds always run in full (each step already chains up to three decoders, so they cover encodings nested several layers deep) and only the shared deadline can cut them short, which fails closed; later rounds are extra depth up to the cap.
+				const EXHAUSTIVE_DECODE_ROUNDS = 2;
+				const DEEP_DECODE_FORM_CAP = 96;
+				const mayDecodeDeeper = (round: number, formCount: number): boolean => round < EXHAUSTIVE_DECODE_ROUNDS || formCount <= DEEP_DECODE_FORM_CAP;
 				const decodeForms = async (x: string, decodeDeadline: number): Promise<{ forms: string[]; complete: boolean }> => {
 					const CHUNK = 100_000;
 					const STEP = 90_000;
@@ -2220,10 +2227,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						let frontier: string[] = [chunk];
 						for (let i = 0; i < 6; i += 1) {
 							await new Promise<void>((r) => setImmediate(r)); // F-74: yield per decode round
-							if (Date.now() > decodeDeadline || chunkForms.length > 96) { complete = false; break; }
+							if (Date.now() > decodeDeadline) { complete = false; break; }
+							if (!mayDecodeDeeper(i, chunkForms.length)) break;
 							const next: string[] = [];
 							for (const cur of frontier) {
-								if (Date.now() > decodeDeadline || chunkForms.length > 96) { complete = false; break; }
+								if (Date.now() > decodeDeadline) { complete = false; break; }
+								if (!mayDecodeDeeper(i, chunkForms.length)) break;
 								for (const f of [
 									b64Dec(hexDec(chainDec(cur))),
 									chainDec(b64Dec(hexDec(cur))),
