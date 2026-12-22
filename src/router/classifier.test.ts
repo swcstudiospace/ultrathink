@@ -7,11 +7,10 @@ import {
 	createJevTierClassifier,
 	redactSecrets,
 	type ClassifierInput,
-	type JevDecide,
 	type TierClassifier,
 } from "./classifier.ts";
 import type { ClassifierOutcome, RouterClassifierConfig, RouterTier } from "./types.ts";
-import type { JevDecideRequest, JevDecideResult } from "./classifier.ts";
+import type { JevDecide, JevDecideRequest, JevDecideResult } from "./jev-adapter.ts";
 import { registerHostProvenance } from "./provenance.ts";
 
 const stub = (outcome: ClassifierOutcome | Error, sourceId?: string): TierClassifier => {
@@ -677,7 +676,7 @@ describe("classifier chain", () => {
 		const wrappers: Array<(input: ClassifierInput) => Promise<ClassifierOutcome>> = [
 			(input) => (input.prompt ? backend(input) : backend(input)),
 			async (input) => {
-				let r: ClassifierOutcome | undefined = undefined;
+				let r: ClassifierOutcome | undefined;
 				r = await backend(input);
 				return r as ClassifierOutcome;
 			},
@@ -794,7 +793,7 @@ describe("classifier chain", () => {
 				return r;
 			},
 			async (input) => {
-				let r: ClassifierOutcome | undefined = undefined;
+				let r: ClassifierOutcome | undefined;
 				[r] = [await backend(input)];
 				return r as ClassifierOutcome;
 			},
@@ -891,7 +890,7 @@ describe("classifier chain", () => {
 		});
 		const plainThenDestructure = (sourceId: string) =>
 			mk(sourceId, async (input) => {
-				let o: ClassifierOutcome | undefined = undefined;
+				let o: ClassifierOutcome | undefined;
 				o = await backend(input);
 				const { tier } = o as Extract<ClassifierOutcome, { status: "ok" }>;
 				return { status: "ok", tier, confidenceScore: 0.1 };
