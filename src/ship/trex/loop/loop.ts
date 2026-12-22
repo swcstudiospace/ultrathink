@@ -5535,8 +5535,8 @@ function classify(
 	// explains the failure. PR-controlled stdout/stderr text (e.g. a
 	// forged "bwrap: execvp ..." line + exit 127) is scored, not trusted:
 	// no output-text check here can mint an unscored ENV_GAP. F-54: a
-	// self-SIGKILL arrives via signalNameFromExitCode (exit 137 -> signal),
-	// so it is scored as a signal termination, never an env gap.
+	// self-SIGKILL arrives as a signal (the sandbox reporter sees it), so it
+	// is scored as a signal termination, never an env gap.
 	if (result.execFailed && result.exitCode === 127 && !budgetKilled && !result.signal) {
 		return { kind: "env-gap", result, excerpt };
 	}
