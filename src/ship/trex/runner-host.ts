@@ -760,10 +760,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * Never reused across runs; {@link disposeTrustedHome} wipes it
 	 * when the run settles, so plants cannot carry over.
 	 */
+	function trustedTempDir(home: string): string {
+		return join(home, "tmp");
+	}
 	function makeTrustedHome(): string {
 		const home = mkdtempSync(join(tempRoot, ".trex-home-"));
 		chmodSync(home, 0o700);
 		mkdirSync(join(home, ".config"), { recursive: true, mode: 0o700 });
+		// Temporary files get a folder of their own. The home is watched for
+		// planted configuration, and every temporary file would read as one.
+		mkdirSync(trustedTempDir(home), { mode: 0o700 });
 		chmodSync(home, 0o700);
 		chmodSync(join(home, ".config"), 0o700);
 		liveTrustedHomes.add(home);
@@ -1067,6 +1073,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			}
 		}
 		return stamp;
+	}
+	function stampOrAbsent(path: string): string {
+		try {
+			return fingerprintStampOf(path);
+		} catch {
+			return "absent";
+		}
 	}
 	function fingerprintPaths(
 		paths: string[],
@@ -1464,6 +1477,74 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			}
 			return out;
 		};
+		/** Splits the argument list that starts at `from` on its top-level commas, or null when it never closes. */
+		const callArguments = (text: string, from: number): string[] | null => {
+			const args: string[] = [];
+			let depth = 0;
+			let quote = "";
+			let start = from;
+			for (let i = from; i < text.length; i += 1) {
+				const ch = text[i] as string;
+				if (quote !== "") {
+					if (ch === "\\") i += 1;
+					else if (ch === quote) quote = "";
+					continue;
+				}
+				if (ch === "'" || ch === '"' || ch === "`") quote = ch;
+				else if (ch === "(" || ch === "[" || ch === "{") depth += 1;
+				else if (depth > 0 && (ch === ")" || ch === "]" || ch === "}")) depth -= 1;
+				else if (depth === 0 && (ch === "," || ch === ")" || ch === "]")) {
+					args.push(text.slice(start, i).trim());
+					if (ch !== ",") return args.filter((arg) => arg.length > 0);
+					start = i + 1;
+				}
+			}
+			return null;
+		};
+		/**
+		 * Module loads in `text` whose target must be pinned: each literal target,
+		 * or null for one that no literal names. Calls are located in the code
+		 * alone, so a load quoted in a string or a comment is not one.
+		 */
+		const loadTargets = (text: string): (string | null)[] => {
+			const targets: (string | null)[] = [];
+			for (const call of stripCodeForScan(text).matchAll(/(?:require|import)\s*\(/g)) {
+				const args = callArguments(text, call.index + call[0].length);
+				if (args !== null && args.length === 0) continue;
+				targets.push(args === null ? null : joinLiteralExpr(args[0] as string));
+			}
+			return targets;
+		};
+		/**
+		 * Programs `text` hands to a child interpreter as `[..., "-e", code]`. A
+		 * program that is not a literal comes back as null.
+		 */
+		const childPrograms = (text: string): (string | null)[] => {
+			const programs: (string | null)[] = [];
+			const channel =
+				/\b(?:execFileSync|execFile|spawnSync|spawn)\s*\(\s*[\w$]+\.execPath\s*,\s*\[/g;
+			for (const call of stripCodeForScan(text).matchAll(channel)) {
+				const argv = callArguments(text, call.index + call[0].length);
+				if (argv === null) {
+					programs.push(null);
+					continue;
+				}
+				argv.forEach((arg, i) => {
+					if (i > 0 && /^(['"`])(?:-e|--eval|-p|--print)\1$/.test(argv[i - 1] as string))
+						programs.push(joinLiteralExpr(arg));
+				});
+			}
+			return programs;
+		};
+		/**
+		 * True when a brace list gives one of `names` another name or value, as
+		 * `const { fork: f } = cp` and `{ fork: cp.fork }` do. A method written in
+		 * place, such as `{ fork: () => 1 }`, only shares the name.
+		 */
+		const renamesProperty = (text: string, names: string): boolean => {
+			const inPlace = "(?:async\\s+)?(?:function\\b|\\([^()]*\\)\\s*=>|[A-Za-z_$][\\w$]*\\s*=>)";
+			return new RegExp(`\\{[^}]*\\b${names}\\s*:\\s*(?!${inPlace}|\\s)`).test(text);
+		};
 		const hasUnpinnedDynamicLoad = (text0: string): boolean => {
 			const text = stripCodeForScan(text0);
 			if (
@@ -1533,7 +1614,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// argument are allowed and their literal specs are recorded
 			// as fingerprints in processScripts/scanInlineCode below.
 			const execNames = "(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)";
-			if (new RegExp(`\\{[^}]*\\b${execNames}\\s*:`).test(text)) return true;
+			if (renamesProperty(text, execNames)) return true;
 			// F-67/F-72: member/bracket exec calls refuse only for KNOWN
 			// child_process/worker_threads receivers (require/import
 			// alias or require(...) chain in original text); custom
@@ -1594,7 +1675,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					if (knownVars.has(dm[1] as string)) return true;
 			}
 			if (/\beval\s*\)\s*\(/.test(text)) return true;
-			if (/\{\s*[^}]*\b(?:require|import)\s*:/.test(text)) return true;
+			if (renamesProperty(text, "(?:require|import)")) return true;
 			for (const m of text.matchAll(new RegExp(`\\b(${execNames})\\s*\\(\\s*([^,\\s)]*)`, "g"))) {
 				if (m.index > 0 && text[m.index - 1] === ".") continue;
 				const name = m[1] as string;
@@ -1650,9 +1731,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		const scanInlineCode = (code: string): void => {
 			if (hasUnpinnedDynamicLoad(code)) overflow = true;
 			// F-66: a non-literal require/import (joinLiteralExpr null) is an unfingerprinted dynamic load — overflow-refuse instead of silently skipping it.
-			for (const hm of code.matchAll(/(?:require|import)\s*\(\s*([^)\n;]{1,240})/g)) {
-				const hj = joinLiteralExpr(((hm[1] ?? "") as string).trim());
-				if (hj !== null) addFileExpanded(resolve(cwd, hj));
+			for (const target of loadTargets(code)) {
+				if (target !== null) addFileExpanded(resolve(cwd, target));
+				else overflow = true;
+			}
+			for (const program of childPrograms(code)) {
+				if (program !== null) scanInlineCode(program);
 				else overflow = true;
 			}
 			// F-50: fingerprint literal execution-channel targets in -e code.
@@ -1993,13 +2077,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// run refused) on the unpinnable dynamic remainder.
 				// F-25: ANY createRequire reference overflows — direct calls, renamed import/destructured aliases (`createRequire as cr`, `{createRequire: cr}`), and member access all produce a loader whose later loads (`r('./helper.js')`) the literal-spec scan never records; fail closed instead of spawning unfingerprinted code.
 				if (hasUnpinnedDynamicLoad(text)) overflow = true;
-				for (const m of text.matchAll(/(?:require|import)\s*\(\s*([^)\n;]{1,240})/g)) {
-					const expr = ((m[1] ?? "") as string).trim();
-					if (expr.length === 0) continue;
-					if (/^(['"])[^'"]*\1$/.test(expr) || /^`[^`$]*`$/.test(expr)) continue;
-					// F-66: resolvable non-literal loads are fingerprinted via joinLiteralExpr; unresolvable variable/environment loads overflow-refuse (a same-uid survivor could swap that unfingerprinted helper between runs).
-					const hj2 = joinLiteralExpr(expr);
-					if (hj2 !== null) addFileExpanded(resolve(dirname(scriptReal), hj2));
+				// F-66: resolvable non-literal loads are fingerprinted via joinLiteralExpr; unresolvable variable/environment loads overflow-refuse (a same-uid survivor could swap that unfingerprinted helper between runs).
+				for (const target of loadTargets(text)) {
+					if (target !== null) addFileExpanded(resolve(dirname(scriptReal), target));
+					else overflow = true;
+				}
+				for (const program of childPrograms(text)) {
+					if (program !== null) scanInlineCode(program);
 					else overflow = true;
 				}
 				for (const spec of specs) {
@@ -2213,10 +2297,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		runEnv.PATH = currentTrustedPath();
 		runEnv.SHELL = "/bin/sh";
 		runEnv.HOME = home;
-		runEnv.TMPDIR = home;
-		runEnv.TMP = home;
-		runEnv.TEMP = home;
+		runEnv.TMPDIR = trustedTempDir(home);
+		runEnv.TMP = runEnv.TMPDIR;
+		runEnv.TEMP = runEnv.TMPDIR;
 		runEnv.XDG_CONFIG_HOME = join(home, ".config");
+		// Bun opens its install cache to resolve any package it cannot find.
+		runEnv.BUN_INSTALL_CACHE_DIR = join(runEnv.TMPDIR, "bun-install");
 		runEnv.GIT_CONFIG_NOSYSTEM = "1";
 		runEnv.GIT_CONFIG_SYSTEM = devNull;
 		runEnv.GIT_CONFIG_GLOBAL = devNull;
@@ -2228,6 +2314,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		runEnv.GIT_ATTR_SOURCE = attrSource;
 		runEnv.GIT_NO_REPLACE_OBJECTS = "1";
 		runEnv.GIT_TERMINAL_PROMPT = "0";
+		// `git status` would rewrite the watched index just to cache file times.
+		runEnv.GIT_OPTIONAL_LOCKS = "0";
 		Object.assign(runEnv, pinnedGit);
 		runEnv.GIT_CONFIG_COUNT = String(configPairs.length);
 		configPairs.forEach(([key, value], i) => {
@@ -3963,14 +4051,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							try {
 								const raw = readBoundedBuffer(canon, 10 * 1024 * 1024);
 								if (raw !== null) {
-									const algo = entry.oid.length === 64 ? "sha256" : "sha1";
 									const txt = raw.toString("utf8");
 									const lf = txt.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 									const crlf = lf.replace(/\n/g, "\r\n");
-									exempt =
-										createHash(algo).update(raw).digest("hex") === entry.oid ||
-										createHash(algo).update(lf).digest("hex") === entry.oid ||
-										createHash(algo).update(crlf).digest("hex") === entry.oid;
+									exempt = [raw, Buffer.from(lf), Buffer.from(crlf)].some(
+										(bytes) => gitBlobId(bytes, entry.oid) === entry.oid,
+									);
 								}
 							} catch {
 								/* stays false */
@@ -3996,9 +4082,6 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		trackedExemptCache.set(canon, { stamp, exempt });
 		return exempt;
 	}
-	// F-4: retained for diagnostics/symmetry with sourcePlantsViolated;
-	// plantedAncestor no longer trusts tracked above-tempRoot plants.
-	void isTrackedAncestorPlant;
 	// F-2: untracked plants at the source root (where the trusted
 	// driver is launched from) or at its ancestors are violations even
 	// though tracked source files are intact. Tracked-and-intact
@@ -4367,15 +4450,28 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// Only tracked-and-intact plants in a pinned repo may be pinned
 	// (see pinPlantPaths); everything else refuses.
 	let baselinePlants: Set<string> | null = new Set<string>();
+	// Listing a tree writes scratch files under tempRoot, whose stamps the run
+	// watches, and this check runs while one is watched. A commit id fixes its
+	// tree, so one listing answers for the host's lifetime.
+	const pinnedTrees = new Map<string, Map<string, TreeEntry>>();
+	function pinnedTreeEntry(source: string, sha: string, path: string): TreeEntry | undefined {
+		let tree = pinnedTrees.get(sha);
+		if (tree === undefined) {
+			const entries = listTree(source, sha);
+			if (entries === null) return undefined;
+			tree = new Map(entries.map((entry) => [entry.path, entry]));
+			pinnedTrees.set(sha, tree);
+		}
+		return tree.get(path);
+	}
 	function isTrackedInPinnedSource(canon: string): boolean {
 		for (const [src, sha] of pinnedHeads.entries()) {
 			const rootReal = realpathOrResolve(src);
 			if (!canon.startsWith(`${rootReal}/`)) continue;
 			const rel = relative(rootReal, canon).split("\\").join("/");
 			try {
-				const entries = listTree(src, sha);
-				const entry = entries?.find((e) => e.path === rel);
-				if (!entry || entry.mode === "160000") continue;
+				const entry = pinnedTreeEntry(src, sha, rel);
+				if (entry === undefined || entry.mode === "160000") continue;
 				try {
 					if (sourceLeafIntact(src, entry, entry.oid)) return true;
 				} catch {
@@ -4384,13 +4480,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				try {
 					const raw = readBoundedBuffer(canon, 10 * 1024 * 1024);
 					if (raw !== null) {
-						const algo = entry.oid.length === 64 ? "sha256" : "sha1";
 						const txt = raw.toString("utf8");
 						const lf = txt.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 						const crlf = lf.replace(/\n/g, "\r\n");
 						if (
 							[raw, Buffer.from(lf), Buffer.from(crlf)].some(
-								(b) => createHash(algo).update(b).digest("hex") === entry.oid,
+								(b) => gitBlobId(b, entry.oid) === entry.oid,
 							)
 						)
 							return true;
@@ -4670,7 +4765,20 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * realpath (a parent swapped for an outbound symlink between
 	 * walk and open fails closed instead of hashing external bytes).
 	 */
-	function hashFile(dir: string, relPath: string, oid: string): string | null {
+	/** The id git gives a blob with these bytes; `oid` only picks the object format. */
+	function gitBlobId(bytes: Uint8Array, oid: string): string {
+		return createHash(oid.length === 64 ? "sha256" : "sha1")
+			.update(`blob ${bytes.byteLength}\0`)
+			.update(bytes)
+			.digest("hex");
+	}
+	/** Digest of a contained regular file: of its bytes alone, or as the blob id git would give them. */
+	function hashFile(
+		dir: string,
+		relPath: string,
+		oid: string,
+		as: "content" | "blob" = "content",
+	): string | null {
 		try {
 			assertSafeParents(dir, relPath);
 			const full = join(dir, relPath);
@@ -4695,6 +4803,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				const fileReal = realpathSync(full);
 				if (fileReal !== rootReal && !fileReal.startsWith(`${rootReal}/`)) return null;
 				const hash = createHash(oid.length === 64 ? "sha256" : "sha1");
+				if (as === "blob") hash.update(`blob ${fst.size}\0`);
 				const buf = Buffer.alloc(65536);
 				let n = 0;
 				while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) hash.update(buf.subarray(0, n));
@@ -5361,8 +5470,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const st = lstatSync(full);
 			if (st.isSymbolicLink() || !st.isFile()) return false;
 			if (((st.mode & 0o111) !== 0) !== (entry.mode === "100755")) return false;
-			const digest = hashFile(sourceRoot, entry.path, entry.oid);
-			return digest !== null && (digest === entry.oid || digest === convertedDigest);
+			return (
+				hashFile(sourceRoot, entry.path, entry.oid, "blob") === entry.oid ||
+				hashFile(sourceRoot, entry.path, entry.oid) === convertedDigest
+			);
 		} catch {
 			return false;
 		}
@@ -5382,7 +5493,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const st = lstatSync(full);
 			if (st.isSymbolicLink()) return `link:${readlinkSync(full)}`;
 			if (st.isFile())
-				return `file:${(st.mode & 0o111) !== 0 ? 1 : 0}:${hashFile(sourceRoot, entry.path, entry.oid) ?? "null"}`;
+				return `file:${(st.mode & 0o111) !== 0 ? 1 : 0}:${hashFile(sourceRoot, entry.path, entry.oid, "blob") ?? "null"}`;
 			return `other:${st.mode & 0o7777}`;
 		} catch (error) {
 			return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ? "absent" : "error";
@@ -6182,7 +6293,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		} catch {
 			unscanned.push(join(common, "info", "attributes"));
 		}
-		// symlinked files are deferred to the re-snapshot check below (like oversized files): pass only when no excess remains visible to git
+		if (symlinkUnscanned.length > 0)
+			throw new SandboxError(
+				"transport",
+				"runner config cleanup failed: planted config entries sat behind a symlinked include; refusing to count them as cleaned",
+			);
 		// F-4/F-6: any excess not stripped from an enumerated file, or
 		// any file that had to be skipped unscanned, fails closed
 		// instead of persisting to be re-baselined next host.
@@ -6212,6 +6327,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// embeds a random UUID, so paths never collide. Repeat
 		// scheduling is separately made a no-op by `removalScheduled`.
 		const failures: string[] = [];
+		// F-3: strip dangerous config keys planted during this handle
+		// from the shared common config, or they brick every later run,
+		// starting with the host git that removes the worktree below.
+		try {
+			cleanPlantedConfig(record);
+			sharedBrickedSources.delete(realpathOrResolve(record.source));
+		} catch (error) {
+			failures.push(error instanceof Error ? error.message : String(error));
+		}
 		// Prune is needed when the dir is already gone (a payload may
 		// delete its own worktree, leaving a stale registration in the
 		// source common dir) or when the rmSync fallback below removes
@@ -6259,14 +6383,6 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// parent itself was removed above; this covers tempRoot
 		// and its ancestors up to the filesystem root.
 		cleanPlantedAncestors(dirname(resolve(record.workdirParent)), tempRoot, record.plantsAtAcquire);
-		// F-3: strip dangerous config keys planted during this handle
-		// from the shared common config, or they brick every later run.
-		try {
-			cleanPlantedConfig(record);
-			sharedBrickedSources.delete(realpathOrResolve(record.source));
-		} catch (error) {
-			failures.push(error instanceof Error ? error.message : String(error));
-		}
 		// Re-verify the source HEAD still resolves to the SHA pinned at
 		// first acquire: payload code reaching the shared common dir may
 		// have rewritten HEAD/a loose ref during this handle. Removal
@@ -6761,11 +6877,19 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						// F-57: a pin recorded under either leaf or realpath
 						// spelling governs both — an alias spelling must
 						// never re-enter as unpinned first-use.
-						const pin = commandPins.get(leafKey) ?? commandPins.get(realKey);
-						if (pin !== undefined && pin !== fp.stamp) {
+						// Each spelling is held to its own stamp: a symlink never
+						// has the stamp of the file it names.
+						const realStamp = realKey === leafKey ? fp.stamp : stampOrAbsent(realKey);
+						const leafPin = commandPins.get(leafKey);
+						const realPin = commandPins.get(realKey);
+						if (
+							(leafPin !== undefined && leafPin !== fp.stamp) ||
+							(realPin !== undefined && realPin !== realStamp)
+						) {
 							commandFingerprints = null;
 							break;
 						}
+						const pin = leafPin ?? realPin;
 						// F-1: writability recheck on every run for the interpreter,
 						// even when pinned at creation: a now group/world-writable
 						// interpreter (or its directory) is refused, not trusted
@@ -6869,7 +6993,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 								break;
 							}
 							pendingCommandPins.set(leafKey, fp.stamp);
-							if (realKey !== leafKey) pendingCommandPins.set(realKey, fp.stamp);
+							if (realKey !== leafKey) pendingCommandPins.set(realKey, realStamp);
 						}
 					}
 				}
@@ -7431,180 +7555,194 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					record.inFlight.delete(controller);
 				}
 			})();
-			const settled: Promise<void> = runPromise.then(
-				() => undefined,
-				() => undefined,
-			);
-			record.pendingRuns.add(settled);
-			settled.then(() => record.pendingRuns.delete(settled));
-			let result!: ChildResult;
-			let spawnError: unknown = null;
-			// F-3: poll fingerprints while the spawn runs so a
-			// transient swap-and-restore is caught (and aborted),
-			// not only by end-state bytes after settle.
-			let spawnSettled = false;
-			let tamperDuringRun = false;
-			void runPromise.then(
-				() => {
-					spawnSettled = true;
-				},
-				() => {
-					spawnSettled = true;
-				},
-			);
-			// F-12: scale the poll interval with fingerprint count so a
-			// near-1M-entry tree is not re-lstat'd every 25ms (sync CPU
-			// starving abort delivery); detection lag stays bounded by pollMs.
-			// F-9: scale the FULL poll (all tamper fingerprints +
-			// configSnapshot git spawns) with tree size up to 1s, so a
-			// near-1M-entry tree cannot starve abort/timeout delivery
-			// with synchronous work every 100ms. Cheap per-slice index
-			// checks still run every <=25ms.
-			const pollMs = Math.min(1000, Math.max(25, Math.ceil(tamperFingerprints.length / 200)));
-			// F-4: index digest (entries+extensions) is checked every
-			// <=25ms slice, not only at the scaled pollMs (up to 1000ms).
-			const pollSliceMs = Math.min(pollMs, 25);
-			const fullEvery = Math.max(Math.ceil(pollMs / pollSliceMs), Math.ceil(250 / pollSliceMs));
-			let pollSlice = 0;
-			let tamperPollOffset = 0;
-			let cmdPollOffset = 0;
-			const fpUnchangedOne = (fp: FileFingerprint): boolean => {
+			// A kill, an expiry or a yield schedules the worktree's removal, which
+			// waits for pending runs. The run stays pending until its verdict is
+			// in: removing the tree under the checks below reads as tampering.
+			let markJudged = (): void => {};
+			const judged = new Promise<void>((done) => {
+				markJudged = done;
+			});
+			record.pendingRuns.add(judged);
+			try {
+				let result!: ChildResult;
+				let spawnError: unknown = null;
+				// F-3: poll fingerprints while the spawn runs so a
+				// transient swap-and-restore is caught (and aborted),
+				// not only by end-state bytes after settle.
+				let spawnSettled = false;
+				let tamperDuringRun = false;
+				void runPromise.then(
+					() => {
+						spawnSettled = true;
+					},
+					() => {
+						spawnSettled = true;
+					},
+				);
+				// F-12: scale the poll interval with fingerprint count so a
+				// near-1M-entry tree is not re-lstat'd every 25ms (sync CPU
+				// starving abort delivery); detection lag stays bounded by pollMs.
+				// F-9: scale the FULL poll (all tamper fingerprints +
+				// configSnapshot git spawns) with tree size up to 1s, so a
+				// near-1M-entry tree cannot starve abort/timeout delivery
+				// with synchronous work every 100ms. Cheap per-slice index
+				// checks still run every <=25ms.
+				const pollMs = Math.min(1000, Math.max(25, Math.ceil(tamperFingerprints.length / 200)));
+				// F-4: index digest (entries+extensions) is checked every
+				// <=25ms slice, not only at the scaled pollMs (up to 1000ms).
+				const pollSliceMs = Math.min(pollMs, 25);
+				const fullEvery = Math.max(Math.ceil(pollMs / pollSliceMs), Math.ceil(250 / pollSliceMs));
+				let pollSlice = 0;
+				let tamperPollOffset = 0;
+				let cmdPollOffset = 0;
+				const fpUnchangedOne = (fp: FileFingerprint): boolean => {
+					try {
+						return fingerprintStampOf(fp.path) === fp.stamp;
+					} catch (e) {
+						return (
+							fp.stamp === "absent" && (e as NodeJS.ErrnoException | undefined)?.code === "ENOENT"
+						);
+					}
+				};
+				while (!spawnSettled) {
+					await Promise.race([
+						runPromise.then(
+							() => undefined,
+							() => undefined,
+						),
+						new Promise((resolveDelay) => setTimeout(resolveDelay, pollSliceMs)),
+					]);
+					if (!spawnSettled) {
+						pollSlice += 1;
+						const doFullPoll = pollSlice % fullEvery === 0;
+						let pollTampered = false;
+						try {
+							// F-6: cheap checks every slice; the expensive full checks
+							// (all tamper fingerprints, two git-config spawns in
+							// configSnapshot, ancestor walks) only on doFullPoll, so
+							// pollMs scaling actually bounds sync work per slice.
+							pollTampered =
+								indexStampAtSpawn !== null && indexStampFor(record.workdir) !== indexStampAtSpawn;
+							if (!pollTampered) {
+								const tEnd = Math.min(tamperPollOffset + 256, tamperFingerprints.length);
+								for (let i = tamperPollOffset; i < tEnd && !pollTampered; i += 1)
+									if (!fpUnchangedOne(tamperFingerprints[i] as FileFingerprint))
+										pollTampered = true;
+								const tamperSweepDone = !pollTampered && tEnd >= tamperFingerprints.length;
+								tamperPollOffset = tamperSweepDone ? 0 : tEnd;
+								if (
+									!pollTampered &&
+									commandFingerprints !== null &&
+									commandFingerprints.length > 0
+								) {
+									const cEnd = Math.min(cmdPollOffset + 256, commandFingerprints.length);
+									for (let i = cmdPollOffset; i < cEnd && !pollTampered; i += 1)
+										if (!fpUnchangedOne(commandFingerprints[i] as FileFingerprint))
+											pollTampered = true;
+									cmdPollOffset = cEnd >= commandFingerprints.length ? 0 : cEnd;
+								}
+								if (!pollTampered && tamperSweepDone)
+									pollTampered =
+										(indexDigestAtSpawn !== null &&
+											pinnedGitFinal !== null &&
+											indexDigest(
+												join(pinnedGitFinal.GIT_DIR, "index"),
+												record.pinnedSha.length,
+											) !== indexDigestAtSpawn) ||
+										sourcePlantsViolated(record.source, trackedPaths);
+							}
+							if (!pollTampered && doFullPoll) {
+								const ciSnapPoll = commonInputsSnapshot(record.source);
+								const ciPinPoll = sharedPinnedCommonInputs.get(resolve(record.source));
+								pollTampered =
+									configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
+									plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
+									ciSnapPoll === null ||
+									(ciPinPoll !== undefined && ciSnapPoll !== ciPinPoll) ||
+									(expectedHeadSha !== undefined && !anchoredCommonInputsInert(record.source));
+							}
+						} catch {
+							pollTampered = true; // a throwing check must never bypass the tamper judgement below
+						}
+						if (pollTampered) {
+							tamperDuringRun = true;
+							controller.abort();
+						}
+					}
+				}
 				try {
-					return fingerprintStampOf(fp.path) === fp.stamp;
-				} catch (e) {
-					return (
-						fp.stamp === "absent" && (e as NodeJS.ErrnoException | undefined)?.code === "ENOENT"
+					result = await runPromise;
+				} catch (error) {
+					spawnError = error;
+				}
+				record.expiryRearm.delete(rearmExpiry);
+				clearExpiry();
+				// F-5: recheck BEFORE disposing the trusted HOME, exactly
+				// once — verifyPristine/plantedAncestor must see the HOME
+				// actually used during the spawn, not an already-wiped dir.
+				// F-2: tamper evidence is judged even when the run was
+				// aborted (kill/expiry/timer race): a tampered+restored
+				// file changes ctime fingerprints regardless of who
+				// aborted, and must throw instead of returning a
+				// null-exit result a caller could read as a verdict.
+				// An untouched killed run still passes every check here
+				// and returns exitCode null below.
+				// F-4: judge tamper evidence even on timedOut runs — a
+				// spawn that tampers then times out must throw, not
+				// return a verdict-shaped result from forged state.
+				let tampered = false;
+				try {
+					tampered =
+						tamperDuringRun ||
+						(commandFingerprints !== null &&
+							commandFingerprints.length > 0 &&
+							!fingerprintsUnchanged(commandFingerprints)) ||
+						!fingerprintsUnchanged(tamperFingerprints) ||
+						!verifyPristine(
+							record.workdir,
+							record.pinnedSha,
+							record.source,
+							record.plantsAtAcquire,
+						) ||
+						configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
+						plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
+						sourcePlantsViolated(record.source, trackedPaths) ||
+						pinnedGitEnv(record.workdir, record.source) === null ||
+						(indexStampAtSpawn !== null && indexStampFor(record.workdir) !== indexStampAtSpawn) ||
+						(indexDigestAtSpawn !== null &&
+							pinnedGitFinal !== null &&
+							indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !==
+								indexDigestAtSpawn);
+				} catch {
+					tampered = true; // fail closed: a throwing check burns the handle, never recaptures on retry
+				}
+				try {
+					disposeTrustedHome(trustedHome);
+				} catch {
+					/* judgement already made; disposal must not bypass the burn below */
+				}
+				// Burned on every rejection path: tampered, or spawn rejected after poll set tamperDuringRun.
+				if (tampered || (spawnError !== null && tamperDuringRun)) {
+					live.delete(record.slot);
+					releaseRecord(record, true);
+					throw new SandboxError(
+						"transport",
+						"runner worktree was tampered with during the run; refusing to return its result as the verdict",
 					);
 				}
-			};
-			while (!spawnSettled) {
-				await Promise.race([
-					runPromise.then(
-						() => undefined,
-						() => undefined,
-					),
-					new Promise((resolveDelay) => setTimeout(resolveDelay, pollSliceMs)),
-				]);
-				if (!spawnSettled) {
-					pollSlice += 1;
-					const doFullPoll = pollSlice % fullEvery === 0;
-					let pollTampered = false;
-					try {
-						// F-6: cheap checks every slice; the expensive full checks
-						// (all tamper fingerprints, two git-config spawns in
-						// configSnapshot, ancestor walks) only on doFullPoll, so
-						// pollMs scaling actually bounds sync work per slice.
-						pollTampered =
-							indexStampAtSpawn !== null && indexStampFor(record.workdir) !== indexStampAtSpawn;
-						if (!pollTampered) {
-							const tEnd = Math.min(tamperPollOffset + 256, tamperFingerprints.length);
-							for (let i = tamperPollOffset; i < tEnd && !pollTampered; i += 1)
-								if (!fpUnchangedOne(tamperFingerprints[i] as FileFingerprint)) pollTampered = true;
-							const tamperSweepDone = !pollTampered && tEnd >= tamperFingerprints.length;
-							tamperPollOffset = tamperSweepDone ? 0 : tEnd;
-							if (!pollTampered && commandFingerprints !== null && commandFingerprints.length > 0) {
-								const cEnd = Math.min(cmdPollOffset + 256, commandFingerprints.length);
-								for (let i = cmdPollOffset; i < cEnd && !pollTampered; i += 1)
-									if (!fpUnchangedOne(commandFingerprints[i] as FileFingerprint))
-										pollTampered = true;
-								cmdPollOffset = cEnd >= commandFingerprints.length ? 0 : cEnd;
-							}
-							if (!pollTampered && tamperSweepDone)
-								pollTampered =
-									(indexDigestAtSpawn !== null &&
-										pinnedGitFinal !== null &&
-										indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !==
-											indexDigestAtSpawn) ||
-									sourcePlantsViolated(record.source, trackedPaths);
-						}
-						if (!pollTampered && doFullPoll) {
-							const ciSnapPoll = commonInputsSnapshot(record.source);
-							const ciPinPoll = sharedPinnedCommonInputs.get(resolve(record.source));
-							pollTampered =
-								configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
-								plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
-								ciSnapPoll === null ||
-								(ciPinPoll !== undefined && ciSnapPoll !== ciPinPoll) ||
-								(expectedHeadSha !== undefined && !anchoredCommonInputsInert(record.source));
-						}
-					} catch {
-						pollTampered = true; // a throwing check must never bypass the tamper judgement below
-					}
-					if (pollTampered) {
-						tamperDuringRun = true;
-						controller.abort();
-					}
-				}
+				if (spawnError !== null) throw spawnError;
+				return {
+					// A run ended by kill has no exit code of its own, whatever
+					// the shell of the child reported while being terminated.
+					exitCode: controller.signal.aborted ? null : result.code,
+					stdout: maxBytes === undefined ? result.stdout : truncateByBytes(result.stdout, maxBytes),
+					stderr: maxBytes === undefined ? result.stderr : truncateByBytes(result.stderr, maxBytes),
+					timedOut: result.timedOut,
+				};
+			} finally {
+				record.pendingRuns.delete(judged);
+				markJudged();
 			}
-			try {
-				result = await runPromise;
-			} catch (error) {
-				spawnError = error;
-			}
-			record.expiryRearm.delete(rearmExpiry);
-			clearExpiry();
-			// F-5: recheck BEFORE disposing the trusted HOME, exactly
-			// once — verifyPristine/plantedAncestor must see the HOME
-			// actually used during the spawn, not an already-wiped dir.
-			// F-2: tamper evidence is judged even when the run was
-			// aborted (kill/expiry/timer race): a tampered+restored
-			// file changes ctime fingerprints regardless of who
-			// aborted, and must throw instead of returning a
-			// null-exit result a caller could read as a verdict.
-			// An untouched killed run still passes every check here
-			// and returns exitCode null below.
-			// F-4: judge tamper evidence even on timedOut runs — a
-			// spawn that tampers then times out must throw, not
-			// return a verdict-shaped result from forged state.
-			let tampered = false;
-			try {
-				tampered =
-					tamperDuringRun ||
-					(commandFingerprints !== null &&
-						commandFingerprints.length > 0 &&
-						!fingerprintsUnchanged(commandFingerprints)) ||
-					!fingerprintsUnchanged(tamperFingerprints) ||
-					!verifyPristine(
-						record.workdir,
-						record.pinnedSha,
-						record.source,
-						record.plantsAtAcquire,
-					) ||
-					configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
-					plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
-					sourcePlantsViolated(record.source, trackedPaths) ||
-					pinnedGitEnv(record.workdir, record.source) === null ||
-					(indexStampAtSpawn !== null && indexStampFor(record.workdir) !== indexStampAtSpawn) ||
-					(indexDigestAtSpawn !== null &&
-						pinnedGitFinal !== null &&
-						indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !==
-							indexDigestAtSpawn);
-			} catch {
-				tampered = true; // fail closed: a throwing check burns the handle, never recaptures on retry
-			}
-			try {
-				disposeTrustedHome(trustedHome);
-			} catch {
-				/* judgement already made; disposal must not bypass the burn below */
-			}
-			// Burned on every rejection path: tampered, or spawn rejected after poll set tamperDuringRun.
-			if (tampered || (spawnError !== null && tamperDuringRun)) {
-				live.delete(record.slot);
-				releaseRecord(record, true);
-				throw new SandboxError(
-					"transport",
-					"runner worktree was tampered with during the run; refusing to return its result as the verdict",
-				);
-			}
-			if (spawnError !== null) throw spawnError;
-			return {
-				// A run ended by kill has no exit code of its own, whatever
-				// the shell of the child reported while being terminated.
-				exitCode: controller.signal.aborted ? null : result.code,
-				stdout: maxBytes === undefined ? result.stdout : truncateByBytes(result.stdout, maxBytes),
-				stderr: maxBytes === undefined ? result.stderr : truncateByBytes(result.stderr, maxBytes),
-				timedOut: result.timedOut,
-			};
 		},
 		kill(handle: SandboxHandle): void {
 			const record = live.get(handle.slot);
