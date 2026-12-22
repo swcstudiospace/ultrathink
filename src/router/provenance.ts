@@ -207,7 +207,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 				const valueIds = [...s.matchAll(/[A-Za-z_$][\w$]*/g)]
 					.filter((m) => s[(m.index ?? 0) + m[0].length] !== ":" && s[(m.index ?? 0) - 1] !== ".")
 					.map((m) => m[0] as string);
-				if (/^\s*[[{]/.test(s) && !callRe.test(s)) {
+				if (/^\s*[\[{]/.test(s) && !callRe.test(s)) {
 					const uniq = [...new Set(valueIds)];
 					return uniq.length === 1 ? uniq[0] : undefined;
 				}

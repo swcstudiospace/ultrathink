@@ -676,7 +676,7 @@ describe("classifier chain", () => {
 		const wrappers: Array<(input: ClassifierInput) => Promise<ClassifierOutcome>> = [
 			(input) => (input.prompt ? backend(input) : backend(input)),
 			async (input) => {
-				let r: ClassifierOutcome | undefined;
+				let r: ClassifierOutcome | undefined = undefined;
 				r = await backend(input);
 				return r as ClassifierOutcome;
 			},
@@ -793,7 +793,7 @@ describe("classifier chain", () => {
 				return r;
 			},
 			async (input) => {
-				let r: ClassifierOutcome | undefined;
+				let r: ClassifierOutcome | undefined = undefined;
 				[r] = [await backend(input)];
 				return r as ClassifierOutcome;
 			},
@@ -890,7 +890,7 @@ describe("classifier chain", () => {
 		});
 		const plainThenDestructure = (sourceId: string) =>
 			mk(sourceId, async (input) => {
-				let o: ClassifierOutcome | undefined;
+				let o: ClassifierOutcome | undefined = undefined;
 				o = await backend(input);
 				const { tier } = o as Extract<ClassifierOutcome, { status: "ok" }>;
 				return { status: "ok", tier, confidenceScore: 0.1 };
