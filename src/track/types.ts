@@ -72,6 +72,15 @@ export interface IssueRef {
 	title: string;
 }
 
+/** The rows a tracker other than Linear and Notion holds for a plan. */
+export interface ProviderRefs {
+	/** The project the rows were written to. */
+	project?: { id: string; identifier: string; url: string };
+	nodes: Record<string, IssueRef>;
+	/** Keyed like `TrackingRefs.linear.steps`. */
+	steps: Record<string, IssueRef>;
+}
+
 type TrackingStatus = "complete" | "partial" | "failed";
 
 export interface TrackingRefs {
@@ -81,6 +90,10 @@ export interface TrackingRefs {
 	/** `steps` is keyed by stepKey(nodeId, step) = `${nodeId}.${step}`. */
 	linear: { nodes: Record<string, IssueRef>; steps: Record<string, IssueRef> };
 	notion: { taskUrl?: string; nodes: Record<string, string>; steps: Record<string, string> };
+	/** Plane rows; absent in records of a plan that Plane was not configured for. */
+	plane?: ProviderRefs;
+	/** How far each Sub Issue was moved by the todo hook, by step key, so a later hook process does not move it again. */
+	moved?: Record<string, "started" | "completed">;
 	/**
 	 * Linear `blockedBy` links still to make, by node id: the ids of the dependencies that had no issue when the node's issue
 	 * was created. A later run adds each link to the existing issue once the dependency has one, then drops it from here.

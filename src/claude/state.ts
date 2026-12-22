@@ -615,6 +615,13 @@ function mergeTrackingRefs(prior: TrackingRefs | undefined, live: TrackingRefs):
 	const linearTeam = live.linearTeam ?? prior?.linearTeam;
 	// The live run owns the links still to make (it starts from the record's and removes the ones it made).
 	const pendingLinks = live.pendingLinks ?? prior?.pendingLinks;
+	const moved = { ...live.moved, ...prior?.moved };
+	const planeProject = live.plane?.project ?? prior?.plane?.project;
+	// Rows of another project (the project map changed) belong to a board this plan is no longer on.
+	const priorPlane =
+		prior?.plane?.project?.id === planeProject?.id || !live.plane?.project
+			? prior?.plane
+			: undefined;
 	return {
 		graphId: live.graphId,
 		status: "partial",
@@ -628,6 +635,16 @@ function mergeTrackingRefs(prior: TrackingRefs | undefined, live: TrackingRefs):
 			nodes: { ...prior?.notion.nodes, ...live.notion.nodes },
 			steps: { ...prior?.notion.steps, ...live.notion.steps },
 		},
+		...(live.plane || prior?.plane
+			? {
+					plane: {
+						...(planeProject ? { project: planeProject } : {}),
+						nodes: { ...priorPlane?.nodes, ...live.plane?.nodes },
+						steps: { ...priorPlane?.steps, ...live.plane?.steps },
+					},
+				}
+			: {}),
+		...(Object.keys(moved).length > 0 ? { moved } : {}),
 		...(pendingLinks && Object.keys(pendingLinks).length > 0 ? { pendingLinks } : {}),
 		errors: [...live.errors],
 		updatedAt: live.updatedAt,
