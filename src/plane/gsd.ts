@@ -34,19 +34,19 @@ export class GsdFormatError extends Error {
 	override readonly name = "GsdFormatError";
 }
 
-export interface GsdPlan {
+interface GsdPlan {
 	id: string;
 	title: string;
 	done: boolean;
 }
 
-export interface GsdRequirement {
+interface GsdRequirement {
 	id: string;
 	text: string;
 	done: boolean;
 }
 
-export interface GsdPhase {
+interface GsdPhase {
 	number: string;
 	title: string;
 	summary: string;
@@ -57,7 +57,7 @@ export interface GsdPhase {
 	plans: GsdPlan[];
 }
 
-export interface GsdMilestone {
+interface GsdMilestone {
 	/** For example `v1.42`; "" when the roadmap names no version. */
 	version: string;
 	title: string;
@@ -86,7 +86,7 @@ function newPhase(number: string, title: string): GsdPhase {
 }
 
 /** Every milestone section of a ROADMAP.md that lists phases, in file order. */
-export function parseRoadmap(markdown: string): { milestone: GsdMilestone; closed: boolean }[] {
+function parseRoadmap(markdown: string): { milestone: GsdMilestone; closed: boolean }[] {
 	const sections: Section[] = [];
 	let section: Section = { version: "", title: "", closed: false, phases: new Map() };
 	sections.push(section);
@@ -173,7 +173,7 @@ export function parseRoadmap(markdown: string): { milestone: GsdMilestone; close
 }
 
 /** Requirement id to its text and tick, from a REQUIREMENTS.md. */
-export function parseRequirements(markdown: string): Map<string, GsdRequirement> {
+function parseRequirements(markdown: string): Map<string, GsdRequirement> {
 	const found = new Map<string, GsdRequirement>();
 	for (const line of markdown.split(/\r?\n/)) {
 		const match = REQUIREMENT_LINE.exec(line);

@@ -20,7 +20,7 @@ const WINDOW_MS = 60_000;
 
 type Row = Record<string, unknown> & { id: string };
 
-export interface FakeRequest {
+interface FakeRequest {
 	method: string;
 	path: string;
 	query: Record<string, string>;
@@ -30,7 +30,7 @@ export interface FakeRequest {
 /** What a planned fault does: answer instead of the handler, or run the handler and lose its reply. */
 type Fault = Response | "lose-reply";
 
-export class FakePlane {
+class FakePlane {
 	readonly requests: FakeRequest[] = [];
 	readonly projects: Row[] = [];
 	readonly states: Row[] = [];

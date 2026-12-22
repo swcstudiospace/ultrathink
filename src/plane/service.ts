@@ -73,9 +73,9 @@ export interface PlaneItemRef {
 	parentId?: string;
 }
 
-export type PlaneUpsertAction = "created" | "updated" | "unchanged";
+type PlaneUpsertAction = "created" | "updated" | "unchanged";
 
-export interface PlaneUpsertInput {
+interface PlaneUpsertInput {
 	/** The row's stable key: its external id in Plane. Build one with `externalId`. */
 	key: string;
 	title: string;
@@ -102,7 +102,7 @@ export interface PlaneSyncResult {
 	errors: string[];
 }
 
-export interface PlaneSyncHooks {
+interface PlaneSyncHooks {
 	/** Rows the caller already holds a reference to: taken as written, with no request. */
 	have?: Readonly<Record<string, PlaneItemRef>>;
 	/**
@@ -116,7 +116,7 @@ export interface PlaneSyncHooks {
 	signal?: AbortSignal;
 }
 
-export interface PlaneBoardColumn {
+interface PlaneBoardColumn {
 	name: string;
 	group: PlaneGroup;
 	total: number;

@@ -15,7 +15,7 @@ type Host = (typeof HOSTS)[number];
 /** MCP servers only: API-key providers such as openrouter are never registered with a host. */
 export const PROVIDER_IDS = ["notion", "linear", "greptile"] as const;
 /** ultrathink's own MCP servers. Registered only when `--providers` names them: they need their own configuration first. */
-export const LOCAL_SERVER_IDS = ["plane"] as const;
+const LOCAL_SERVER_IDS = ["plane"] as const;
 
 const USAGE = `Usage: bun scripts/mcp-register.ts [--hosts claude,grok,hermes,muse,omp] [--providers notion,linear,greptile,plane] [--replace | --remove] [--dry-run]
 

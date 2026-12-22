@@ -76,7 +76,7 @@ export interface McpToolHost {
 }
 
 /** What a server other than the ultrathink connector says about itself. Such a server offers tools only: no prompts, no UI. */
-export interface McpServerProfile {
+interface McpServerProfile {
 	info: { name: string; version: string };
 	instructions: string;
 	tools: readonly ToolDefinition[];
