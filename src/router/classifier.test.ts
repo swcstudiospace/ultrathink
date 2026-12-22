@@ -7,11 +7,10 @@ import {
 	createJevTierClassifier,
 	redactSecrets,
 	type ClassifierInput,
-	type JevDecide,
 	type TierClassifier,
 } from "./classifier.ts";
 import type { ClassifierOutcome, RouterClassifierConfig, RouterTier } from "./types.ts";
-import type { JevDecideRequest, JevDecideResult } from "./classifier.ts";
+import type { JevDecide, JevDecideRequest, JevDecideResult } from "./jev-adapter.ts";
 import { registerHostProvenance } from "./provenance.ts";
 
 const stub = (outcome: ClassifierOutcome | Error, sourceId?: string): TierClassifier => {

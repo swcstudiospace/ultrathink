@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
+import { isGenuineJevClassify } from "./jev-adapter.ts";
+
 /**
  * Internal provenance registry (not exported from the router barrel or
  * from classifier.ts): only host wiring that binds a token to an actual
@@ -23,16 +25,6 @@
  * Returning a freshly constructed outcome (a literal `status:` field)
  * is independent construction, not delegation.
  */
-// F-1: the Jev exemption is the genuine adapter's classify identity alone,
-// marked only by createJevTierClassifier at build time (internal, never
-// barrel-exported). It used to also demand the adapter's source shape, which
-// proved nothing the identity does not and broke whenever Bun's transpiler
-// inlined a local; no shape a local function can mimic earns it.
-const genuineJevClassify = new WeakSet<object>();
-export const markGenuineJevClassify = (fn: object): void => {
-	genuineJevClassify.add(fn);
-};
-
 const isPureDelegatingFunction = (fn: object): boolean => {
 	try {
 		// Own `toString` is attacker-controlled: read the real source via
@@ -1109,7 +1101,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 };
 
 export const isPureDelegatingClassify = (fn: unknown): boolean =>
-	typeof fn === "function" && !genuineJevClassify.has(fn) && isPureDelegatingFunction(fn);
+	typeof fn === "function" && !isGenuineJevClassify(fn) && isPureDelegatingFunction(fn);
 
 const registeredProvenance = new WeakSet<object>();
 const provenanceBindings = new WeakMap<
