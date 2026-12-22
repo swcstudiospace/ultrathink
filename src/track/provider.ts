@@ -7,10 +7,10 @@
  */
 import type { IssueRef, ProviderRefs, TrackingRefs, TrackPlan } from "./types.ts";
 
-export type TrackProviderId = "plane";
+type TrackProviderId = "plane";
 
 /** One creation pass of a provider. */
-export interface TrackProviderRun {
+interface TrackProviderRun {
 	readonly plan: TrackPlan;
 	/** The provider's own section, holding the rows of an earlier run; the provider adds the ones it makes. */
 	readonly refs: ProviderRefs;
