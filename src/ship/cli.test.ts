@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import {
+	existsSync,
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
@@ -3615,7 +3616,7 @@ describe("session↔PR binding commands", () => {
 		// so the fake GitHub must name that same merge SHA here.
 		const foundOld = await runShip(
 			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
-			deps({ status: { mergeSha: "d".repeat(40) } }),
+			deps({ status: { state: "MERGED", mergeSha: "d".repeat(40) } }),
 		);
 		expect(foundOld.output).toEqual({
 			ok: true,
@@ -3738,7 +3739,7 @@ describe("session↔PR binding commands", () => {
 		);
 		const found = await runShip(
 			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
-			deps(),
+			deps({ status: { state: "MERGED" } }),
 		);
 		expect(found.output).toEqual({
 			ok: true,
@@ -4493,7 +4494,18 @@ describe("session↔PR binding commands", () => {
 	});
 
 	test("F-59: a fresh process pins the established marker key on first bound read; the genuine anchor key is not rotated", async () => {
-		seedSession();
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			pr: {
+				number: 7,
+				url: "https://github.com/o/r/pull/7",
+				head: "abc1234",
+				base: "main",
+				repo: "o/r",
+			},
+			updatedAt: 1,
+		});
 		const keyBefore = readFileSync(anchorKeyPathForTest(), "utf8");
 		resetEstablishedMarkerPinForTest();
 		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true, done: true, pr: { number: 7 } });
@@ -4540,7 +4552,19 @@ describe("session↔PR binding commands", () => {
 				expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({
 					ok: false,
 				});
+				// The refusal above spent the one-shot reset for this process: setting the
+				// bootstrap flag beside it changes nothing until the operator re-arms it by
+				// running once without the reset.
 				process.env.ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP = "1";
+				expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({
+					ok: false,
+				});
+				expect(existsSync(anchorKeyPathForTest())).toBe(false);
+				delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
+				expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({
+					ok: false,
+				});
+				process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
 				// F-1: the reset anchors the dir and creates the key, but this
 				// record was written unsealed - it proves no origins until a host
 				// writer re-stamps it under the new key (V2-2 migration cost).
@@ -4722,14 +4746,13 @@ describe("session↔PR binding commands", () => {
 		});
 		const genuine = readFileSync(bindPath(), "utf8");
 		const oldIno = lstatSync(sessionsDir()).ino;
-		// Recreate until the inode actually differs: an inode-reusing
-		// recreate would make the sidecar name the candidate by accident
-		// and mask the copied-record refusal.
-		for (let attempt = 0; attempt < 20; attempt++) {
-			rmSync(sessionsDir(), { recursive: true, force: true });
-			mkdirSync(sessionsDir(), { recursive: true });
-			if (lstatSync(sessionsDir()).ino !== oldIno) break;
-		}
+		// Create the replacement while the original still exists: a filesystem that reuses the
+		// lowest free inode would otherwise hand the same one back, the sidecar would name the
+		// candidate by accident and the copied-record refusal would be masked.
+		const replacement = `${sessionsDir()}-replacement`;
+		mkdirSync(replacement);
+		rmSync(sessionsDir(), { recursive: true, force: true });
+		renameSync(replacement, sessionsDir());
 		expect(lstatSync(sessionsDir()).ino).not.toBe(oldIno);
 		writeFileSync(bindPath(), genuine);
 		rmSync(join(bindStateDir, ".sessions-anchor.json"));
