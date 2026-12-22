@@ -40,6 +40,7 @@
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { redactSecrets, hasSecretShape } from "../../../redact.ts";
+import { refuseFfi } from "./ffi-gate.ts";
 import {
 	closeSync,
 	constants as fsConstants,
@@ -66,16 +67,18 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
-import * as nodeFs from "node:fs";
-import * as nodeHttp from "node:http";
-import * as nodeHttps from "node:https";
-import * as nodeNet from "node:net";
-import * as nodeDns from "node:dns";
-import * as nodeCp from "node:child_process";
-import * as nodeModule from "node:module";
-import * as nodeWorker from "node:worker_threads";
-import * as nodeDgram from "node:dgram";
-import * as nodeTimers from "node:timers";
+// Default imports: a namespace import of a builtin is read-only, so a session
+// could not switch these off through it.
+import nodeFs from "node:fs";
+import nodeHttp from "node:http";
+import nodeHttps from "node:https";
+import nodeNet from "node:net";
+import nodeDns from "node:dns";
+import nodeCp from "node:child_process";
+import nodeModule from "node:module";
+import nodeWorker from "node:worker_threads";
+import nodeDgram from "node:dgram";
+import nodeTimers from "node:timers";
 import { dirname, join } from "node:path";
 import { SAFE_DIFF_FLAGS } from "../../git-safe-diff.ts";
 import {
@@ -2688,6 +2691,7 @@ function parseGitConfigFile(
 		const hashLines: string[] = [];
 		for (const l of text.split(/\r?\n/)) {
 			const hm = /^\s*\[\s*([A-Za-z0-9.-]+)(?:\s+"([^"]*)")?\s*\]/.exec(l);
+			if (l.trim() === "") continue; // the blank line a removed section leaves behind is no change
 			if (hm) {
 				hashSection = (hm[1] as string).toLowerCase() + (hm[2] ? `.${hm[2]}` : "");
 				if (isGenesisSection(hashSection) || /^ultrathink\.trex-quarantine-/i.test(hashSection))
@@ -3110,13 +3114,21 @@ export function trexDigestExcludedPath(p: string): boolean {
 		/^\.git\/info\/ultrathink-trextend-quarantine-[0-9a-f]{64}\.json$/.test(n)
 	);
 }
+/** Folders the driver adds its anchors to and removes them from. That moves their size and times, so a digest holds only their mode; what they contain is digested by name. */
+const TREX_ANCHOR_PARENTS = new Set([".git", ".git/info", ".git/ultrathink-trextend-quarantine"]);
+/** "d:<mode>" of a directory fingerprint ("d:<mode>:<size>:<times>"). */
+function dirMode(fingerprint: string): string {
+	return fingerprint.split(":", 2).join(":");
+}
 export async function trexTreeDigest(cwd: string): Promise<string> {
 	const s = await snapshotTree(cwd, {});
 	try {
 		const h = createHash("sha256");
 		h.update(s.truncated || s.enumerationTruncated ? "T\n" : "F\n");
 		for (const p of [...s.fingerprints.keys()].sort()) {
-			if (!trexDigestExcludedPath(p)) h.update(`${p}\0${s.fingerprints.get(p)}\n`);
+			if (trexDigestExcludedPath(p)) continue;
+			const fingerprint = s.fingerprints.get(p) ?? "";
+			h.update(`${p}\0${TREX_ANCHOR_PARENTS.has(p) ? dirMode(fingerprint) : fingerprint}\n`);
 		}
 		// F-63: include the resolved git execution surface outside cwd (commondir/global config, hooksPath and program targets).
 		const surface = trexGitSurfaceFingerprints(cwd);
@@ -6615,6 +6627,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const origDefineProperty = Object.defineProperty;
 			const origGetOwnPropertyDescriptors = Object.getOwnPropertyDescriptors;
 			const origReflectOwnKeys = Reflect.ownKeys;
+			const origObjectIs = Object.is;
 			const protoTargets: object[] = [
 				String.prototype,
 				Array.prototype,
@@ -6709,7 +6722,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 							const c = cur[k as string] as PropertyDescriptor | undefined;
 							if (!c) return true;
 							if ("value" in d || "value" in c) {
-								if (c.value !== d.value) return true;
+								if (!origObjectIs(c.value, d.value)) return true; // Number.NaN is not === itself
 								if (!protoLocked.get(t)?.has(k as string) && c.writable !== d.writable) return true;
 							} else if (c.get !== d.get || c.set !== d.set) return true;
 							if (c.enumerable !== d.enumerable || c.configurable !== d.configurable) return true;
@@ -6727,7 +6740,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					const cur = origGetOwnPropertyDescriptors(globalThis);
 					for (const [name, d] of globalBindingSnapshot) {
 						const c = cur[name] as PropertyDescriptor | undefined;
-						if (!c || !("value" in c) || c.value !== d.value) return true;
+						if (!c || !("value" in c) || !origObjectIs(c.value, d.value)) return true;
 						if (!globalBindingLocked.has(name) && c.writable !== d.writable) return true;
 						if (c.enumerable !== d.enumerable || c.configurable !== d.configurable) return true;
 					}
@@ -6800,6 +6813,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				// F-59: block in-process network exfiltration during the fixer session (fetch stub); any attempt voids trust below.
 				origFetch = globalThis.fetch;
 				let fixerFetchAttempted = false;
+				// Bun builds process.stdin, stdout and stderr on first read, through
+				// Bun.file. Read them before that is refused, or the snapshot of
+				// process taken below is charged to the fixer.
+				Object.getOwnPropertyDescriptors(process);
 				globalThis.fetch = (() => {
 					fixerFetchAttempted = true;
 					return Promise.reject(new Error("network disabled during fixer session"));
@@ -8130,13 +8147,13 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				} catch {
 					/* no Bun */
 				}
-				// F-67: pre-load bun:ffi and patch its exports so a FRESH import during the session gets the refusal, not the genuine dlopen (patching the Bun.dlopen property alone never touches the bun:ffi module binding); a fresh require of bun:ffi/ffi via createRequire also voids trust.
-				try {
-					const ffiMod = (await import("bun:ffi")) as unknown as Record<string, unknown>;
-					for (const fn of ["dlopen", "define", "FFIType"])
-						if (typeof ffiMod[fn] === "function") patchMod(ffiMod, fn, guardNet(`bun:ffi.${fn}`));
-				} catch {
-					/* no bun:ffi in this runtime */
+				// F-67: every view of bun:ffi refuses during the session, a fresh import included.
+				{
+					const ffi = await refuseFfi(guardNet("bun:ffi") as () => never);
+					mediationRestore.push(ffi.restore);
+					if (!ffi.armed)
+						mediationViolated =
+							mediationViolated || "bun:ffi was imported before its guard was installed";
 				}
 				// F-67: settle ledgers for a synchronous captured-FFI block (no pid/fd/handle, libc already mapped so maps/thread ledgers see nothing): /proc/self/io rchar (bytes read via syscalls incl. FFI open/read of /proc/self/environ) and /proc/net/snmp Tcp ActiveOpens (sync connect/send/close). Baselines taken after all mediation setup reads; only measured driver-owned reads are credited at settle.
 				const ioRcharNow = (): number | null => {
