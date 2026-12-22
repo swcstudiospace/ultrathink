@@ -2222,6 +2222,12 @@ function trexCaughtSignalMask(): bigint {
  * baseline does not list; counting them as evidence made every fix refuse its own push. A thread
  * made by a captured pthread_create inherits its creator's name ("bun") and is still foreign, and
  * so are the two kinds a fixer can start from JS, "Worker" and "fs.watch".
+ *
+ * A name is a label, not proof: a process can rename its own threads, and nothing the kernel
+ * reports about a thread says who started it. Thread ids cannot replace names either, because the
+ * engine retires its JIT and collector threads when idle and starts new ones under new ids. So
+ * this ledger shows threads that do not hide. Keeping a fixer from starting one rests on the
+ * refusals around it: bun:ffi, native modules and workers.
  */
 const RUNTIME_THREAD_NAME =
 	/^(?:HelperThread|HeapHelper|JITWorker|JSCWarmUp|ollector Thread|mi-scavenger|HTTP Client|Bun (?:Pool|DNS) \d+)$/;
