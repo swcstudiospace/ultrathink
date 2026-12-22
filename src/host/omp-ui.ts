@@ -40,6 +40,7 @@ export interface BarState {
 	track?: {
 		linear?: { nodes: Counts; steps: Counts };
 		notion?: { task: boolean; nodes: Counts; steps: Counts };
+		plane?: { nodes: Counts; steps: Counts };
 		errors: number;
 	};
 	delivery?: "inline" | "aside" | "pending";
@@ -102,7 +103,7 @@ function attachIssue(model: GraphModel, event: IssueEvent): GraphModel {
 	return {
 		nodes: model.nodes.map((node) => {
 			if (node.id !== event.nodeId) return node;
-			const notion = node.notion || !linear;
+			const notion = node.notion || event.provider === "notion";
 			if (event.step === undefined)
 				return { ...node, notion, issue: linear || !node.issue ? issue : node.issue };
 			const step = event.step;
@@ -504,6 +505,7 @@ export function createBarStore(): BarStore {
 						track: {
 							...(event.linear ? { linear: event.linear } : {}),
 							...(event.notion ? { notion: event.notion } : {}),
+							...(event.plane ? { plane: event.plane } : {}),
 							errors: (state.track?.errors ?? 0) + (event.error ? 1 : 0),
 						},
 					});
@@ -741,7 +743,7 @@ function planningSegments(state: BarState, p: Paint, now: number): string[] {
 	if (state.tracking !== false) {
 		let track = "track";
 		if (state.track) {
-			const { linear, notion } = state.track;
+			const { linear, notion, plane } = state.track;
 			const shown: string[] = [];
 			if (linear)
 				shown.push(
@@ -757,6 +759,10 @@ function planningSegments(state: BarState, p: Paint, now: number): string[] {
 			) {
 				shown.push(`notion ${p.fg("error", p.glyph("error"))}`);
 			} else if (notion?.task) shown.push(`notion ${notion.nodes[0]}/${notion.nodes[1]}`);
+			if (plane)
+				shown.push(
+					`plane ${plane.nodes[0]}/${plane.nodes[1]} · steps ${plane.steps[0]}/${plane.steps[1]}`,
+				);
 			if (shown.length > 0) track += ` ${shown.join(" · ")}`;
 		}
 		push(state.stages.track === "running", `${track} ${stageGlyph(p, state.stages.track, now)}`);

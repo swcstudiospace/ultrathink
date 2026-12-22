@@ -52,6 +52,7 @@ import { resolveKnowledgeDir } from "../kb/local-knowledge.ts";
 import { storePath } from "../mcp/store.ts";
 import { runRagflowCommand } from "../ragflow/cli.ts";
 import { runPruneCommand } from "../retention/cli.ts";
+import { planeConfigured } from "../plane/settings.ts";
 import { ragflowStatusLine } from "../ragflow/settings.ts";
 import { gatewayStatus, resolveGateway, serviceBackend } from "../gateway/settings.ts";
 import { SUBSTRATE_BACKEND_ENV } from "../gateway/types.ts";
@@ -147,11 +148,13 @@ export function trackingEnabled(
 	return (control.trackEnabled ?? config.track.enabled) && env.ULTRATHINK_TRACK !== "0";
 }
 
-/** Rows are not wanted at all: tracking turned off, or neither Notion nor Linear configured. Kickoff must not create them either. */
+/** Rows are not wanted at all: tracking turned off, or no tracker (Notion, Linear, Plane) configured. Kickoff must not create them either. */
 export function trackingOff(config: UltrathinkConfig, control: ControlState): boolean {
 	return (
 		control.trackEnabled === false ||
-		(!config.notion.dataSourceUrl.trim() && !config.linear.team.trim())
+		(!config.notion.dataSourceUrl.trim() &&
+			!config.linear.team.trim() &&
+			!planeConfigured(config.plane))
 	);
 }
 
@@ -161,10 +164,12 @@ function flag(value: boolean | undefined, fallback: boolean): string {
 
 /** `off` only when no rows are wanted; `kickoff` when config or ULTRATHINK_TRACK=0 stops just the planner's own tracker. */
 function trackingLines(config: UltrathinkConfig, state: ControlState): string[] {
-	let line = "Tracking: on (Linear/Notion rows)";
-	if (state.trackEnabled === false) line = "Tracking: off (Linear/Notion rows)";
+	const rows = planeConfigured(config.plane) ? "Linear/Notion/Plane rows" : "Linear/Notion rows";
+	let line = `Tracking: on (${rows})`;
+	if (state.trackEnabled === false) line = `Tracking: off (${rows})`;
 	else if (trackingOff(config, state))
-		line = "Tracking: on (not configured: set notion.dataSourceUrl / linear.team)";
+		line =
+			"Tracking: on (not configured: set notion.dataSourceUrl / linear.team / plane.workspace)";
 	else if (!trackingEnabled(config, state))
 		line =
 			"Tracking: kickoff (planner-side row creation off; /ultrathink-track off stops all rows)";
@@ -172,6 +177,7 @@ function trackingLines(config: UltrathinkConfig, state: ControlState): string[] 
 		line,
 		`Notion: ${config.notion.dataSourceUrl.trim() || "not configured"}`,
 		`Linear team: ${config.linear.team.trim() || "not configured"}`,
+		`Plane workspace: ${config.plane.workspace.trim() || "not configured"}`,
 	];
 }
 
