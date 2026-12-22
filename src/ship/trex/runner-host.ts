@@ -5554,9 +5554,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			}
 			// F-1: expected stage records re-derived from `entries`
 			// at every later pass, never vs the initial capture.
-			const expectedStageRecords = entries.map(
-				(entry) => `${entry.mode} ${entry.oid}\t${entry.path}`,
-			);
+			const expectedStageRecords = entries.map(stageRecord);
 			const normaliseStageRecords = (records: string[]): string[] =>
 				records
 					.filter((r) => r.length > 0)
@@ -7315,7 +7313,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 										.map((r) => (r.startsWith("100664 ") ? `100644 ${r.slice(7)}` : r));
 						const sNow = normStage(stageNow);
 						const fNow = flagsNow?.filter((r) => r.length > 0) ?? null;
-						const expectedStage = tamperEntries.map((e) => `${e.mode} ${e.oid}\t${e.path}`);
+						const expectedStage = tamperEntries.map(stageRecord);
 						indexBaselineOk =
 							sNow !== null &&
 							fNow !== null &&
@@ -7642,4 +7640,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			}
 		},
 	};
+}
+/**
+ * The merged-index line `git ls-files --stage` prints for a pinned entry. The
+ * stage field is part of it, so an unmerged entry (stage 1-3) never matches.
+ */
+function stageRecord(entry: { mode: string; oid: string; path: string }): string {
+	return `${entry.mode} ${entry.oid} 0\t${entry.path}`;
 }

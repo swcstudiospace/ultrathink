@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SandboxError } from "./host.ts";
+import { useReadOnlyInterpreter } from "./interpreter.test.helpers.ts";
 import {
 	createRunnerSandboxHost as createRunnerSandboxHostImpl,
 	type RunnerSandboxHost,
@@ -31,7 +32,8 @@ function createRunnerSandboxHost(
 	return createRunnerSandboxHostImpl({ ...options });
 }
 
-const BUN = process.execPath;
+const interpreter = useReadOnlyInterpreter();
+const BUN = interpreter.path;
 
 /** A real git checkout fixture: the source every handle materialises from. */
 let source = "";
@@ -55,6 +57,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
+	interpreter.restore();
 	rmSync(source, { recursive: true, force: true });
 	rmSync(tempRoot, { recursive: true, force: true });
 });
