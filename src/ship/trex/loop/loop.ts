@@ -6628,6 +6628,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			let origFetch: typeof fetch | undefined;
 			const origDefineProperty = Object.defineProperty;
 			const origGetOwnPropertyDescriptors = Object.getOwnPropertyDescriptors;
+			const origGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
 			const origReflectOwnKeys = Reflect.ownKeys;
 			const origObjectIs = Object.is;
 			const protoTargets: object[] = [
@@ -6675,12 +6676,17 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			}
 			// F-67: lock the FULL writable surface of every snapshotted prototype (String replace/slice/trim/... included -- the guards themselves use them), not a named subset a fixer could temporarily swap and restore before settle.
 			const protoLocked = new Map<object, Set<string>>();
+			// A non-configurable property made read-only stays so for the life of the
+			// process, with the session's refusal in it. Those are left writable;
+			// the checks at settle compare their values instead.
+			const canLock = (d: PropertyDescriptor): boolean =>
+				d.writable === true && d.configurable === true;
 			const applyProtoLockdown = (): void => {
 				protoLocked.clear();
 				for (const [p, snap] of protoSnapshot) {
 					const locked = new Set<string>();
 					for (const [k, d] of snap) {
-						if (typeof k === "string" && "value" in d && d.writable) {
+						if (typeof k === "string" && "value" in d && canLock(d)) {
 							try {
 								origDefineProperty(p, k, { ...d, writable: false });
 								locked.add(k);
@@ -6764,7 +6770,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const applyGlobalLockdown = (): void => {
 				globalBindingLocked.clear();
 				for (const [name, d] of globalBindingSnapshot) {
-					if ("value" in d && d.writable) {
+					if ("value" in d && canLock(d)) {
 						try {
 							origDefineProperty(globalThis, name, { ...d, writable: false });
 							globalBindingLocked.add(name);
@@ -6787,9 +6793,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			};
 			applyProtoLockdown();
 			let mediationRestored = false;
+			/** One check per Bun function that could be mediated but not locked: is the refusal still in place? */
+			const bunIntact: Array<() => boolean> = [];
 			const restoreMediation = (): void => {
 				if (mediationRestored) return;
 				mediationRestored = true;
+				if (bunIntact.some((intact) => !intact()))
+					mediationViolated =
+						mediationViolated || "fixer replaced a mediated Bun API during session";
 				if (prototypePolluted())
 					mediationViolated =
 						mediationViolated || "fixer polluted shared prototypes during session";
@@ -8129,10 +8140,13 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 							"write",
 						]) {
 							try {
-								const bd = origGetOwnPropertyDescriptors(bunObj)[bk] as
-									| PropertyDescriptor
-									| undefined;
-								if (bd && "value" in bd && bd.writable) {
+								// One property at a time: listing all of Bun builds classes
+								// that extend modules refused above, and throws.
+								const bd = origGetOwnPropertyDescriptor(bunObj, bk);
+								if (bd && "value" in bd && !canLock(bd)) {
+									const mediated = bd.value;
+									bunIntact.push(() => bunObj[bk] === mediated);
+								} else if (bd && "value" in bd) {
 									origDefineProperty(bunObj, bk, { ...bd, writable: false });
 									mediationRestore.push(() => {
 										try {

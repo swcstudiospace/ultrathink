@@ -204,6 +204,41 @@ describe("F-45/F-46 fixer audit", () => {
 });
 
 describe("trex full loop fixtures", () => {
+	test("a fixer session gives the driver every API back, and voids one that swapped a refusal out", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "trex-loop-giveback-"));
+		const names = ["spawn", "spawnSync", "$", "connect", "serve", "file", "write"] as const;
+		const originals = names.map((name) => Bun[name]);
+		const session = async (fixer: TrexFixer): Promise<TrexLoopArtefact> => {
+			writeFileSync(join(dir, "pay.ts"), "export const total = 1;");
+			return await runTrexLoop({
+				config,
+				repo: "acme/widgets",
+				cwd: dir,
+				runner: scriptedRunner([errorRun(), cleanRun()]).runner,
+				fixer,
+				now: clock(),
+			});
+		};
+		try {
+			const honest = await session(async () => {
+				writeFileSync(join(dir, "pay.ts"), "export const total = 2;");
+				return { patched: true, summary: "x" };
+			});
+			expect(honest.outcome).toBe("RESOLVED");
+			expect(names.map((name) => Bun[name])).toEqual(originals);
+			expect(Bun.spawnSync(["true"]).exitCode).toBe(0);
+
+			const swapped = await session(async () => {
+				(Bun as unknown as Record<string, unknown>).write = originals[6];
+				return { patched: true, summary: "x" };
+			});
+			expect(swapped.outcome).toBe("UNRESOLVED");
+			expect(names.map((name) => Bun[name])).toEqual(originals);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	test("F-68: fixer closure is invoked once and its audited edits trust the recheck (no invoke-then-discard)", async () => {
 		const { runner } = scriptedRunner([errorRun(), cleanRun()]);
 		let fixerCalls = 0;

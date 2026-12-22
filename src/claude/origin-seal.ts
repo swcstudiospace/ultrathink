@@ -124,15 +124,6 @@ export function readTrustedAnchorKey(lexical: string): Buffer | null | undefined
 	return bound.key;
 }
 
-/** Re-pins trust to a key identity this process itself restored (anchor rollback in src/ship/cli.ts): the restored file is the hardlink backup of the exact inode/hash pinned before rotation, so restoring the pin to that identity is not adopting a replacement. */
-export function pinTrustedAnchorKey(lexical: string, key: Buffer, dev: number, ino: number): void {
-	trustedAnchorKeys.set(lexical, {
-		dev,
-		ino,
-		hash: createHash("sha256").update(key).digest("hex"),
-	});
-}
-
 /** Loads the anchor key, creating it (0600, exclusive) when absent. On an operator reset (replaceCorrupt) any pre-existing key is ROTATED, never trusted (F-6): a well-formed key planted at the predictable path before first genuine anchoring is attacker-known, so trusting it would let the planter forge anchors later with only state-dir write access. A create race fails closed instead of trusting a racer's key. */
 export function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffer | undefined {
 	const existing = readTrustedAnchorKey(lexical);
