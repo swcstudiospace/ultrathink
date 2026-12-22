@@ -22,15 +22,25 @@ interface FfiGate {
 
 type FfiExports = Record<string, unknown> & { [SWITCH]?: FfiGate };
 
-function install(): FfiGate | undefined {
+/** The gate, null in a runtime without bun:ffi, or undefined when this runtime will not take one. */
+function install(): FfiGate | null | undefined {
 	let ffi: FfiExports;
 	try {
 		ffi = createRequire(import.meta.url)("bun:ffi") as FfiExports;
 	} catch {
-		return undefined;
+		return null;
 	}
 	if (ffi[SWITCH] !== undefined) return ffi[SWITCH];
 	const gate: FfiGate = { refusal: undefined };
+	try {
+		wrap(ffi, gate);
+	} catch {
+		return undefined;
+	}
+	return gate;
+}
+
+function wrap(ffi: FfiExports, gate: FfiGate): void {
 	for (const name of NATIVE_CALLS) {
 		const native = ffi[name];
 		if (typeof native !== "function") continue;
@@ -42,20 +52,19 @@ function install(): FfiGate | undefined {
 		};
 	}
 	Object.defineProperty(ffi, SWITCH, { value: gate });
-	return gate;
 }
 
 const gate = install();
 
 /**
  * Refuses every `bun:ffi` native call until the returned function is called.
- * `armed` is false when something imported the module before this file did,
- * because that import holds functions the switch cannot reach.
+ * `armed` is false when the switch could not go in, or when something imported
+ * the module before this file did and so holds functions it cannot reach.
  */
 export async function refuseFfi(
 	refusal: Refusal,
 ): Promise<{ armed: boolean; restore: () => void }> {
-	if (gate === undefined) return { armed: true, restore: () => undefined };
+	if (!gate) return { armed: gate === null, restore: () => undefined };
 	gate.refusal = refusal;
 	const imported = (await import("bun:ffi")) as unknown as FfiExports & { default: FfiExports };
 	return {
