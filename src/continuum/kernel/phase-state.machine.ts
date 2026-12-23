@@ -3,7 +3,7 @@
 // Vendored from the estate Continuum kernel (SPEC 1.0.0, phase machine 1.1.0). Change the
 // kernel first and re-vendor; hosts must not fork the transition table.
 /**
- * phase-state.machine.ts — the Continuum Kernel node lifecycle.
+ * phase-state.machine.ts - the Continuum Kernel node lifecycle.
  *
  * Promoted from Delta Forge's @continuum/xstate-machines 0.1.0
  * (phaseStateMachine 1.0.0, proven by Delta W4 tests and the W7
@@ -12,12 +12,12 @@
  * Model: the continuum is a persisted, append-only graph of phases.
  * Every phase/wave/feature node is an instance of this machine; every
  * transition is an append-only entry in the node's history, mirrored to
- * the ledger (Databend) and the flow (JetStream) by the host driver —
+ * the ledger (Databend) and the flow (JetStream) by the host driver -
  * never mutated in place. See ../SPEC.md (kernel spec 1.0.0).
  *
  * Lifecycle: proposed -> active -> gated (HITL) -> active -> landed,
  * with `held` reachable from active/gated and resumable. `landed` is
- * final: the continuum has no loops, so a landed node never reopens —
+ * final: the continuum has no loops, so a landed node never reopens -
  * new work is a new node (REPROPOSE from `held` is the only backward
  * edge, and it is a scope change, recorded as such).
  *
@@ -26,7 +26,7 @@
  *  - Holds record their ORIGIN state: context.holdOrigin is set on
  *    HOLD / BLOCK / GATE_REJECT, the transition record carries
  *    `origin`, and RESUME returns the node to its recorded origin
- *    (active or gated — a node held out of a gate returns to its gate,
+ *    (active or gated - a node held out of a gate returns to its gate,
  *    question intact). 1.0.0 always resumed to active.
  *  - BLOCK event added: HOLD with kind=blocked, so blocked-vocabularies
  *    (Core, Substrate PHASE_BLOCKED, Swarm blocked_hold) map onto a
@@ -46,7 +46,7 @@ export interface PhaseTransitionRecord {
 	event: string;
 	at: string; // ISO timestamp, supplied by the host event
 	note?: string;
-	/** State the node was held FROM — set on transitions into `held`. */
+	/** State the node was held FROM - set on transitions into `held`. */
 	origin?: string;
 }
 
