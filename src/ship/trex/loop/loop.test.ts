@@ -23,6 +23,7 @@ import {
 	trexGitConfigOverrideArgs,
 	trexGitSurfaceDigest,
 	writeTrexQuarantineMarker,
+	trexFinishTreeDigestFor,
 	trexTreeDigest,
 	trexRemoteUrlMatchesRepo,
 	type TrexLoopArtefact,
@@ -136,6 +137,24 @@ describe("F-45/F-46 fixer audit", () => {
 			rmSync(cwd, { recursive: true, force: true });
 		}
 	};
+	test("the finish digest of an honest fix matches a later digest of the same tree", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "trex-finish-"));
+		try {
+			writeFileSync(join(cwd, "pay.ts"), "export const total = 1;");
+			expect(Bun.spawnSync(["git", "init", "-q"], { cwd }).exitCode).toBe(0);
+			const { runner } = scriptedRunner([errorRun(), cleanRun()]);
+			const fixer: TrexFixer = async () => {
+				writeFileSync(join(cwd, "pay.ts"), "export const total = 2;");
+				return { patched: true, summary: "x" };
+			};
+			await runTrexLoop({ config, repo: "acme/widgets", cwd, runner, fixer, now: clock() });
+			const finish = trexFinishTreeDigestFor(cwd);
+			expect(finish).toBeDefined();
+			expect(finish).toBe(await trexTreeDigest(cwd));
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
+	});
 	test("F-45: build wiring edit is forbidden even with a clean recheck", async () => {
 		const artefact = await runFixerFile("build.sbt", "lazy val x = 1");
 		expect(artefact.outcome).toBe("UNRESOLVED");
