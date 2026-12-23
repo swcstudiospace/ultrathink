@@ -389,6 +389,9 @@ describe("buildPlanView", () => {
 		const terse = { question: "Postgres?", thinking: "Yes.", conclusion: "Done." };
 		const genuine = nodeXml("Postgres?", "Yes.", "Done.");
 		expect(viewOf(terse, genuine)).toBe(genuine);
+		// Nor moved to another section with their order kept.
+		expect(viewOf(terse, nodeXml("Postgres? Yes.", "", "Done."))).toBeUndefined();
+		expect(viewOf(terse, nodeXml("Postgres?", "", "Yes. Done."))).toBeUndefined();
 		// Genuine fragments put into another section order are not.
 		expect(viewOf(terse, nodeXml("Done.", "Yes.", "Postgres?"))).toBeUndefined();
 	});
