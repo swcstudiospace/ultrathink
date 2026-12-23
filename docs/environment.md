@@ -186,3 +186,7 @@ Settings for the five stack links: Substrate, Swarm, Realm, Decisions and Hindsi
 | `ULTRATHINK_SWARM_MAX_LANES` | — | no | int (1 to 6) | `3` | Most swarm lanes alive at once across all commands, and the most briefs one command starts. A value that is not a number from 1 up means 3; larger values are cut to 6. |
 | `SWARM_AUTONOMOUS_RUN_CAP_S` | — | no | string | — | Run cap in seconds, passed through unchanged to each swarm lane. |
 | `SWARM_AUTONOMOUS_RUN_GRACE_S` | — | no | string | `15` | Seconds between SIGTERM and SIGKILL when a lane is stopped; a number of 0 or more, else 15. |
+| `PLANE_API_KEY` | — | yes | string | — | Plane API key for the first-party Plane MCP server and tracker leg; the stored key (auth set-key plane) wins over this. |
+| `PLANE_WORKSPACE_SLUG` | — | no | string | — | Plane workspace slug; wins over the plane.workspace config value. |
+| `PLANE_BASE_URL` | — | no | url | `https://api.plane.so` | Plane API base URL; wins over the plane.baseUrl config value. |
+| `PLANE_WEBHOOK_SECRET` | — | yes | string | — | Plane webhook signing secret the receiver verifies deliveries against. |
