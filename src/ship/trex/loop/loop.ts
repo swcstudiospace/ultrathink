@@ -80,7 +80,7 @@ import nodeModule from "node:module";
 import nodeWorker from "node:worker_threads";
 import nodeDgram from "node:dgram";
 import nodeTimers from "node:timers";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { SAFE_DIFF_FLAGS } from "../../git-safe-diff.ts";
 import {
 	isCredentialEnvName,
@@ -5143,6 +5143,26 @@ async function snapshotTree(
 }
 
 /** Added/modified/deleted paths between two snapshots, sorted. */
+/**
+ * The credential audit resets a file's atime with utimes, which also advances its ctime. When the
+ * file is part of the audited tree (the checkout's own .git/config) the baseline was captured
+ * before the reset, so the driver's own touch read as a fixer edit and refused an honest fix.
+ * Only the ctime moves, and only if nothing else moved it since the capture: mode and content
+ * hash stay as captured, so a real change is still seen.
+ */
+function adoptOwnCtime(
+	baseline: TreeSnapshot,
+	root: string,
+	file: string,
+	before: number,
+	after: number,
+): void {
+	const path = relative(root, file);
+	const [kind, mode, ctime, hash] = baseline.fingerprints.get(path)?.split(":") ?? [];
+	if (kind === "h" && ctime === String(before))
+		baseline.fingerprints.set(path, `h:${mode}:${after}:${hash}`);
+}
+
 function changedSince(before: TreeSnapshot, after: TreeSnapshot): string[] {
 	const changed: string[] = [];
 	// Review F-46: truncation is tracked only by snapshot.truncated --
@@ -6588,7 +6608,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 						} catch {
 							/* atime sentinel best-effort */
 						}
-						credTimesBefore.set(cf, origStatSyncForAudit(cf).atimeMs);
+						const reset = origStatSyncForAudit(cf);
+						credTimesBefore.set(cf, reset.atimeMs);
+						adoptOwnCtime(preFixerSnapshot, input.cwd, cf, st.ctimeMs, reset.ctimeMs);
 					} catch {
 						/* absent */
 					}

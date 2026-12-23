@@ -147,7 +147,17 @@ describe("F-45/F-46 fixer audit", () => {
 				writeFileSync(join(cwd, "pay.ts"), "export const total = 2;");
 				return { patched: true, summary: "x" };
 			};
-			await runTrexLoop({ config, repo: "acme/widgets", cwd, runner, fixer, now: clock() });
+			const artefact = await runTrexLoop({
+				config,
+				repo: "acme/widgets",
+				cwd,
+				runner,
+				fixer,
+				now: clock(),
+			});
+			// The driver's own atime reset on .git/config once read as a fixer edit here.
+			// Not the outcome: the OS network ledger can refuse a fix on a busy host.
+			expect(why(artefact)).not.toContain(".git/config");
 			const finish = trexFinishTreeDigestFor(cwd);
 			expect(finish).toBeDefined();
 			expect(finish).toBe(await trexTreeDigest(cwd));
