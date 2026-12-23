@@ -42,6 +42,16 @@ describe("call shapes", () => {
 			expect(CALL_ANYWHERE.test(plain), plain).toBe(false);
 	});
 
+	test("a value taken from a tagged template is a call, a plain template is not", () => {
+		for (const body of [
+			"const r = await backend`x`; return r;",
+			"const r = input.tag`x`; return r;",
+		])
+			expect(isPureDelegatingSource(withBody(body)), body).toBe(true);
+		const plain = "const s = `ready`; return { status: s };";
+		expect(isPureDelegatingSource(withBody(plain))).toBe(false);
+	});
+
 	test("a member path is read whole", () => {
 		const path = new RegExp(`^root(${MEMBER_STEP}*)$`);
 		for (const steps of ["", ".a", " .a [b]", "?.[a] ?. [b]", "\t?.\t.a"])
