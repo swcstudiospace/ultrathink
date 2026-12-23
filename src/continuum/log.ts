@@ -197,40 +197,61 @@ const BLOCK_LIMIT = 16_000;
 /** Bound on the inflated log, so a hostile block cannot exhaust memory. */
 const INFLATE_LIMIT = 1_000_000;
 
-function encode(continuum: ReviewContinuum): string {
-	return gzipSync(Buffer.from(JSON.stringify(continuum), "utf8")).toString("base64");
+/** The encoded log, or undefined when a reader would refuse it or the comment would not hold it. */
+function encode(continuum: ReviewContinuum): string | undefined {
+	const json = Buffer.from(JSON.stringify(continuum), "utf8");
+	if (json.length > INFLATE_LIMIT) return undefined;
+	const encoded = gzipSync(json).toString("base64");
+	return encoded.length <= BLOCK_LIMIT ? encoded : undefined;
 }
 
 /** Entries whose note carries a reason or question that must survive shedding. */
 const REASON_TYPES: ReadonlySet<string> = new Set(["GATE", "GATE_REJECT", "HOLD", "BLOCK"]);
 
+/** Trims the free text of all but the newest entries, keeping every transition. */
+function shedNotes(continuum: ReviewContinuum, reasonLimit: number): ReviewContinuum {
+	const keepFrom = continuum.entries.length - 20;
+	return {
+		...continuum,
+		entries: continuum.entries.map((entry, index) => {
+			if (index >= keepFrom || entry.note === undefined) return entry;
+			if (REASON_TYPES.has(entry.type)) {
+				return reasonLimit >= entry.note.length
+					? entry
+					: { ...entry, note: entry.note.slice(0, reasonLimit) };
+			}
+			const { note: _note, ...rest } = entry;
+			return rest;
+		}),
+	};
+}
+
+/** Drops the oldest tenth of the round and fix nodes. Waves stay: they say who has had the PR. */
+function dropOldestNodes(continuum: ReviewContinuum): ReviewContinuum {
+	const nodes = [...new Set(continuum.entries.map((entry) => entry.node))].filter(
+		(node) => !node.startsWith("wave-"),
+	);
+	const dropped = new Set(nodes.slice(0, Math.ceil(nodes.length / 10)));
+	return { ...continuum, entries: continuum.entries.filter((entry) => !dropped.has(entry.node)) };
+}
+
 /** The hidden HTML comment carrying the log inside the verdict comment. */
 export function continuumBlock(continuum: ReviewContinuum): string {
-	let encoded = encode(continuum);
-	if (encoded.length > BLOCK_LIMIT) {
-		// Keep every transition; shed free text of all but the newest entries,
-		// except reason/question notes, which traceability depends on.
-		const keepFrom = continuum.entries.length - 20;
-		const shed = (limitReason: number) =>
-			encode({
-				...continuum,
-				entries: continuum.entries.map((entry, index) => {
-					if (index >= keepFrom || entry.note === undefined) return entry;
-					if (REASON_TYPES.has(entry.type)) {
-						return limitReason >= entry.note.length
-							? entry
-							: { ...entry, note: entry.note.slice(0, limitReason) };
-					}
-					const { note: _note, ...rest } = entry;
-					return rest;
-				}),
-			});
-		encoded = shed(Number.MAX_SAFE_INTEGER);
-		// Still too large: shorten older reason notes rather than dropping them.
-		if (encoded.length > BLOCK_LIMIT) encoded = shed(48);
-		if (encoded.length > BLOCK_LIMIT) encoded = shed(0);
+	// Free text goes first, oldest nodes only when a very long PR still does not fit.
+	let smallest = continuum;
+	let encoded = encode(smallest);
+	for (const reasonLimit of [Number.MAX_SAFE_INTEGER, 48, 0]) {
+		if (encoded !== undefined) break;
+		smallest = shedNotes(continuum, reasonLimit);
+		encoded = encode(smallest);
 	}
-	return `<!-- ${CONTINUUM_MARKER} ${encoded} -->`;
+	while (encoded === undefined) {
+		const next = dropOldestNodes(smallest);
+		if (next.entries.length === smallest.entries.length) break;
+		smallest = next;
+		encoded = encode(smallest);
+	}
+	return `<!-- ${CONTINUUM_MARKER} ${encoded ?? ""} -->`;
 }
 
 const BLOCK_PATTERN = new RegExp(`<!-- ${CONTINUUM_MARKER} ([A-Za-z0-9+/=]+) -->`, "g");

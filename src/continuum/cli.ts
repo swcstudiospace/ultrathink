@@ -31,7 +31,7 @@ import {
 	type WaveAssignee,
 } from "./log.ts";
 import { waveSurfaces } from "./policy.ts";
-import { renderTrace, WAVE_RULES } from "./render.ts";
+import { plain, renderTrace, WAVE_RULES } from "./render.ts";
 import { WAVE_LABEL_PREFIX } from "./session.ts";
 import {
 	buildWaveMarker,
@@ -164,6 +164,25 @@ function load(deps: CliDeps, at: Target): Loaded {
 	return { continuum, verdict };
 }
 
+interface Actor {
+	login: string;
+	access: WaveAccess;
+}
+
+/**
+ * The signed-in account, refused before anything is posted when the driver would
+ * ignore its marker: a comment that moves a label but not the wave misleads.
+ */
+function actor(deps: CliDeps, repo: string, need: WaveAccess): Actor {
+	const login = gh(deps, ["api", "user", "--jq", ".login"]).trim();
+	const access = accessOf(deps, repo)(login);
+	if (!access || (need === "maintainer" && access !== "maintainer")) {
+		const wanted = need === "maintainer" ? "admin or maintain" : "write";
+		throw new WaveError(`${login} needs ${wanted} access on ${repo} to do that.`);
+	}
+	return { login, access };
+}
+
 function requireWave(loaded: Loaded): NodeView {
 	const wave = openWave(loaded.continuum);
 	if (!wave) throw new WaveError("No wave is open on this PR.");
@@ -240,19 +259,19 @@ function show(deps: CliDeps, at: Target): void {
 	const ledger = loaded.verdict ? parseLedgerFromComment(loaded.verdict) : undefined;
 	const open = ledger?.findings.filter(isOpenForScoring) ?? [];
 	deps.out("");
-	deps.out(`Open findings (${open.length}), written by the reviewer: check each against the code.`);
+	deps.out(`Open findings (${open.length}), quoted from the reviewer after "|".`);
 	for (const finding of open) {
 		const where = finding.location
 			? `${finding.location.path}${finding.location.lineStart ? `:${finding.location.lineStart}` : ""}`
 			: "no location";
-		deps.out(`- ${finding.id} [${finding.severity}] ${where}`);
-		for (const line of finding.body.split("\n")) deps.out(`    ${line}`);
+		deps.out(`- ${finding.id} [${finding.severity}] ${plain(where)}`);
+		for (const line of finding.body.split("\n")) deps.out(`    | ${plain(line)}`);
 	}
 	deps.out("");
 	deps.out("Checks:");
 	// `gh pr checks` exits non-zero while anything is failing or pending.
 	const checks = deps.run(["gh", "pr", "checks", String(at.pr), "-R", at.repo], {});
-	for (const line of checks.stdout.trim().split("\n")) deps.out(`  ${line}`);
+	for (const line of checks.stdout.trim().split("\n")) deps.out(`  ${plain(line)}`);
 	deps.out("");
 	deps.out("Rules:");
 	for (const rule of WAVE_RULES) deps.out(`- ${rule}`);
@@ -266,6 +285,7 @@ function claim(deps: CliDeps, at: Target, flags: Map<string, string>): void {
 		throw new WaveError(`${wave.id} is for ${assigneeName(wave.assignee ?? "owner")}.`);
 	}
 	if (wave.state !== "proposed") throw new WaveError(`${wave.id} is already ${wave.state}.`);
+	actor(deps, at.repo, "writer");
 	post(deps, at, { verb: "claim", wave: wave.id, surface });
 	deps.out(`${SURFACES[surface].name} holds ${wave.id} on ${at.repo}#${at.pr}.`);
 }
@@ -280,6 +300,7 @@ function release(deps: CliDeps, at: Target, flags: Map<string, string>): void {
 	const reason = text(flags, "reason");
 	const loaded = load(deps, at);
 	const wave = requireWave(loaded);
+	const self = actor(deps, at.repo, "writer");
 	post(deps, at, { verb: "release", wave: wave.id, text: reason });
 	// Fold our own release to learn where the PR goes next.
 	foldWaveComments(
@@ -287,13 +308,13 @@ function release(deps: CliDeps, at: Target, flags: Map<string, string>): void {
 		[
 			{
 				id: Number.MAX_SAFE_INTEGER,
-				author: "self",
+				author: self.login,
 				body: buildWaveMarker({ verb: "release", wave: wave.id, text: reason }),
 			},
 		],
 		{
 			order: waveSurfaces(deps.env),
-			access: () => "writer",
+			access: () => self.access,
 			head: "",
 			at: new Date(deps.now()).toISOString(),
 		},
@@ -331,6 +352,7 @@ export function runWaveCli(argv: readonly string[], deps: CliDeps): number {
 				const at = target(positional);
 				const body = text(flags, verb === "ask" ? "question" : "text");
 				const wave = requireWave(load(deps, at));
+				actor(deps, at.repo, verb === "answer" ? "maintainer" : "writer");
 				post(deps, at, { verb, wave: wave.id, text: body });
 				deps.out(`Posted on ${at.repo}#${at.pr} (${wave.id}).`);
 				return 0;
@@ -342,6 +364,7 @@ export function runWaveCli(argv: readonly string[], deps: CliDeps): number {
 				const at = target(positional);
 				const reason = text(flags, "reason");
 				const wave = requireWave(load(deps, at));
+				actor(deps, at.repo, "maintainer");
 				post(deps, at, { verb: "cancel", wave: wave.id, text: reason });
 				// Marker already posted: label sync is best effort (see release).
 				try {

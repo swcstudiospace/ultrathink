@@ -90,6 +90,19 @@ describe("review continuum log", () => {
 		expect(first?.note).toContain("reason 1");
 	});
 
+	test("drops the oldest rounds, never a wave, when text alone does not make it fit", () => {
+		const log = createContinuum("o/r", 7);
+		appendEntry(log, open("wave-1"));
+		for (let i = 1; i <= 4000; i++) {
+			appendEntry(log, open(`round-${i}`));
+			appendEntry(log, step(`round-${i}`, "ACTIVATE", { head: crypto.randomUUID() }));
+		}
+		const parsed = parseContinuum(continuumBlock(log));
+		expect(parsed?.entries.some((e) => e.node === "wave-1")).toBe(true);
+		expect(parsed?.entries.at(-1)?.node).toBe("round-4000");
+		expect(parsed?.entries.some((e) => e.node === "round-1")).toBe(false);
+	}, 30_000);
+
 	test("keeps a long log inside the comment budget", () => {
 		const log = createContinuum("o/r", 7);
 		for (let i = 1; i <= 400; i++) {

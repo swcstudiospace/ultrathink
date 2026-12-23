@@ -33,7 +33,12 @@ function nodesOf(continuum: ReviewContinuum, kind: "round" | "fix" | "wave"): No
 }
 
 function nextNodeId(continuum: ReviewContinuum, kind: "round" | "fix" | "wave"): string {
-	return `${kind}-${nodesOf(continuum, kind).length + 1}`;
+	// The highest number seen, not the count: old nodes can be dropped from a long log.
+	const highest = Math.max(
+		0,
+		...nodesOf(continuum, kind).map((node) => Number(node.id.slice(kind.length + 1))),
+	);
+	return `${kind}-${highest + 1}`;
 }
 
 /** The wave currently holding the PR, if any. */

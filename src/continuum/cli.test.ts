@@ -11,7 +11,7 @@ import { proposeWave, type WaveComment } from "./waves.ts";
 const AT = Date.parse("2026-12-23T12:00:00.000Z");
 
 /** A PR with one open wave for Muse, held in the bot's verdict comment. */
-function pullRequest() {
+function pullRequest(permission = "admin") {
 	const log = createContinuum("o/r", 7);
 	proposeWave(log, {
 		order: ["muse", "duet"],
@@ -31,7 +31,8 @@ function pullRequest() {
 	const ok = (stdout = "") => ({ exitCode: 0, stdout, stderr: "" });
 	const run: Run = (argv, opts) => {
 		const path = argv.find((arg) => arg.startsWith("repos/")) ?? "";
-		if (path.endsWith("/permission")) return ok("admin\n");
+		if (argv[1] === "api" && argv[2] === "user") return ok("owner\n");
+		if (path.endsWith("/permission")) return ok(`${permission}\n`);
 		if (path.includes("/labels")) {
 			const method = argv[argv.indexOf("-X") + 1];
 			labels.push(`${method} ${path.split("/labels")[1] || argv.at(-1)}`);
@@ -87,6 +88,16 @@ describe("ultrathink-wave", () => {
 		expect(pr.cli("cancel", "o/r", "7", "--reason", "fixing it myself").code).toBe(0);
 		expect(pr.labels).toEqual(["DELETE /wave%3Amuse"]);
 		expect(pr.cli("ask", "o/r", "7", "--question", "still there?").text).toContain("No wave");
+	});
+
+	test("posts nothing and moves no label for an account the driver would ignore", () => {
+		const reader = pullRequest("read");
+		expect(reader.cli("release", "o/r", "7", "--reason", "x").text).toContain("needs write access");
+		const writer = pullRequest("write");
+		expect(writer.cli("cancel", "o/r", "7", "--reason", "x").text).toContain("admin or maintain");
+		expect([...reader.comments, ...reader.labels, ...writer.comments, ...writer.labels]).toEqual(
+			[],
+		);
 	});
 
 	test("refuses bad input without calling GitHub", () => {
