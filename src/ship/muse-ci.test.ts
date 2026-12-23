@@ -871,6 +871,32 @@ describe("runMuseCiReview review continuum and waves", () => {
 		expect(out.labels).toEqual([{ add: ["wave:muse"], remove: [] }]);
 	});
 
+	test("a closed PR that conflicts is not waved", async () => {
+		const out = await runWaves(
+			harness({
+				reviews: [pass],
+				statuses: [status({ state: "CLOSED", mergeable: "CONFLICTING" })],
+			}),
+		);
+		expect(out.out.status).toBe("blocked");
+		expect(out.labels).toEqual([]);
+	});
+
+	test("a waiver posted while a surface holds the PR does not count", async () => {
+		const first = await runWaves(stalled());
+		const waiver = {
+			id: 401,
+			author: "operator",
+			body: "muse-disposition: F-1 waived accepted risk after review",
+		};
+		const held = await runWaves(harness({ reviews: [failing], priorVerdict: first.body }), {
+			readDispositionComments: () => [waiver],
+			markerAuthorPermission: () => "admin",
+		});
+		expect(parseLedgerFromComment(held.body)?.findings[0]?.disposition.status).toBe("open");
+		expect(held.body).toContain("posted while a surface held the PR");
+	});
+
 	test("a PR labelled muse:no-fix is never waved", async () => {
 		const { run: inner } = fixRun();
 		const run: Run = (argv, opts) =>

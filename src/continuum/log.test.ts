@@ -13,7 +13,13 @@ import {
 import { PHASE_MACHINE_VERSION } from "./kernel/phase-state.machine.ts";
 
 const AT = "2026-12-23T12:00:00.000Z";
-const open = (node: string) => ({ node, type: "OPEN" as const, at: AT, actor: "driver" });
+const open = (node: string, extra = {}) => ({
+	node,
+	type: "OPEN" as const,
+	at: AT,
+	actor: "driver",
+	...extra,
+});
 const step = (node: string, type: "ACTIVATE" | "HOLD" | "LAND", extra = {}) => ({
 	node,
 	type,
@@ -116,5 +122,32 @@ describe("review continuum log", () => {
 		const block = continuumBlock(log);
 		expect(block.length).toBeLessThan(30_000);
 		expect(parseContinuum(block)?.entries).toHaveLength(1200);
+	});
+
+	test("sheds old waves before it would lose the log, keeping who had the PR", () => {
+		const log = createContinuum("o/r", 7);
+		log.seen = 900;
+		for (let i = 1; i <= 1500; i++) {
+			const node = `wave-${i}`;
+			appendEntry(log, open(node, { assignee: i === 1 ? "duet" : "muse", ref: i }));
+			appendEntry(log, step(node, "ACTIVATE", { head: crypto.randomUUID() }));
+			appendEntry(log, step(node, "HOLD", { note: "released", ref: i + 1 }));
+		}
+		const parsed = parseContinuum(continuumBlock(log));
+		expect(parsed?.entries.at(-1)?.node).toBe("wave-1500");
+		expect(parsed?.entries.some((e) => e.node === "wave-1")).toBe(false);
+		expect(parsed?.tried).toContain("duet");
+		expect(parsed?.heldUpTo).toBeGreaterThan(1);
+		expect(parsed?.seen).toBe(900);
+	}, 30_000);
+
+	test("never splits a character when it cuts a note", () => {
+		const log = createContinuum("o/r", 7);
+		appendEntry(log, open("round-1"));
+		appendEntry(log, step("round-1", "ACTIVATE"));
+		appendEntry(log, step("round-1", "HOLD", { note: `x${"😀".repeat(300)}` }));
+		const note = log.entries.at(-1)?.note ?? "";
+		expect([...note]).toHaveLength(240);
+		expect(note.isWellFormed()).toBe(true);
 	});
 });

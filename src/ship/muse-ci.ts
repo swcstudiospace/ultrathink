@@ -1076,7 +1076,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	}
 	// Review continuum: the traceable log of this PR's review, and the hand-off to
 	// an AI surface when another CI round is not a meaningful attempt. It never
-	// touches the score or the merge gate, and every use is fail-open.
+	// raises a score or opens the merge gate (its one effect there is to refuse
+	// waivers posted while a surface held the PR), and every use is fail-open.
 	const env = input.env ?? process.env;
 	let continuum: ContinuumSession | undefined;
 	const advisory = <T>(step: (session: ContinuumSession) => T): T | undefined => {
@@ -1472,6 +1473,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					headSha: reviewedHead,
 					allowedAuthors: allowedMarkerAuthors,
 					verdictMarker: MUSE_VERDICT_MARKER,
+					blocked: (commentId) =>
+						advisory((session) => session.heldByWave(commentId))
+							? "posted while a surface held the PR in a wave; cancel the wave, then post it again"
+							: undefined,
 				});
 				ignoredMarkers = applied.ignored;
 				for (const marker of ignoredMarkers)
@@ -1665,7 +1670,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const gate = mergeGate({ config, status: fresh, latest });
 		const pushedThisRun = finalHead !== startHead;
 		if (fresh.mergeable === "CONFLICTING") {
-			waveUnlessSuspended("merge_conflict", "The branch conflicts with its base.", finalHead);
+			if (fresh.state === "OPEN") {
+				waveUnlessSuspended("merge_conflict", "The branch conflicts with its base.", finalHead);
+			}
 			return {
 				status: "blocked",
 				headSha: finalHead,
@@ -3324,9 +3331,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		passes: (result) => reviewPasses(config, result),
 		detail: (result) => result.error,
 		stop: () =>
-			fixLoopSuspended(run, input.cwd, input.repo, input.prNumber, timeoutMs)
-				? undefined
-				: advisory((session) => session.stall())?.reason,
+			advisory((session) => {
+				// The label is read only when there is a hand-off to make.
+				const stall = session.stall();
+				return stall && !fixLoopSuspended(run, input.cwd, input.repo, input.prNumber, timeoutMs)
+					? stall.reason
+					: undefined;
+			}),
 	});
 	if (loop.status !== "passed") {
 		// Never a silent stop: the convergence exit is stated plainly in the

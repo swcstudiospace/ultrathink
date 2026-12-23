@@ -26,13 +26,17 @@ function pullRequest(permission = "admin") {
 		ledgerCommentBlock(createLedger("o/r", 7)),
 	].join("\n");
 	const comments: WaveComment[] = [];
+	let lookups = 0;
 	const labels: string[] = [];
 	const lines: string[] = [];
 	const ok = (stdout = "") => ({ exitCode: 0, stdout, stderr: "" });
 	const run: Run = (argv, opts) => {
 		const path = argv.find((arg) => arg.startsWith("repos/")) ?? "";
 		if (argv[1] === "api" && argv[2] === "user") return ok("owner\n");
-		if (path.endsWith("/permission")) return ok(`${permission}\n`);
+		if (path.endsWith("/permission")) {
+			lookups++;
+			return ok(`${permission}\n`);
+		}
 		if (path.includes("/labels")) {
 			const method = argv[argv.indexOf("-X") + 1];
 			labels.push(`${method} ${path.split("/labels")[1] || argv.at(-1)}`);
@@ -56,7 +60,7 @@ function pullRequest(permission = "admin") {
 		const code = runWaveCli(argv, { run, env: {}, now: () => AT, out: (l) => lines.push(l) });
 		return { code, text: lines.join("\n") };
 	};
-	return { cli, comments, labels };
+	return { cli, comments, labels, lookups: () => lookups };
 }
 
 describe("ultrathink-wave", () => {
@@ -65,6 +69,18 @@ describe("ultrathink-wave", () => {
 		expect(shown.code).toBe(0);
 		expect(shown.text).toContain("wave-1 (proposed) for Muse");
 		expect(shown.text).toContain("Never weaken a test");
+	});
+
+	test("shows unread wave comments without looking anyone up", () => {
+		const pr = pullRequest("read");
+		pr.comments.push({
+			id: 3,
+			author: "someone",
+			body: "<!-- review-continuum:claim wave-1 muse -->",
+		});
+		const shown = pr.cli("show", "o/r", "7");
+		expect(shown.text).toContain("1 wave comment(s) not yet read by the driver.");
+		expect(pr.lookups()).toBe(0);
 	});
 
 	test("only the addressed surface can claim, and only once", () => {
@@ -80,7 +96,7 @@ describe("ultrathink-wave", () => {
 		const released = pr.cli("release", "o/r", "7", "--reason", "cannot reproduce");
 		expect(released.text).toContain("Next: Duet");
 		expect(pr.labels).toEqual(["POST labels[]=wave:duet", "DELETE /wave%3Amuse"]);
-		expect(pr.cli("show", "o/r", "7").text).toContain("wave-2 (proposed) for Duet");
+		expect(pr.cli("show", "o/r", "7").text).toContain("1 wave comment(s) not yet read");
 	});
 
 	test("cancel clears the label and leaves no wave", () => {

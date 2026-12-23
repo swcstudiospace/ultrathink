@@ -28,7 +28,7 @@ function traceLine(node: NodeView): string {
 		if (scored.open !== undefined) facts.push(`${scored.open} open`);
 	}
 	const evidence = node.entries.findLast((entry) => entry.evidence !== undefined)?.evidence;
-	if (evidence?.startsWith("commit:")) facts.push(evidence.slice("commit:".length, 19));
+	if (evidence?.startsWith("commit:")) facts.push(inert(evidence.slice("commit:".length, 19)));
 	if (node.assignee) facts.push(assigneeName(node.assignee));
 	const note = node.id.startsWith("wave-")
 		? (node.entries[0]?.note ?? last?.note)
@@ -53,7 +53,8 @@ export const WAVE_RULES: readonly string[] = [
 	"Changes to workflows, credentials or access wait for the owner's answer: ask first.",
 	"The PR merges only through the gate, at 5/5 with green CI. Do not merge it by hand.",
 	"Never weaken a test, a check, a workflow or the reviewer to get a pass.",
-	"Do not post disposition comments. If a finding is wrong, ask the owner with `bin/ultrathink-wave ask`.",
+	"Do not post disposition comments: any posted while a wave is held are ignored. If a finding is wrong, ask the owner with `bin/ultrathink-wave ask`.",
+	"Run `bin/ultrathink-wave` from a checkout of the default branch, never from the PR's own tree: a PR can change the script.",
 	"If you cannot finish, run `bin/ultrathink-wave release` so the next surface can take it.",
 ];
 
@@ -69,8 +70,8 @@ export function continuumSection(continuum: ReviewContinuum): string[] {
 	} else if (wave?.assignee) {
 		lines.push(
 			"",
-			`**Waved to ${assigneeName(wave.assignee)}** (\`${wave.id}\`). Pick it up with \`bin/ultrathink-wave show ${continuum.repo} ${continuum.pr}\`.`,
-			"The CI fixer stands down while the wave is open.",
+			`**Waved to ${assigneeName(wave.assignee)}** (\`${wave.id}\`). Pick it up with \`bin/ultrathink-wave show ${continuum.repo} ${continuum.pr}\`, run from a checkout of the default branch.`,
+			"The CI fixer stands down while the wave is open, and waivers posted during it do not count: cancel the wave first.",
 		);
 	}
 	return lines;

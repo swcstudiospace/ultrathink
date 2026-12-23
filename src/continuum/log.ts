@@ -60,8 +60,13 @@ export interface ContinuumEntry {
 	score?: number;
 	/** Open scored findings after a finished review round. */
 	open?: number;
-	/** Comment id a surface or owner entry was folded from, so it applies once. */
+	/**
+	 * A PR comment id: the one a surface or owner entry was folded from, else the
+	 * newest comment when a wave opened or landed. A wave's two bound its window.
+	 */
 	ref?: number;
+	/** `HOLD` of a wave the owner cancelled, which does not count against its surface. */
+	cancelled?: true;
 }
 
 export interface ReviewContinuum {
@@ -70,6 +75,14 @@ export interface ReviewContinuum {
 	repo: string;
 	pr: number;
 	entries: ContinuumEntry[];
+	/** Newest PR comment id a run has seen. */
+	seen?: number;
+	/** Newest wave marker comment already decided; none at or below it is read again. */
+	read?: number;
+	/** Who had a wave that has since been shed from a very long log. */
+	tried?: WaveAssignee[];
+	/** Where the newest shed surface wave's comment window ended. */
+	heldUpTo?: number;
 }
 
 export type NewEntry = Omit<ContinuumEntry, "seq">;
@@ -83,6 +96,11 @@ export interface NodeView {
 }
 
 const NOTE_LIMIT = 240;
+
+/** Cuts free text on a code point boundary, so a surrogate pair is never split. */
+function clip(text: string, limit: number): string {
+	return text.length <= limit ? text : [...text].slice(0, limit).join("");
+}
 
 export function createContinuum(repo: string, pr: number): ReviewContinuum {
 	return { version: 1, repo, pr, entries: [] };
@@ -177,7 +195,8 @@ export function foldContinuum(continuum: ReviewContinuum): NodeView[] {
  * changes nothing and is never recorded (SPEC §3).
  */
 export function appendEntry(continuum: ReviewContinuum, entry: NewEntry): boolean {
-	const note = entry.note?.replace(/\s+/g, " ").trim().slice(0, NOTE_LIMIT);
+	const flat = entry.note?.replace(/\s+/g, " ").trim();
+	const note = flat === undefined ? undefined : clip(flat, NOTE_LIMIT);
 	const candidate: ContinuumEntry = {
 		...entry,
 		...(note === undefined ? {} : { note }),
@@ -216,9 +235,7 @@ function shedNotes(continuum: ReviewContinuum, reasonLimit: number): ReviewConti
 		entries: continuum.entries.map((entry, index) => {
 			if (index >= keepFrom || entry.note === undefined) return entry;
 			if (REASON_TYPES.has(entry.type)) {
-				return reasonLimit >= entry.note.length
-					? entry
-					: { ...entry, note: entry.note.slice(0, reasonLimit) };
+				return { ...entry, note: clip(entry.note, reasonLimit) };
 			}
 			const { note: _note, ...rest } = entry;
 			return rest;
@@ -226,13 +243,34 @@ function shedNotes(continuum: ReviewContinuum, reasonLimit: number): ReviewConti
 	};
 }
 
-/** Drops the oldest tenth of the round and fix nodes. Waves stay: they say who has had the PR. */
+/**
+ * Sheds the oldest tenth of the round and fix nodes. Once only waves are left, sheds
+ * the oldest wave, keeping who had it and where its comment window ended. The newest
+ * wave always stays: it may be open, and node numbering continues from it.
+ */
 function dropOldestNodes(continuum: ReviewContinuum): ReviewContinuum {
-	const nodes = [...new Set(continuum.entries.map((entry) => entry.node))].filter(
-		(node) => !node.startsWith("wave-"),
+	const nodes = [...new Set(continuum.entries.map((entry) => entry.node))];
+	const attempts = nodes.filter((node) => !node.startsWith("wave-"));
+	const dropped = new Set(
+		attempts.length > 0
+			? attempts.slice(0, Math.ceil(attempts.length / 10))
+			: nodes.slice(0, Math.min(Math.ceil(nodes.length / 10), nodes.length - 1)),
 	);
-	const dropped = new Set(nodes.slice(0, Math.ceil(nodes.length / 10)));
-	return { ...continuum, entries: continuum.entries.filter((entry) => !dropped.has(entry.node)) };
+	const kept: ReviewContinuum = {
+		...continuum,
+		entries: continuum.entries.filter((entry) => !dropped.has(entry.node)),
+	};
+	if (attempts.length > 0) return kept;
+	for (const wave of foldContinuum(continuum).filter((node) => dropped.has(node.id))) {
+		const end = wave.entries.at(-1);
+		if (wave.assignee && !end?.cancelled) {
+			kept.tried = [...new Set([...(kept.tried ?? []), wave.assignee])];
+		}
+		if (isSurfaceId(wave.assignee) && end?.ref !== undefined) {
+			kept.heldUpTo = Math.max(kept.heldUpTo ?? 0, end.ref);
+		}
+	}
+	return kept;
 }
 
 /** The hidden HTML comment carrying the log inside the verdict comment. */
@@ -240,7 +278,7 @@ export function continuumBlock(continuum: ReviewContinuum): string {
 	// Free text goes first, oldest nodes only when a very long PR still does not fit.
 	let smallest = continuum;
 	let encoded = encode(smallest);
-	for (const reasonLimit of [Number.MAX_SAFE_INTEGER, 48, 0]) {
+	for (const reasonLimit of [Number.MAX_SAFE_INTEGER, 48, 1]) {
 		if (encoded !== undefined) break;
 		smallest = shedNotes(continuum, reasonLimit);
 		encoded = encode(smallest);
@@ -304,6 +342,7 @@ function parseEntry(raw: unknown): NewEntry | undefined {
 	if (open !== undefined) entry.open = open;
 	const ref = optional(r.ref, isCount);
 	if (ref !== undefined) entry.ref = ref;
+	if (r.cancelled === true && entry.type === "HOLD") entry.cancelled = true;
 	return entry;
 }
 
@@ -330,6 +369,10 @@ export function parseContinuum(body: string): ReviewContinuum | undefined {
 			return undefined;
 		}
 		const continuum = createContinuum(parsed.repo, parsed.pr);
+		if (isCount(parsed.seen)) continuum.seen = parsed.seen;
+		if (isCount(parsed.read)) continuum.read = parsed.read;
+		if (isCount(parsed.heldUpTo)) continuum.heldUpTo = parsed.heldUpTo;
+		if (Array.isArray(parsed.tried)) continuum.tried = parsed.tried.filter(isWaveAssignee);
 		for (const raw of parsed.entries) {
 			const entry = parseEntry(raw);
 			if (entry) appendEntry(continuum, entry);

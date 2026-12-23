@@ -38,6 +38,7 @@ import {
 	foldWaveComments,
 	type MarkerVerb,
 	openWave,
+	parseWaveMarker,
 	type WaveAccess,
 	waveAccess,
 	type WaveComment,
@@ -142,8 +143,8 @@ interface Loaded {
 	verdict: string | undefined;
 }
 
-/** The log as the driver will see it on its next run: stored entries plus new markers. */
-function load(deps: CliDeps, at: Target): Loaded {
+/** The log as the driver last stored it. */
+function stored(deps: CliDeps, at: Target): Loaded {
 	const verdict = readVerdictCommentBody({
 		run: deps.run,
 		cwd: process.cwd(),
@@ -155,13 +156,19 @@ function load(deps: CliDeps, at: Target): Loaded {
 		parsed && parsed.repo === at.repo && parsed.pr === at.pr
 			? parsed
 			: createContinuum(at.repo, at.pr);
-	foldWaveComments(continuum, readComments(deps, at), {
+	return { continuum, verdict };
+}
+
+/** The log as the driver will see it on its next run: stored entries plus new markers. */
+function load(deps: CliDeps, at: Target): Loaded {
+	const loaded = stored(deps, at);
+	foldWaveComments(loaded.continuum, readComments(deps, at), {
 		order: waveSurfaces(deps.env),
 		access: accessOf(deps, at.repo),
 		head: "",
 		at: new Date(deps.now()).toISOString(),
 	});
-	return { continuum, verdict };
+	return loaded;
 }
 
 interface Actor {
@@ -176,7 +183,7 @@ interface Actor {
 function actor(deps: CliDeps, repo: string, need: WaveAccess): Actor {
 	const login = gh(deps, ["api", "user", "--jq", ".login"]).trim();
 	const access = accessOf(deps, repo)(login);
-	if (!access || (need === "maintainer" && access !== "maintainer")) {
+	if (!access || access === "none" || (need === "maintainer" && access !== "maintainer")) {
 		const wanted = need === "maintainer" ? "admin or maintain" : "write";
 		throw new WaveError(`${login} needs ${wanted} access on ${repo} to do that.`);
 	}
@@ -244,8 +251,12 @@ function list(deps: CliDeps, flags: Map<string, string>): void {
 	if (found === 0) deps.out("No open waves.");
 }
 
+// Read only: it shows the stored log and looks up nobody's permission.
 function show(deps: CliDeps, at: Target): void {
-	const loaded = load(deps, at);
+	const loaded = stored(deps, at);
+	const pending = readComments(deps, at).filter(
+		(comment) => comment.id > (loaded.continuum.read ?? 0) && parseWaveMarker(comment.body),
+	).length;
 	const wave = openWave(loaded.continuum);
 	deps.out(`${at.repo}#${at.pr}`);
 	deps.out(
@@ -253,6 +264,7 @@ function show(deps: CliDeps, at: Target): void {
 			? `Open wave: ${wave.id} (${wave.state}) for ${assigneeName(wave.assignee)}`
 			: "No wave is open.",
 	);
+	if (pending > 0) deps.out(`${pending} wave comment(s) not yet read by the driver.`);
 	deps.out("");
 	deps.out("Trace:");
 	for (const line of renderTrace(loaded.continuum)) deps.out(`  ${line}`);

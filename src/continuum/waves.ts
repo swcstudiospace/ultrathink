@@ -49,13 +49,13 @@ export function openWave(continuum: ReviewContinuum): NodeView | undefined {
 }
 
 function triedAssignees(continuum: ReviewContinuum): Set<WaveAssignee> {
-	const tried = new Set<WaveAssignee>();
+	const tried = new Set<WaveAssignee>(continuum.tried);
 	for (const node of nodesOf(continuum, "wave")) {
 		if (!node.assignee) continue;
 		// An owner cancel ends the wave without burning the surface: it may be
 		// offered the PR again. A release keeps the progression to the next surface.
 		const last = node.entries.at(-1);
-		if (node.state === "held" && last?.note?.startsWith("cancelled:")) continue;
+		if (node.state === "held" && last?.cancelled) continue;
 		tried.add(node.assignee);
 	}
 	return tried;
@@ -66,7 +66,7 @@ function open(
 	continuum: ReviewContinuum,
 	node: string,
 	at: string,
-	extra: { head?: string; assignee?: WaveAssignee; note?: string },
+	extra: { head?: string; assignee?: WaveAssignee; note?: string; ref?: number },
 ): boolean {
 	const after = continuum.entries.findLast((entry) => entry.type === "OPEN")?.node;
 	return appendEntry(continuum, {
@@ -150,7 +150,9 @@ export function proposeWave(
 	const assignee = nextAssignee(proposal.order, triedAssignees(continuum));
 	const node = nextNodeId(continuum, "wave");
 	open(continuum, node, proposal.at, {
-		head: proposal.head,
+		// A preview may not know the head: leave it off rather than record an empty one.
+		...(proposal.head ? { head: proposal.head } : {}),
+		...(continuum.seen === undefined ? {} : { ref: continuum.seen }),
 		assignee,
 		note: `${proposal.trigger}: ${proposal.reason}`,
 	});
@@ -170,7 +172,7 @@ export function proposeWave(
 function holdWave(
 	continuum: ReviewContinuum,
 	wave: NodeView,
-	entry: { at: string; actor: string; note: string; ref?: number },
+	entry: { at: string; actor: string; note: string; ref?: number; cancelled?: true },
 ): boolean {
 	const base = { node: wave.id, at: entry.at, actor: entry.actor };
 	if (wave.state === "proposed") appendEntry(continuum, { ...base, type: "ACTIVATE" });
@@ -179,6 +181,7 @@ function holdWave(
 		type: "HOLD",
 		note: entry.note,
 		...(entry.ref === undefined ? {} : { ref: entry.ref }),
+		...(entry.cancelled ? { cancelled: entry.cancelled } : {}),
 	});
 }
 
@@ -191,7 +194,12 @@ export function landWave(continuum: ReviewContinuum, head: string, at: string): 
 	if (wave.state === "gated") appendEntry(continuum, { ...base, type: "GATE_APPROVE" });
 	wave = openWave(continuum);
 	if (!wave) return false;
-	return appendEntry(continuum, { ...base, type: "LAND", evidence: `verdict:${head}` });
+	return appendEntry(continuum, {
+		...base,
+		type: "LAND",
+		evidence: `verdict:${head}`,
+		...(continuum.seen === undefined ? {} : { ref: continuum.seen }),
+	});
 }
 
 export type MarkerVerb = "claim" | "ask" | "answer" | "release" | "cancel";
@@ -238,41 +246,51 @@ export interface WaveComment {
 
 /**
  * What an account may do to a wave. `writer` has write access and can work one;
- * `maintainer` has admin or maintain and can also answer or cancel it.
+ * `maintainer` has admin or maintain and can also answer or cancel it; `none` can
+ * do neither.
  */
-export type WaveAccess = "writer" | "maintainer";
+export type WaveAccess = "none" | "writer" | "maintainer";
 
 /** A repository permission, as the collaborators endpoint names it, in wave terms. */
 export function waveAccess(permission: string | undefined): WaveAccess | undefined {
 	const role = permission?.trim().toLowerCase();
+	if (!role) return undefined;
 	if (role === "admin" || role === "maintain") return "maintainer";
-	return role === "write" ? "writer" : undefined;
+	return role === "write" ? "writer" : "none";
 }
 
 export interface FoldOptions {
 	order: readonly SurfaceId[];
 	/**
-	 * The author's access. Surfaces work through people's accounts, so a login never
-	 * says which surface is speaking: the claim marker does, and access decides
-	 * whether the account may say it. An account that can push can work a wave.
+	 * The author's access, or undefined when it could not be looked up. Surfaces work
+	 * through people's accounts, so a login never says which surface is speaking: the
+	 * claim marker does, and access decides whether the account may say it.
 	 */
 	access: (author: string) => WaveAccess | undefined;
 	head: string;
 	at: string;
 }
 
+/**
+ * Applies one marker against the state as of its place in the comment stream. False
+ * only when the author's access could not be looked up, so it is worth another try;
+ * a marker that does not fit that state is spent and never applies later.
+ */
 function applyMarker(
 	continuum: ReviewContinuum,
 	marker: WaveMarker,
 	comment: WaveComment,
 	options: FoldOptions,
-): void {
+): boolean {
 	const wave = openWave(continuum);
-	if (!wave || wave.id !== marker.wave) return;
+	if (!wave || wave.id !== marker.wave) return true;
 	const access = options.access(comment.author);
-	if (!access) return;
+	if (!access) return false;
+	if (access === "none") return true;
 	// Answering a surface's question and ending a wave are the owner's decisions.
-	if ((marker.verb === "answer" || marker.verb === "cancel") && access !== "maintainer") return;
+	if ((marker.verb === "answer" || marker.verb === "cancel") && access !== "maintainer") {
+		return true;
+	}
 	const base = { node: wave.id, at: options.at, actor: comment.author, ref: comment.id };
 	switch (marker.verb) {
 		case "claim":
@@ -283,13 +301,13 @@ function applyMarker(
 					note: `claimed by ${assigneeName(marker.surface as SurfaceId)}`,
 				});
 			}
-			return;
+			return true;
 		case "ask":
-			appendEntry(continuum, { ...base, type: "GATE", note: marker.text });
-			return;
+			appendEntry(continuum, { ...base, type: "GATE", note: marker.text || "(no question)" });
+			return true;
 		case "answer":
 			appendEntry(continuum, { ...base, type: "GATE_APPROVE", note: marker.text });
-			return;
+			return true;
 		case "release": {
 			holdWave(continuum, wave, { ...base, note: marker.text || "released" });
 			proposeWave(continuum, {
@@ -299,28 +317,29 @@ function applyMarker(
 				head: options.head,
 				at: options.at,
 			});
-			return;
+			return true;
 		}
 		case "cancel":
 			holdWave(continuum, wave, {
 				...base,
-				note: `cancelled:${marker.text ? ` ${marker.text}` : ""}`,
+				note: marker.text || "cancelled by the owner",
+				cancelled: true,
 			});
-			return;
+			return true;
 	}
 }
 
-/** Folds the marker comments not yet in the log, oldest first. */
+/** Folds the marker comments not yet decided, oldest first. */
 export function foldWaveComments(
 	continuum: ReviewContinuum,
 	comments: readonly WaveComment[],
 	options: FoldOptions,
 ): void {
-	const applied = new Set(continuum.entries.flatMap((e) => (e.ref === undefined ? [] : [e.ref])));
 	for (const comment of [...comments].sort((a, b) => a.id - b.id)) {
-		if (applied.has(comment.id)) continue;
+		continuum.seen = Math.max(continuum.seen ?? 0, comment.id);
+		if (comment.id <= (continuum.read ?? 0)) continue;
 		const marker = parseWaveMarker(comment.body);
 		if (!marker) continue;
-		applyMarker(continuum, marker, comment, options);
+		if (applyMarker(continuum, marker, comment, options)) continuum.read = comment.id;
 	}
 }

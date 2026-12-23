@@ -29,8 +29,7 @@ Omega Prime) and Duet (staged to run Forge) are those surfaces.
 **A review continuum per PR.** Each review round, fix attempt and wave is a node on the
 vendored kernel phase machine (SPEC 1.0.0, machine 1.1.0). The log is append-only and
 state is derived by folding it. It lives in the bot's verdict comment beside the
-findings ledger, so it needs no new store. It is descriptive: it never feeds the score
-or the gate.
+findings ledger, so it needs no new store. It never feeds the score.
 
 **Waves.** A wave hands the PR to one surface, which fixes the existing branch by hand.
 Surfaces are tried in order (`muse,duet` by default), then the owner, whose wave is
@@ -51,6 +50,9 @@ red on a passing review, or the branch conflicts with its base. It does not open
 no review completed, when the loop stopped only because another run or a new push got
 there first, or when the PR carries `muse:no-fix`.
 
+The triggers count reviews across the whole PR. After the owner cancels a wave the fixer
+gets one more attempt before any of them can fire again.
+
 These are convergence bounds, not a round cap. With waves off
 (`ULTRATHINK_WAVE_SURFACES=off`) there is nobody to hand to, and the loop behaves as
 before.
@@ -63,12 +65,17 @@ marker comments using `bin/ultrathink-wave`.
 surface. An account with write access, which could already push to the branch, may
 claim, ask and release; answering and cancelling need admin or maintain.
 
+**No waivers during a wave.** A surface reads reviewer and PR text while signed in as a
+person who may have admin access. A waiver or false-positive posted while a surface holds
+the PR is therefore ignored. This is the one way the continuum touches the gate, and it
+only makes it stricter.
+
 ### Consequences
 
 - A stuck PR now ends with a named owner of the next step.
 - The fix loop stops earlier than before on a repeating finding.
-- A surface cannot waive a finding. A finding it believes is wrong becomes a question to
-  the owner.
+- A surface cannot waive a finding while it holds the PR. A finding it believes is wrong
+  becomes a question to the owner, who cancels the wave before waiving it.
 - Surfaces must look for their label; Muse also has its queue. A Duet watch is an
   operator step, not part of this repository.
 - Repositories pinned to an older reviewer commit get this only when their pin moves.

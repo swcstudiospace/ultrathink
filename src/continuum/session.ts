@@ -9,6 +9,8 @@ import {
 	type ContinuumEntry,
 	continuumBlock,
 	createContinuum,
+	foldContinuum,
+	isSurfaceId,
 	type NodeView,
 	parseContinuum,
 	type ReviewContinuum,
@@ -58,6 +60,11 @@ export interface ContinuumSession {
 	fix(head: string, outcome: { commit?: string; reason?: string }): void;
 	/** Opens a wave; undefined when waves are off or one is already open. */
 	waveOut(trigger: WaveTrigger, reason: string, head: string): NodeView | undefined;
+	/**
+	 * Whether a comment was posted while a surface held the PR. Waivers from that
+	 * window do not count: a surface reads untrusted text through a person's account.
+	 */
+	heldByWave(commentId: number): boolean;
 	/** The gate passed: the open wave, if any, lands. */
 	land(head: string): void;
 	/** Wave labels the PR should and should not carry now. */
@@ -84,11 +91,13 @@ export function continuumEnabled(env: Record<string, string | undefined>): boole
 	return env.ULTRATHINK_REVIEW_CONTINUUM?.trim().toLowerCase() !== "off";
 }
 
-/** Scores of finished reviews since the last wave ended (its HOLD/LAND entry). */
+const endsWave = (entry: ContinuumEntry) =>
+	entry.node.startsWith("wave-") && (entry.type === "HOLD" || entry.type === "LAND");
+
+/** Scores of finished reviews since a surface last finished with the PR. */
 function scoresSinceWave(entries: readonly ContinuumEntry[]): RoundScore[] {
-	const from = entries.findLastIndex(
-		(entry) => entry.node.startsWith("wave-") && (entry.type === "HOLD" || entry.type === "LAND"),
-	);
+	// A cancel is the owner sending the PR back, not an attempt: the evidence stays.
+	const from = entries.findLastIndex((entry) => endsWave(entry) && !entry.cancelled);
 	return entries
 		.slice(from + 1)
 		.flatMap((entry) =>
@@ -96,6 +105,12 @@ function scoresSinceWave(entries: readonly ContinuumEntry[]): RoundScore[] {
 				? [{ score: entry.score, open: entry.open }]
 				: [],
 		);
+}
+
+/** After a cancel the CI fixer gets one more attempt before the loop can hand off again. */
+function owedAnAttempt(entries: readonly ContinuumEntry[]): boolean {
+	const cancel = entries.findLastIndex((entry) => entry.cancelled);
+	return cancel >= 0 && !entries.slice(cancel + 1).some((entry) => entry.node.startsWith("fix-"));
 }
 
 export function createContinuumSession(input: ContinuumSessionInput): ContinuumSession {
@@ -132,6 +147,7 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 			// to take the PR, so it keeps going until it converges. A passed latest
 			// review never stalls, and evidence must be the latest review's own.
 			if (!latest || latest.passed || order.length === 0) return undefined;
+			if (owedAnAttempt(continuum.entries)) return undefined;
 			return stallSignal(
 				{
 					scores: scoresSinceWave(continuum.entries),
@@ -147,14 +163,24 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 		waveOut(trigger, reason, head) {
 			return proposeWave(continuum, { order, trigger, reason, head, at: at() });
 		},
+		heldByWave(commentId) {
+			if (commentId <= (continuum.heldUpTo ?? 0)) return true;
+			return foldContinuum(continuum).some(({ assignee, entries }) => {
+				if (!isSurfaceId(assignee)) return false;
+				const from = entries[0]?.ref ?? 0;
+				const end = entries.find(endsWave)?.ref ?? Number.POSITIVE_INFINITY;
+				return commentId > from && commentId < end;
+			});
+		},
 		land(head) {
 			landWave(continuum, head, at());
 		},
 		labels() {
 			const current = openWave(continuum)?.assignee;
-			const used = new Set<WaveAssignee>(
-				continuum.entries.flatMap((entry) => (entry.assignee ? [entry.assignee] : [])),
-			);
+			const used = new Set<WaveAssignee>([
+				...(continuum.tried ?? []),
+				...continuum.entries.flatMap((entry) => (entry.assignee ? [entry.assignee] : [])),
+			]);
 			return {
 				add: current ? [`${WAVE_LABEL_PREFIX}${current}`] : [],
 				remove: [...used]

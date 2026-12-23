@@ -20,7 +20,11 @@ import {
 const AT = "2026-12-23T12:00:00.000Z";
 const ORDER = ["muse", "duet"] as const;
 // Surfaces and the owner work through people's accounts: access, not the login, decides.
-const ROLES: Record<string, WaveAccess> = { owner: "maintainer", teammate: "writer" };
+const ROLES: Record<string, WaveAccess> = {
+	owner: "maintainer",
+	teammate: "writer",
+	stranger: "none",
+};
 const fold = (
 	log: ReviewContinuum,
 	comments: WaveComment[],
@@ -171,6 +175,50 @@ describe("waves", () => {
 	});
 });
 
+describe("waves: what a comment can and cannot do", () => {
+	const claim = buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "muse" });
+
+	test("a marker that does not fit when it is read never applies later", () => {
+		const log = createContinuum("o/r", 7);
+		const early = comment(1, claim);
+		fold(log, [early]);
+		propose(log);
+		fold(log, [early]);
+		expect(openWave(log)?.state).toBe("proposed");
+
+		// An answer and a question that arrive before there is anything to answer
+		// or to ask about are spent: the claim that follows finds nothing queued.
+		const answer = comment(2, buildWaveMarker({ verb: "answer", wave: "wave-1", text: "yes" }));
+		const ask = comment(3, buildWaveMarker({ verb: "ask", wave: "wave-1", text: "?" }));
+		fold(log, [early, answer, ask, comment(4, claim)]);
+		fold(log, [early, answer, ask, comment(4, claim)]);
+		expect(openWave(log)?.state).toBe("active");
+	});
+
+	test("a failed access lookup is tried again", () => {
+		const log = createContinuum("o/r", 7);
+		propose(log);
+		fold(log, [comment(1, claim)], () => undefined);
+		expect(openWave(log)?.state).toBe("proposed");
+		fold(log, [comment(1, claim)]);
+		expect(openWave(log)?.state).toBe("active");
+	});
+
+	test("a release note cannot pass for the owner's cancel", () => {
+		const log = createContinuum("o/r", 7);
+		propose(log);
+		const release = buildWaveMarker({ verb: "release", wave: "wave-1", text: "cancelled: no" });
+		fold(log, [comment(1, release, "teammate")]);
+		expect(openWave(log)?.assignee).toBe("duet");
+	});
+
+	test("the head is left off when a preview does not know it", () => {
+		const log = createContinuum("o/r", 7);
+		proposeWave(log, { order: ORDER, trigger: "stalled", reason: "x", head: "", at: AT });
+		expect(openWave(log)?.entries[0]).not.toHaveProperty("head");
+	});
+});
+
 describe("continuum session", () => {
 	const base = {
 		repo: "o/r",
@@ -211,5 +259,60 @@ describe("continuum session", () => {
 		const session = createContinuumSession({ ...base, priorBody: other.render().join("\n") });
 		expect(session.continuum.entries).toHaveLength(0);
 		expect(session.render()).toEqual([]);
+	});
+
+	test("holds off waivers posted while a surface has the PR", () => {
+		const session = createContinuumSession({
+			...base,
+			comments: [{ id: 10, author: "owner", body: "looks odd" }],
+		});
+		session.review(review(1, 3, 2));
+		session.waveOut("fixer_stopped", "no fix", "h1");
+		expect(session.heldByWave(10)).toBe(false);
+		expect(session.heldByWave(11)).toBe(true);
+
+		const cancelled = createContinuumSession({
+			...base,
+			priorBody: session.render().join("\n"),
+			comments: [
+				{ id: 20, author: "owner", body: buildWaveMarker({ verb: "cancel", wave: "wave-1" }) },
+			],
+		});
+		expect(cancelled.heldByWave(15)).toBe(true);
+		expect(cancelled.heldByWave(21)).toBe(false);
+	});
+
+	test("a wave for the owner holds off nothing", () => {
+		const session = createContinuumSession({ ...base, env: { ULTRATHINK_WAVE_SURFACES: "muse" } });
+		session.review(review(1, 3, 2));
+		session.waveOut("fixer_stopped", "no fix", "h1");
+		const released = createContinuumSession({
+			...base,
+			env: { ULTRATHINK_WAVE_SURFACES: "muse" },
+			priorBody: session.render().join("\n"),
+			comments: [
+				{ id: 5, author: "owner", body: buildWaveMarker({ verb: "release", wave: "wave-1" }) },
+			],
+		});
+		expect(released.wave()?.assignee).toBe("owner");
+		expect(released.heldByWave(6)).toBe(false);
+	});
+
+	test("a cancel keeps the stall evidence but gives the fixer one more attempt", () => {
+		const session = createContinuumSession(base);
+		for (const round of [1, 2, 3, 4]) session.review(review(round, 3, 2));
+		session.waveOut("stalled", "no progress", "h4");
+		const after = createContinuumSession({
+			...base,
+			priorBody: session.render().join("\n"),
+			comments: [
+				{ id: 1, author: "owner", body: buildWaveMarker({ verb: "cancel", wave: "wave-1" }) },
+			],
+		});
+		after.review(review(5, 3, 2));
+		expect(after.stall()).toBeUndefined();
+		after.fix("h5", { commit: "abc" });
+		after.review(review(6, 3, 2));
+		expect(after.stall()?.trigger).toBe("stalled");
 	});
 });
