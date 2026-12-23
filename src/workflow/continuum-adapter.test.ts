@@ -2,7 +2,8 @@
 // Copyright (C) 2026 SWC Studio
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	continuumEnabled,
@@ -66,6 +67,50 @@ describe("continuum adapter mapping (pure, no plane)", () => {
 	});
 });
 
+describe("continuum adapter enabled path (vendored kernel, stand-in plane)", () => {
+	test("only legal transitions with resolved evidence reach the ledger, and the password never reaches argv", () => {
+		const dir = mkdtempSync(join(tmpdir(), "continuum-test-"));
+		const log = join(dir, "argv.log");
+		const script = (name: string, body: string) => {
+			const path = join(dir, name);
+			writeFileSync(path, `#!/bin/sh\n${body}\n`);
+			chmodSync(path, 0o755);
+			return path;
+		};
+		writeFileSync(join(dir, "pass"), "pw-only-in-env");
+		const env = {
+			CONTINUUM_ADAPTER: "on",
+			CONTINUUM_BENDSQL: script("bendsql", `printf '%s\\n' "$*" >> '${log}'`),
+			CONTINUUM_PYTHON: script("python", "echo seq=1"),
+			CONTINUUM_PASS_FILE: join(dir, "pass"),
+		};
+		const before = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+		Object.assign(process.env, env);
+		try {
+			expect(initContinuumAdapter(dir)).toBe(true);
+			const node = `test-${process.pid}/execute`;
+			const at = "2026-12-23T00:00:00.000Z";
+			expect(mirrorEvent(node, { type: "GATE_APPROVE", at })).toMatchObject({ refused: true });
+			expect(mirrorEvent(node, { type: "ACTIVATE", at })).toMatchObject({
+				refused: false,
+				toState: "active",
+			});
+			expect(
+				mirrorEvent(node, { type: "LAND", at, evidenceRef: "ledger://receipts/none" }),
+			).toMatchObject({ refused: true, why: expect.stringContaining("does not resolve") });
+			const argv = readFileSync(log, "utf8");
+			expect(argv.match(/INSERT INTO continuum_transitions/g)).toHaveLength(1);
+			expect(argv).not.toContain("pw-only-in-env");
+		} finally {
+			for (const [key, value] of Object.entries(before)) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
 describe("continuum adapter disabled behaviour", () => {
 	test("mirrors refuse cleanly (never throw) when the adapter is not initialised", () => {
 		const result = mirrorPhaseStart("rt-disabled", "Discuss");
@@ -89,6 +134,10 @@ describe.skipIf(!smoke)("continuum adapter integration smoke (plane)", () => {
 		const result = mirrorPhaseStart("smoke-rt", "Discuss");
 		expect(result.refused).toBe(false);
 		expect(result.toState).toBe("active");
-		expect(existsSync(join(stateDir, "continuum-outbox.jsonl")) ? readFileSync(join(stateDir, "continuum-outbox.jsonl"), "utf8") : "").toBe("");
+		expect(
+			existsSync(join(stateDir, "continuum-outbox.jsonl"))
+				? readFileSync(join(stateDir, "continuum-outbox.jsonl"), "utf8")
+				: "",
+		).toBe("");
 	});
 });

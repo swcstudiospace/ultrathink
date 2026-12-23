@@ -24,7 +24,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -100,7 +100,10 @@ export function continuumEnabled(env: Record<string, string | undefined> = proce
 }
 
 /** Graph id for a runtime: CONTINUUM_GRAPH override, else `ut-<runtimeId>`. */
-export function deriveGraphId(runtimeId: string, env: Record<string, string | undefined> = process.env): string {
+export function deriveGraphId(
+	runtimeId: string,
+	env: Record<string, string | undefined> = process.env,
+): string {
 	const override = env.CONTINUUM_GRAPH?.trim();
 	return override ? override : `ut-${runtimeId}`;
 }
@@ -127,7 +130,6 @@ export function currentPhaseOf(state: PhaseLoopState): PhaseName | undefined {
 
 interface AdapterConfig {
 	stateDir: string;
-	kernelPackage: string;
 	bendsql: string;
 	passFile: string;
 	python: string;
@@ -147,10 +149,9 @@ function defaultConfig(stateDir?: string): AdapterConfig {
 	const home = homedir();
 	return {
 		stateDir: stateDir ?? env.CONTINUUM_STATEDIR ?? join(tmpdir(), "ultrathink-continuum"),
-		kernelPackage: env.CONTINUUM_KERNEL_PACKAGE ?? join(home, "src/wave3/continuum-kernel/package"),
-		bendsql: env.CONTINUUM_BENDSQL ?? join(home, "src/wave3/continuum-tools/bendsql"),
+		bendsql: env.CONTINUUM_BENDSQL ?? "bendsql",
 		passFile: env.CONTINUUM_PASS_FILE ?? join(home, ".continuum/databend-omega.pass"),
-		python: env.CONTINUUM_PYTHON ?? join(home, "src/wave3/continuum-tools/.venv/bin/python"),
+		python: env.CONTINUUM_PYTHON ?? "python3",
 		natsUrl: env.CONTINUUM_NATS_URL ?? "nats://127.0.0.1:4422",
 		publishScript: join(dirname(fileURLToPath(import.meta.url)), "continuum-publish.py"),
 	};
@@ -172,18 +173,18 @@ export function continuumReady(): boolean {
 	return config !== undefined && continuumEnabled();
 }
 
+// Loaded only when the mirror is on: xstate is an optional dependency and the adapter is off by default.
 function loadKernel(): KernelModule {
 	if (kernel) return kernel;
 	if (kernelLoadError) throw new Error(kernelLoadError);
-	const cfg = config ?? defaultConfig();
 	try {
 		const req = createRequire(import.meta.url);
-		const index = req(join(cfg.kernelPackage, "dist/src/index.js")) as {
+		const index = req("./continuum/index.ts") as {
 			phaseStateMachine: unknown;
 			KERNEL_VERSION: string;
 			PHASE_MACHINE_VERSION: string;
 		};
-		const xstate = req(join(cfg.kernelPackage, "node_modules/xstate/dist/xstate.esm.js")) as {
+		const xstate = req("xstate") as {
 			createActor: KernelModule["createActor"];
 		};
 		kernel = { ...index, createActor: xstate.createActor };
@@ -199,11 +200,15 @@ function dsn(cfg: AdapterConfig): string {
 	return `databend://omega_prime:${pass}@127.0.0.1:18000/default?sslmode=disable`;
 }
 
+// The DSN carries the password, so it goes in the environment: an argv is readable by every local user.
 function sql(cfg: AdapterConfig, query: string): string {
 	return execFileSync(
 		cfg.bendsql,
-		["--dsn", dsn(cfg), `--query=SET ROLE omega_plane; USE kanbanos_bridge; ${query}`],
-		{ encoding: "utf8" },
+		[`--query=SET ROLE omega_plane; USE kanbanos_bridge; ${query}`],
+		{
+			encoding: "utf8",
+			env: { ...process.env, BENDSQL_DSN: dsn(cfg) },
+		},
 	);
 }
 
@@ -218,12 +223,18 @@ function unquoteField(raw: string): string {
 }
 
 function publish(cfg: AdapterConfig, subject: string, payload: unknown): string {
-	const file = join(tmpdir(), `continuum-ut-pub-${process.pid}.json`);
-	writeFileSync(file, JSON.stringify(payload));
-	return execFileSync(cfg.python, [cfg.publishScript, subject, file], {
-		encoding: "utf8",
-		env: { ...process.env, CONTINUUM_NATS_URL: cfg.natsUrl },
-	}).trim();
+	// A private directory: a fixed name in the shared temp directory could be pre-planted by another user.
+	const dir = mkdtempSync(join(tmpdir(), "continuum-ut-pub-"));
+	try {
+		const file = join(dir, "payload.json");
+		writeFileSync(file, JSON.stringify(payload));
+		return execFileSync(cfg.python, [cfg.publishScript, subject, file], {
+			encoding: "utf8",
+			env: { ...process.env, CONTINUUM_NATS_URL: cfg.natsUrl },
+		}).trim();
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 }
 
 function outboxPath(cfg: AdapterConfig): string {
@@ -259,7 +270,10 @@ function guarded<T>(op: string, args: unknown, run: () => T): T | undefined {
 function ensureGraph(cfg: AdapterConfig, graphId: string): void {
 	if (registeredGraphs.has(graphId)) return;
 	const k = loadKernel();
-	const existing = sqlRows(cfg, `SELECT graph_id FROM continuum_graphs WHERE graph_id = '${esc(graphId)}'`);
+	const existing = sqlRows(
+		cfg,
+		`SELECT graph_id FROM continuum_graphs WHERE graph_id = '${esc(graphId)}'`,
+	);
 	if (!existing.length) {
 		sql(
 			cfg,
@@ -273,13 +287,14 @@ function restoreOrCreateActor(cfg: AdapterConfig, nodeId: string): ActorLike {
 	const cached = actors.get(nodeId);
 	if (cached) return cached;
 	const k = loadKernel();
-	const rows = sqlRows(cfg, `SELECT snapshot FROM continuum_snapshots WHERE node_id = '${esc(nodeId)}'`);
+	const rows = sqlRows(
+		cfg,
+		`SELECT snapshot FROM continuum_snapshots WHERE node_id = '${esc(nodeId)}'`,
+	);
 	let actor: ActorLike;
 	if (rows.length) {
 		const raw = unquoteField(rows[0].join("\t"));
-		actor = k
-			.createActor(k.phaseStateMachine, { snapshot: JSON.parse(raw) })
-			.start();
+		actor = k.createActor(k.phaseStateMachine, { snapshot: JSON.parse(raw) }).start();
 	} else {
 		actor = k
 			.createActor(k.phaseStateMachine, {
@@ -424,13 +439,21 @@ export function mirrorShipClose(
 }
 
 /** HTIL entry open -> GATE on the current phase node (question = entry summary). */
-export function mirrorHtilOpen(runtimeId: string, phase: PhaseName, entry: HtilEntry): MirrorResult {
+export function mirrorHtilOpen(
+	runtimeId: string,
+	phase: PhaseName,
+	entry: HtilEntry,
+): MirrorResult {
 	const summary = `HTIL ${entry.id} owner ${entry.owner}${entry.severity ? ` severity ${entry.severity}` : ""}`;
 	return mirrorEvent(nodeFor(runtimeId, phase), { type: "GATE", at: now(), question: summary });
 }
 
 /** HTIL entry resolved done -> GATE_APPROVE. */
-export function mirrorHtilResolve(runtimeId: string, phase: PhaseName, entry: HtilEntry): MirrorResult {
+export function mirrorHtilResolve(
+	runtimeId: string,
+	phase: PhaseName,
+	entry: HtilEntry,
+): MirrorResult {
 	return mirrorEvent(nodeFor(runtimeId, phase), {
 		type: "GATE_APPROVE",
 		at: now(),
@@ -442,14 +465,18 @@ export function mirrorHtilResolve(runtimeId: string, phase: PhaseName, entry: Ht
 export function mirrorHtilReject(
 	runtimeId: string,
 	phase: PhaseName,
-	entry: HtilEntry,
+	_entry: HtilEntry,
 	reason: string,
 ): MirrorResult {
 	return mirrorEvent(nodeFor(runtimeId, phase), { type: "GATE_REJECT", at: now(), reason });
 }
 
 /** Checkpoint pause/kill -> HOLD (reason = checkpoint reason). */
-export function mirrorCheckpoint(runtimeId: string, phase: PhaseName, reason: string): MirrorResult {
+export function mirrorCheckpoint(
+	runtimeId: string,
+	phase: PhaseName,
+	reason: string,
+): MirrorResult {
 	return mirrorEvent(nodeFor(runtimeId, phase), { type: "HOLD", at: now(), reason });
 }
 
@@ -559,7 +586,9 @@ export function flushOutbox(): { flushed: number; remaining: number } {
 	const cfg = config;
 	let lines: string[] = [];
 	try {
-		lines = readFileSync(outboxPath(cfg), "utf8").split("\n").filter((line) => line.trim());
+		lines = readFileSync(outboxPath(cfg), "utf8")
+			.split("\n")
+			.filter((line) => line.trim());
 	} catch {
 		return { flushed: 0, remaining: 0 };
 	}
@@ -567,7 +596,17 @@ export function flushOutbox(): { flushed: number; remaining: number } {
 	let flushed = 0;
 	for (const line of lines) {
 		try {
-			const entry = JSON.parse(line) as { op: string; args: { nodeId?: string; event?: ContinuumEvent; id?: string; tool?: string; outcome?: string; detail?: string } };
+			const entry = JSON.parse(line) as {
+				op: string;
+				args: {
+					nodeId?: string;
+					event?: ContinuumEvent;
+					id?: string;
+					tool?: string;
+					outcome?: string;
+					detail?: string;
+				};
+			};
 			if (entry.op === "mirrorEvent" && entry.args.nodeId && entry.args.event) {
 				const res = mirrorEvent(entry.args.nodeId, entry.args.event);
 				// An infra failure re-queues itself via toOutbox; keep the
@@ -575,7 +614,12 @@ export function flushOutbox(): { flushed: number; remaining: number } {
 				if (res.refused && res.why?.includes("outbox")) throw new Error(res.why);
 				flushed++;
 			} else if (entry.op === "seedReceipt" && entry.args.id) {
-				seedReceipt(entry.args.id, entry.args.tool ?? "", entry.args.outcome ?? "", entry.args.detail ?? "");
+				seedReceipt(
+					entry.args.id,
+					entry.args.tool ?? "",
+					entry.args.outcome ?? "",
+					entry.args.detail ?? "",
+				);
 				flushed++;
 			} else {
 				remaining.push(line);
