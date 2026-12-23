@@ -7,6 +7,7 @@
  */
 import {
 	type ContinuumEntry,
+	CONTINUUM_MARKER,
 	continuumBlock,
 	createContinuum,
 	foldContinuum,
@@ -119,6 +120,8 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 		restored && restored.repo === input.repo && restored.pr === input.pr
 			? restored
 			: createContinuum(input.repo, input.pr);
+	// A record that is there but cannot be read says nothing about who held the PR.
+	const unreadable = !restored && (input.priorBody?.includes(`<!-- ${CONTINUUM_MARKER}`) ?? false);
 	const order = waveSurfaces(input.env);
 	const limits = waveLimits(input.env);
 	const at = () => new Date(input.now()).toISOString();
@@ -164,7 +167,7 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 			return proposeWave(continuum, { order, trigger, reason, head, at: at() });
 		},
 		heldByWave(commentId) {
-			if (commentId <= (continuum.heldUpTo ?? 0)) return true;
+			if (unreadable || commentId <= (continuum.heldUpTo ?? 0)) return true;
 			return foldContinuum(continuum).some(({ assignee, entries }) => {
 				if (!isSurfaceId(assignee)) return false;
 				const from = entries[0]?.ref ?? 0;

@@ -204,6 +204,32 @@ describe("waves: what a comment can and cannot do", () => {
 		expect(openWave(log)?.state).toBe("active");
 	});
 
+	test("a marker waiting on a lookup is not spent by a later one", () => {
+		const log = createContinuum("o/r", 7);
+		propose(log);
+		const comments = [
+			comment(1, claim, "teammate"),
+			comment(2, buildWaveMarker({ verb: "ask", wave: "wave-1", text: "?" }), "owner"),
+		];
+		fold(log, comments, (author) => (author === "teammate" ? undefined : "maintainer"));
+		expect(openWave(log)?.state).toBe("proposed");
+		fold(log, comments);
+		expect(openWave(log)?.state).toBe("gated");
+	});
+
+	test("an unreadable record holds off every waiver", () => {
+		const session = createContinuumSession({
+			repo: "o/r",
+			pr: 7,
+			access: () => "maintainer",
+			env: {},
+			head: "h",
+			now: () => Date.parse(AT),
+			priorBody: "<!-- review-continuum:v1 bm90IGd6aXA= -->",
+		});
+		expect(session.heldByWave(5)).toBe(true);
+	});
+
 	test("a release note cannot pass for the owner's cancel", () => {
 		const log = createContinuum("o/r", 7);
 		propose(log);

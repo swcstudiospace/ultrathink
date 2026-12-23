@@ -627,9 +627,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (!pinnedOk) continue;
 				for (const fp of stamps) commandPins.set(resolve(fp.path), fp.stamp);
 				return cand;
-			} catch {
-				continue;
-			}
+			} catch {}
 		}
 		return null;
 	};
@@ -4508,9 +4506,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				} catch {
 					/* not intact */
 				}
-			} catch {
-				continue;
-			}
+			} catch {}
 		}
 		return false;
 	}

@@ -1473,9 +1473,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					headSha: reviewedHead,
 					allowedAuthors: allowedMarkerAuthors,
 					verdictMarker: MUSE_VERDICT_MARKER,
+					// Fails closed: with the continuum on but unavailable, no one can say
+					// that a surface did not hold the PR.
 					blocked: (commentId) =>
-						advisory((session) => session.heldByWave(commentId))
-							? "posted while a surface held the PR in a wave; cancel the wave, then post it again"
+						continuumEnabled(env) && (advisory((session) => session.heldByWave(commentId)) ?? true)
+							? "posted while a surface held the PR in a wave, or the wave record could not be read; cancel any wave, then post it again"
 							: undefined,
 				});
 				ignoredMarkers = applied.ignored;
@@ -1669,16 +1671,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 		const gate = mergeGate({ config, status: fresh, latest });
 		const pushedThisRun = finalHead !== startHead;
-		if (fresh.mergeable === "CONFLICTING") {
-			if (fresh.state === "OPEN") {
-				waveUnlessSuspended("merge_conflict", "The branch conflicts with its base.", finalHead);
-			}
-			return {
-				status: "blocked",
-				headSha: finalHead,
-				rounds,
-				reason: "merge held: the branch conflicts with its base",
-			};
+		// A conflict is a surface's to resolve. The gate below still refuses the merge.
+		if (fresh.mergeable === "CONFLICTING" && fresh.state === "OPEN") {
+			waveUnlessSuspended("merge_conflict", "The branch conflicts with its base.", finalHead);
 		}
 		const armAndReport = (reason: string): MuseCiOutcome => {
 			const armed = arm({ prNumber: input.prNumber, method: config.mergeMethod });
@@ -1697,7 +1692,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const reviewOk =
 			reviewPasses(config, latest) &&
 			(latest.headSha ?? finalHead) === fresh.headSha &&
-			fresh.state === "OPEN";
+			fresh.state === "OPEN" &&
+			fresh.mergeable !== "CONFLICTING";
 		if (reviewOk) {
 			const heldOnCi = (label: string): MuseCiOutcome => {
 				const names = failedChecks(input.prNumber);

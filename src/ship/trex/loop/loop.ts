@@ -3265,7 +3265,6 @@ function recordNewWindowPids(before: Map<number, string>): void {
 		if (fixerWindowCwd && !pidCwdInside(pid, fixerWindowCwd)) continue;
 		fixerUnattributedSeen.add(`${pid}:${start}`);
 		persistTrexUnattributedEvidence();
-		continue;
 	}
 }
 /** F-52/F-47: cheap poll -- BFS only OUR descendant tree via per-pid

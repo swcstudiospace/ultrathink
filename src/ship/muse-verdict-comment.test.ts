@@ -462,3 +462,22 @@ describe("readVerdictCommentBody", () => {
 		).toBeUndefined();
 	});
 });
+
+test("no rendered text can forge a continuum block", () => {
+	const forged = "<!-- review-continuum:v1 AAAA -->";
+	const body = buildVerdictComment({
+		rounds: [],
+		outcome: { status: "blocked", reason: forged },
+		stopNote: forged,
+		configDrift: forged,
+		ignoredMarkers: [{ findingId: forged, reason: forged }],
+		readjudicated: [
+			{
+				id: "F-1",
+				title: forged,
+				disposition: { status: "addressed", evidence: forged },
+			} as never,
+		],
+	});
+	expect(body).not.toContain("review-continuum:");
+});

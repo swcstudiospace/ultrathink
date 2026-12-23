@@ -33,7 +33,7 @@ bin/ultrathink-wave list --surface duet --owner <org>
 bin/ultrathink-wave show <owner/repo> <pr>
 bin/ultrathink-wave claim <owner/repo> <pr> --surface duet
 # fix the branch, run its tests, push
-bin/ultrathink-wave release <owner/repo> <pr> --reason "..."   # only if you cannot finish
+bin/ultrathink-wave release <owner/repo> <pr> --surface duet --reason "..."   # only if you cannot finish
 bin/ultrathink-wave ask <owner/repo> <pr> --question "..."     # when a finding looks wrong
 ```
 
