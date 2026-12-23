@@ -90,7 +90,8 @@ interface KernelModule {
 const PHASES: readonly PhaseName[] = ["Discuss", "Plan", "Execute", "Verify", "Ship"];
 
 const now = (): string => new Date().toISOString();
-const esc = (value: string): string => value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+// Backslashes first, then quotes; a NUL (which no argv may carry) is written as its escape.
+const esc = (value: string): string => value.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replaceAll("\0", "\\0");
 /** The graph a node belongs to: the part before the first slash. */
 const graphOf = (nodeId: string): string => nodeId.split("/")[0] ?? nodeId;
 
