@@ -9,7 +9,7 @@ import { dirname } from "node:path";
  * and are never served or connected.
  */
 export type McpProviderId = "notion" | "linear" | "greptile";
-type KeyProviderId = "openrouter" | "hindsight" | "ragflow" | "coderabbit";
+type KeyProviderId = "openrouter" | "hindsight" | "ragflow" | "coderabbit" | "plane";
 export type ProviderId = McpProviderId | KeyProviderId;
 
 export interface McpProvider {
@@ -104,6 +104,14 @@ const KEY_PROVIDERS: Record<KeyProviderId, KeyProvider> = {
 		apiKey: true,
 		oauth: false,
 		envVar: "CODERABBIT_API_KEY",
+	},
+	plane: {
+		kind: "key",
+		id: "plane",
+		label: "Plane",
+		apiKey: true,
+		oauth: false,
+		envVar: "PLANE_API_KEY",
 	},
 };
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import type { Clarification } from "../hitl/types.ts";
+import type { PlaneRef } from "../mcp/plane/types.ts";
 
 export interface TaskRow {
 	graphId: string;
@@ -72,7 +73,33 @@ export interface IssueRef {
 	title: string;
 }
 
-type TrackingStatus = "complete" | "partial" | "failed";
+export type TrackingStatus = "complete" | "partial" | "failed";
+
+/** A dependency link deferred because an endpoint had no verified ref yet (§3.5). */
+export interface PendingLink {
+	nodeId: string;
+	dependsOnNodeId: string;
+	reason: string;
+}
+
+/**
+ * The Plane leg's refs (design: wave2-design.md §3.2), recorded only after read-back
+ * verification. `steps` is keyed by stepKey(nodeId, step) = `${nodeId}.${step}` for graph
+ * plans and `${phaseId}.${taskId}` for milestone plans. A milestone materialisation
+ * carries no register card, so `task` is absent there; `nodes` then holds phase issues.
+ */
+export interface PlaneTrackRefs {
+	project?: PlaneRef;
+	/** The graph's register card (graph plans only). */
+	task?: PlaneRef;
+	nodes: Record<string, PlaneRef>;
+	steps: Record<string, PlaneRef>;
+	/** Plane dependency links deferred because an endpoint had no verified ref (§3.5). */
+	pendingLinks?: PendingLink[];
+	/** Set when the leg stopped early on a plan/entitlement limit (e.g. a 402). */
+	degraded?: boolean;
+	errors: string[];
+}
 
 export interface TrackingRefs {
 	graphId: string;
@@ -81,6 +108,8 @@ export interface TrackingRefs {
 	/** `steps` is keyed by stepKey(nodeId, step) = `${nodeId}.${step}`. */
 	linear: { nodes: Record<string, IssueRef>; steps: Record<string, IssueRef> };
 	notion: { taskUrl?: string; nodes: Record<string, string>; steps: Record<string, string> };
+	/** The Plane leg's refs, present only when Plane is configured (§3.2). */
+	plane?: PlaneTrackRefs;
 	/**
 	 * Linear `blockedBy` links still to make, by node id: the ids of the dependencies that had no issue when the node's issue
 	 * was created. A later run adds each link to the existing issue once the dependency has one, then drops it from here.

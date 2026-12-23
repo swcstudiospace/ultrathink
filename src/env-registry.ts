@@ -426,6 +426,39 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"Set to 1 so ultrathink-mcp serve writes relay log lines to stderr.",
 		{ reader: "raw" },
 	),
+
+	// Plane: src/mcp/plane/*.ts, src/track/plane.ts.
+	row(
+		"stack",
+		"plane",
+		"string",
+		"PLANE_API_KEY",
+		"Plane API key for the first-party Plane MCP server and tracker leg; the stored key (auth set-key plane) wins over this.",
+		{ secret: true },
+	),
+	row(
+		"stack",
+		"plane",
+		"string",
+		"PLANE_WORKSPACE_SLUG",
+		"Plane workspace slug; wins over the plane.workspace config value.",
+	),
+	row(
+		"stack",
+		"plane",
+		"url",
+		"PLANE_BASE_URL",
+		"Plane API base URL; wins over the plane.baseUrl config value.",
+		{ default: "https://api.plane.so", urlPolicy: "http" },
+	),
+	row(
+		"stack",
+		"plane",
+		"string",
+		"PLANE_WEBHOOK_SECRET",
+		"Plane webhook signing secret the receiver verifies deliveries against.",
+		{ secret: true },
+	),
 	row(
 		"plugin",
 		"debug",

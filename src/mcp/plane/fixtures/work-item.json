@@ -1,0 +1,13 @@
+{
+	"id": "9d8c7b6a-5f4e-4d3c-2b1a-0f9e8d7c6b5a",
+	"name": "Register: graph g-abc",
+	"identifier": "UTGRAPH-1",
+	"sequence_id": 1,
+	"description_html": "<p>The graph's tracking card.</p>",
+	"state_id": "11111111-2222-3333-4444-555555555555",
+	"parent_id": null,
+	"label_ids": ["aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"],
+	"priority": "medium",
+	"external_id": "ut:graph:g-abc",
+	"external_source": "ultrathink"
+}

@@ -13,7 +13,14 @@ import type { ThoughtGraph } from "../think/types.ts";
 import { abortableSleep } from "../resilience/sleep.ts";
 import type { TimerPort } from "../shared.ts";
 import { createTracking, platformTimers, stepKey, type ToolCaller } from "./create.ts";
-import type { TrackPlan, TrackingRefs } from "./types.ts";
+import type { TrackPlan, TrackingRefs, TrackingStatus } from "./types.ts";
+import {
+	PLANE_BASE_URL_ENV,
+	PLANE_WORKSPACE_SLUG_ENV,
+	PlaneClient,
+	resolvePlaneKey,
+} from "../mcp/plane/client.ts";
+import { materialiseTrackPlan } from "./plane.ts";
 import { notionPageId } from "../mcp/notion-db.ts";
 import { isCorrelationId } from "../workflow/correlation.ts";
 import { protectedPathGate } from "../workflow/protected-paths.ts";
@@ -119,6 +126,68 @@ function parseRpcBody(text: string): unknown {
 	}
 	return last;
 }
+/** Combines per-leg statuses: all complete ⇒ complete, all failed ⇒ failed, else partial. */
+function combineStatus(...statuses: TrackingStatus[]): TrackingStatus {
+	if (statuses.every((status) => status === "complete")) return "complete";
+	if (statuses.every((status) => status === "failed")) return "failed";
+	return "partial";
+}
+
+/**
+ * The gateway's Plane leg: materialise the plan into the workspace's register project
+ * (Flow A, §3.3) and merge the verified refs into the base refs. A Plane failure degrades
+ * only this leg — it is caught, noted on the refs and never thrown (§3.7).
+ */
+async function runPlaneLeg(
+	base: TrackingRefs,
+	plan: TrackPlan,
+	client: PlaneClient,
+	opts: {
+		deadlineMs?: number;
+		onRef?: (refs: TrackingRefs) => Promise<void> | void;
+		log: (message: string) => void;
+	},
+): Promise<TrackingRefs> {
+	try {
+		const outcome = await materialiseTrackPlan(
+			client,
+			plan,
+			{ kind: "register" },
+			{
+				...(opts.deadlineMs !== undefined ? { deadlineMs: opts.deadlineMs } : {}),
+				...(opts.onRef
+					? {
+							onRef: async (planeRefs) => {
+								await opts.onRef?.({
+									...base,
+									plane: planeRefs,
+									updatedAt: Date.now(),
+								});
+							},
+						}
+					: {}),
+			},
+		);
+		return {
+			...base,
+			status: combineStatus(base.status, outcome.status),
+			plane: outcome.plane,
+			errors: [...base.errors, ...outcome.plane.errors.map((error) => `plane: ${error}`)],
+			updatedAt: Date.now(),
+		};
+	} catch (error) {
+		const message = `plane: ${lookupError(error)}`;
+		opts.log(`tracker: ${message}`);
+		return {
+			...base,
+			status: combineStatus(base.status, "failed"),
+			plane: { nodes: {}, steps: {}, errors: [message] },
+			errors: [...base.errors, message],
+			updatedAt: Date.now(),
+		};
+	}
+}
+
 /**
  * Undefined when neither `linear.team` nor `notion.dataSourceUrl` is configured; an unconfigured provider is never
  * contacted and never reported. For a configured one, a credential lookup that fails (corrupt store, lock, refresh) is
@@ -148,7 +217,29 @@ export function createGatewayTracker(
 	if (dataSource !== "" && notionDataSource === "")
 		log("tracker: notion.dataSourceUrl is not a Notion data source id; Notion tracking is off");
 	const substrateUrl = (deps.substrateUrl ?? process.env.ULTRATHINK_SUBSTRATE_MCP_URL ?? "").trim();
-	if (!linearTeam && !notionDataSource && !substrateUrl) return undefined;
+	// The Plane leg (§3.7): configured by a workspace slug (env wins over config) plus a
+	// resolvable API key. An unconfigured Plane is never contacted and never reported; a
+	// slug without a key is reported on the refs, like a credential error on the other legs.
+	const planeSlug = (process.env[PLANE_WORKSPACE_SLUG_ENV] ?? config.plane?.workspace ?? "").trim();
+	const planeKey = planeSlug
+		? resolvePlaneKey(deps.storePath ?? defaultStorePath(), process.env)
+		: undefined;
+	const planeClient =
+		planeSlug && planeKey
+			? new PlaneClient(
+					{
+						baseUrl:
+							(process.env[PLANE_BASE_URL_ENV] ?? config.plane?.baseUrl ?? "").trim() ||
+							"https://api.plane.so",
+						workspaceSlug: planeSlug,
+						apiKey: planeKey.key,
+					},
+					{ ...(deps.fetch ? { fetch: deps.fetch } : {}) },
+				)
+			: undefined;
+	const planeKeyError =
+		planeSlug && !planeKey ? "plane: api key not set (auth set-key plane)" : undefined;
+	if (!linearTeam && !notionDataSource && !substrateUrl && !planeSlug) return undefined;
 	return async ({ plan, graph, existing, degradedNodes, signal, progress, onRef }) => {
 		if (signal?.aborted) return undefined;
 		const clientDeps = { storePath: deps.storePath ?? defaultStorePath(), fetch: deps.fetch };
@@ -218,15 +309,43 @@ export function createGatewayTracker(
 				linearAuth?.header === undefined &&
 				notionAuth?.header === undefined &&
 				substrate === undefined
-			)
+			) {
+				// No MCP leg can run; the Plane leg (a direct API client, no MCP credential)
+				// still can. Without it there is nothing to track with: undefined, as before.
+				if (!planeSlug) return undefined;
+				const skeleton: TrackingRefs = {
+					graphId: plan.graphId,
+					status: "failed",
+					linear: { nodes: {}, steps: {} },
+					notion: { nodes: {}, steps: {} },
+					errors: [],
+					updatedAt: Date.now(),
+				};
+				if (planeClient) {
+					return await runPlaneLeg(skeleton, plan, planeClient, {
+						...(budgetMs > 0 ? { deadlineMs: remainingMs } : {}),
+						...(onRef ? { onRef } : {}),
+						log,
+					});
+				}
+				if (planeKeyError) {
+					log(`tracker: ${planeKeyError}`);
+					return {
+						...skeleton,
+						status: "partial",
+						plane: { nodes: {}, steps: {}, errors: [planeKeyError] },
+						errors: [planeKeyError],
+					};
+				}
 				return undefined;
+			}
 			const linear =
 				linearAuth?.header === undefined ? undefined : createMcpClient("linear", clientDeps);
 			const notion =
 				notionAuth?.header === undefined ? undefined : createMcpClient("notion", clientDeps);
 			if (linear) clients.push(linear);
 			if (notion) clients.push(notion);
-			return await createTracking(plan, graph, existing, {
+			const base = await createTracking(plan, graph, existing, {
 				linear,
 				notion,
 				...(linearTeam ? { linearTeam } : {}),
@@ -243,6 +362,24 @@ export function createGatewayTracker(
 				progress,
 				...(onRef ? { onRef } : {}),
 			});
+			if (planeClient) {
+				return await runPlaneLeg(base, plan, planeClient, {
+					...(budgetMs > 0 ? { deadlineMs: Math.max(0, budgetMs - (Date.now() - startedAt)) } : {}),
+					...(onRef ? { onRef } : {}),
+					log,
+				});
+			}
+			if (planeKeyError) {
+				log(`tracker: ${planeKeyError}`);
+				return {
+					...base,
+					status: combineStatus(base.status, "partial"),
+					plane: { nodes: {}, steps: {}, errors: [planeKeyError] },
+					errors: [...base.errors, planeKeyError],
+					updatedAt: Date.now(),
+				};
+			}
+			return base;
 		} catch (error) {
 			log(`tracker: setup failed: ${lookupError(error)}`);
 			return undefined;

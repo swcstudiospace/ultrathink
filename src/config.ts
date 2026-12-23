@@ -30,7 +30,13 @@ import { mergeMuse } from "./config/muse.ts";
 import { mergeUplift } from "./config/uplift.ts";
 import { mergeThink } from "./config/think.ts";
 import { mergeHitl, tightenHitl } from "./config/hitl.ts";
-import { mergeLinear, mergeNotion, mergeTrack, tightenTrack } from "./config/tracking.ts";
+import {
+	mergeLinear,
+	mergeNotion,
+	mergePlane,
+	mergeTrack,
+	tightenTrack,
+} from "./config/tracking.ts";
 import { mergeShip, tightenShip } from "./config/ship.ts";
 import { mergeDecisions } from "./config/decisions.ts";
 import { mergeGateway, mergeHindsight, mergeRagflow, mergeSubstrate } from "./config/services.ts";
@@ -96,6 +102,17 @@ export interface LinearConfig {
 
 const DEFAULT_LINEAR_CONFIG: LinearConfig = {
 	team: "",
+};
+
+export interface PlaneConfig {
+	/** Plane workspace slug that Issues/Sub-Issues are materialised into; "" = Plane tracking not configured. */
+	workspace: string;
+	/** Plane API base URL override (self-hosted Plane); "" = the cloud default. */
+	baseUrl?: string;
+}
+
+export const DEFAULT_PLANE_CONFIG: PlaneConfig = {
+	workspace: "",
 };
 
 export interface TrackConfig {
@@ -221,6 +238,7 @@ export interface UltrathinkConfig {
 	think: ThinkConfig;
 	notion: NotionConfig;
 	linear: LinearConfig;
+	plane: PlaneConfig;
 	track: TrackConfig;
 	muse: MuseConfig;
 	ship: ShipConfig;
@@ -282,6 +300,7 @@ export function defaultConfig(): UltrathinkConfig {
 		hitl: { ...DEFAULT_HITL_CONFIG },
 		notion: { ...DEFAULT_NOTION_CONFIG },
 		linear: { ...DEFAULT_LINEAR_CONFIG },
+		plane: { ...DEFAULT_PLANE_CONFIG },
 		track: { ...DEFAULT_TRACK_CONFIG },
 		ship: {
 			...DEFAULT_SHIP_CONFIG,
@@ -341,6 +360,8 @@ export function mergeConfig(
 			options.project === true ? base.notion : mergeNotion(asRecord(file.notion), base.notion),
 		linear:
 			options.project === true ? base.linear : mergeLinear(asRecord(file.linear), base.linear),
+		// The same rule covers plane.workspace: a repository file never chooses the Plane workspace either.
+		plane: options.project === true ? base.plane : mergePlane(asRecord(file.plane), base.plane),
 		track:
 			options.project === true
 				? tightenTrack(asRecord(file.track), base.track)

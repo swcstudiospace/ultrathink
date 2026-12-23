@@ -61,12 +61,15 @@ import type { RedirectPlan, Run } from "./redirect.ts";
 import { runStdioRelay } from "./relay.ts";
 import type { RelayAuth } from "./relay.ts";
 import { storePath } from "./store.ts";
+import { resolvePlaneClient } from "./plane/client.ts";
+import { runPlaneMcpServer } from "./plane/server.ts";
 
 const USAGE = `usage:
-  ultrathink-mcp serve <notion|linear|greptile>
+  ultrathink-mcp serve <notion|linear|greptile|plane>
   ultrathink-mcp auth status [--json]
   ultrathink-mcp auth set-key <provider> (--stdin | --env-file <path> --var <NAME>)
   (openrouter, hindsight, ragflow and coderabbit are API-key only: set-key, status and logout; never serve, check or login)
+  (plane is API-key only too, but first-party: serve plane and check plane run the built-in Plane server, never a relay)
   (the openrouter key is Jev's alone: stored in the credential store, with ULTRATHINK_OPENROUTER_KEY as the fallback)
   ultrathink-mcp auth login <provider> [--port <n>] [--redirect <url>] [--tailscale] [--no-listen]
   ultrathink-mcp auth logout <provider>
@@ -525,6 +528,79 @@ export interface CliSeams {
 	tracker?: (config: UltrathinkConfig) => Tracker | undefined;
 	/** Test seam for one provider check (default: the real relay-based check). */
 	checkOne?: (id: McpProviderId, deps: AuthDeps) => Promise<number>;
+	/** Test seam for the first-party Plane server run (default: resolve settings, then serve). */
+	servePlane?: (deps: AuthDeps) => Promise<void>;
+	/** Test seam for the Plane check leg (default: the real read-only probe). */
+	checkPlane?: (
+		deps: AuthDeps,
+		opts: { explicit: boolean },
+	) => Promise<PlaneCheckOutcome | undefined>;
+}
+
+/** One Plane check result line, or undefined when an unconfigured Plane stays silent. */
+export interface PlaneCheckOutcome {
+	ok: boolean;
+	line: string;
+}
+
+/**
+ * The Plane check leg: a read-only probe (workspace read + project roster size) through
+ * the first-party client. An unconfigured Plane is silent on a bare `check` and reported
+ * only when named explicitly — the same rule the tracker legs follow.
+ */
+export async function checkPlane(
+	deps: AuthDeps,
+	opts: { explicit: boolean },
+): Promise<PlaneCheckOutcome | undefined> {
+	let config: UltrathinkConfig;
+	try {
+		config = loadConfig([userConfigPath()]);
+	} catch {
+		config = loadConfig([]);
+	}
+	const resolution = resolvePlaneClient({
+		configWorkspace: config.plane.workspace,
+		...(config.plane.baseUrl ? { configBaseUrl: config.plane.baseUrl } : {}),
+		storePath: deps.storePath,
+		...(deps.fetch ? { deps: { fetch: deps.fetch } } : {}),
+	});
+	if (!resolution.ok) {
+		return opts.explicit ? { ok: false, line: `plane: FAIL ${resolution.reason}` } : undefined;
+	}
+	try {
+		const workspace = await resolution.client.getWorkspace();
+		const projects = await resolution.client.listProjects();
+		return {
+			ok: true,
+			line: `plane: OK workspace ${workspace.slug} (${projects.length} projects)`,
+		};
+	} catch (error) {
+		return {
+			ok: false,
+			line: `plane: FAIL ${error instanceof Error ? error.message : String(error)}`,
+		};
+	}
+}
+
+/** Serves the first-party Plane MCP server; an unconfigured Plane is a clear, secret-free error. */
+async function servePlane(deps: AuthDeps): Promise<void> {
+	let config: UltrathinkConfig;
+	try {
+		config = loadConfig([userConfigPath()]);
+	} catch {
+		config = loadConfig([]);
+	}
+	const resolution = resolvePlaneClient({
+		configWorkspace: config.plane.workspace,
+		...(config.plane.baseUrl ? { configBaseUrl: config.plane.baseUrl } : {}),
+		storePath: deps.storePath,
+	});
+	if (!resolution.ok) throw new Error(resolution.reason);
+	const debug = process.env.ULTRATHINK_MCP_DEBUG === "1";
+	await runPlaneMcpServer({
+		client: resolution.client,
+		log: debug ? (message) => err(`ultrathink-mcp[plane]: ${message}`) : undefined,
+	});
 }
 
 /** The effective ship reviewer and its credential readiness, for the final `auth status` line. */
@@ -565,6 +641,11 @@ export async function main(argv: string[], seams: CliSeams = {}): Promise<number
 	const deps: AuthDeps = { storePath: storePath() };
 	try {
 		if (command === "serve") {
+			// Plane is first-party: its server is built in, dispatched ahead of the relay branch.
+			if (rest[0] === "plane") {
+				await (seams.servePlane ?? servePlane)(deps);
+				return 0;
+			}
 			const id = mcpProvider(rest[0]);
 			const debug = process.env.ULTRATHINK_MCP_DEBUG === "1";
 			await runStdioRelay({
@@ -577,7 +658,10 @@ export async function main(argv: string[], seams: CliSeams = {}): Promise<number
 			return 0;
 		}
 		if (command === "check") {
-			const ids = rest.length ? rest.map(mcpProvider) : MCP_PROVIDER_IDS;
+			const explicitPlane = rest.includes("plane");
+			const ids = rest.length
+				? rest.filter((value) => value !== "plane").map(mcpProvider)
+				: MCP_PROVIDER_IDS;
 			const check = seams.checkOne ?? checkOne;
 			let failed = false;
 			for (const id of ids) {
@@ -588,6 +672,15 @@ export async function main(argv: string[], seams: CliSeams = {}): Promise<number
 					failed = true;
 					out(`${id}: FAIL ${error instanceof Error ? error.message : String(error)}`);
 				}
+			}
+			// The Plane leg rides along on a bare check only when configured; named
+			// explicitly it always reports (checkPlane decides which).
+			const planeOutcome = await (seams.checkPlane ?? checkPlane)(deps, {
+				explicit: explicitPlane,
+			});
+			if (planeOutcome) {
+				out(planeOutcome.line);
+				if (!planeOutcome.ok) failed = true;
 			}
 			return failed ? 1 : 0;
 		}
