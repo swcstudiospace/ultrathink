@@ -1,1 +1,2 @@
-KB Sync ProofEdited on the Page side in proof step 2.
+# KB Sync Proof
+Edited on the Page side in proof step 2b.
