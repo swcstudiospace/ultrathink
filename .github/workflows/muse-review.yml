@@ -44,7 +44,7 @@ jobs:
   muse-review:
     name: Ultrathink Muse Review
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_REVIEW_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 360
     env:
       # TREX runner-host opt-in (SPE-51265, amended design): the rung
@@ -302,7 +302,7 @@ jobs:
   hosted-swarm-experiment:
     name: Hosted Swarm Shadow Experiment (SPK-42-01)
     if: github.event_name == 'workflow_dispatch' && inputs.hosted_swarm == 'on'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_REVIEW_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 50
     permissions:
       contents: read
