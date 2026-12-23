@@ -82,9 +82,17 @@ export function continuumEnabled(env: Record<string, string | undefined>): boole
 	return env.ULTRATHINK_REVIEW_CONTINUUM?.trim().toLowerCase() !== "off";
 }
 
-/** Scores of the finished reviews since the last wave ended or began. */
+const logins = (value: string | undefined): string[] | undefined => {
+	const parts = value?.split(",").map((v) => v.trim()).filter(Boolean);
+	return parts && parts.length > 0 ? parts : undefined;
+};
+
+/** Scores of finished reviews since the last wave ended (its HOLD/LAND entry). */
 function scoresSinceWave(entries: readonly ContinuumEntry[]): RoundScore[] {
-	const from = entries.findLastIndex((entry) => entry.node.startsWith("wave-"));
+	const from = entries.findLastIndex(
+		(entry) =>
+			entry.node.startsWith("wave-") && (entry.type === "HOLD" || entry.type === "LAND"),
+	);
 	return entries
 		.slice(from + 1)
 		.flatMap((entry) =>
@@ -103,9 +111,21 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 	const order = waveSurfaces(input.env);
 	const limits = waveLimits(input.env);
 	const at = () => new Date(input.now()).toISOString();
+	const ownerLogins = logins(input.env.ULTRATHINK_WAVE_OWNER_LOGINS);
+	const museAuthors = logins(input.env.ULTRATHINK_WAVE_MUSE_AUTHORS);
+	const duetAuthors = logins(input.env.ULTRATHINK_WAVE_DUET_AUTHORS);
 	foldWaveComments(continuum, input.comments ?? [], {
 		order,
 		authorised: input.authorised,
+		...(ownerLogins ? { ownerLogins } : {}),
+		...((museAuthors || duetAuthors)
+			? {
+					surfaceAuthors: {
+						...(museAuthors ? { muse: museAuthors } : {}),
+						...(duetAuthors ? { duet: duetAuthors } : {}),
+					},
+				}
+			: {}),
 		head: input.head,
 		at: at(),
 	});
@@ -125,8 +145,9 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 		},
 		stall() {
 			// The loop only stops early to hand off: with waves off there is nobody
-			// to take the PR, so it keeps going until it converges.
-			if (!latest || order.length === 0) return undefined;
+			// to take the PR, so it keeps going until it converges. A passed latest
+			// review never stalls, and evidence must be the latest review's own.
+			if (!latest || latest.passed || order.length === 0) return undefined;
 			return stallSignal(
 				{
 					scores: scoresSinceWave(continuum.entries),

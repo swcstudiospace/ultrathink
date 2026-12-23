@@ -38,7 +38,10 @@ function pullRequest() {
 			return ok();
 		}
 		if (argv[1] === "pr" && argv[2] === "comment") {
-			comments.push({ id: comments.length + 1, author: "owner", body: opts?.stdin ?? "" });
+			const body = opts?.stdin ?? "";
+			const author =
+				body.includes("review-continuum:claim") && body.includes(" muse") ? "muse" : "owner";
+			comments.push({ id: comments.length + 1, author, body });
 			return ok();
 		}
 		if (path.endsWith("/comments")) {

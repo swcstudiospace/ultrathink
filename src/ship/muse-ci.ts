@@ -1667,6 +1667,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 		const gate = mergeGate({ config, status: fresh, latest });
 		const pushedThisRun = finalHead !== startHead;
+		if (fresh.mergeable === "CONFLICTING") {
+			waveUnlessSuspended("merge_conflict", "The branch conflicts with its base.", finalHead);
+			return {
+				status: "blocked",
+				headSha: finalHead,
+				rounds,
+				reason: "merge held: the branch conflicts with its base",
+			};
+		}
 		const armAndReport = (reason: string): MuseCiOutcome => {
 			const armed = arm({ prNumber: input.prNumber, method: config.mergeMethod });
 			if (!armed.ok) return { status: "failed", headSha: finalHead, rounds, reason: armed.error };
@@ -1866,7 +1875,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		/** Why the PR waves out; absent for a stop that a rerun can clear. */
 		wave?: WaveTrigger;
 	}): void => {
-		const wave = input2.wave ? waveUnlessSuspended(input2.wave, input2.reason, head) : undefined;
+		const waved = input2.wave ? waveUnlessSuspended(input2.wave, input2.reason, head) : undefined;
+		const wave = waved ?? (input2.wave ? advisory((session) => session.wave()) : undefined);
 		if (wave?.assignee && wave.assignee !== "muse") {
 			// The Session Lane queue is Muse's: another assignee is reached by label.
 			stopNote = `${input2.reason} Waved to ${assigneeName(wave.assignee)} (${wave.id}).`;
@@ -3319,7 +3329,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		},
 		passes: (result) => reviewPasses(config, result),
 		detail: (result) => result.error,
-		stop: () => advisory((session) => session.stall())?.reason,
+		stop: () =>
+			fixLoopSuspended(run, input.cwd, input.repo, input.prNumber, timeoutMs)
+				? undefined
+				: advisory((session) => session.stall())?.reason,
 	});
 	if (loop.status !== "passed") {
 		// Never a silent stop: the convergence exit is stated plainly in the
@@ -3343,7 +3356,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				? {}
 				: { wave: stall?.trigger ?? (cycling ? "recurrence" : "fixer_stopped") }),
 			kind: cycling ? "cycling" : "converge_stop",
-			reason: stopNote,
+			reason: stall ? `${stall.reason} ${stopNote}` : stopNote,
 			rounds: loop.rounds,
 			evidence: {
 				rounds: loop.rounds.length,

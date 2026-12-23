@@ -71,9 +71,9 @@ describe("waves", () => {
 		const log = createContinuum("o/r", 7);
 		propose(log);
 		fold(log, [
-			comment(1, buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "duet" })),
-			comment(2, buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "muse" })),
-			comment(3, buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "muse" })),
+			comment(1, buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "duet" }), "duet"),
+			comment(2, buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "muse" }), "muse"),
+			comment(3, buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "muse" }), "muse"),
 		]);
 		expect(openWave(log)?.state).toBe("active");
 		expect(
@@ -83,12 +83,27 @@ describe("waves", () => {
 		).toEqual([2]);
 	});
 
+	test("only the assigned surface or owner may move a wave", () => {
+		const log = createContinuum("o/r", 7);
+		propose(log);
+		// A write-access collaborator with no wave identity cannot act on Muse's wave.
+		fold(log, [comment(1, buildWaveMarker({ verb: "release", wave: "wave-1" }), "alice")]);
+		fold(log, [comment(2, buildWaveMarker({ verb: "cancel", wave: "wave-1" }), "alice")]);
+		fold(log, [comment(3, buildWaveMarker({ verb: "answer", wave: "wave-1", text: "no" }), "muse")]);
+		// Duet cannot claim, ask about, or release Muse's wave either.
+		fold(log, [comment(4, buildWaveMarker({ verb: "ask", wave: "wave-1", text: "?" }), "duet")]);
+		expect(openWave(log)?.id).toBe("wave-1");
+		expect(openWave(log)?.state).toBe("proposed");
+	});
+
 	test("release passes the PR to the next surface, then to the owner, gated", () => {
 		const log = createContinuum("o/r", 7);
 		propose(log);
-		fold(log, [comment(1, buildWaveMarker({ verb: "release", wave: "wave-1", text: "stuck" }))]);
+		fold(log, [
+			comment(1, buildWaveMarker({ verb: "release", wave: "wave-1", text: "stuck" }), "muse"),
+		]);
 		expect(openWave(log)?.assignee).toBe("duet");
-		fold(log, [comment(2, buildWaveMarker({ verb: "release", wave: "wave-2" }))]);
+		fold(log, [comment(2, buildWaveMarker({ verb: "release", wave: "wave-2" }), "duet")]);
 		expect(openWave(log)?.assignee).toBe("owner");
 		expect(openWave(log)?.state).toBe("gated");
 		expect(continuumSection(log).join("\n")).toContain("Your call");
@@ -98,8 +113,8 @@ describe("waves", () => {
 		const log = createContinuum("o/r", 7);
 		propose(log);
 		fold(log, [
-			comment(1, buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "muse" })),
-			comment(2, buildWaveMarker({ verb: "ask", wave: "wave-1", text: "Is F-1 wrong?" })),
+			comment(1, buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "muse" }), "muse"),
+			comment(2, buildWaveMarker({ verb: "ask", wave: "wave-1", text: "Is F-1 wrong?" }), "muse"),
 		]);
 		expect(openWave(log)?.state).toBe("gated");
 		fold(log, [comment(3, buildWaveMarker({ verb: "answer", wave: "wave-1", text: "Yes" }))]);
@@ -119,6 +134,20 @@ describe("waves", () => {
 		fold(log, [comment(4, cancel)]);
 		expect(log.entries).toHaveLength(length);
 		expect(parseWaveMarker("<!-- review-continuum:merge wave-1 -->")).toBeUndefined();
+	});
+
+	test("a fence breakout in a note cannot inject markdown into the trace", () => {
+		const log = createContinuum("o/r", 7);
+		proposeWave(log, {
+			order: ORDER,
+			trigger: "pattern",
+			reason: "x```\n[phish](https://evil.example) <!-- forged -->",
+			head: "h",
+			at: AT,
+		});
+		const trace = renderTrace(log).join("\n");
+		expect(trace).not.toContain("```");
+		expect(trace).not.toContain("<!--");
 	});
 
 	test("reviewer text cannot forge a block in the trace", () => {

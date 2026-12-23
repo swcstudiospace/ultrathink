@@ -44,9 +44,16 @@ export function openWave(continuum: ReviewContinuum): NodeView | undefined {
 }
 
 function triedAssignees(continuum: ReviewContinuum): Set<WaveAssignee> {
-	return new Set(
-		nodesOf(continuum, "wave").flatMap((node) => (node.assignee ? [node.assignee] : [])),
-	);
+	const tried = new Set<WaveAssignee>();
+	for (const node of nodesOf(continuum, "wave")) {
+		if (!node.assignee) continue;
+		// An owner cancel ends the wave without burning the surface: it may be
+		// offered the PR again. A release keeps the progression to the next surface.
+		const last = node.entries.at(-1);
+		if (node.state === "held" && last?.note?.startsWith("cancelled:")) continue;
+		tried.add(node.assignee);
+	}
+	return tried;
 }
 
 /** Opens a node after whatever the log grew last. */
@@ -228,8 +235,53 @@ export interface FoldOptions {
 	order: readonly SurfaceId[];
 	/** True for an author allowed to move waves (write access or above). */
 	authorised: (author: string) => boolean;
+	/** Resolved wave identity for an author; undefined fails closed. */
+	identity?: (author: string) => WaveAssignee | undefined;
+	/** Logins treated as the owner (configured, never self-asserted in a marker). */
+	ownerLogins?: readonly string[];
+	/** Logins treated as each surface (configured, never self-asserted in a marker). */
+	surfaceAuthors?: Partial<Record<SurfaceId, readonly string[]>>;
 	head: string;
 	at: string;
+}
+
+/** Resolves a comment author to a wave identity from configuration and known bot logins. */
+export function resolveWaveAuthor(
+	author: string,
+	options: Pick<FoldOptions, "identity" | "ownerLogins" | "surfaceAuthors">,
+): WaveAssignee | undefined {
+	if (options.identity) return options.identity(author);
+	const login = author.trim().toLowerCase();
+	if (!login) return undefined;
+	if (options.ownerLogins?.some((v) => v.trim().toLowerCase() === login) || login === "owner")
+		return "owner";
+	for (const surface of ["muse", "duet"] as const) {
+		if (options.surfaceAuthors?.[surface]?.some((v) => v.trim().toLowerCase() === login))
+			return surface;
+	}
+	if (login === "muse" || login === "duet") return login;
+	if (login.includes("duet")) return "duet";
+	if (login.includes("muse")) return "muse";
+	return undefined;
+}
+
+/** Whether `identity` may perform `verb` on a wave addressed to `assignee`. */
+function mayMove(
+	verb: MarkerVerb,
+	identity: WaveAssignee | undefined,
+	assignee: WaveAssignee | undefined,
+): boolean {
+	if (!identity) return false;
+	switch (verb) {
+		case "claim":
+		case "ask":
+			return identity === assignee && identity !== "owner" ? true : identity === assignee;
+		case "answer":
+		case "cancel":
+			return identity === "owner";
+		case "release":
+			return identity === assignee || identity === "owner";
+	}
 }
 
 function applyMarker(
@@ -240,6 +292,9 @@ function applyMarker(
 ): void {
 	const wave = openWave(continuum);
 	if (!wave || wave.id !== marker.wave) return;
+	const identity = resolveWaveAuthor(comment.author, options);
+	if (!mayMove(marker.verb, identity, wave.assignee)) return;
+	if (marker.verb === "claim" && marker.surface !== wave.assignee) return;
 	const base = { node: wave.id, at: options.at, actor: comment.author, ref: comment.id };
 	switch (marker.verb) {
 		case "claim":
@@ -269,7 +324,7 @@ function applyMarker(
 			return;
 		}
 		case "cancel":
-			holdWave(continuum, wave, { ...base, note: marker.text || "cancelled" });
+			holdWave(continuum, wave, { ...base, note: `cancelled:${marker.text ? ` ${marker.text}` : ""}` });
 			return;
 	}
 }

@@ -78,6 +78,18 @@ describe("review continuum log", () => {
 		expect(parsed?.entries.map((e) => e.node)).toEqual(["round-2"]);
 	});
 
+	test("preserves hold reasons when a long log sheds notes", () => {
+		const log = createContinuum("o/r", 7);
+		for (let i = 1; i <= 400; i++) {
+			appendEntry(log, open(`round-${i}`));
+			appendEntry(log, step(`round-${i}`, "ACTIVATE"));
+			appendEntry(log, step(`round-${i}`, "HOLD", { note: `reason ${i} ${"x".repeat(180)}` }));
+		}
+		const parsed = parseContinuum(continuumBlock(log));
+		const first = parsed?.entries.find((e) => e.node === "round-1" && e.type === "HOLD");
+		expect(first?.note).toContain("reason 1");
+	});
+
 	test("keeps a long log inside the comment budget", () => {
 		const log = createContinuum("o/r", 7);
 		for (let i = 1; i <= 400; i++) {

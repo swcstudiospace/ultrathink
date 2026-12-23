@@ -201,20 +201,34 @@ function encode(continuum: ReviewContinuum): string {
 	return gzipSync(Buffer.from(JSON.stringify(continuum), "utf8")).toString("base64");
 }
 
+/** Entries whose note carries a reason or question that must survive shedding. */
+const REASON_TYPES: ReadonlySet<string> = new Set(["GATE", "GATE_REJECT", "HOLD", "BLOCK"]);
+
 /** The hidden HTML comment carrying the log inside the verdict comment. */
 export function continuumBlock(continuum: ReviewContinuum): string {
 	let encoded = encode(continuum);
 	if (encoded.length > BLOCK_LIMIT) {
-		// Keep every transition; shed the free text of all but the newest entries.
+		// Keep every transition; shed free text of all but the newest entries,
+		// except reason/question notes, which traceability depends on.
 		const keepFrom = continuum.entries.length - 20;
-		encoded = encode({
-			...continuum,
-			entries: continuum.entries.map((entry, index) => {
-				if (index >= keepFrom) return entry;
-				const { note: _note, ...rest } = entry;
-				return rest;
-			}),
-		});
+		const shed = (limitReason: number) =>
+			encode({
+				...continuum,
+				entries: continuum.entries.map((entry, index) => {
+					if (index >= keepFrom || entry.note === undefined) return entry;
+					if (REASON_TYPES.has(entry.type)) {
+						return limitReason >= entry.note.length
+							? entry
+							: { ...entry, note: entry.note.slice(0, limitReason) };
+					}
+					const { note: _note, ...rest } = entry;
+					return rest;
+				}),
+			});
+		encoded = shed(Number.MAX_SAFE_INTEGER);
+		// Still too large: shorten older reason notes rather than dropping them.
+		if (encoded.length > BLOCK_LIMIT) encoded = shed(48);
+		if (encoded.length > BLOCK_LIMIT) encoded = shed(0);
 	}
 	return `<!-- ${CONTINUUM_MARKER} ${encoded} -->`;
 }

@@ -41,6 +41,24 @@ describe("stall signal", () => {
 		expect(signal?.reason).toContain("F-1");
 	});
 
+	test("recurrence counts ledger rounds, not the scores array length", () => {
+		// Ledger rounds need not start at 1 or match scores.length (scores are
+		// since the last wave; the ledger round is global). Round 13 vs raised
+		// at 10 is three reviews later even with only two scores on record.
+		const signal = stallSignal({
+			scores: [s(3, 2), s(3, 2)],
+			latest: { round: 13, raised: [finding("F-1", 10)] },
+			history: [finding("F-1", 10)],
+		});
+		expect(signal?.trigger).toBe("recurrence");
+		const early = stallSignal({
+			scores: [s(0, 9), s(1, 7), s(2, 5), s(3, 4)],
+			latest: { round: 12, raised: [finding("F-1", 10)] },
+			history: [finding("F-1", 10)],
+		});
+		expect(early).toBeUndefined();
+	});
+
 	test("waves a file that keeps producing the same kind of finding", () => {
 		const history = [
 			finding("F-1", 1, "a.ts"),

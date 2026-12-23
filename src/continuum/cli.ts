@@ -117,7 +117,8 @@ function readComments(deps: CliDeps, { repo, pr }: Target): WaveComment[] {
 function canWrite(deps: CliDeps, repo: string): (author: string) => boolean {
 	const cache = new Map<string, boolean>();
 	return (author) => {
-		let allowed = cache.get(author);
+		const key = author.trim().toLowerCase();
+		let allowed = cache.get(key);
 		if (allowed === undefined) {
 			const done = deps.run(
 				[
@@ -129,8 +130,9 @@ function canWrite(deps: CliDeps, repo: string): (author: string) => boolean {
 				],
 				{},
 			);
-			allowed = done.exitCode === 0 && /^(admin|maintain|write)$/.test(done.stdout.trim());
-			cache.set(author, allowed);
+			allowed =
+				done.exitCode === 0 && /^(admin|maintain|write)$/.test(done.stdout.trim().toLowerCase());
+			cache.set(key, allowed);
 		}
 		return allowed;
 	};
@@ -149,11 +151,28 @@ function load(deps: CliDeps, at: Target): Loaded {
 		repo: at.repo,
 		prNumber: at.pr,
 	});
+	const parsed = verdict ? parseContinuum(verdict) : undefined;
 	const continuum =
-		(verdict ? parseContinuum(verdict) : undefined) ?? createContinuum(at.repo, at.pr);
+		parsed && parsed.repo === at.repo && parsed.pr === at.pr
+			? parsed
+			: createContinuum(at.repo, at.pr);
+	const logins = (v: string | undefined) =>
+		v?.split(",").map((s) => s.trim()).filter(Boolean);
+	const ownerLogins = logins(deps.env.ULTRATHINK_WAVE_OWNER_LOGINS);
+	const museAuthors = logins(deps.env.ULTRATHINK_WAVE_MUSE_AUTHORS);
+	const duetAuthors = logins(deps.env.ULTRATHINK_WAVE_DUET_AUTHORS);
 	foldWaveComments(continuum, readComments(deps, at), {
 		order: waveSurfaces(deps.env),
 		authorised: canWrite(deps, at.repo),
+		...(ownerLogins?.length ? { ownerLogins } : {}),
+		...(museAuthors?.length || duetAuthors?.length
+			? {
+					surfaceAuthors: {
+						...(museAuthors?.length ? { muse: museAuthors } : {}),
+						...(duetAuthors?.length ? { duet: duetAuthors } : {}),
+					},
+				}
+			: {}),
 		head: "",
 		at: new Date(deps.now()).toISOString(),
 	});
@@ -290,12 +309,22 @@ function release(deps: CliDeps, at: Target, flags: Map<string, string>): void {
 		{
 			order: waveSurfaces(deps.env),
 			authorised: () => true,
+			identity: () => wave.assignee ?? "owner",
 			head: "",
 			at: new Date(deps.now()).toISOString(),
 		},
 	);
 	const next = openWave(loaded.continuum)?.assignee;
-	moveLabel(deps, at, wave.assignee, next);
+	// The marker is already posted: a label failure must not report failure,
+	// or a retry would release the next wave. Best effort, warned only.
+	try {
+		moveLabel(deps, at, wave.assignee, next);
+	} catch (error) {
+		deps.out(
+			`Released ${wave.id}, but the wave label could not be updated (${error instanceof Error ? error.message : String(error)}). Do not re-run release for ${wave.id}.`,
+		);
+		return;
+	}
 	deps.out(`Released ${wave.id}. Next: ${next ? assigneeName(next) : "no one"}.`);
 }
 
@@ -330,7 +359,15 @@ export function runWaveCli(argv: readonly string[], deps: CliDeps): number {
 				const reason = text(flags, "reason");
 				const wave = requireWave(load(deps, at));
 				post(deps, at, { verb: "cancel", wave: wave.id, text: reason });
-				moveLabel(deps, at, wave.assignee);
+				// Marker already posted: label sync is best effort (see release).
+				try {
+					moveLabel(deps, at, wave.assignee);
+				} catch (error) {
+					deps.out(
+						`Cancelled ${wave.id}, but the wave label could not be removed (${error instanceof Error ? error.message : String(error)}).`,
+					);
+					return 0;
+				}
 				deps.out(`Cancelled ${wave.id}. The CI fixer resumes on the next run.`);
 				return 0;
 			}
