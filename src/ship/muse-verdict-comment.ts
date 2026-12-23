@@ -95,7 +95,7 @@ function stripDispositionMarkerLines(text: string): string {
  */
 function safeVerdictText(text: string): string {
 	return stripDispositionMarkerLines(text)
-		.replace(/<!--|--!?>|muse-findings-ledger|muse-disposition:/g, "_")
+		.replace(/<!--|--!?>|muse-findings-ledger|muse-disposition:|review-continuum:/g, "_")
 		.replace(/\s+/g, " ")
 		.trim();
 }
@@ -360,6 +360,8 @@ export function buildVerdictComment(input: {
 	 * produced under a different reviewer than the verdict names.
 	 */
 	configDrift?: string;
+	/** The review continuum: its visible trace and hidden log, already rendered. */
+	continuum?: readonly string[];
 	/**
 	 * The driver checkout's own HEAD, read by the driver itself. Rendered
 	 * on every verdict that carries it, so the reviewer that graded the PR
@@ -470,6 +472,7 @@ export function buildVerdictComment(input: {
 		}
 	}
 	if (input.stopNote) lines.push("", `**Fix loop:** ${safeVerdictText(input.stopNote)}`);
+	if (input.continuum && input.continuum.length > 0) lines.push("", ...input.continuum);
 	lines.push(
 		"",
 		`**Outcome:** ${outcomeLine(input.outcome)}`,
