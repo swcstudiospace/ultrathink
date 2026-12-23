@@ -91,6 +91,8 @@ const PHASES: readonly PhaseName[] = ["Discuss", "Plan", "Execute", "Verify", "S
 
 const now = (): string => new Date().toISOString();
 const esc = (value: string): string => value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+/** The graph a node belongs to: the part before the first slash. */
+const graphOf = (nodeId: string): string => nodeId.split("/")[0] ?? nodeId;
 
 /** Whether the adapter is switched on by env (strangler seam). */
 export function continuumEnabled(env: Record<string, string | undefined> = process.env): boolean {
@@ -293,7 +295,7 @@ function restoreOrCreateActor(cfg: AdapterConfig, nodeId: string): ActorLike {
 	);
 	let actor: ActorLike;
 	if (rows.length) {
-		const raw = unquoteField(rows[0].join("\t"));
+		const raw = unquoteField((rows[0] as string[]).join("\t"));
 		actor = k.createActor(k.phaseStateMachine, { snapshot: JSON.parse(raw) }).start();
 	} else {
 		actor = k
@@ -313,7 +315,7 @@ function persistSnapshot(cfg: AdapterConfig, actor: ActorLike, nodeId: string): 
 	sql(cfg, `DELETE FROM continuum_snapshots WHERE node_id = '${esc(nodeId)}'`);
 	sql(
 		cfg,
-		`INSERT INTO continuum_snapshots (node_id, graph_id, state, gate_question, hold_reason, hold_origin, snapshot, kernel_version, saved_at) VALUES ('${esc(nodeId)}', '${esc(nodeId.split("/")[0])}', '${esc(String(snap.value))}', '${esc(ctx.gateQuestion ?? "")}', '${esc(ctx.holdReason ?? "")}', '${esc(ctx.holdOrigin ?? "")}', '${esc(JSON.stringify(actor.getPersistedSnapshot()))}', '${esc(`${k.KERNEL_VERSION}/${k.PHASE_MACHINE_VERSION}`)}', '${now()}')`,
+		`INSERT INTO continuum_snapshots (node_id, graph_id, state, gate_question, hold_reason, hold_origin, snapshot, kernel_version, saved_at) VALUES ('${esc(nodeId)}', '${esc(graphOf(nodeId))}', '${esc(String(snap.value))}', '${esc(ctx.gateQuestion ?? "")}', '${esc(ctx.holdReason ?? "")}', '${esc(ctx.holdOrigin ?? "")}', '${esc(JSON.stringify(actor.getPersistedSnapshot()))}', '${esc(`${k.KERNEL_VERSION}/${k.PHASE_MACHINE_VERSION}`)}', '${now()}')`,
 	);
 }
 
@@ -324,7 +326,7 @@ function resolveEvidence(cfg: AdapterConfig, ref: string | undefined): boolean {
 	if (!match) return false;
 	const rows = sqlRows(
 		cfg,
-		`SELECT receipt_id FROM continuum_receipts WHERE receipt_id = '${esc(match[1])}'`,
+		`SELECT receipt_id FROM continuum_receipts WHERE receipt_id = '${esc(match[1] as string)}'`,
 	);
 	return rows.length > 0;
 }
@@ -353,7 +355,7 @@ export function mirrorEvent(nodeId: string, event: ContinuumEvent): MirrorResult
 	if (!continuumReady()) return { ...base, why: "continuum adapter disabled or not initialised" };
 	const cfg = config as AdapterConfig;
 	const result = guarded("mirrorEvent", { nodeId, event }, (): MirrorResult => {
-		ensureGraph(cfg, nodeId.split("/")[0]);
+		ensureGraph(cfg, graphOf(nodeId));
 		// LAND evidence resolves BEFORE the actor is touched (guard §4.1).
 		if (event.type === "LAND" && !resolveEvidence(cfg, event.evidenceRef)) {
 			return { ...base, why: `evidence ref does not resolve: ${event.evidenceRef || "(empty)"}` };
@@ -373,7 +375,7 @@ export function mirrorEvent(nodeId: string, event: ContinuumEvent): MirrorResult
 		const evidenceRef = rec.event === "LAND" && event.type === "LAND" ? event.evidenceRef : "";
 		sql(
 			cfg,
-			`INSERT INTO continuum_transitions (node_id, graph_id, seq, from_state, to_state, event, origin_state, evidence_ref, at, note) VALUES ('${esc(nodeId)}', '${esc(nodeId.split("/")[0])}', ${history.length}, '${esc(rec.from)}', '${esc(rec.to)}', '${esc(rec.event)}', ${origin ? `'${esc(origin)}'` : "NULL"}, ${evidenceRef ? `'${esc(evidenceRef)}'` : "NULL"}, '${esc(rec.at)}', '${esc(rec.note ?? "")}')`,
+			`INSERT INTO continuum_transitions (node_id, graph_id, seq, from_state, to_state, event, origin_state, evidence_ref, at, note) VALUES ('${esc(nodeId)}', '${esc(graphOf(nodeId))}', ${history.length}, '${esc(rec.from)}', '${esc(rec.to)}', '${esc(rec.event)}', ${origin ? `'${esc(origin)}'` : "NULL"}, ${evidenceRef ? `'${esc(evidenceRef)}'` : "NULL"}, '${esc(rec.at)}', '${esc(rec.note ?? "")}')`,
 		);
 		publish(cfg, `continuum.machine.${nodeId}`, { node_id: nodeId, seq: history.length, ...rec });
 		persistSnapshot(cfg, actor, nodeId);
