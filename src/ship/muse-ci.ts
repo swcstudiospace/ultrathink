@@ -549,7 +549,7 @@ async function waitForCiGreen(input: {
 	}
 }
 
-/** Default marker-author permission resolver (issue #543): the collaborators permission endpoint via `gh`. Undefined = resolution failed (non-collaborator 404, API error), which the caller fails closed. */
+/** Default marker-author permission resolver (issue #543): the collaborators permission endpoint via `gh`. A 404 (no such collaborator) is "none"; undefined = resolution failed, which the caller fails closed. */
 function markerAuthorPermissionWithGh(input: {
 	run: Run;
 	cwd: string;
@@ -578,7 +578,7 @@ function markerAuthorPermissionWithGh(input: {
 			],
 			{ cwd: input.cwd, timeoutMs: input.timeoutMs },
 		);
-		if (res.exitCode !== 0) return undefined;
+		if (res.exitCode !== 0) return /HTTP 404/.test(res.stderr) ? "none" : undefined;
 		const permission = res.stdout.trim().toLowerCase();
 		return permission.length > 0 ? permission : undefined;
 	} catch {

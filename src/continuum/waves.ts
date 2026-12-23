@@ -321,6 +321,10 @@ function applyMarker(
 			appendEntry(continuum, { ...base, type: "GATE_APPROVE", note: marker.text });
 			return true;
 		case "release": {
+			// Who is next depends on where the branch lives: wait until that is known.
+			if (options.order.length > 0 && options.ownerOnly && options.ownerOnly() === undefined) {
+				return false;
+			}
 			holdWave(continuum, wave, { ...base, note: marker.text || "released" });
 			proposeWave(continuum, {
 				order: options.order,

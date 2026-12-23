@@ -4,9 +4,13 @@
 import { assigneeName, foldContinuum, type NodeView, type ReviewContinuum } from "./log.ts";
 import { openWave } from "./waves.ts";
 
+/** Control codes, line separators and direction overrides, any of which can redraw a terminal. */
+const TERMINAL_CONTROLS =
+	/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g;
+
 /** Text from reviewers, CI and PRs is untrusted: keep terminal control codes out of it. */
 export function plain(text: string): string {
-	return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
+	return text.replace(TERMINAL_CONTROLS, "");
 }
 
 /** Model and reviewer text reaches these lines: strip what could forge a comment block. */

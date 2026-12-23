@@ -6,6 +6,7 @@ import { MUSE_VERDICT_MARKER } from "../ship/muse-verdict-comment.ts";
 import type { Run } from "../ship/types.ts";
 import { runWaveCli } from "./cli.ts";
 import { continuumBlock, createContinuum } from "./log.ts";
+import { plain } from "./render.ts";
 import { proposeWave, type WaveComment } from "./waves.ts";
 
 const AT = Date.parse("2026-12-23T12:00:00.000Z");
@@ -85,6 +86,7 @@ describe("ultrathink-wave", () => {
 		runWaveCli(["list"], { run, env: {}, now: () => AT, out: (line) => lines.push(line) });
 		expect(lines.join("\n")).toContain("a[2Jb");
 		expect(lines.join("\n")).not.toContain("\u001b");
+		expect(plain("a\u202eb\u2028c\u2066d")).toBe("abcd");
 	});
 
 	test("shows the trace and the rules", () => {

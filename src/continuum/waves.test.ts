@@ -260,6 +260,41 @@ describe("continuum session", () => {
 		expect(wave?.state).toBe("gated");
 	});
 
+	test("a waiver written into the release marker's own comment does not count", () => {
+		const shared = {
+			repo: "o/r",
+			pr: 7,
+			access: (): WaveAccess => "maintainer",
+			env: {},
+			head: "h",
+			now: () => Date.parse(AT),
+		};
+		const first = createContinuumSession(shared);
+		first.waveOut("stalled", "x", "h");
+		const release = buildWaveMarker({ verb: "release", wave: "wave-1", text: "no" });
+		const next = createContinuumSession({
+			...shared,
+			priorBody: first.render().join("\n"),
+			comments: [comment(9, release)],
+		});
+		expect(next.heldByWave(9)).toBe(true);
+	});
+
+	test("a release waits until the branch's home is known", () => {
+		const log = createContinuum("o/r", 7);
+		propose(log);
+		const release = comment(
+			1,
+			buildWaveMarker({ verb: "release", wave: "wave-1", text: "no" }),
+			"teammate",
+		);
+		const options = { order: ORDER, access: (): WaveAccess => "writer", head: "h", at: AT };
+		foldWaveComments(log, [release], { ...options, ownerOnly: () => undefined });
+		expect(openWave(log)?.assignee).toBe("muse");
+		foldWaveComments(log, [release], { ...options, ownerOnly: () => false });
+		expect(openWave(log)?.assignee).toBe("duet");
+	});
+
 	test("turning waves off frees a PR that was already waved", () => {
 		const env = {};
 		const first = createContinuumSession({

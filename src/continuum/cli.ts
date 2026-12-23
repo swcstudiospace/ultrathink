@@ -134,7 +134,9 @@ function accessOf(deps: CliDeps, repo: string): (author: string) => WaveAccess |
 				],
 				{},
 			);
-			cache.set(key, done.exitCode === 0 ? waveAccess(done.stdout) : undefined);
+			// A 404 is an answer (no such collaborator); any other failure is worth another try.
+			const gone = done.exitCode !== 0 && /HTTP 404/.test(done.stderr);
+			cache.set(key, done.exitCode === 0 ? waveAccess(done.stdout) : gone ? "none" : undefined);
 		}
 		return cache.get(key);
 	};
@@ -350,7 +352,12 @@ function release(deps: CliDeps, at: Target, flags: Map<string, string>): void {
 			ownerOnly: forkOf(deps, at),
 		},
 	);
-	const next = openWave(loaded.continuum)?.assignee;
+	const after = openWave(loaded.continuum);
+	if (after?.id === wave.id) {
+		deps.out(`Released ${wave.id}. The driver moves it on its next run.`);
+		return;
+	}
+	const next = after?.assignee;
 	// The marker is already posted: a label failure must not report failure,
 	// or a retry would release the next wave. Best effort, warned only.
 	try {
@@ -383,6 +390,9 @@ export function runWaveCli(argv: readonly string[], deps: CliDeps): number {
 				const at = target(positional);
 				const body = text(flags, verb === "ask" ? "question" : "text");
 				const wave = requireWave(load(deps, at));
+				if (verb === "ask" && wave.state === "gated") {
+					throw new WaveError(`${wave.id} already waits on an answer.`);
+				}
 				actor(deps, at.repo, verb === "answer" ? "maintainer" : "writer");
 				post(deps, at, { verb, wave: wave.id, text: body });
 				deps.out(`Posted on ${at.repo}#${at.pr} (${wave.id}).`);

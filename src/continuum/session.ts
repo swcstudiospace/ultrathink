@@ -182,7 +182,8 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 				const from = entries[0]?.ref ?? 0;
 				const open = order.length === 0 ? from : Number.POSITIVE_INFINITY;
 				const end = entries.find(endsWave)?.ref ?? open;
-				return commentId > from && commentId < end;
+				// The marker that ends a wave was itself written while the surface held it.
+				return commentId > from && commentId <= end;
 			});
 		},
 		land(head) {
