@@ -21,6 +21,7 @@ import type {
 	PlaneStateGroup,
 	PlaneWorkItem,
 } from "../mcp/plane/types.ts";
+import type { PlaneMirrorEntry } from "../mcp/plane/webhook.ts";
 import type { PlaneTrackRefs, TrackPlan, TrackingStatus } from "./types.ts";
 
 /** The five-character HTML escape for description bodies (no shared helper exists in the repo). */
@@ -951,13 +952,100 @@ export async function reconcilePlane(
 			}
 		}
 	}
-	return {
-		drift,
-		proposedRepairs: drift.map((entry) => ({
-			driftClass: entry.class,
-			externalId: entry.externalId,
-			action: REPAIR_FOR[entry.class],
-			approved: false as const,
-		})),
-	};
+	return { drift, proposedRepairs: proposePlaneRepairs(drift) };
+}
+
+/** Pairs every drift entry with its proposed repair; `approved` is always false (§3.6). */
+export function proposePlaneRepairs(drift: readonly PlaneDrift[]): PlaneProposedRepair[] {
+	return drift.map((entry) => ({
+		driftClass: entry.class,
+		externalId: entry.externalId,
+		action: REPAIR_FOR[entry.class],
+		approved: false as const,
+	}));
+}
+
+/**
+ * Folds webhook mirror entries into drift (§6.2): the Plane-side changes the receiver
+ * mirrored — a human dragging a card on the Kanban board is the canonical case — stated in
+ * the same classes reconcilePlane reports, so a reconcile pass sees one drift stream.
+ * Entries the receiver marked as echoes of our own writes are excluded, as are entries
+ * carrying no external id of ours (not ours to drift against). Entries fold in delivery
+ * order into the latest observation per entity, and drift is derived from that observation:
+ * an entity dragged out of its recorded group and back again drifts not at all.
+ * Read-only, like the reconciler itself — repairs are proposed from the merged drift by
+ * proposePlaneRepairs, never applied here.
+ */
+export function mirrorDrift(
+	entries: readonly PlaneMirrorEntry[],
+	expected: readonly PlaneExpectedRecord[],
+): PlaneDrift[] {
+	const byExternalId = new Map(expected.map((record) => [record.externalId, record]));
+	// The latest observation per entity, folded in delivery order: a delete is the last word
+	// until a later create or update supersedes it, and the last state group seen is the one
+	// compared against the record — an entity dragged out and dragged back drifts not at all.
+	interface Observation {
+		deleted: boolean;
+		created: boolean;
+		stateGroup?: string;
+		eventId: string;
+	}
+	const observed = new Map<string, Observation>();
+	for (const entry of entries) {
+		if (entry.echo || !entry.entityExternalId) continue;
+		if (
+			!entry.event.endsWith(".created") &&
+			!entry.event.endsWith(".updated") &&
+			!entry.event.endsWith(".deleted")
+		) {
+			continue;
+		}
+		const seen: Observation = observed.get(entry.entityExternalId) ?? {
+			deleted: false,
+			created: false,
+			eventId: entry.eventId,
+		};
+		seen.eventId = entry.eventId;
+		if (entry.event.endsWith(".deleted")) {
+			seen.deleted = true;
+			seen.stateGroup = undefined;
+		} else {
+			seen.deleted = false;
+			if (entry.event.endsWith(".created")) seen.created = true;
+			if (entry.planeStateGroup) seen.stateGroup = entry.planeStateGroup;
+		}
+		observed.set(entry.entityExternalId, seen);
+	}
+	const drift: PlaneDrift[] = [];
+	for (const [externalId, seen] of observed) {
+		const record = byExternalId.get(externalId);
+		if (seen.deleted) {
+			if (record) {
+				drift.push({
+					class: "plane-missing",
+					externalId,
+					detail: `plane: ${externalId} was deleted in Plane (webhook ${seen.eventId})`,
+				});
+			}
+			continue;
+		}
+		if (!record) {
+			if (seen.created) {
+				drift.push({
+					class: "plane-orphan",
+					externalId,
+					detail: `plane: ${externalId} appeared in Plane with no tracking record (webhook ${seen.eventId})`,
+				});
+			}
+			continue;
+		}
+		if (seen.stateGroup && record.stateGroup && seen.stateGroup !== record.stateGroup) {
+			drift.push({
+				class: "state-mismatch",
+				externalId,
+				detail: `plane: ${externalId} is in group ${seen.stateGroup} in Plane, record says ${record.stateGroup} (webhook ${seen.eventId})`,
+			});
+		}
+	}
+	return drift;
 }

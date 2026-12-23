@@ -91,6 +91,7 @@ import {
 import type { PhaseRecord, Run, Store } from "../store/store.ts";
 import { createWalCheckpointer } from "../store/checkpoint.ts";
 import { ROUTES, type Route, parseRouteFlag, sanitizeInput, selectRoute } from "./input.ts";
+import { createPlaneWebhookHandler } from "./plane-webhooks.ts";
 
 export interface RouterDeps {
 	config: UltrathinkConfig;
@@ -162,7 +163,8 @@ type Endpoint =
 	| "oauth_authorize"
 	| "oauth_token"
 	| "oauth_register"
-	| "oauth_revoke";
+	| "oauth_revoke"
+	| "plane_webhooks";
 
 type Target = { endpoint: Exclude<Endpoint, "run"> } | { endpoint: "run"; runId: string };
 
@@ -206,6 +208,7 @@ const METHODS: Record<Endpoint, readonly string[]> = {
 	oauth_token: ["POST"],
 	oauth_register: ["POST"],
 	oauth_revoke: ["POST"],
+	plane_webhooks: ["POST"],
 };
 
 const RUN_PATH = /^\/ultrathink\/runs\/([^/]+)$/;
@@ -377,6 +380,7 @@ function matchPath(pathname: string): Target | null {
 	if (pathname === "/ultrathink/logout") return { endpoint: "logout" };
 	if (pathname === "/ultrathink") return { endpoint: "ultrathink" };
 	if (pathname === "/mcp") return { endpoint: "mcp" };
+	if (pathname === "/plane/webhooks") return { endpoint: "plane_webhooks" };
 	const match = RUN_PATH.exec(pathname);
 	if (match?.[1]) return { endpoint: "run", runId: match[1] };
 	return null;
@@ -609,6 +613,16 @@ function saveHistory(history: LoadHistory, path: string, logger: Logger): void {
 
 export function createApp(deps: RouterDeps): App {
 	const { config, store, auth } = deps;
+	// The Plane webhook receiver exists only when its signing secret is configured; without
+	// one the route answers 503 and records nothing (wave2-design.md §6).
+	const planeWebhookHandler =
+		config.planeWebhookSecret === undefined
+			? undefined
+			: createPlaneWebhookHandler({
+					secret: config.planeWebhookSecret,
+					store,
+					maxBodyBytes: config.maxBodyBytes,
+				});
 	const logger = deps.logger ?? createLogger();
 	const metrics = deps.metrics ?? createMetrics();
 	const timers = deps.timers;
@@ -1441,6 +1455,10 @@ export function createApp(deps: RouterDeps): App {
 				return logout(req, ctx);
 			case "mcp":
 				return await mcpRoute(req, ctx);
+			case "plane_webhooks":
+				return planeWebhookHandler === undefined
+					? fail(503, "plane_webhooks_unavailable")
+					: await planeWebhookHandler(req);
 			case "ultrathink":
 				return req.method === "GET" ? await usageRoute(req, ctx) : await createRunRoute(req, ctx);
 		}

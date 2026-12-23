@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
+import type { PlaneMirrorEntry } from "../../../src/mcp/plane/webhook.ts";
 import { failureLabel } from "../obs/log.ts";
 
 export type RunStatus =
@@ -66,6 +67,26 @@ export interface Store {
 	}): void;
 	getPhase(runId: string, phase: string, attempt: number): PhaseRecord | null;
 	listPhases(runId: string): PhaseRecord[];
+	/** True when a Plane webhook `event_id` has already been recorded (the dedupe read, §6.2). */
+	seenPlaneEvent(eventId: string): boolean;
+	/**
+	 * Records one accepted Plane delivery atomically: the `event_id` dedupe row and, when the
+	 * delivery produced one, its mirror entry. Recording an already-seen `event_id` is a no-op
+	 * that reports `duplicate: true`. Verify + dedupe + append is one transaction, so a storage
+	 * failure leaves nothing recorded and Plane's retry is processed fresh (§6.2).
+	 */
+	recordPlaneDelivery(input: { eventId: string; receivedAt: number; entry?: PlaneMirrorEntry }): {
+		duplicate: boolean;
+	};
+	/** The mirrored Plane events, oldest first: the reconciler's webhook drift input (§6.2). */
+	listPlaneMirror(limit: number): PlaneMirrorEntry[];
+	/**
+	 * Records one outbound write of ours against a Plane entity — its external id and the state
+	 * group written — the record the receiver's echo check compares incoming events against (§6.2).
+	 */
+	recordPlaneOutboundWrite(input: { externalId: string; stateGroup?: string; at: number }): void;
+	/** The most recent outbound write recorded for an external id, or null when we never wrote it. */
+	latestPlaneOutboundWrite(externalId: string): { stateGroup?: string; at: number } | null;
 	/**
 	 * `PRAGMA quick_check`: `ok` when the file structure is sound, else the first few problems SQLite reports, clipped
 	 * to QUICK_CHECK_DETAIL_CHARS. An exception (closed handle, I/O error) is reported as `ok: false`; never throws.
@@ -100,6 +121,21 @@ CREATE TABLE IF NOT EXISTS phases (
 	output TEXT,
 	created_at INTEGER NOT NULL,
 	PRIMARY KEY(run_id, phase, attempt)
+);
+CREATE TABLE IF NOT EXISTS plane_webhook_events (
+	event_id TEXT PRIMARY KEY,
+	received_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plane_webhook_mirror (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	event_id TEXT NOT NULL,
+	entry TEXT NOT NULL,
+	received_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plane_outbound_writes (
+	external_id TEXT PRIMARY KEY,
+	state_group TEXT,
+	written_at INTEGER NOT NULL
 );
 `;
 
@@ -223,6 +259,35 @@ function createStore(db: Database): Store {
 	const selectPhases = db.query<PhaseRow, [string]>(
 		"SELECT * FROM phases WHERE run_id = ? ORDER BY created_at, phase, attempt",
 	);
+	const selectPlaneEvent = db.query<{ event_id: string }, [string]>(
+		"SELECT event_id FROM plane_webhook_events WHERE event_id = ?",
+	);
+	const insertPlaneEvent = db.query(
+		"INSERT INTO plane_webhook_events (event_id, received_at) VALUES (?, ?)",
+	);
+	const insertPlaneMirror = db.query(
+		"INSERT INTO plane_webhook_mirror (event_id, entry, received_at) VALUES (?, ?, ?)",
+	);
+	const selectPlaneMirror = db.query<{ entry: string }, [number]>(
+		"SELECT entry FROM plane_webhook_mirror ORDER BY seq ASC LIMIT ?",
+	);
+	const upsertPlaneOutboundWrite = db.query(
+		`INSERT INTO plane_outbound_writes (external_id, state_group, written_at) VALUES (?, ?, ?)
+		 ON CONFLICT(external_id) DO UPDATE SET state_group = excluded.state_group, written_at = excluded.written_at`,
+	);
+	const selectPlaneOutboundWrite = db.query<
+		{ state_group: string | null; written_at: number },
+		[string]
+	>("SELECT state_group, written_at FROM plane_outbound_writes WHERE external_id = ?");
+	/** One delivery, recorded whole or not at all: dedupe row plus mirror entry (§6.2). */
+	const recordDeliveryTx = db.transaction(
+		(eventId: string, receivedAt: number, entryJson: string | null): { duplicate: boolean } => {
+			if (selectPlaneEvent.get(eventId)) return { duplicate: true };
+			insertPlaneEvent.run(eventId, receivedAt);
+			if (entryJson !== null) insertPlaneMirror.run(eventId, entryJson, receivedAt);
+			return { duplicate: false };
+		},
+	);
 
 	return {
 		db,
@@ -308,6 +373,37 @@ function createStore(db: Database): Store {
 
 		listPhases(runId): PhaseRecord[] {
 			return selectPhases.all(runId).map(toPhase);
+		},
+
+		seenPlaneEvent(eventId): boolean {
+			return selectPlaneEvent.get(eventId) !== null;
+		},
+
+		recordPlaneDelivery(input): { duplicate: boolean } {
+			return recordDeliveryTx(
+				input.eventId,
+				input.receivedAt,
+				input.entry ? JSON.stringify(input.entry) : null,
+			);
+		},
+
+		listPlaneMirror(limit): PlaneMirrorEntry[] {
+			return selectPlaneMirror
+				.all(clampLimit(limit))
+				.map((row) => JSON.parse(row.entry) as PlaneMirrorEntry);
+		},
+
+		recordPlaneOutboundWrite(input): void {
+			upsertPlaneOutboundWrite.run(input.externalId, input.stateGroup ?? null, input.at);
+		},
+
+		latestPlaneOutboundWrite(externalId): { stateGroup?: string; at: number } | null {
+			const row = selectPlaneOutboundWrite.get(externalId);
+			if (!row) return null;
+			return {
+				...(row.state_group !== null ? { stateGroup: row.state_group } : {}),
+				at: row.written_at,
+			};
 		},
 
 		quickCheck(): { ok: true } | { ok: false; detail: string } {

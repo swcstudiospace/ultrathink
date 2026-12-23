@@ -21,10 +21,12 @@ import {
 	graphCardExternalId,
 	mapPlaneStateName,
 	materialiseTrackPlan,
+	mirrorDrift,
 	nodeExternalId,
 	planeProjectRef,
 	planeStateSpec,
 	projectExternalId,
+	proposePlaneRepairs,
 	reconcilePlane,
 	stepExternalId,
 	upsertVerifiedWorkItem,
@@ -32,6 +34,7 @@ import {
 } from "../../track/plane.ts";
 import type { TrackPlan } from "../../track/types.ts";
 import type { TrackingRecord } from "../../track/reconciler.ts";
+import type { PlaneMirrorEntry } from "./webhook.ts";
 
 export interface PlaneToolDef {
 	name: string;
@@ -79,6 +82,23 @@ function optionalStringArray(args: Record<string, unknown>, name: string): strin
 
 function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * The structural shape of a webhook mirror entry, as the receiver records it (§6.2):
+ * entries that do not carry it are dropped from a reconcile's mirror input, never guessed at.
+ */
+function isMirrorEntry(value: unknown): value is PlaneMirrorEntry {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const entry = value as Record<string, unknown>;
+	return (
+		typeof entry.eventId === "string" &&
+		typeof entry.event === "string" &&
+		typeof entry.entityType === "string" &&
+		typeof entry.entityId === "string" &&
+		typeof entry.echo === "boolean" &&
+		typeof entry.receivedAt === "number"
+	);
 }
 
 /** Resolves a project by its external id; throws a secret-free error when absent. */
@@ -486,11 +506,12 @@ export function createPlaneTools(client: PlaneClient): {
 
 	tool(
 		"plane_reconcile",
-		"Read-only drift comparison of expected tracking records against the live Plane project; repairs are proposed, never applied.",
+		"Read-only drift comparison of expected tracking records against the live Plane project; repairs are proposed, never applied. An optional `mirror` array of webhook mirror entries folds Plane-side changes (board drags, deletes) into the same drift stream.",
 		schema(
 			{
 				projectExternalId: str,
 				expected: { type: "array", items: { type: "object" } },
+				mirror: { type: "array", items: { type: "object" } },
 			},
 			["projectExternalId", "expected"],
 		),
@@ -524,7 +545,18 @@ export function createPlaneTools(client: PlaneClient): {
 				}
 			}
 			const outcome = await reconcilePlane(client, project.id, expected);
-			return { drift: outcome.drift, proposedRepairs: outcome.proposedRepairs };
+			let drift = outcome.drift;
+			if (Array.isArray(args.mirror)) {
+				const entries = args.mirror.filter(isMirrorEntry);
+				const extra = mirrorDrift(entries, expected).filter(
+					(entry) =>
+						!drift.some(
+							(known) => known.class === entry.class && known.externalId === entry.externalId,
+						),
+				);
+				drift = [...drift, ...extra];
+			}
+			return { drift, proposedRepairs: proposePlaneRepairs(drift) };
 		},
 	);
 

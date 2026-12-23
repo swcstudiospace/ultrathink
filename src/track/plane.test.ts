@@ -2,6 +2,8 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import { FakePlane, fakeClient } from "../mcp/plane/test-fake.ts";
+import type { PlaneStateGroup } from "../mcp/plane/types.ts";
+import type { PlaneMirrorEntry } from "../mcp/plane/webhook.ts";
 import type { TrackPlan } from "./types.ts";
 import {
 	deriveProjectIdentifier,
@@ -11,12 +13,15 @@ import {
 	mapPlaneStateName,
 	materialiseMilestone,
 	materialiseTrackPlan,
+	mirrorDrift,
 	nodeExternalId,
 	phaseExternalId,
 	projectExternalId,
+	proposePlaneRepairs,
 	reconcilePlane,
 	stateExternalId,
 	stepExternalId,
+	type PlaneExpectedRecord,
 } from "./plane.ts";
 
 function graphPlan(overrides: Partial<TrackPlan> = {}): TrackPlan {
@@ -239,5 +244,133 @@ describe("reconcilePlane (§3.7)", () => {
 		await reconcilePlane(client, project.id, []);
 		const writesAfter = fake.calls.filter((call) => call.method !== "GET").length;
 		expect(writesAfter).toBe(writesBefore);
+	});
+});
+
+describe("reconcilePlane drift shapes (§3.6)", () => {
+	test("a board drag — the item's state moved in Plane — is a state-mismatch with an unapproved repair", async () => {
+		const fake = new FakePlane();
+		const { client } = fakeClient(fake);
+		await materialiseTrackPlan(client, graphPlan(), { kind: "register" });
+		const project = fake.projects[0] as { id: string };
+		const item = fake.items.find((candidate) => candidate.external_id === "ut:graph:g-abc:node:n1");
+		const states = fake.states.get(project.id) ?? [];
+		const before = states.find((state) => state.id === item?.state_id);
+		const draggedTo = states.find((state) => state.group === "completed");
+		if (!item || !before || !draggedTo) throw new Error("fixture shape changed");
+		item.state_id = draggedTo.id;
+		const outcome = await reconcilePlane(client, project.id, [
+			{
+				externalId: "ut:graph:g-abc:node:n1",
+				kind: "issue",
+				stateGroup: before.group as PlaneStateGroup,
+			},
+		]);
+		const mismatch = outcome.drift.find((entry) => entry.class === "state-mismatch");
+		expect(mismatch?.externalId).toBe("ut:graph:g-abc:node:n1");
+		const repair = outcome.proposedRepairs.find(
+			(candidate) => candidate.externalId === "ut:graph:g-abc:node:n1",
+		);
+		expect(repair?.driftClass).toBe("state-mismatch");
+		expect(repair?.approved).toBe(false);
+	});
+
+	test("dependency drift: missing, extra, and wrong-type links each get their class", async () => {
+		const fake = new FakePlane();
+		const { client } = fakeClient(fake);
+		await materialiseTrackPlan(client, graphPlan(), { kind: "register" });
+		const project = fake.projects[0] as { id: string };
+		const n1 = fake.items.find((item) => item.external_id === "ut:graph:g-abc:node:n1");
+		const n2 = fake.items.find((item) => item.external_id === "ut:graph:g-abc:node:n2");
+		if (!n1 || !n2) throw new Error("fixture shape changed");
+		const expected: PlaneExpectedRecord[] = [
+			{
+				externalId: "ut:graph:g-abc:node:n2",
+				kind: "issue",
+				dependsOnExternalIds: ["ut:graph:g-abc:node:n1"],
+			},
+		];
+		// The materialised link is present: no dependency drift.
+		const clean = await reconcilePlane(client, project.id, expected);
+		expect(clean.drift.filter((entry) => entry.class.startsWith("dependency"))).toHaveLength(0);
+		// The link vanishes in Plane: dependency-missing.
+		fake.dependencies.set(n2.id, {});
+		const missing = await reconcilePlane(client, project.id, expected);
+		expect(missing.drift.map((entry) => entry.class)).toContain("dependency-missing");
+		// The pair is carried under the wrong relation type: dependency-type-mismatch.
+		fake.dependencies.set(n2.id, { blocking: [n1.id] });
+		const wrongType = await reconcilePlane(client, project.id, expected);
+		expect(wrongType.drift.map((entry) => entry.class)).toContain("dependency-type-mismatch");
+		expect(wrongType.drift.map((entry) => entry.class)).not.toContain("dependency-missing");
+		// A live link the record does not carry: dependency-extra.
+		fake.dependencies.set(n2.id, { blocked_by: [n1.id] });
+		const extra = await reconcilePlane(client, project.id, [
+			{ externalId: "ut:graph:g-abc:node:n2", kind: "issue", dependsOnExternalIds: [] },
+		]);
+		expect(extra.drift.map((entry) => entry.class)).toContain("dependency-extra");
+		expect(extra.proposedRepairs.every((repair) => repair.approved === false)).toBe(true);
+	});
+});
+
+describe("mirrorDrift (§6.2)", () => {
+	const expected: PlaneExpectedRecord[] = [
+		{ externalId: "ut:graph:g-abc:node:n1", kind: "issue", stateGroup: "started" },
+	];
+	const entry = (patch: Partial<PlaneMirrorEntry>): PlaneMirrorEntry => ({
+		eventId: "evt-1",
+		event: "workitem.updated",
+		entityType: "workitem",
+		entityId: "item-1",
+		entityExternalId: "ut:graph:g-abc:node:n1",
+		planeStateGroup: "completed",
+		echo: false,
+		receivedAt: 1,
+		...patch,
+	});
+
+	test("a mirrored board drag is a state-mismatch in the reconciler's classes", () => {
+		const drift = mirrorDrift([entry({})], expected);
+		expect(drift).toHaveLength(1);
+		expect(drift[0]?.class).toBe("state-mismatch");
+		expect(proposePlaneRepairs(drift)[0]?.approved).toBe(false);
+	});
+
+	test("a mirrored delete of a tracked entity is plane-missing", () => {
+		const drift = mirrorDrift(
+			[entry({ event: "workitem.deleted", planeStateGroup: undefined })],
+			expected,
+		);
+		expect(drift.map((candidate) => candidate.class)).toEqual(["plane-missing"]);
+	});
+
+	test("echoes, foreign entries, and same-group updates produce no drift", () => {
+		expect(mirrorDrift([entry({ echo: true })], expected)).toHaveLength(0);
+		expect(mirrorDrift([entry({ entityExternalId: undefined })], expected)).toHaveLength(0);
+		expect(mirrorDrift([entry({ planeStateGroup: "started" })], expected)).toHaveLength(0);
+	});
+
+	test("a mirrored create with no tracking record is a plane-orphan", () => {
+		const drift = mirrorDrift(
+			[
+				entry({
+					event: "workitem.created",
+					entityExternalId: "ut:graph:ghost",
+					planeStateGroup: undefined,
+				}),
+			],
+			expected,
+		);
+		expect(drift.map((candidate) => candidate.class)).toEqual(["plane-orphan"]);
+	});
+
+	test("when entries disagree, the latest observed state wins", () => {
+		const drift = mirrorDrift(
+			[
+				entry({ eventId: "evt-1", planeStateGroup: "completed" }),
+				entry({ eventId: "evt-2", planeStateGroup: "started" }),
+			],
+			expected,
+		);
+		expect(drift).toHaveLength(0);
 	});
 });

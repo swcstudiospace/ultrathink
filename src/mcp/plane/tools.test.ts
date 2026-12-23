@@ -224,3 +224,81 @@ describe("the stdio server (§5.1)", () => {
 		expect(unknown.error.code).toBe(-32601);
 	});
 });
+
+describe("plane_reconcile with a webhook mirror (§6.2)", () => {
+	test("a mirrored delete surfaces as plane-missing drift the snapshot cannot see; repairs stay unapproved", async () => {
+		const fake = new FakePlane();
+		const handlers = tools(fake);
+		await seedProjectWithItem(fake);
+		const outcome = await call(handlers, "plane_reconcile", {
+			projectExternalId: "ut:ms:claude-ultrathink:v1.42",
+			expected: [
+				{ kind: "issue", graphId: "g-abc", nodeId: "n1" },
+				{ kind: "issue", graphId: "g-abc", nodeId: "n2" },
+			],
+			mirror: [
+				{
+					eventId: "evt-del",
+					event: "workitem.deleted",
+					entityType: "workitem",
+					entityId: "item-n1",
+					entityExternalId: "ut:graph:g-abc:node:n1",
+					echo: false,
+					receivedAt: 1,
+				},
+				{
+					eventId: "evt-echo",
+					event: "workitem.deleted",
+					entityType: "workitem",
+					entityId: "item-n2",
+					entityExternalId: "ut:graph:g-abc:node:n2",
+					echo: true,
+					receivedAt: 2,
+				},
+				{ not: "a mirror entry" },
+			],
+		});
+		const drift = outcome.drift as { class: string; externalId: string }[];
+		// The item still exists live, so only the mirror can report it missing.
+		expect(
+			drift.some(
+				(entry) => entry.class === "plane-missing" && entry.externalId === "ut:graph:g-abc:node:n1",
+			),
+		).toBe(true);
+		// The echo entry for n2 contributes nothing.
+		expect(drift.some((entry) => entry.externalId === "ut:graph:g-abc:node:n2")).toBe(false);
+		const repairs = outcome.proposedRepairs as { approved: boolean }[];
+		expect(repairs.length).toBe(drift.length);
+		expect(repairs.every((repair) => repair.approved === false)).toBe(true);
+	});
+
+	test("without a mirror the tool answers from the snapshot alone", async () => {
+		const fake = new FakePlane();
+		const handlers = tools(fake);
+		await seedProjectWithItem(fake);
+		const outcome = await call(handlers, "plane_reconcile", {
+			projectExternalId: "ut:ms:claude-ultrathink:v1.42",
+			expected: [{ kind: "issue", graphId: "g-abc", nodeId: "n1" }],
+		});
+		const drift = outcome.drift as { class: string }[];
+		expect(drift.some((entry) => entry.class === "plane-missing")).toBe(false);
+	});
+});
+
+describe("plane_ensure_webhook registration shape (§5.3)", () => {
+	test("the create call carries the url and the caller's scopes as events", async () => {
+		const fake = new FakePlane();
+		const handlers = tools(fake);
+		const scopes = ["workitem.created", "workitem.updated", "workitem.deleted"];
+		const outcome = await call(handlers, "plane_ensure_webhook", {
+			url: "https://ultrathink.swcstudio.space/plane/webhooks",
+			scopes,
+		});
+		expect(outcome.verified).toBe(true);
+		const creates = fake.postCalls("/webhooks/");
+		expect(creates).toHaveLength(1);
+		const body = creates[0]?.body as { url: string; events: string[] };
+		expect(body.url).toBe("https://ultrathink.swcstudio.space/plane/webhooks");
+		expect(body.events).toEqual(scopes);
+	});
+});
