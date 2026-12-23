@@ -59,13 +59,13 @@ export const WAVE_RULES: readonly string[] = [
 ];
 
 /** The continuum section of the verdict comment. */
-export function continuumSection(continuum: ReviewContinuum): string[] {
-	const wave = openWave(continuum);
+export function continuumSection(continuum: ReviewContinuum, wavesOn = true): string[] {
+	const wave = wavesOn ? openWave(continuum) : undefined;
 	const lines = ["### Review continuum", "", "```text", ...renderTrace(continuum, 14), "```"];
 	if (wave?.assignee === "owner") {
 		lines.push(
 			"",
-			"**Your call:** no surface resolved this PR. Fix it by hand, waive findings, or close it.",
+			"**Your call:** this PR did not reach 5/5 without you. Fix it by hand, waive findings, or close it.",
 		);
 	} else if (wave?.assignee) {
 		lines.push(

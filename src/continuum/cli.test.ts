@@ -11,7 +11,7 @@ import { proposeWave, type WaveComment } from "./waves.ts";
 const AT = Date.parse("2026-12-23T12:00:00.000Z");
 
 /** A PR with one open wave for Muse, held in the bot's verdict comment. */
-function pullRequest(permission = "admin") {
+function pullRequest(permission = "admin", fork = false) {
 	const log = createContinuum("o/r", 7);
 	proposeWave(log, {
 		order: ["muse", "duet"],
@@ -32,6 +32,7 @@ function pullRequest(permission = "admin") {
 	const ok = (stdout = "") => ({ exitCode: 0, stdout, stderr: "" });
 	const run: Run = (argv, opts) => {
 		const path = argv.find((arg) => arg.startsWith("repos/")) ?? "";
+		if (argv.includes("isCrossRepository")) return ok(`${fork}\n`);
 		if (argv[1] === "api" && argv[2] === "user") return ok("owner\n");
 		if (path.endsWith("/permission")) {
 			lookups++;
@@ -64,6 +65,28 @@ function pullRequest(permission = "admin") {
 }
 
 describe("ultrathink-wave", () => {
+	test("a release on a forked PR goes to the owner, not the next surface", () => {
+		const pr = pullRequest("admin", true);
+		const released = pr.cli("release", "o/r", "7", "--surface", "muse", "--reason", "stuck");
+		expect(released.code).toBe(0);
+		expect(pr.labels.some((call) => call.includes("wave:owner"))).toBe(true);
+		expect(pr.labels.some((call) => call.includes("wave:duet"))).toBe(false);
+	});
+
+	test("a listed title cannot write to the terminal", () => {
+		const run: Run = () => ({
+			exitCode: 0,
+			stdout: JSON.stringify([
+				{ repository: { nameWithOwner: "o/r" }, number: 7, title: "a\u001b[2Jb" },
+			]),
+			stderr: "",
+		});
+		const lines: string[] = [];
+		runWaveCli(["list"], { run, env: {}, now: () => AT, out: (line) => lines.push(line) });
+		expect(lines.join("\n")).toContain("a[2Jb");
+		expect(lines.join("\n")).not.toContain("\u001b");
+	});
+
 	test("shows the trace and the rules", () => {
 		const shown = pullRequest().cli("show", "o/r", "7");
 		expect(shown.code).toBe(0);

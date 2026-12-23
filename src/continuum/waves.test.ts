@@ -246,6 +246,47 @@ describe("waves: what a comment can and cannot do", () => {
 });
 
 describe("continuum session", () => {
+	test("a forked PR waves to the owner and never to a surface", () => {
+		const log = createContinuum("o/r", 7);
+		const wave = proposeWave(log, {
+			order: ORDER,
+			trigger: "stalled",
+			reason: "x",
+			head: "h",
+			at: AT,
+			ownerOnly: () => true,
+		});
+		expect(wave?.assignee).toBe("owner");
+		expect(wave?.state).toBe("gated");
+	});
+
+	test("turning waves off frees a PR that was already waved", () => {
+		const env = {};
+		const first = createContinuumSession({
+			repo: "o/r",
+			pr: 7,
+			access: () => "maintainer",
+			env,
+			head: "h",
+			now: () => Date.parse(AT),
+		});
+		first.waveOut("stalled", "x", "h");
+		const off = createContinuumSession({
+			repo: "o/r",
+			pr: 7,
+			access: () => "maintainer",
+			env: { ULTRATHINK_WAVE_SURFACES: "off" },
+			head: "h",
+			now: () => Date.parse(AT),
+			priorBody: first.render().join("\n"),
+		});
+		expect(off.wave()).toBeUndefined();
+		expect(off.heldByWave(99)).toBe(false);
+		expect(off.labels().add).toEqual([]);
+		expect(off.labels().remove).toContain("wave:muse");
+		expect(off.render().join("\n")).not.toContain("Waved to");
+	});
+
 	const base = {
 		repo: "o/r",
 		pr: 7,

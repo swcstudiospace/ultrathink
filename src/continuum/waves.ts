@@ -135,6 +135,12 @@ export interface WaveProposal {
 	reason: string;
 	head: string;
 	at: string;
+	/**
+	 * True when no surface may take this PR: its branch is in another repository, so
+	 * someone without write access chose the code a surface would be running. Undefined
+	 * when that could not be looked up, and then no wave opens.
+	 */
+	ownerOnly?: () => boolean | undefined;
 }
 
 /**
@@ -147,7 +153,9 @@ export function proposeWave(
 	proposal: WaveProposal,
 ): NodeView | undefined {
 	if (proposal.order.length === 0 || openWave(continuum)) return undefined;
-	const assignee = nextAssignee(proposal.order, triedAssignees(continuum));
+	const forked = proposal.ownerOnly ? proposal.ownerOnly() : false;
+	if (forked === undefined) return undefined;
+	const assignee = forked ? "owner" : nextAssignee(proposal.order, triedAssignees(continuum));
 	const node = nextNodeId(continuum, "wave");
 	open(continuum, node, proposal.at, {
 		// A preview may not know the head: leave it off rather than record an empty one.
@@ -162,7 +170,9 @@ export function proposeWave(
 		appendEntry(continuum, {
 			...base,
 			type: "GATE",
-			note: "No surface could resolve this PR. How should it get to 5/5?",
+			note: forked
+				? "This branch is in a fork, so no surface runs it. How should it get to 5/5?"
+				: "No surface could resolve this PR. How should it get to 5/5?",
 		});
 	}
 	return openWave(continuum);
@@ -269,6 +279,8 @@ export interface FoldOptions {
 	access: (author: string) => WaveAccess | undefined;
 	head: string;
 	at: string;
+	/** Asked only when a wave is about to open: see {@link WaveProposal.ownerOnly}. */
+	ownerOnly?: () => boolean | undefined;
 }
 
 /**
@@ -316,6 +328,7 @@ function applyMarker(
 				reason: `${assigneeName(wave.assignee ?? "owner")} released the PR.`,
 				head: options.head,
 				at: options.at,
+				...(options.ownerOnly ? { ownerOnly: options.ownerOnly } : {}),
 			});
 			return true;
 		}
@@ -348,4 +361,18 @@ export function foldWaveComments(
 	}
 	const newest = ordered.at(-1)?.id;
 	if (newest !== undefined) continuum.seen = Math.max(continuum.seen ?? 0, newest);
+}
+
+/** The `gh` query for whether a PR's branch is in another repository. */
+export function crossRepositoryQuery(repo: string, pr: number): string[] {
+	return ["pr", "view", String(pr), "-R", repo, "--json", "isCrossRepository"].concat(
+		"--jq",
+		".isCrossRepository",
+	);
+}
+
+/** What that query answered; undefined when it did not answer. */
+export function forkAnswer(done: { exitCode: number; stdout: string }): boolean | undefined {
+	const answer = done.exitCode === 0 ? done.stdout.trim() : "";
+	return answer === "true" || answer === "false" ? answer === "true" : undefined;
 }

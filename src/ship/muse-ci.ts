@@ -27,7 +27,12 @@ import {
 	type ContinuumSession,
 	createContinuumSession,
 } from "../continuum/session.ts";
-import { type WaveAccess, waveAccess } from "../continuum/waves.ts";
+import {
+	crossRepositoryQuery,
+	forkAnswer,
+	type WaveAccess,
+	waveAccess,
+} from "../continuum/waves.ts";
 import { assigneeName } from "../continuum/log.ts";
 import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
 import {
@@ -1092,11 +1097,21 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	if (continuumEnabled(env)) {
 		try {
 			const waveRoles = new Map<string, WaveAccess | undefined>();
+			let forked: boolean | undefined;
 			continuum = createContinuumSession({
 				repo: input.repo,
 				pr: input.prNumber,
 				...(priorVerdict ? { priorBody: priorVerdict } : {}),
 				...(prComments ? { comments: prComments } : {}),
+				ownerOnly: () => {
+					forked ??= forkAnswer(
+						run(["gh", ...crossRepositoryQuery(input.repo, input.prNumber)], {
+							cwd: input.cwd,
+							timeoutMs,
+						}),
+					);
+					return forked;
+				},
 				access: (author) => {
 					const key = author.trim().toLowerCase();
 					if (!waveRoles.has(key)) {

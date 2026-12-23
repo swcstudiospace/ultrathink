@@ -54,7 +54,8 @@ The triggers count reviews across the whole PR. After the owner cancels a wave t
 gets one more attempt before any of them can fire again.
 
 These are convergence bounds, not a round cap. With waves off
-(`ULTRATHINK_WAVE_SURFACES=off`) there is nobody to hand to, and the loop behaves as
+(`ULTRATHINK_WAVE_SURFACES=off`), or for a branch in a fork (which waves to the owner
+because a surface would run its code), no surface is handed the PR. With waves off there is nobody to hand to, and the loop behaves as
 before.
 
 **Transport.** The `wave:<surface>` label is how any surface finds its work. A Muse wave

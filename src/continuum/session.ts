@@ -36,6 +36,7 @@ import {
 	recordRound,
 	type WaveAccess,
 	type WaveComment,
+	type WaveProposal,
 } from "./waves.ts";
 
 export const WAVE_LABEL_PREFIX = "wave:";
@@ -86,6 +87,8 @@ export interface ContinuumSessionInput {
 	env: Record<string, string | undefined>;
 	head: string;
 	now: () => number;
+	/** See {@link WaveProposal.ownerOnly}. */
+	ownerOnly?: () => boolean | undefined;
 }
 
 export function continuumEnabled(env: Record<string, string | undefined>): boolean {
@@ -125,16 +128,22 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 	const order = waveSurfaces(input.env);
 	const limits = waveLimits(input.env);
 	const at = () => new Date(input.now()).toISOString();
+	const fork: Pick<WaveProposal, "ownerOnly"> = input.ownerOnly
+		? { ownerOnly: input.ownerOnly }
+		: {};
 	foldWaveComments(continuum, input.comments ?? [], {
 		order,
 		access: input.access,
 		head: input.head,
 		at: at(),
+		...fork,
 	});
+	// Waves off means nobody holds the PR, including through a wave opened earlier.
+	const holding = () => (order.length === 0 ? undefined : openWave(continuum));
 	let latest: ReviewRecord | undefined;
 	return {
 		continuum,
-		wave: () => openWave(continuum),
+		wave: holding,
 		review(record) {
 			latest = record;
 			recordRound(continuum, {
@@ -164,14 +173,15 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 			recordFix(continuum, { head, at: at(), ...outcome });
 		},
 		waveOut(trigger, reason, head) {
-			return proposeWave(continuum, { order, trigger, reason, head, at: at() });
+			return proposeWave(continuum, { order, trigger, reason, head, at: at(), ...fork });
 		},
 		heldByWave(commentId) {
 			if (unreadable || commentId <= (continuum.heldUpTo ?? 0)) return true;
 			return foldContinuum(continuum).some(({ assignee, entries }) => {
 				if (!isSurfaceId(assignee)) return false;
 				const from = entries[0]?.ref ?? 0;
-				const end = entries.find(endsWave)?.ref ?? Number.POSITIVE_INFINITY;
+				const open = order.length === 0 ? from : Number.POSITIVE_INFINITY;
+				const end = entries.find(endsWave)?.ref ?? open;
 				return commentId > from && commentId < end;
 			});
 		},
@@ -179,7 +189,7 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 			landWave(continuum, head, at());
 		},
 		labels() {
-			const current = openWave(continuum)?.assignee;
+			const current = holding()?.assignee;
 			const used = new Set<WaveAssignee>([
 				...(continuum.tried ?? []),
 				...continuum.entries.flatMap((entry) => (entry.assignee ? [entry.assignee] : [])),
@@ -193,7 +203,8 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 		},
 		render() {
 			if (continuum.entries.length === 0) return [];
-			return [...continuumSection(continuum), "", continuumBlock(continuum)];
+			const section = continuumSection(continuum, order.length > 0);
+			return [...section, "", continuumBlock(continuum)];
 		},
 	};
 }

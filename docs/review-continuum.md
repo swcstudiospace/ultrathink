@@ -63,6 +63,12 @@ account, and the verdict comment says so. To waive a finding on a waved PR, canc
 wave first, then post the disposition again. An answer to a surface's question changes no
 score, finding or merge. A wave that waits on the owner holds off nothing.
 
+## Pull requests from a fork
+
+A surface runs the branch it picks up, with a person's `gh` sign-in. So a PR whose branch
+is in another repository is never waved to a surface or queued for one; it waves straight to
+the owner. When the driver cannot tell, it opens no wave.
+
 ## For the owner
 
 - `bin/ultrathink-wave answer <repo> <pr> --text "..."` answers a surface's question.
@@ -76,7 +82,7 @@ score, finding or merge. A wave that waits on the owner holds off nothing.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `ULTRATHINK_WAVE_SURFACES` | `muse,duet` | surface order; `off` disables waves |
+| `ULTRATHINK_WAVE_SURFACES` | `muse,duet` | surface order; `off` disables waves and frees a PR that is already waved |
 | `ULTRATHINK_WAVE_STALL_ROUNDS` | `3` | reviews without a new best before waving |
 | `ULTRATHINK_REVIEW_CONTINUUM` | on | `off` disables the trace and waves |
 

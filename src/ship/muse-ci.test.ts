@@ -199,6 +199,7 @@ function fixRun(
 		// flight, and the lease re-read returns the standing remote head.
 		if (argv[0] === "gh" && argv[1] === "run") return ok("[]");
 		if (argv[0] === "gh" && argv.includes("headRefOid")) return ok(`${remoteHead}\n`);
+		if (argv.includes("isCrossRepository")) return ok("false\n");
 		return ok();
 	};
 	return { run, calls };
@@ -681,8 +682,11 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 	}
 
 	/** A run where the fixer child succeeds but the tree stays clean (nothing to commit). */
-	function cleanTreeRun(files: string[] = []): Run {
+	function cleanTreeRun(files: string[] = [], fork = false): Run {
 		return (argv) => {
+			if (argv.includes("isCrossRepository")) {
+				return { exitCode: 0, stdout: `${fork}\n`, stderr: "" };
+			}
 			if (argv[0] === "git" && argv[1] === "ls-tree")
 				return { exitCode: 0, stdout: "src/f.ts\0", stderr: "" };
 			if (argv[0] === "git" && argv[1] === "show")
@@ -698,6 +702,15 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 	}
 
 	const failing = (headSha: string) => result({ score: 3, comments: [FIXABLE], headSha });
+
+	test("a forked PR waves to the owner and marks no work order", async () => {
+		const h = escalationHarness({
+			reviews: [failing],
+			run: cleanTreeRun([], true),
+		});
+		await runMuseCiReview({ ...base, ...h });
+		expect(h.checks.at(-1)?.workOrderText).toBeUndefined();
+	});
 
 	test("a passing review marks no work order", async () => {
 		const h = escalationHarness({ reviews: [pass], run: cleanTreeRun() });

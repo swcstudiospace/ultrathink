@@ -34,6 +34,8 @@ import { waveSurfaces } from "./policy.ts";
 import { plain, renderTrace, WAVE_RULES } from "./render.ts";
 import { WAVE_LABEL_PREFIX } from "./session.ts";
 import {
+	crossRepositoryQuery,
+	forkAnswer,
 	buildWaveMarker,
 	foldWaveComments,
 	type MarkerVerb,
@@ -159,6 +161,15 @@ function stored(deps: CliDeps, at: Target): Loaded {
 	return { continuum, verdict };
 }
 
+/** Whether the PR's branch is in another repository, asked at most once. */
+function forkOf(deps: CliDeps, at: Target): () => boolean | undefined {
+	let fork: boolean | undefined;
+	return () => {
+		fork ??= forkAnswer(deps.run(["gh", ...crossRepositoryQuery(at.repo, at.pr)], {}));
+		return fork;
+	};
+}
+
 /** The log as the driver will see it on its next run: stored entries plus new markers. */
 function load(deps: CliDeps, at: Target): Loaded {
 	const loaded = stored(deps, at);
@@ -167,6 +178,7 @@ function load(deps: CliDeps, at: Target): Loaded {
 		access: accessOf(deps, at.repo),
 		head: "",
 		at: new Date(deps.now()).toISOString(),
+		ownerOnly: forkOf(deps, at),
 	});
 	return loaded;
 }
@@ -245,7 +257,7 @@ function list(deps: CliDeps, flags: Map<string, string>): void {
 		}[];
 		for (const pr of prs) {
 			found++;
-			deps.out(`${assignee}\t${pr.repository.nameWithOwner} ${pr.number}\t${pr.title}`);
+			deps.out(`${assignee}\t${pr.repository.nameWithOwner} ${pr.number}\t${plain(pr.title)}`);
 		}
 	}
 	if (found === 0) deps.out("No open waves.");
@@ -335,6 +347,7 @@ function release(deps: CliDeps, at: Target, flags: Map<string, string>): void {
 			access: () => self.access,
 			head: "",
 			at: new Date(deps.now()).toISOString(),
+			ownerOnly: forkOf(deps, at),
 		},
 	);
 	const next = openWave(loaded.continuum)?.assignee;
