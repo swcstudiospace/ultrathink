@@ -55,7 +55,7 @@ export const WAVE_RULES: readonly string[] = [
 	"Never weaken a test, a check, a workflow or the reviewer to get a pass.",
 	"Do not post disposition comments: any posted while a wave is held are ignored. If a finding is wrong, ask the owner with `bin/ultrathink-wave ask`.",
 	"Run `bin/ultrathink-wave` from a checkout of the default branch, never from the PR's own tree: a PR can change the script.",
-	"If you cannot finish, run `bin/ultrathink-wave release` so the next surface can take it.",
+	"If you cannot finish, run `bin/ultrathink-wave release --surface <you>` so the next surface can take it.",
 ];
 
 /** The continuum section of the verdict comment. */

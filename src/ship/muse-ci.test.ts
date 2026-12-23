@@ -871,6 +871,14 @@ describe("runMuseCiReview review continuum and waves", () => {
 		expect(out.labels).toEqual([{ add: ["wave:muse"], remove: [] }]);
 	});
 
+	test("an open PR that conflicts waves out and is not armed", async () => {
+		const h = harness({ reviews: [pass], statuses: [status({ mergeable: "CONFLICTING" })] });
+		const out = await runWaves(h);
+		expect(out.out.status).toBe("blocked");
+		expect(out.labels).toEqual([{ add: ["wave:muse"], remove: [] }]);
+		expect(h.armed).toEqual([]);
+	});
+
 	test("a closed PR that conflicts is not waved", async () => {
 		const out = await runWaves(
 			harness({

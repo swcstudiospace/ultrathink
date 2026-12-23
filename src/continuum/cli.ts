@@ -8,7 +8,7 @@
  *   ultrathink-wave claim   <owner/repo> <pr> --surface muse|duet
  *   ultrathink-wave ask     <owner/repo> <pr> --question <text>
  *   ultrathink-wave answer  <owner/repo> <pr> --text <text>
- *   ultrathink-wave release <owner/repo> <pr> --reason <text>
+ *   ultrathink-wave release <owner/repo> <pr> --surface muse|duet|owner --reason <text>
  *   ultrathink-wave cancel  <owner/repo> <pr> --reason <text>
  *
  * State lives on the PR: the driver's verdict comment holds the log, and each verb
@@ -49,7 +49,7 @@ const USAGE = `usage: ultrathink-wave <list|show|claim|ask|answer|release|cancel
   claim   <owner/repo> <pr> --surface muse|duet
   ask     <owner/repo> <pr> --question <text>
   answer  <owner/repo> <pr> --text <text>
-  release <owner/repo> <pr> --reason <text>
+  release <owner/repo> <pr> --surface muse|duet|owner --reason <text>
   cancel  <owner/repo> <pr> --reason <text>`;
 
 export interface CliDeps {
@@ -310,8 +310,14 @@ function text(flags: Map<string, string>, name: string): string {
 
 function release(deps: CliDeps, at: Target, flags: Map<string, string>): void {
 	const reason = text(flags, "reason");
+	// Naming the holder makes a repeat harmless: once released, the wave is someone else's.
+	const holder = flags.get("surface");
+	if (!isWaveAssignee(holder)) throw new WaveError(USAGE);
 	const loaded = load(deps, at);
 	const wave = requireWave(loaded);
+	if (wave.assignee !== holder) {
+		throw new WaveError(`${wave.id} is for ${assigneeName(wave.assignee ?? "owner")}.`);
+	}
 	const self = actor(deps, at.repo, "writer");
 	post(deps, at, { verb: "release", wave: wave.id, text: reason });
 	// Fold our own release to learn where the PR goes next.

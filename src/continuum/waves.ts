@@ -335,11 +335,17 @@ export function foldWaveComments(
 	comments: readonly WaveComment[],
 	options: FoldOptions,
 ): void {
-	for (const comment of [...comments].sort((a, b) => a.id - b.id)) {
+	const ordered = [...comments].sort((a, b) => a.id - b.id);
+	for (const comment of ordered) {
 		continuum.seen = Math.max(continuum.seen ?? 0, comment.id);
 		if (comment.id <= (continuum.read ?? 0)) continue;
 		const marker = parseWaveMarker(comment.body);
 		if (!marker) continue;
-		if (applyMarker(continuum, marker, comment, options)) continuum.read = comment.id;
+		// Markers apply in order: one that cannot be decided yet holds back the rest,
+		// so a later one can never spend it.
+		if (!applyMarker(continuum, marker, comment, options)) break;
+		continuum.read = comment.id;
 	}
+	const newest = ordered.at(-1)?.id;
+	if (newest !== undefined) continuum.seen = Math.max(continuum.seen ?? 0, newest);
 }

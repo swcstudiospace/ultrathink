@@ -93,10 +93,26 @@ describe("ultrathink-wave", () => {
 
 	test("release moves the label to the next surface", () => {
 		const pr = pullRequest();
-		const released = pr.cli("release", "o/r", "7", "--reason", "cannot reproduce");
+		const released = pr.cli(
+			"release",
+			"o/r",
+			"7",
+			"--surface",
+			"muse",
+			"--reason",
+			"cannot reproduce",
+		);
 		expect(released.text).toContain("Next: Duet");
 		expect(pr.labels).toEqual(["POST labels[]=wave:duet", "DELETE /wave%3Amuse"]);
 		expect(pr.cli("show", "o/r", "7").text).toContain("1 wave comment(s) not yet read");
+	});
+
+	test("releasing twice does not release the next surface's wave", () => {
+		const pr = pullRequest();
+		const release = ["release", "o/r", "7", "--surface", "muse", "--reason", "stuck"] as const;
+		expect(pr.cli(...release).code).toBe(0);
+		expect(pr.cli(...release).text).toContain("wave-2 is for Duet");
+		expect(pr.comments).toHaveLength(1);
 	});
 
 	test("cancel clears the label and leaves no wave", () => {
@@ -108,7 +124,9 @@ describe("ultrathink-wave", () => {
 
 	test("posts nothing and moves no label for an account the driver would ignore", () => {
 		const reader = pullRequest("read");
-		expect(reader.cli("release", "o/r", "7", "--reason", "x").text).toContain("needs write access");
+		expect(reader.cli("release", "o/r", "7", "--surface", "muse", "--reason", "x").text).toContain(
+			"needs write access",
+		);
 		const writer = pullRequest("write");
 		expect(writer.cli("cancel", "o/r", "7", "--reason", "x").text).toContain("admin or maintain");
 		expect([...reader.comments, ...reader.labels, ...writer.comments, ...writer.labels]).toEqual(
@@ -120,6 +138,7 @@ describe("ultrathink-wave", () => {
 		const pr = pullRequest();
 		expect(pr.cli("claim", "not-a-repo", "7").code).toBe(1);
 		expect(pr.cli("release", "o/r", "7").text).toContain("--reason is required");
+		expect(pr.cli("release", "o/r", "7", "--reason", "x").code).toBe(1);
 		expect(pr.cli("merge").code).toBe(2);
 		expect(pr.comments).toHaveLength(0);
 	});
