@@ -41,6 +41,16 @@ import {
 import { assessTrainProof, type TrainProof } from "./train-proof.ts";
 
 export { FsmError } from "./fsm-strict.ts";
+import {
+	continuumEnabled,
+	currentPhaseOf,
+	initContinuumAdapter,
+	mirrorBlocked,
+	mirrorCheckpoint,
+	mirrorRecordDiff,
+	mirrorRestore,
+	mirrorShipClose,
+} from "./continuum-adapter.ts";
 import type {
 	Checkpoint,
 	CheckpointReason,
@@ -2343,10 +2353,36 @@ function transition(
 	if (!store) {
 		return run(rowFor(runtimeId)).outcome;
 	}
-	return commitStoreMutation(runtimeId, store, log?.event ?? "transition", (row) => {
+	// Continuum adapter (Wave 3 strangler seam): snapshot the record before
+	// the commit so an accepted commit can be diffed and mirrored. Entirely
+	// no-op unless CONTINUUM_ADAPTER enables the adapter; mirror failures
+	// never throw into the loop (they land in the adapter outbox).
+	const mirror = continuumEnabled();
+	let beforeState: PhaseLoopState | undefined;
+	if (mirror) {
+		initContinuumAdapter();
+		try {
+			const prior = store.load(runtimeId);
+			beforeState = prior.status === "found" ? snapshot(prior.record) : emptyState(runtimeId);
+		} catch {
+			beforeState = undefined;
+		}
+	}
+	const outcome = commitStoreMutation(runtimeId, store, log?.event ?? "transition", (row) => {
 		const result = run(row);
 		return { value: result.outcome, shouldCommit: result.outcome.accepted || result.recorded };
 	});
+	if (mirror && outcome.accepted && beforeState !== undefined) {
+		try {
+			const after = store.load(runtimeId);
+			if (after.status === "found") {
+				mirrorRecordDiff(runtimeId, beforeState, snapshot(after.record), log?.event ?? "transition");
+			}
+		} catch {
+			// Mirroring is dual-write only; the loop's own commit already landed.
+		}
+	}
+	return outcome;
 }
 
 /**
@@ -2436,7 +2472,7 @@ export function confirmShip(
 	opts?: TransitionOptions,
 ): ShipConfirmation {
 	const outcomes: PreconditionOutcomeMap = {};
-	return transition(
+	const outcome = transition(
 		runtimeId,
 		store,
 		(row) =>
@@ -2464,6 +2500,12 @@ export function confirmShip(
 			strict: opts?.strict,
 		},
 	);
+	// Continuum adapter: an accepted close lands the ship node (receipt
+	// seeded from the closing audit). No-op unless the adapter is enabled.
+	if (outcome.accepted && store !== undefined && continuumEnabled()) {
+		mirrorShipClose(runtimeId, input.audit, outcome.state.closedBy);
+	}
+	return outcome;
 }
 
 /** Options for `open`. `afterShip` is set only by the merge gate's reconcile, which records a verification entry on a Ship-closed loop (LIFE-05). `severity` drives the SLA deadline; it defaults to `normal`. */
@@ -3289,6 +3331,19 @@ export function checkpointPhaseLoop(
 			record: { ...row, schemaVersion: FSM_SCHEMA_VERSION, checkpoint: { reason, at: now } },
 		};
 	});
+	// Continuum adapter: a checkpoint pause/kill holds the current phase node.
+	if (continuumEnabled()) {
+		initContinuumAdapter();
+		try {
+			const after = store.load(runtimeId);
+			if (after.status === "found") {
+				const phase = currentPhaseOf(snapshot(after.record));
+				if (phase !== undefined) mirrorCheckpoint(runtimeId, phase, reason);
+			}
+		} catch {
+			// Dual-write only; the checkpoint commit already landed.
+		}
+	}
 }
 
 /**
@@ -3312,12 +3367,24 @@ export function restorePhaseLoop(
 	const outcome = store.load(runtimeId);
 	if (outcome.status === "found") {
 		const state = snapshot(outcome.record);
+		const lifecycle = lifecycleFor(state, outcome.record.checkpoint);
+		// Continuum adapter: restoring a checkpointed loop resumes its held
+		// node; a stale-pointer (blocked) resume blocks the current node.
+		if (continuumEnabled()) {
+			initContinuumAdapter();
+			const phase = currentPhaseOf(state);
+			if (phase !== undefined && lifecycle === "blocked") {
+				mirrorBlocked(runtimeId, phase, "stale graph pointer on resume");
+			} else if (phase !== undefined && outcome.record.checkpoint !== undefined) {
+				mirrorRestore(runtimeId, phase);
+			}
+		}
 		return {
 			restored: true,
 			quarantined: false,
 			state,
 			checkpoint: outcome.record.checkpoint,
-			lifecycle: lifecycleFor(state, outcome.record.checkpoint),
+			lifecycle,
 		};
 	}
 	if (outcome.status === "quarantined") {
