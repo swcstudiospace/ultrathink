@@ -20,7 +20,7 @@ const SPACED_CALL_PATH_STEP = String.raw`(?:\s*(?:\?\.(?:\s*[\w$]+)?|\.[\w$]+|\[
 /** A call anywhere in an expression: through a name, an element, or a parenthesis. */
 export const CALL_ANYWHERE = new RegExp(
 	[
-		String.raw`[\w$]+${CALL_PATH_STEP}*\s*(?:\?\.\s*)?(?:\(|${"`"} )`,
+		String.raw`[\w$]+${CALL_PATH_STEP}*\s*(?:\?\.\s*)?(?:\(|${"`"})`,
 		String.raw`\[[^\]]+\]${SPACED_CALL_PATH_STEP}*\s*(?:\?\.\s*)?(?:\(|${"`"})`,
 		String.raw`\)+\s*(?:\[[^\]]+\]|\.[\w$]+)*\s*(?:\(|${"`"})`,
 	].join("|"),
