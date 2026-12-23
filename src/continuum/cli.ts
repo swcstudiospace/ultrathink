@@ -38,6 +38,8 @@ import {
 	foldWaveComments,
 	type MarkerVerb,
 	openWave,
+	type WaveAccess,
+	waveAccess,
 	type WaveComment,
 } from "./waves.ts";
 
@@ -114,12 +116,11 @@ function readComments(deps: CliDeps, { repo, pr }: Target): WaveComment[] {
 		.map((line) => JSON.parse(line) as WaveComment);
 }
 
-function canWrite(deps: CliDeps, repo: string): (author: string) => boolean {
-	const cache = new Map<string, boolean>();
+function accessOf(deps: CliDeps, repo: string): (author: string) => WaveAccess | undefined {
+	const cache = new Map<string, WaveAccess | undefined>();
 	return (author) => {
 		const key = author.trim().toLowerCase();
-		let allowed = cache.get(key);
-		if (allowed === undefined) {
+		if (!cache.has(key)) {
 			const done = deps.run(
 				[
 					"gh",
@@ -130,11 +131,9 @@ function canWrite(deps: CliDeps, repo: string): (author: string) => boolean {
 				],
 				{},
 			);
-			allowed =
-				done.exitCode === 0 && /^(admin|maintain|write)$/.test(done.stdout.trim().toLowerCase());
-			cache.set(key, allowed);
+			cache.set(key, done.exitCode === 0 ? waveAccess(done.stdout) : undefined);
 		}
-		return allowed;
+		return cache.get(key);
 	};
 }
 
@@ -156,23 +155,9 @@ function load(deps: CliDeps, at: Target): Loaded {
 		parsed && parsed.repo === at.repo && parsed.pr === at.pr
 			? parsed
 			: createContinuum(at.repo, at.pr);
-	const logins = (v: string | undefined) =>
-		v?.split(",").map((s) => s.trim()).filter(Boolean);
-	const ownerLogins = logins(deps.env.ULTRATHINK_WAVE_OWNER_LOGINS);
-	const museAuthors = logins(deps.env.ULTRATHINK_WAVE_MUSE_AUTHORS);
-	const duetAuthors = logins(deps.env.ULTRATHINK_WAVE_DUET_AUTHORS);
 	foldWaveComments(continuum, readComments(deps, at), {
 		order: waveSurfaces(deps.env),
-		authorised: canWrite(deps, at.repo),
-		...(ownerLogins?.length ? { ownerLogins } : {}),
-		...(museAuthors?.length || duetAuthors?.length
-			? {
-					surfaceAuthors: {
-						...(museAuthors?.length ? { muse: museAuthors } : {}),
-						...(duetAuthors?.length ? { duet: duetAuthors } : {}),
-					},
-				}
-			: {}),
+		access: accessOf(deps, at.repo),
 		head: "",
 		at: new Date(deps.now()).toISOString(),
 	});
@@ -308,8 +293,7 @@ function release(deps: CliDeps, at: Target, flags: Map<string, string>): void {
 		],
 		{
 			order: waveSurfaces(deps.env),
-			authorised: () => true,
-			identity: () => wave.assignee ?? "owner",
+			access: () => "writer",
 			head: "",
 			at: new Date(deps.now()).toISOString(),
 		},

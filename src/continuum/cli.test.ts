@@ -38,10 +38,8 @@ function pullRequest() {
 			return ok();
 		}
 		if (argv[1] === "pr" && argv[2] === "comment") {
-			const body = opts?.stdin ?? "";
-			const author =
-				body.includes("review-continuum:claim") && body.includes(" muse") ? "muse" : "owner";
-			comments.push({ id: comments.length + 1, author, body });
+			// Every surface posts through the person's own account.
+			comments.push({ id: comments.length + 1, author: "owner", body: opts?.stdin ?? "" });
 			return ok();
 		}
 		if (path.endsWith("/comments")) {

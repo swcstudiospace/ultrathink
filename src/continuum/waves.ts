@@ -231,57 +231,29 @@ export interface WaveComment {
 	body: string;
 }
 
+/**
+ * What an account may do to a wave. `writer` has write access and can work one;
+ * `maintainer` has admin or maintain and can also answer or cancel it.
+ */
+export type WaveAccess = "writer" | "maintainer";
+
+/** A repository permission, as the collaborators endpoint names it, in wave terms. */
+export function waveAccess(permission: string | undefined): WaveAccess | undefined {
+	const role = permission?.trim().toLowerCase();
+	if (role === "admin" || role === "maintain") return "maintainer";
+	return role === "write" ? "writer" : undefined;
+}
+
 export interface FoldOptions {
 	order: readonly SurfaceId[];
-	/** True for an author allowed to move waves (write access or above). */
-	authorised: (author: string) => boolean;
-	/** Resolved wave identity for an author; undefined fails closed. */
-	identity?: (author: string) => WaveAssignee | undefined;
-	/** Logins treated as the owner (configured, never self-asserted in a marker). */
-	ownerLogins?: readonly string[];
-	/** Logins treated as each surface (configured, never self-asserted in a marker). */
-	surfaceAuthors?: Partial<Record<SurfaceId, readonly string[]>>;
+	/**
+	 * The author's access. Surfaces work through people's accounts, so a login never
+	 * says which surface is speaking: the claim marker does, and access decides
+	 * whether the account may say it. An account that can push can work a wave.
+	 */
+	access: (author: string) => WaveAccess | undefined;
 	head: string;
 	at: string;
-}
-
-/** Resolves a comment author to a wave identity from configuration and known bot logins. */
-export function resolveWaveAuthor(
-	author: string,
-	options: Pick<FoldOptions, "identity" | "ownerLogins" | "surfaceAuthors">,
-): WaveAssignee | undefined {
-	if (options.identity) return options.identity(author);
-	const login = author.trim().toLowerCase();
-	if (!login) return undefined;
-	if (options.ownerLogins?.some((v) => v.trim().toLowerCase() === login) || login === "owner")
-		return "owner";
-	for (const surface of ["muse", "duet"] as const) {
-		if (options.surfaceAuthors?.[surface]?.some((v) => v.trim().toLowerCase() === login))
-			return surface;
-	}
-	if (login === "muse" || login === "duet") return login;
-	if (login.includes("duet")) return "duet";
-	if (login.includes("muse")) return "muse";
-	return undefined;
-}
-
-/** Whether `identity` may perform `verb` on a wave addressed to `assignee`. */
-function mayMove(
-	verb: MarkerVerb,
-	identity: WaveAssignee | undefined,
-	assignee: WaveAssignee | undefined,
-): boolean {
-	if (!identity) return false;
-	switch (verb) {
-		case "claim":
-		case "ask":
-			return identity === assignee && identity !== "owner" ? true : identity === assignee;
-		case "answer":
-		case "cancel":
-			return identity === "owner";
-		case "release":
-			return identity === assignee || identity === "owner";
-	}
 }
 
 function applyMarker(
@@ -292,9 +264,10 @@ function applyMarker(
 ): void {
 	const wave = openWave(continuum);
 	if (!wave || wave.id !== marker.wave) return;
-	const identity = resolveWaveAuthor(comment.author, options);
-	if (!mayMove(marker.verb, identity, wave.assignee)) return;
-	if (marker.verb === "claim" && marker.surface !== wave.assignee) return;
+	const access = options.access(comment.author);
+	if (!access) return;
+	// Answering a surface's question and ending a wave are the owner's decisions.
+	if ((marker.verb === "answer" || marker.verb === "cancel") && access !== "maintainer") return;
 	const base = { node: wave.id, at: options.at, actor: comment.author, ref: comment.id };
 	switch (marker.verb) {
 		case "claim":
@@ -324,7 +297,10 @@ function applyMarker(
 			return;
 		}
 		case "cancel":
-			holdWave(continuum, wave, { ...base, note: `cancelled:${marker.text ? ` ${marker.text}` : ""}` });
+			holdWave(continuum, wave, {
+				...base,
+				note: `cancelled:${marker.text ? ` ${marker.text}` : ""}`,
+			});
 			return;
 	}
 }
@@ -339,7 +315,7 @@ export function foldWaveComments(
 	for (const comment of [...comments].sort((a, b) => a.id - b.id)) {
 		if (applied.has(comment.id)) continue;
 		const marker = parseWaveMarker(comment.body);
-		if (!marker || !options.authorised(comment.author)) continue;
+		if (!marker) continue;
 		applyMarker(continuum, marker, comment, options);
 	}
 }

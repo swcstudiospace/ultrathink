@@ -7,7 +7,10 @@ import { openWave } from "./waves.ts";
 /** Model and reviewer text reaches these lines: strip what could forge a comment block. */
 function inert(text: string): string {
 	return text
-		.replace(/`{3,}|<\s*!--|--!?>|-->|review-continuum:|muse-findings-ledger|muse-disposition:/g, "_")
+		.replace(
+			/`{3,}|<\s*!--|--!?>|-->|review-continuum:|muse-findings-ledger|muse-disposition:/g,
+			"_",
+		)
 		.replace(/`/g, "'");
 }
 

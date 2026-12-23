@@ -13,13 +13,19 @@ import {
 	proposeWave,
 	recordFix,
 	recordRound,
+	type WaveAccess,
 	type WaveComment,
 } from "./waves.ts";
 
 const AT = "2026-12-23T12:00:00.000Z";
 const ORDER = ["muse", "duet"] as const;
-const fold = (log: ReviewContinuum, comments: WaveComment[], authorised = () => true) =>
-	foldWaveComments(log, comments, { order: ORDER, authorised, head: "h2", at: AT });
+// Surfaces and the owner work through people's accounts: access, not the login, decides.
+const ROLES: Record<string, WaveAccess> = { owner: "maintainer", teammate: "writer" };
+const fold = (
+	log: ReviewContinuum,
+	comments: WaveComment[],
+	access = (author: string): WaveAccess | undefined => ROLES[author],
+) => foldWaveComments(log, comments, { order: ORDER, access, head: "h2", at: AT });
 const propose = (log: ReviewContinuum) =>
 	proposeWave(log, {
 		order: ORDER,
@@ -71,9 +77,9 @@ describe("waves", () => {
 		const log = createContinuum("o/r", 7);
 		propose(log);
 		fold(log, [
-			comment(1, buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "duet" }), "duet"),
-			comment(2, buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "muse" }), "muse"),
-			comment(3, buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "muse" }), "muse"),
+			comment(1, buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "duet" }), "owner"),
+			comment(2, buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "muse" }), "owner"),
+			comment(3, buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "muse" }), "owner"),
 		]);
 		expect(openWave(log)?.state).toBe("active");
 		expect(
@@ -83,27 +89,29 @@ describe("waves", () => {
 		).toEqual([2]);
 	});
 
-	test("only the assigned surface or owner may move a wave", () => {
+	test("an account that can push works a wave; only a maintainer answers or cancels", () => {
 		const log = createContinuum("o/r", 7);
 		propose(log);
-		// A write-access collaborator with no wave identity cannot act on Muse's wave.
-		fold(log, [comment(1, buildWaveMarker({ verb: "release", wave: "wave-1" }), "alice")]);
-		fold(log, [comment(2, buildWaveMarker({ verb: "cancel", wave: "wave-1" }), "alice")]);
-		fold(log, [comment(3, buildWaveMarker({ verb: "answer", wave: "wave-1", text: "no" }), "muse")]);
-		// Duet cannot claim, ask about, or release Muse's wave either.
-		fold(log, [comment(4, buildWaveMarker({ verb: "ask", wave: "wave-1", text: "?" }), "duet")]);
-		expect(openWave(log)?.id).toBe("wave-1");
-		expect(openWave(log)?.state).toBe("proposed");
+		const cancel = buildWaveMarker({ verb: "cancel", wave: "wave-1" });
+		fold(log, [
+			comment(1, buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "muse" }), "teammate"),
+			comment(2, buildWaveMarker({ verb: "ask", wave: "wave-1", text: "?" }), "teammate"),
+			comment(3, buildWaveMarker({ verb: "answer", wave: "wave-1", text: "no" }), "teammate"),
+			comment(4, cancel, "teammate"),
+		]);
+		expect(openWave(log)?.state).toBe("gated");
+		fold(log, [comment(5, cancel, "owner")]);
+		expect(openWave(log)).toBeUndefined();
 	});
 
 	test("release passes the PR to the next surface, then to the owner, gated", () => {
 		const log = createContinuum("o/r", 7);
 		propose(log);
 		fold(log, [
-			comment(1, buildWaveMarker({ verb: "release", wave: "wave-1", text: "stuck" }), "muse"),
+			comment(1, buildWaveMarker({ verb: "release", wave: "wave-1", text: "stuck" }), "owner"),
 		]);
 		expect(openWave(log)?.assignee).toBe("duet");
-		fold(log, [comment(2, buildWaveMarker({ verb: "release", wave: "wave-2" }), "duet")]);
+		fold(log, [comment(2, buildWaveMarker({ verb: "release", wave: "wave-2" }), "owner")]);
 		expect(openWave(log)?.assignee).toBe("owner");
 		expect(openWave(log)?.state).toBe("gated");
 		expect(continuumSection(log).join("\n")).toContain("Your call");
@@ -113,8 +121,8 @@ describe("waves", () => {
 		const log = createContinuum("o/r", 7);
 		propose(log);
 		fold(log, [
-			comment(1, buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "muse" }), "muse"),
-			comment(2, buildWaveMarker({ verb: "ask", wave: "wave-1", text: "Is F-1 wrong?" }), "muse"),
+			comment(1, buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "muse" }), "owner"),
+			comment(2, buildWaveMarker({ verb: "ask", wave: "wave-1", text: "Is F-1 wrong?" }), "owner"),
 		]);
 		expect(openWave(log)?.state).toBe("gated");
 		fold(log, [comment(3, buildWaveMarker({ verb: "answer", wave: "wave-1", text: "Yes" }))]);
@@ -125,7 +133,7 @@ describe("waves", () => {
 		const log = createContinuum("o/r", 7);
 		propose(log);
 		const cancel = buildWaveMarker({ verb: "cancel", wave: "wave-1" });
-		fold(log, [comment(1, cancel)], () => false);
+		fold(log, [comment(1, cancel, "stranger")]);
 		fold(log, [comment(2, `> ${cancel}`), comment(3, `please run\n${cancel}`)]);
 		expect(openWave(log)?.id).toBe("wave-1");
 		fold(log, [comment(4, cancel)]);
@@ -167,7 +175,7 @@ describe("continuum session", () => {
 	const base = {
 		repo: "o/r",
 		pr: 7,
-		authorised: () => true,
+		access: (): WaveAccess => "maintainer",
 		env: {},
 		head: "h1",
 		now: () => Date.parse(AT),

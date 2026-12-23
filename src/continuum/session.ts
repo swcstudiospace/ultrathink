@@ -31,6 +31,7 @@ import {
 	proposeWave,
 	recordFix,
 	recordRound,
+	type WaveAccess,
 	type WaveComment,
 } from "./waves.ts";
 
@@ -72,7 +73,8 @@ export interface ContinuumSessionInput {
 	priorBody?: string;
 	/** PR comments, for claims and releases by surfaces and the owner. */
 	comments?: readonly WaveComment[];
-	authorised: (author: string) => boolean;
+	/** The access of a comment author, for wave markers. */
+	access: (author: string) => WaveAccess | undefined;
 	env: Record<string, string | undefined>;
 	head: string;
 	now: () => number;
@@ -82,16 +84,10 @@ export function continuumEnabled(env: Record<string, string | undefined>): boole
 	return env.ULTRATHINK_REVIEW_CONTINUUM?.trim().toLowerCase() !== "off";
 }
 
-const logins = (value: string | undefined): string[] | undefined => {
-	const parts = value?.split(",").map((v) => v.trim()).filter(Boolean);
-	return parts && parts.length > 0 ? parts : undefined;
-};
-
 /** Scores of finished reviews since the last wave ended (its HOLD/LAND entry). */
 function scoresSinceWave(entries: readonly ContinuumEntry[]): RoundScore[] {
 	const from = entries.findLastIndex(
-		(entry) =>
-			entry.node.startsWith("wave-") && (entry.type === "HOLD" || entry.type === "LAND"),
+		(entry) => entry.node.startsWith("wave-") && (entry.type === "HOLD" || entry.type === "LAND"),
 	);
 	return entries
 		.slice(from + 1)
@@ -111,21 +107,9 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 	const order = waveSurfaces(input.env);
 	const limits = waveLimits(input.env);
 	const at = () => new Date(input.now()).toISOString();
-	const ownerLogins = logins(input.env.ULTRATHINK_WAVE_OWNER_LOGINS);
-	const museAuthors = logins(input.env.ULTRATHINK_WAVE_MUSE_AUTHORS);
-	const duetAuthors = logins(input.env.ULTRATHINK_WAVE_DUET_AUTHORS);
 	foldWaveComments(continuum, input.comments ?? [], {
 		order,
-		authorised: input.authorised,
-		...(ownerLogins ? { ownerLogins } : {}),
-		...((museAuthors || duetAuthors)
-			? {
-					surfaceAuthors: {
-						...(museAuthors ? { muse: museAuthors } : {}),
-						...(duetAuthors ? { duet: duetAuthors } : {}),
-					},
-				}
-			: {}),
+		access: input.access,
 		head: input.head,
 		at: at(),
 	});

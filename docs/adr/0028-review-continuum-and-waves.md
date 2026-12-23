@@ -57,8 +57,11 @@ before.
 
 **Transport.** The `wave:<surface>` label is how any surface finds its work. A Muse wave
 also marks the existing Session Lane work order. Surfaces and the owner answer through
-marker comments, honoured only from accounts with write access, using
-`bin/ultrathink-wave`.
+marker comments using `bin/ultrathink-wave`.
+
+**Access, not identity.** Surfaces work through people's accounts, so no login names a
+surface. An account with write access, which could already push to the branch, may
+claim, ask and release; answering and cancelling need admin or maintain.
 
 ### Consequences
 

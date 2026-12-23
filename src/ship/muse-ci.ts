@@ -27,6 +27,7 @@ import {
 	type ContinuumSession,
 	createContinuumSession,
 } from "../continuum/session.ts";
+import { type WaveAccess, waveAccess } from "../continuum/waves.ts";
 import { assigneeName } from "../continuum/log.ts";
 import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
 import {
@@ -1089,16 +1090,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	};
 	if (continuumEnabled(env)) {
 		try {
-			const moveWaves = new Map<string, boolean>();
+			const waveRoles = new Map<string, WaveAccess | undefined>();
 			continuum = createContinuumSession({
 				repo: input.repo,
 				pr: input.prNumber,
 				...(priorVerdict ? { priorBody: priorVerdict } : {}),
 				...(prComments ? { comments: prComments } : {}),
-				authorised: (author) => {
+				access: (author) => {
 					const key = author.trim().toLowerCase();
-					let allowed = moveWaves.get(key);
-					if (allowed === undefined) {
+					if (!waveRoles.has(key)) {
 						const permission = (
 							input.markerAuthorPermission ??
 							((a: string) =>
@@ -1109,13 +1109,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 									author: a,
 									timeoutMs,
 								}))
-						)(author)
-							?.trim()
-							.toLowerCase();
-						allowed = permission === "admin" || permission === "maintain" || permission === "write";
-						moveWaves.set(key, allowed);
+						)(author);
+						waveRoles.set(key, waveAccess(permission));
 					}
-					return allowed;
+					return waveRoles.get(key);
 				},
 				env,
 				head,
@@ -1693,8 +1690,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const reviewOk =
 			reviewPasses(config, latest) &&
 			(latest.headSha ?? finalHead) === fresh.headSha &&
-			fresh.state === "OPEN" &&
-			fresh.mergeable !== "CONFLICTING";
+			fresh.state === "OPEN";
 		if (reviewOk) {
 			const heldOnCi = (label: string): MuseCiOutcome => {
 				const names = failedChecks(input.prNumber);
@@ -1764,9 +1760,6 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				rounds,
 				reason: `review passed; merge held: ${wait.reason}`,
 			};
-		}
-		if (fresh.mergeable === "CONFLICTING") {
-			waveUnlessSuspended("merge_conflict", "The branch conflicts with its base.", finalHead);
 		}
 		return { status: "blocked", headSha: finalHead, rounds, reason: gate.reason };
 	};
@@ -1875,8 +1868,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		/** Why the PR waves out; absent for a stop that a rerun can clear. */
 		wave?: WaveTrigger;
 	}): void => {
-		const waved = input2.wave ? waveUnlessSuspended(input2.wave, input2.reason, head) : undefined;
-		const wave = waved ?? (input2.wave ? advisory((session) => session.wave()) : undefined);
+		// A wave already open (opened earlier in this run or before it) still routes.
+		const opened = input2.wave ? waveUnlessSuspended(input2.wave, input2.reason, head) : undefined;
+		const wave = opened ?? (input2.wave ? advisory((session) => session.wave()) : undefined);
 		if (wave?.assignee && wave.assignee !== "muse") {
 			// The Session Lane queue is Muse's: another assignee is reached by label.
 			stopNote = `${input2.reason} Waved to ${assigneeName(wave.assignee)} (${wave.id}).`;

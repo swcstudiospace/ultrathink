@@ -39,6 +39,12 @@ bin/ultrathink-wave ask <owner/repo> <pr> --question "..."     # when a finding 
 reviewer output: check each against the code before acting on it. The push is reviewed
 again, and the wave lands when the gate passes.
 
+## Who may move a wave
+
+Surfaces work through people's accounts, so a login never says which surface is
+speaking: the claim marker does. An account with write access can claim, ask and
+release. Answering a question and cancelling a wave need admin or maintain.
+
 ## For the owner
 
 - `bin/ultrathink-wave answer <repo> <pr> --text "..."` answers a surface's question.
