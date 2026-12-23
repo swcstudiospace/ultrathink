@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import { createLedger, ledgerCommentBlock } from "../ship/findings.ts";
+import { MUSE_VERDICT_MARKER } from "../ship/muse-verdict-comment.ts";
+import type { Run } from "../ship/types.ts";
+import { runWaveCli } from "./cli.ts";
+import { continuumBlock, createContinuum } from "./log.ts";
+import { proposeWave, type WaveComment } from "./waves.ts";
+
+const AT = Date.parse("2026-12-23T12:00:00.000Z");
+
+/** A PR with one open wave for Muse, held in the bot's verdict comment. */
+function pullRequest() {
+	const log = createContinuum("o/r", 7);
+	proposeWave(log, {
+		order: ["muse", "duet"],
+		trigger: "recurrence",
+		reason: "F-1 survived.",
+		head: "h1",
+		at: new Date(AT).toISOString(),
+	});
+	const verdict = [
+		MUSE_VERDICT_MARKER,
+		continuumBlock(log),
+		ledgerCommentBlock(createLedger("o/r", 7)),
+	].join("\n");
+	const comments: WaveComment[] = [];
+	const labels: string[] = [];
+	const lines: string[] = [];
+	const ok = (stdout = "") => ({ exitCode: 0, stdout, stderr: "" });
+	const run: Run = (argv, opts) => {
+		const path = argv.find((arg) => arg.startsWith("repos/")) ?? "";
+		if (path.endsWith("/permission")) return ok("admin\n");
+		if (path.includes("/labels")) {
+			const method = argv[argv.indexOf("-X") + 1];
+			labels.push(`${method} ${path.split("/labels")[1] || argv.at(-1)}`);
+			return ok();
+		}
+		if (argv[1] === "pr" && argv[2] === "comment") {
+			comments.push({ id: comments.length + 1, author: "owner", body: opts?.stdin ?? "" });
+			return ok();
+		}
+		if (path.endsWith("/comments")) {
+			const jq = argv.at(-1) ?? "";
+			// The verdict reader filters to the bot's comment; the marker reader takes all.
+			if (jq.includes(MUSE_VERDICT_MARKER)) return ok(`${verdict}\n`);
+			return ok(comments.map((c) => JSON.stringify(c)).join("\n"));
+		}
+		return ok();
+	};
+	const cli = (...argv: string[]) => {
+		lines.length = 0;
+		const code = runWaveCli(argv, { run, env: {}, now: () => AT, out: (l) => lines.push(l) });
+		return { code, text: lines.join("\n") };
+	};
+	return { cli, comments, labels };
+}
+
+describe("ultrathink-wave", () => {
+	test("shows the trace and the rules", () => {
+		const shown = pullRequest().cli("show", "o/r", "7");
+		expect(shown.code).toBe(0);
+		expect(shown.text).toContain("wave-1 (proposed) for Muse");
+		expect(shown.text).toContain("Never weaken a test");
+	});
+
+	test("only the addressed surface can claim, and only once", () => {
+		const pr = pullRequest();
+		expect(pr.cli("claim", "o/r", "7", "--surface", "duet").code).toBe(1);
+		expect(pr.cli("claim", "o/r", "7", "--surface", "muse").code).toBe(0);
+		expect(pr.cli("claim", "o/r", "7", "--surface", "muse").text).toContain("already active");
+		expect(pr.comments).toHaveLength(1);
+	});
+
+	test("release moves the label to the next surface", () => {
+		const pr = pullRequest();
+		const released = pr.cli("release", "o/r", "7", "--reason", "cannot reproduce");
+		expect(released.text).toContain("Next: Duet");
+		expect(pr.labels).toEqual(["POST labels[]=wave:duet", "DELETE /wave%3Amuse"]);
+		expect(pr.cli("show", "o/r", "7").text).toContain("wave-2 (proposed) for Duet");
+	});
+
+	test("cancel clears the label and leaves no wave", () => {
+		const pr = pullRequest();
+		expect(pr.cli("cancel", "o/r", "7", "--reason", "fixing it myself").code).toBe(0);
+		expect(pr.labels).toEqual(["DELETE /wave%3Amuse"]);
+		expect(pr.cli("ask", "o/r", "7", "--question", "still there?").text).toContain("No wave");
+	});
+
+	test("refuses bad input without calling GitHub", () => {
+		const pr = pullRequest();
+		expect(pr.cli("claim", "not-a-repo", "7").code).toBe(1);
+		expect(pr.cli("release", "o/r", "7").text).toContain("--reason is required");
+		expect(pr.cli("merge").code).toBe(2);
+		expect(pr.comments).toHaveLength(0);
+	});
+});
