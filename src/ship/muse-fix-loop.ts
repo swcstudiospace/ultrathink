@@ -458,6 +458,12 @@ export interface MuseFixLoopInput {
 	passes: (result: ReviewResult) => boolean;
 	/** One-line audit detail per round; defaults to the review's error. */
 	detail?: (result: ReviewResult) => string | undefined;
+	/**
+	 * Asked before each fix: a reason why another automated round would not be a
+	 * meaningful attempt stops the loop (the caller hands the PR to a surface).
+	 * This is a convergence bound like the cycle checks, never a round cap.
+	 */
+	stop?: () => string | undefined;
 }
 
 export interface MuseFixLoopOutcome {
@@ -585,6 +591,10 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 				status: "needs-fixes",
 				reason: "review did not list a finding to fix",
 			};
+		}
+		const stopped = input.stop?.();
+		if (stopped !== undefined) {
+			return { rounds, attempts, headSha: head, status: "needs-fixes", reason: stopped };
 		}
 		const fixed = await fix(current.comments, head, rounds.length);
 		if (!fixed.ok) {
