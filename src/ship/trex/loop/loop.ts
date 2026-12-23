@@ -3134,20 +3134,30 @@ const TREX_ANCHOR_PARENTS = new Set([".git", ".git/info", ".git/ultrathink-trext
 function dirMode(fingerprint: string): string {
 	return fingerprint.split(":", 2).join(":");
 }
+/**
+ * The digest of one snapshot and of the git execution surface outside `cwd` (F-63). The
+ * finish baseline and every later check must hash a tree the same way, so both come here.
+ */
+function digestSnapshot(
+	cwd: string,
+	fingerprints: ReadonlyMap<string, string>,
+	truncated: boolean,
+): string {
+	const h = createHash("sha256");
+	h.update(truncated ? "T\n" : "F\n");
+	for (const p of [...fingerprints.keys()].sort()) {
+		if (trexDigestExcludedPath(p)) continue;
+		const fingerprint = fingerprints.get(p) ?? "";
+		h.update(`${p}\0${TREX_ANCHOR_PARENTS.has(p) ? dirMode(fingerprint) : fingerprint}\n`);
+	}
+	const surface = trexGitSurfaceFingerprints(cwd);
+	for (const p of [...surface.keys()].sort()) h.update(`${p}\0${surface.get(p)}\n`);
+	return h.digest("hex");
+}
 export async function trexTreeDigest(cwd: string): Promise<string> {
 	const s = await snapshotTree(cwd, {});
 	try {
-		const h = createHash("sha256");
-		h.update(s.truncated || s.enumerationTruncated ? "T\n" : "F\n");
-		for (const p of [...s.fingerprints.keys()].sort()) {
-			if (trexDigestExcludedPath(p)) continue;
-			const fingerprint = s.fingerprints.get(p) ?? "";
-			h.update(`${p}\0${TREX_ANCHOR_PARENTS.has(p) ? dirMode(fingerprint) : fingerprint}\n`);
-		}
-		// F-63: include the resolved git execution surface outside cwd (commondir/global config, hooksPath and program targets).
-		const surface = trexGitSurfaceFingerprints(cwd);
-		for (const p of [...surface.keys()].sort()) h.update(`${p}\0${surface.get(p)}\n`);
-		return h.digest("hex");
+		return digestSnapshot(cwd, s.fingerprints, Boolean(s.truncated || s.enumerationTruncated));
 	} catch {
 		return "";
 	}
@@ -5975,15 +5985,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				// F-72: a fixer-ran UNRESOLVED/RECURRED finish with a stable, plant-free, survivor-free audited tree mints a trusted digest too -- otherwise muse-ci trexSafeToCollectPatch('pre') refuses every non-resolved fix. F-69: quarantine/unrestored still never mints.
 				// F-61: fixer-ran finishes without an audited baseline fall to else (unavailable) below -- fresh-vs-settled stability alone never mints a trusted digest that muse-ci adopts as git-surface baseline.
 				if (!fresh.truncated && !fresh.enumerationTruncated) {
-					const h = createHash("sha256");
-					h.update("F\n");
-					for (const p of [...fresh.fingerprints.keys()].sort()) {
-						if (!trexDigestExcludedPath(p)) h.update(`${p}\0${fresh.fingerprints.get(p)}\n`);
-					} // F-71: same exclusion as trexTreeDigest
-					// F-63: finish baseline includes the git execution surface outside cwd, same as trexTreeDigest.
-					const surface = trexGitSurfaceFingerprints(input.cwd);
-					for (const p of [...surface.keys()].sort()) h.update(`${p}\0${surface.get(p)}\n`);
-					const digest = h.digest("hex");
+					const digest = digestSnapshot(input.cwd, fresh.fingerprints, false);
 					lastFinishTreeDigest = { cwd: input.cwd, digest };
 					lastFinishDigestUnavailable = undefined;
 					persistTrexFinishDigest(input.cwd, digest);
