@@ -8,15 +8,17 @@ import { GitHubApiError } from "./github-client.ts";
 
 const RETRY_HOLD_BASE_MS = 60 * 1000;
 const RETRY_HOLD_MAX_MS = 15 * 60 * 1000;
+/** GitHub's rate-limit window; a longer retry hint is not believed. */
+const RETRY_HINT_MAX_MS = 60 * 60 * 1000;
 
 /**
  * How long a job is held after its `attempts`-th failed claim: exponential from one minute,
- * capped at fifteen, and never shorter than what GitHub asked for in a retry hint.
+ * capped at fifteen, and never shorter than what GitHub asked for in a retry hint, up to an hour.
  */
 export function retryHoldMs(attempts: number, error: unknown): number {
 	const backoff = Math.min(RETRY_HOLD_BASE_MS * 2 ** Math.max(0, attempts - 1), RETRY_HOLD_MAX_MS);
 	const hint = error instanceof GitHubApiError ? (error.retryAfterMs ?? 0) : 0;
-	return Math.max(backoff, hint);
+	return Math.max(backoff, Math.min(hint, RETRY_HINT_MAX_MS));
 }
 
 export interface Schedule {
