@@ -11,6 +11,16 @@ describe("defaultRun", () => {
 		expect(result.stderr.trim()).not.toBe("");
 	});
 
+	test("an exact env reaches the child with nothing inherited", () => {
+		process.env.PARENT_ONLY_PROBE = "parent";
+		try {
+			const printed = ["/bin/sh", "-c", `printf "%s|%s" "$PARENT_ONLY_PROBE" "$ONLY"`];
+			expect(defaultRun(printed, { env: { ONLY: "x" }, exactEnv: true }).stdout).toBe("|x");
+		} finally {
+			delete process.env.PARENT_ONLY_PROBE;
+		}
+	});
+
 	test("a child inherits no review-leg key, and gets one only when its caller passes it", () => {
 		const names = ["ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "OPENROUTER_API_KEY"];
 		const saved = names.map((name) => [name, process.env[name]] as const);

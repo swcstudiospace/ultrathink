@@ -6,13 +6,16 @@ import { MUSE_BOT_SECRET_ENVS } from "./muse-bot.ts";
 import type { Run } from "./types.ts";
 
 /**
- * Review-leg API keys read in-process by the Claude and DeepSeek legs. With the
- * Jev keys `dropJevKeys` removes (the Qwen and omp legs pass theirs in the env
- * they build), no child inherits a leg key: a child sees one only when its
- * caller passes it in `opts.env`. Without this, each agentic reviewer of an
- * untrusted diff would hold the keys of all the legs.
+ * Secrets this process reads itself: the Claude and DeepSeek leg keys and the
+ * panel HMAC secret. With the Jev keys `dropJevKeys` removes (the OpenRouter key
+ * is one; the Qwen and omp legs pass it in the env they build), no child inherits
+ * one: a child sees a key only when its caller passes it in `opts.env`.
  */
-const REVIEW_LEG_SECRET_ENVS = [CLAUDE_API_KEY_ENV, DEEPSEEK_API_KEY_ENV] as const;
+const IN_PROCESS_SECRET_ENVS = [
+	CLAUDE_API_KEY_ENV,
+	DEEPSEEK_API_KEY_ENV,
+	"MUSE_PANEL_SECRET",
+] as const;
 
 /** Exit code of a child killed at its deadline (the GNU `timeout` convention): a failure, never a clean exit 1. */
 const TIMED_OUT_EXIT = 124;
@@ -27,11 +30,11 @@ export const defaultRun: Run = (argv, opts = {}) => {
 			if (value !== undefined) inherited[key] = value;
 		}
 		for (const key of MUSE_BOT_SECRET_ENVS) delete inherited[key];
-		for (const key of REVIEW_LEG_SECRET_ENVS) delete inherited[key];
+		for (const key of IN_PROCESS_SECRET_ENVS) delete inherited[key];
 		dropJevKeys(inherited);
 		const proc = Bun.spawnSync(argv, {
 			cwd: opts.cwd,
-			...(opts.env ? { env: { ...inherited, ...opts.env } } : { env: inherited }),
+			env: { ...(opts.exactEnv ? {} : inherited), ...opts.env },
 			timeout: timeoutMs,
 			stdin: opts.stdin === undefined ? "ignore" : Buffer.from(opts.stdin),
 			stdout: "pipe",

@@ -394,5 +394,12 @@ export interface RunResult {
 
 export type Run = (
 	argv: string[],
-	opts?: { cwd?: string; timeoutMs?: number; stdin?: string; env?: Record<string, string> },
+	opts?: {
+		cwd?: string;
+		timeoutMs?: number;
+		stdin?: string;
+		env?: Record<string, string>;
+		/** The child gets exactly `env`: nothing is inherited from this process. */
+		exactEnv?: boolean;
+	},
 ) => RunResult;
