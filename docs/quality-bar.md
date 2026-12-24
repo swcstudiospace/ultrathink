@@ -49,13 +49,11 @@ Locked program constraints: vendored pstack tree, guarded XML, flagged-strict
   `SKILL.md` present, prompt non-empty with the poteto kickoff first line
   applied. Invalid → `ok: false`, never invoked.
 - [ ] One-skill-per-subagent routing, fail-closed (`selectSkillForStage`):
-  exact-match-first wins; no exact match → `verification-failed` (the legacy
+  exact-match-first wins; no exact match → refused (the legacy
   `available[0]` / poteto-dir fallbacks are removed); empty skill tree →
   pool `blocked`, lanes refuse with reason.
 - [ ] Bounded pool surface: pool size clamped to `[POOL_MIN_SIZE, POOL_MAX_SIZE]`
   = `[1, 8]` (default 4); lanes per command capped at `TEAMS_MAX_LANES` = 6.
-  Queue waits, never drops (FIFO round-robin); `run → false` retries to
-  `maxAttempts` (default 2), then `degraded` — a task is never skipped.
 - [ ] Per-worker isolation: one skill dir per worker fixed at `createPool`,
   scrubbed env (`dropJevKeys`) per lane.
 
@@ -105,8 +103,7 @@ Locked program constraints: vendored pstack tree, guarded XML, flagged-strict
   isolated without touching sibling workers or host state.
 - [ ] Structured logs with correlation: every adapter/FSM log line carries
   `phaseId` + `linearId` + `graphId`/`laneId` + `workerId`/`stage`/`skill` +
-  `attempt`; metrics per drain (`queued / running / succeeded / failed` with
-  `degraded`+`blocked` counted as failed, plus `attempts` histogram).
+  `attempt`.
 - [ ] Sandbox verification: probe/smoke runs execute in a sandbox that cannot
   mutate Main or CI config; verified by asserting no writes outside the
   sandbox paths before claiming green.
@@ -115,7 +112,7 @@ Locked program constraints: vendored pstack tree, guarded XML, flagged-strict
 
 - [ ] Unit tests per transition: valid + invalid FSM transitions, strict-throw
   vs non-strict-refusal, terminal `allowedEvents: []`, corrupt-record path.
-- [ ] Unit tests per route: exact-match-first, no-match → `verification-failed`
+- [ ] Unit tests per route: exact-match-first, no-match → refused
   (fail-closed, no `available[0]` fallback), empty tree → `blocked`.
 - [ ] Unit tests per retry path: bounded backoff, `Retry-After`, non-retryable
   immediate fail, timeout abort, Linear-ID idempotency (replay → single effect).

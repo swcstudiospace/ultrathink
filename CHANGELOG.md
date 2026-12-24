@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- The unused Swarm pool drain, queue, drain-budget, lease and reservation modules and the unused pstack `BackgroundHost`. Nothing in the product imported them. Pool configuration and skill routing (`createPool`, `selectSkillForStage`) stay.
+
+### Changed
+
+- A server-side plan interrupted by a service stop or restart is now `held` (error `interrupted`) instead of `failed`. Calling `ultrathink_uplift` again with the same `sessionId` and request plans it again.
+
 ### Added
 	
 - GoT x ToT seamlessness hardening: a selector reply that stays unusable through retries falls back to the highest-priority surviving lens (evidence > robust > complete > direct > contrarian) instead of degrading the node, with branches and fallback pick recorded for audit; the graph call retries once on content failure (provider-down still fails fast to the fallback graph); `claude.concurrency` defaults to the branch fan-out (5) so a tree never queues behind itself; the Ember review transport retries twice inside one call, distinguishing retryable transport failures from deterministic diff/parse errors. Refs SPE-44754.

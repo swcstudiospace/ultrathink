@@ -92,9 +92,14 @@ export function createToolHost(deps: ToolHostDeps): ToolHost {
 	const { journalOpts, planner } = deps;
 	const countedPlans = new Set<string>();
 
-	/** Counts a finished server plan once. */
+	/** Counts a finished server plan once. A held job is not finished: its reproposed run is counted when it ends. */
 	function recordFinished(view: ResultView): void {
-		if (view.mode !== "server" || view.status === "running" || countedPlans.has(view.sessionId))
+		if (
+			view.mode !== "server" ||
+			view.status === "running" ||
+			view.status === "held" ||
+			countedPlans.has(view.sessionId)
+		)
 			return;
 		countedPlans.add(view.sessionId);
 		if (countedPlans.size > COUNTED_PLANS_MAX) {

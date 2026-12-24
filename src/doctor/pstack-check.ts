@@ -149,8 +149,7 @@ function hookState(cursorDir: string): { installed: boolean; detail: string } {
  * force-off respected), checked before any §4c start. `ULTRATHINK_PSTACK=0` short-circuits to `bypassed`, so §4c/§4d
  * are skipped and the exact legacy loop runs. Never writes, never enables the bridge.
  *
- * Precedence chain (F-4: §4a must not degrade a fleet the host would start — keep in sync with
- * `BackgroundHost.start`'s default `fleetResolver` in `src/pstack/background-host.ts`, which calls
+ * Precedence chain (F-4: §4a must not degrade a fleet that resolves — it calls
  * `resolveSubagentFleet({ enabled: true, homeDir })` from the cache alone):
  * 1. `ULTRATHINK_PSTACK=0` → `bypassed`. Wins over everything, same as the hook and the resolver's `forcedOff`.
  * 2. Cache + fleet resolvability via the single resolver `resolveSubagentFleet` with the host default

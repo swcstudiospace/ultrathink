@@ -56,7 +56,7 @@ h1,h2,h3,p{margin:0}
 .s-running{--c:var(--accent)}
 .s-planned{--c:var(--ok)}
 .s-failed,.s-invalid{--c:var(--bad)}
-.s-skipped{--c:var(--warn)}
+.s-skipped,.s-held{--c:var(--warn)}
 .main{display:flex;flex-direction:column;gap:16px}
 @media (min-width:1100px){.main:not(.solo){display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,340px);align-items:start}}
 .pane{min-width:0}
@@ -183,8 +183,8 @@ const SCRIPT = String.raw`
 	var MAX_NODES = 48;
 	var MAX_POLL_FAILURES = 20;
 	var KINDS = { understand: 1, decompose: 1, generate: 1, compare: 1, critique: 1, aggregate: 1, refine: 1, synthesize: 1 };
-	var STATUSES = { running: 1, planned: 1, failed: 1, invalid: 1, skipped: 1 };
-	var LABELS = { running: "Planning", planned: "Ready", failed: "Failed", skipped: "Skipped", invalid: "Invalid" };
+	var STATUSES = { running: 1, planned: 1, failed: 1, invalid: 1, skipped: 1, held: 1 };
+	var LABELS = { running: "Planning", planned: "Ready", failed: "Failed", skipped: "Skipped", invalid: "Invalid", held: "Held" };
 	var DOT = "\u00b7";
 
 	function $(id) { return document.getElementById(id); }
