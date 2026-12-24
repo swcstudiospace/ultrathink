@@ -209,7 +209,9 @@ export async function buildWiki(options: BuildWikiOptions): Promise<BuildWikiRep
 			continue;
 		}
 		try {
-			const body = sanitizeBody(await complete(SYSTEM_PROMPT, buildPagePrompt(module, read)));
+			// Redact first: a redaction marker is brackets, which the sanitizer must see.
+			const reply = await complete(SYSTEM_PROMPT, buildPagePrompt(module, read));
+			const body = sanitizeBody(redactSecrets(reply));
 			if (body === "") throw new Error("the model returned an empty page");
 			const header = {
 				module: module.key,
@@ -219,7 +221,7 @@ export async function buildWiki(options: BuildWikiOptions): Promise<BuildWikiRep
 			};
 			writeAtomic(
 				join(pagesDir, pageFileName(module.key)),
-				renderPage(header, redactSecrets(body), importers.get(module.area) ?? []),
+				renderPage(header, body, importers.get(module.area) ?? []),
 			);
 			report.written.push(module.key);
 			failuresInARow = 0;

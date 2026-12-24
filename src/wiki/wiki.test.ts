@@ -342,6 +342,19 @@ describe("buildWiki", () => {
 		expect(report.deferred).toHaveLength(1);
 	});
 
+	test("a redacted secret cannot turn into a link", async () => {
+		const out = scratch();
+		const token = `ghp_${"a1B2".repeat(9)}`;
+		await buildWiki({
+			repoRoot: repo({ "lib/a.ts": "1" }),
+			outDir: out,
+			complete: async () => `Token ${token}(//evil.example/x) end.`,
+		});
+		const written = page(out, "lib");
+		expect(written).not.toContain(token);
+		expect(written).not.toMatch(/\]\(/);
+	});
+
 	test("a dry run writes nothing and calls no model", async () => {
 		const out = join(scratch(), "wiki");
 		const report = await buildWiki({
