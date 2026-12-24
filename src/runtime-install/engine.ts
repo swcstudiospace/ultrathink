@@ -220,10 +220,17 @@ function planContext(options: EngineOptions, sources: SourceInventory): PlanCont
 /** False for anything but a regular, valid manifest of this runtime: a stray directory is not an install. */
 function holdsInstall(manifestDir: string, runtime: string): boolean {
 	const file = join(manifestDir, MANIFEST_FILE);
+	let text: string;
 	try {
 		const info = lstatSync(file);
 		if (!info.isFile() || info.size > MAX_INSPECT_BYTES) return false;
-		return parseManifest(readFileSync(file, "utf8"), file).runtime === runtime;
+		text = readFileSync(file, "utf8");
+	} catch (error) {
+		// An unreadable manifest may be a real install: choose its root, so that loading it reports the error.
+		return !isMissing(error);
+	}
+	try {
+		return parseManifest(text, file).runtime === runtime;
 	} catch {
 		return false;
 	}

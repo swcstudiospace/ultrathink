@@ -353,6 +353,26 @@ describe("a stray manifest directory", () => {
 	});
 });
 
+describe("an unreadable manifest", () => {
+	test.skipIf(process.getuid?.() === 0)(
+		"its root is still chosen, so the install fails there instead of writing a second copy",
+		async () => {
+			const [base] = REGISTRY;
+			const runtimes = [{ ...base!, configRoot: { env: [], defaults: ["~/.first", "~/.second"] } }];
+			mkdirSync(join(home, ".second"));
+			await install({ runtimes });
+			mkdirSync(join(home, ".first"));
+			const manifest = join(home, ".second/ultrathink-runtime/manifest.json");
+			chmodSync(manifest, 0o000);
+			const [again] = await install({ runtimes });
+			chmodSync(manifest, 0o600);
+			expect(again?.status).toBe("failed");
+			expect(again?.configRoot).toBe(join(home, ".second"));
+			expect(snapshot(join(home, ".first"))).toEqual({});
+		},
+	);
+});
+
 describe("selection", () => {
 	test("an unknown runtime is an error for every command", async () => {
 		for (const run of [installRuntime, uninstallRuntime, listRuntimes]) {

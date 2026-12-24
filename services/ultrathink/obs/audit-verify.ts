@@ -13,7 +13,7 @@
 
 import * as nodeFs from "node:fs";
 import { platformTimers } from "../../../src/shared.ts";
-import { verifyAuditFile } from "./audit.ts";
+import { retryRead, verifyAuditFile } from "./audit.ts";
 import { listSegments } from "./audit-segments.ts";
 import type { ScanReply } from "./audit-watch.ts";
 import { createLogger } from "./log.ts";
@@ -37,7 +37,7 @@ type ChainIdentity = { readonly identity: string } | { readonly failure: string 
 function identityOf(path: string): ChainIdentity {
 	let ino: string;
 	try {
-		ino = String(nodeFs.statSync(path).ino);
+		ino = String(retryRead(() => nodeFs.statSync(path)).ino);
 	} catch (error) {
 		// reason: A missing file is the absent-file identity, and it never matches an observed file. Any other stat
 		// failure cannot tell the chain apart, so it fails the scan instead of reading as a race.
@@ -52,7 +52,7 @@ function identityOf(path: string): ChainIdentity {
 	}
 	let names: string[];
 	try {
-		names = listSegments(path, nodeFs).map((segment) => segment.name);
+		names = retryRead(() => listSegments(path, nodeFs)).map((segment) => segment.name);
 	} catch (error) {
 		return {
 			failure: `cannot list the audit directory: ${error instanceof Error ? error.message : String(error)}`,
@@ -80,14 +80,12 @@ export function chainIdentity(path: string): string {
  */
 export function verifyObserved(request: VerifyRequest): ScanReply {
 	const before = identityOf(request.path);
-	if ("failure" in before)
-		return { ok: false, records: 0, brokenAt: 0, reason: before.failure, io: true };
+	if ("failure" in before) return { ok: false, records: 0, brokenAt: 0, reason: before.failure };
 	if (before.identity !== request.identity) return "raced";
 	if (!request.identity.startsWith(`${request.activeIno}\n`)) return "raced";
 	const outcome = verifyAuditFile(request.path, { activeBytes: request.activeBytes });
 	const after = identityOf(request.path);
-	if ("failure" in after)
-		return { ok: false, records: 0, brokenAt: 0, reason: after.failure, io: true };
+	if ("failure" in after) return { ok: false, records: 0, brokenAt: 0, reason: after.failure };
 	return after.identity === request.identity ? outcome : "raced";
 }
 

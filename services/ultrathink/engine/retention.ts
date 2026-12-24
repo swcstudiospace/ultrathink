@@ -206,15 +206,13 @@ function recordId(name: string): string | undefined {
 	return isSessionId(id) ? id : undefined;
 }
 
-function removeFile(path: string, tally: Tally, place: "jobs" | "sessions"): boolean {
+function removeFile(path: string, tally: Tally, place: "jobs" | "sessions"): void {
 	try {
 		unlinkSync(path);
 		tally.removed[place] += 1;
-		return true;
 	} catch {
 		// reason: the failure is counted in tally.errors, which the sweep returns
 		tally.errors += 1;
-		return false;
 	}
 }
 
@@ -240,8 +238,8 @@ function sweepSessions(stateDir: string, walk: Walk): void {
 		}
 		const path = join(dir, name);
 		const { kind, mtime } = kindOf(path);
-		// A spec that has a record goes with it; one already gone went with it earlier in this sweep.
-		if (spec && (kind === "missing" || kindOf(join(dir, `${id}${JSON_SUFFIX}`)).kind !== "missing"))
+		// A spec that has a record file goes with it; one already gone went with it earlier in this sweep.
+		if (spec && (kind === "missing" || kindOf(join(dir, `${id}${JSON_SUFFIX}`)).kind === "file"))
 			continue;
 		if (kind !== "file") {
 			tally.skipped += 1;
@@ -251,19 +249,16 @@ function sweepSessions(stateDir: string, walk: Walk): void {
 			tally.kept += 1;
 			continue;
 		}
-		if (!spec) {
-			// Record first: if its removal fails the paired spec stays, so the next sweep retries both.
-			if (!removeFile(path, tally, "sessions")) continue;
-			const beside = join(dir, `${id}${XML_SUFFIX}`);
-			if (kindOf(beside).kind === "file") {
-				try {
-					unlinkSync(beside);
-				} catch {
-					// reason: counted in tally.errors; the orphan spec is retried by its own age next sweep
-					tally.errors += 1;
-				}
+		const beside = spec ? undefined : join(dir, `${id}${XML_SUFFIX}`);
+		if (beside !== undefined && kindOf(beside).kind === "file") {
+			// Spec first: a sweep that fails or dies here leaves the old record, so the next one retries both.
+			try {
+				unlinkSync(beside);
+			} catch {
+				// reason: the failure is counted in tally.errors, which the sweep returns
+				tally.errors += 1;
+				continue;
 			}
-			continue;
 		}
 		removeFile(path, tally, "sessions");
 	}

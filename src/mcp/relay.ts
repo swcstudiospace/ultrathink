@@ -335,12 +335,9 @@ export function createRelay(options: RelayOptions): {
 		answered: ReadonlySet<unknown>,
 		signal: AbortSignal,
 	): Promise<void> => {
-		// Only a posted request is owed an answer: a notification/response post that fails upstream errors nobody.
-		const isRequest =
-			typeof rpc.method === "string" && rpc.id !== undefined && rpc.id !== null;
-		const fail = (code: number, text: string): void => {
-			if (isRequest) failUnanswered(requestIds, answered, code, text);
-		};
+		// Only requests are owed an answer: a failed post of notifications or responses has no ids and errors nobody.
+		const fail = (code: number, text: string): void =>
+			failUnanswered(requestIds, answered, code, text);
 		const isInitialize = rpc.method === "initialize";
 		if (isInitialize) transport.initMessage = message;
 		else if (transport.reinitializing) await transport.reinitializing;
@@ -459,8 +456,7 @@ export function createRelay(options: RelayOptions): {
 				if (refusal === null) valid.push(item);
 				else refuse(item, refusal);
 			}
-			// Forward each item on its own post: one item's upstream failure never errors another item's id.
-			for (const item of valid) await forward(item, signal);
+			if (valid.length > 0) await forward(valid, signal);
 		},
 	};
 }

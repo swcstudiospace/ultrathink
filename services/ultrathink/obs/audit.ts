@@ -163,8 +163,6 @@ export type AuditVerification =
 			 */
 			brokenAt: number;
 			reason: string;
-			/** Set when a file or the directory could not be read. */
-			io?: true;
 	  };
 
 export interface AuditLog {
@@ -423,6 +421,30 @@ type ScanStep =
 	| { kind: "broken"; reason: string }
 	| { kind: "io"; reason: string };
 
+/** Errno codes of a resource shortage or interruption that may clear on its own. */
+const TRANSIENT_CODES: Record<string, true> = {
+	EMFILE: true,
+	ENFILE: true,
+	EAGAIN: true,
+	EBUSY: true,
+	EINTR: true,
+};
+const READ_ATTEMPTS = 3;
+const READ_RETRY_MS = 10;
+
+/** Repeats one chain read that failed for a transient reason. A failure that stays, or any other, is thrown as is. */
+export function retryRead<T>(read: () => T): T {
+	for (let attempt = 1; ; attempt += 1) {
+		try {
+			return read();
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code ?? "";
+			if (attempt >= READ_ATTEMPTS || !Object.hasOwn(TRANSIENT_CODES, code)) throw error;
+			Bun.sleepSync(attempt * READ_RETRY_MS);
+		}
+	}
+}
+
 // Calls `onLine` with each newline-terminated line of `file` in order, reading fixed-size chunks. The read stops at the
 // first line `onLine` rejects, which is reported as broken, or after `limit` bytes. Memory is bounded by the longest line.
 function eachLine(
@@ -433,7 +455,7 @@ function eachLine(
 ): ScanStep {
 	let fd: number;
 	try {
-		fd = fs.openSync(file, "r");
+		fd = retryRead(() => fs.openSync(file, "r"));
 	} catch (error) {
 		return { kind: "io", reason: `cannot open: ${errorOf(error).message}` };
 	}
@@ -445,7 +467,7 @@ function eachLine(
 		for (;;) {
 			const want = Math.min(chunk.length, remaining);
 			if (want === 0) break;
-			const read = fs.readSync(fd, chunk, 0, want, null);
+			const read = retryRead(() => fs.readSync(fd, chunk, 0, want, null));
 			if (read === 0) break;
 			remaining -= read;
 			let start = 0;
@@ -492,9 +514,9 @@ function findBoundaryRecord(
 	throughSeq: number,
 	throughHash: string,
 	pin: ReadPin | undefined,
-): { fields?: Record<string, unknown>; failure?: Exclude<ScanStep, { kind: "ok" }> } {
+): { fields?: Record<string, unknown>; failure?: string } {
 	const found: { fields?: Record<string, unknown> } = {};
-	let failure: Exclude<ScanStep, { kind: "ok" }> | undefined;
+	let failure: string | undefined;
 	for (const file of files) {
 		const step = eachLine(
 			file,
@@ -515,7 +537,7 @@ function findBoundaryRecord(
 			},
 			pin?.path === file ? pin.bytes : undefined,
 		);
-		if (step.kind !== "ok" && failure === undefined) failure = step;
+		if (step.kind !== "ok" && failure === undefined) failure = step.reason;
 	}
 	return found.fields !== undefined ? { fields: found.fields } : { failure };
 }
@@ -591,8 +613,7 @@ function resolvePrunedPrefix(
 					ok: false,
 					records: 0,
 					brokenAt: 0,
-					reason: `cannot verify the records before seq ${head.seq}: ${found.failure.reason}`,
-					...(found.failure.kind === "io" ? { io: true as const } : {}),
+					reason: `cannot verify the records before seq ${head.seq}: ${found.failure}`,
 				},
 			};
 		}
@@ -638,7 +659,7 @@ function scanChain(path: string, fs: AuditFs, options: ScanOptions = {}): ChainS
 	let chainFiles: string[];
 	let listingError: string | undefined;
 	try {
-		chainFiles = listSegments(path, fs).map((segment) => segment.path);
+		chainFiles = retryRead(() => listSegments(path, fs)).map((segment) => segment.path);
 	} catch (error) {
 		chainFiles = [];
 		listingError = errorOf(error).message;
@@ -679,7 +700,7 @@ function scanChain(path: string, fs: AuditFs, options: ScanOptions = {}): ChainS
 	// A directory that cannot be listed is a read failure, not an empty chain: the scan fails closed without reading a file.
 	if (listingError !== undefined) {
 		const reason = `cannot list the audit directory: ${listingError}`;
-		return finish({ ok: false, records: 0, brokenAt: 0, reason, io: true }, path);
+		return finish({ ok: false, records: 0, brokenAt: 0, reason }, path);
 	}
 
 	// Checks one line at its place in the chain. Returns the reason it fails, or its seq, timestamp and hash.
@@ -772,10 +793,7 @@ function scanChain(path: string, fs: AuditFs, options: ScanOptions = {}): ChainS
 		const step = scanFile(file);
 		if (halt !== undefined) return finish(halt, file);
 		if (step.kind === "io")
-			return finish(
-				{ ok: false, records: count, brokenAt: 0, reason: step.reason, io: true },
-				file,
-			);
+			return finish({ ok: false, records: count, brokenAt: 0, reason: step.reason }, file);
 		if (step.kind === "broken")
 			return finish(
 				{ ok: false, records: count, brokenAt: lastSeq + 1, reason: step.reason },
