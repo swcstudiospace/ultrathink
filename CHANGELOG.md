@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The knowledge-base index no longer stays stuck behind a lock left by a killed build. Builds now exclude each other with a kernel lock on a guard file beside the index, released when the process dies; `<index>.lock` only names the holder, and a leftover one is replaced. A build from before this change that runs at the same time as a newer one is not excluded. Before this, `kb-daemon` logged `skip-locked` every cycle and never rebuilt.
+- The knowledge-base index no longer stays stuck behind a lock left by a killed build. `<index>.lock` now records the builder's pid and start time, and a lock whose builder is gone is replaced; builds from before this change are still honoured while they run, for up to six hours. Before this, `kb-daemon` logged `skip-locked` every cycle and never rebuilt.
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
 - `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.
 - The Muse Review workflow runs a pinned reviewer commit rather than the default branch's driver.

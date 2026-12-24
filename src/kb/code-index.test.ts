@@ -11,6 +11,7 @@ import {
 	realpathSync,
 	rmSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
@@ -620,19 +621,36 @@ describe("buildUnifiedIndex lock recovery", () => {
 		return result.chunkCount;
 	}
 
+	function age(path: string): void {
+		const old = new Date(Date.now() - 24 * 60 * 60 * 1000);
+		utimesSync(path, old, old);
+	}
+
 	test.each([
-		["a process that is gone", "pid=999999999 startedAt=2026-12-06T17:17:55.493Z\n"],
-		// Pid 1 is always alive: a reused pid must not hold the index.
-		["a pid now used by another process", "pid=1 startedAt=2026-12-06T00:00:00.000Z\n"],
-		["a holder that died before naming itself", ""],
-	])("replaces a lock left by %s", async (_case, content) => {
+		["a process that is gone", "pid=999999999 startedAt=2026-12-06T17:17:55.493Z\n", false],
+		["a pid now used by another process", `pid=${process.pid} startedAt=x start=proc:1\n`, false],
+		["a pre-change build whose pid was reused long ago", "pid=1 startedAt=x\n", true],
+		["a holder that died before naming itself", "", true],
+	])("replaces a lock left by %s", async (_case, content, old) => {
 		const { root, dbPath, lockPath } = indexPaths();
 		writeFileSync(lockPath, content);
+		if (old) age(lockPath);
 		expect(await build(root, dbPath)).toBeGreaterThan(0);
 		expect(existsSync(lockPath)).toBe(false);
 	});
 
-	test("does not write through a symlink planted as the lock", async () => {
+	// A build from before this change holds the index by this file alone.
+	test.each([
+		["names a running process", "pid=1 startedAt=2026-12-06T00:00:00.000Z\n"],
+		["has not named itself yet", ""],
+	])("honours a fresh lock from a pre-change build that %s", async (_case, content) => {
+		const { root, dbPath, lockPath } = indexPaths();
+		writeFileSync(lockPath, content);
+		await expect(build(root, dbPath)).rejects.toMatchObject({ name: "CodeIndexLockError" });
+		expect(readFileSync(lockPath, "utf8")).toBe(content);
+	});
+
+	test("moves a symlink planted as the lock aside without touching its target", async () => {
 		const { root, dbPath, lockPath } = indexPaths();
 		const target = join(root, "untouched.txt");
 		writeFileSync(target, "keep me");
@@ -641,66 +659,24 @@ describe("buildUnifiedIndex lock recovery", () => {
 		expect(readFileSync(target, "utf8")).toBe("keep me");
 	});
 
-	test("does not read through a symlinked lock into its errors", async () => {
+	test("recovers when a directory or a file is planted on the lock paths", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		mkdirSync(lockPath);
+		writeFileSync(`${lockPath}.guard`, "planted");
+		expect(await build(root, dbPath)).toBeGreaterThan(0);
+		expect(existsSync(lockPath)).toBe(false);
+	});
+
+	test("does not read through a lock swapped for a symlink after its type check", async () => {
 		const { root, dbPath, lockPath } = indexPaths();
 		const target = join(root, "private.txt");
 		writeFileSync(target, "not-for-logs");
 		symlinkSync(target, lockPath);
-		const holder = new Database(join(dirname(dbPath), ".index-build.guard"));
-		try {
-			holder.exec("BEGIN EXCLUSIVE");
-			const failure = await build(root, dbPath).catch((error: unknown) => String(error));
-			expect(failure).toContain("already in progress");
-			expect(failure).not.toContain("not-for-logs");
-		} finally {
-			holder.close();
-		}
-	});
-
-	test("refuses a guard that is a symlink and leaves its target alone", async () => {
-		const { root, dbPath } = indexPaths();
-		const target = join(root, "untouched.txt");
-		writeFileSync(target, "keep me");
-		symlinkSync(target, join(dirname(dbPath), ".index-build.guard"));
-		await expect(build(root, dbPath)).rejects.toThrow("is not a regular file");
-		expect(readFileSync(target, "utf8")).toBe("keep me");
-	});
-
-	test("does not open a guard swapped for a symlink after its type check", async () => {
-		const { root, dbPath } = indexPaths();
-		const target = join(root, "untouched.db");
-		writeFileSync(target, "");
-		const guardPath = join(dirname(dbPath), ".index-build.guard");
-		symlinkSync(target, guardPath);
 		// The check sees a regular file, as it would just before the swap.
-		const real = fs.lstatSync;
-		const lstat = spyOn(fs, "lstatSync").mockImplementation(((path: string, options?: never) =>
-			real(path === guardPath ? target : path, options)) as typeof fs.lstatSync);
-		try {
-			await expect(build(root, dbPath)).rejects.toThrow("cannot lock index guard");
-		} finally {
-			lstat.mockRestore();
-		}
-	});
-
-	test("builds under a symlinked index directory", async () => {
-		const { root, dbPath } = indexPaths();
-		const alias = join(root, "kb-alias");
-		symlinkSync(dirname(dbPath), alias);
-		expect(await build(root, join(alias, "index.db"))).toBeGreaterThan(0);
-	});
-
-	test("does not read a lock swapped for a symlink after its type check", async () => {
-		const { root, dbPath, lockPath } = indexPaths();
-		const target = join(root, "private.txt");
-		writeFileSync(target, "not-for-logs");
-		symlinkSync(target, lockPath);
-		const holder = new Database(join(dirname(dbPath), ".index-build.guard"));
 		const real = fs.lstatSync;
 		const lstat = spyOn(fs, "lstatSync").mockImplementation(((path: string, options?: never) =>
 			real(path === lockPath ? target : path, options)) as typeof fs.lstatSync);
 		try {
-			holder.exec("BEGIN EXCLUSIVE");
 			const failure = await build(root, dbPath).catch((error: unknown) => String(error));
 			expect(failure).toContain("already in progress");
 			expect(failure).not.toContain("not-for-logs");
@@ -708,36 +684,24 @@ describe("buildUnifiedIndex lock recovery", () => {
 			expect(lstat).toHaveBeenCalledWith(lockPath);
 		} finally {
 			lstat.mockRestore();
-			holder.close();
 		}
 	});
 
-	test("leaves a lock path it could not write and still finishes the build", async () => {
-		const { root, dbPath, lockPath } = indexPaths();
-		mkdirSync(lockPath);
-		expect(await build(root, dbPath)).toBeGreaterThan(0);
-		expect(existsSync(lockPath)).toBe(true);
-	});
-
-	test("finishes a build whose lock note cannot be removed", async () => {
-		const { root, dbPath, lockPath } = indexPaths();
+	test("leaves a lock that replaced its own during the build", async () => {
+		const { root } = indexPaths();
+		// Outside the tree being indexed: a walked file must not change mid-build.
+		const dbPath = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
+		const lockPath = `${dbPath}.lock`;
 		const inner = fakeEmbed();
 		const embed: EmbedClient = {
 			...inner,
 			embedBatch: async (texts) => {
-				rmSync(lockPath, { force: true, recursive: true });
-				mkdirSync(lockPath);
+				writeFileSync(lockPath, "someone else\n");
 				return inner.embedBatch(texts);
 			},
 		};
-		const result = await buildUnifiedIndex({ repoRoot: root, dbPath, embed });
-		expect(result.chunkCount).toBeGreaterThan(0);
-	});
-
-	test("names the guard when it cannot be locked", async () => {
-		const { root, dbPath } = indexPaths();
-		writeFileSync(join(dirname(dbPath), ".index-build.guard"), "not a database".repeat(100));
-		await expect(build(root, dbPath)).rejects.toThrow(".index-build.guard");
+		await buildUnifiedIndex({ repoRoot: root, dbPath, embed });
+		expect(readFileSync(lockPath, "utf8")).toBe("someone else\n");
 	});
 
 	test("refuses a second build in this process while the first is running", async () => {
@@ -755,6 +719,8 @@ describe("buildUnifiedIndex lock recovery", () => {
 		};
 		const first = buildUnifiedIndex({ repoRoot: root, dbPath, embed: slow });
 		await entered.promise;
+		// However old the file, a verified live holder keeps it.
+		age(lockPath);
 		// Callers such as the daemon tell a held lock apart by this name.
 		await expect(build(root, dbPath)).rejects.toMatchObject({ name: "CodeIndexLockError" });
 		expect(readFileSync(lockPath, "utf8")).toContain(`pid=${process.pid} `);
@@ -763,19 +729,24 @@ describe("buildUnifiedIndex lock recovery", () => {
 		expect(existsSync(lockPath)).toBe(false);
 	});
 
-	test("blocks while another process holds the guard and recovers once it is killed", async () => {
+	test("blocks while another process is building and recovers once it is killed", async () => {
 		const { root, dbPath, lockPath } = indexPaths();
 		const script = `
-			const { Database } = require("bun:sqlite");
-			const fs = require("node:fs");
-			const file = require("node:path").join(require("node:path").dirname(process.argv[1]), ".index-build.guard");
-			const guard = new Database(file);
-			guard.exec("BEGIN EXCLUSIVE");
-			fs.writeFileSync(process.argv[1] + ".lock", "pid=" + process.pid);
-			process.stdout.write("held");
+			const { buildUnifiedIndex } = await import(process.argv[1]);
+			const embed = {
+				model: "mini-1",
+				embedBatch: () => {
+					process.stdout.write("held");
+					return new Promise(() => {});
+				},
+			};
 			setInterval(() => {}, 1000);
+			await buildUnifiedIndex({ repoRoot: process.argv[2], dbPath: process.argv[3], embed });
 		`;
-		const holder = Bun.spawn([process.execPath, "-e", script, dbPath], { stdout: "pipe" });
+		const module = join(import.meta.dir, "code-index.ts");
+		const holder = Bun.spawn([process.execPath, "-e", script, module, root, dbPath], {
+			stdout: "pipe",
+		});
 		try {
 			await holder.stdout.getReader().read();
 			await expect(build(root, dbPath)).rejects.toThrow(`pid=${holder.pid}`);

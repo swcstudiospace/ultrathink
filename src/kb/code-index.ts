@@ -15,14 +15,9 @@
  * exclusive SQLite transaction on a guard file serializes builders. Embed failures propagate
  * as the client's typed errors, never converted or swallowed.
  */
-import {
-	Database,
-	constants as sqliteConstants,
-	type SQLQueryBindings,
-	type Statement,
-} from "bun:sqlite";
+import { Database, type SQLQueryBindings, type Statement } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
 	closeSync,
 	constants,
@@ -43,6 +38,8 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { withLockMutation } from "../claude/atomic.ts";
+import { processIdentity } from "../swarm/lane.ts";
 import type { EmbedClient } from "./embed.ts";
 
 /** Chunk source kind: repo source, markdown docs, or an ADR. */
@@ -2012,13 +2009,14 @@ export interface BuildUnifiedIndexResult {
 	skipped: string[];
 }
 
+/** A lock naming no process is a build still writing its note, up to this age. */
+const UNNAMED_LOCK_MAX_AGE_MS = 60_000;
+
 /**
- * One guard per index directory, so builds of any index in it take turns: a
- * guard per index would leave one behind for every scratch index a generation
- * builds. It is never deleted, as unlinking it would let two builders lock two
- * different files.
+ * A running pid with no start identity to compare (a build from before the lock
+ * recorded one) keeps its lock up to this age: past it the pid was reused.
  */
-const GUARD_FILE = ".index-build.guard";
+const UNVERIFIED_LOCK_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 
 /** Best-effort lock content: who holds it, or "" when there is no plain file to read. */
 function readLockHolder(lockPath: string): string {
@@ -2033,7 +2031,10 @@ function readLockHolder(lockPath: string): string {
 			constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
 		);
 		if (!fstatSync(fd).isFile()) return "";
-		return readFileSync(fd, "utf8").trim().replace(/\s+/g, " ").slice(0, 200);
+		// Bounded: whatever was planted here must not be loaded whole.
+		const head = Buffer.alloc(512);
+		const length = readSync(fd, head, 0, head.length, 0);
+		return head.toString("utf8", 0, length).trim().replace(/\s+/g, " ").slice(0, 200);
 	} catch {
 		return "";
 	} finally {
@@ -2041,82 +2042,76 @@ function readLockHolder(lockPath: string): string {
 	}
 }
 
+/** True when whoever created the lock file can no longer be building. */
+function isAbandonedLock(lockPath: string, mtimeMs: number): boolean {
+	const note = readLockHolder(lockPath);
+	const age = Date.now() - mtimeMs;
+	const pid = Number(/^pid=(\d+)\b/.exec(note)?.[1] ?? 0);
+	if (pid === 0) return age >= UNNAMED_LOCK_MAX_AGE_MS;
+	try {
+		process.kill(pid, 0);
+	} catch (error) {
+		// EPERM means the process exists under another user; only ESRCH proves it is gone.
+		if (error instanceof Error && "code" in error && error.code === "ESRCH") return true;
+	}
+	// Pids are reused: a different start identity is a different process.
+	const recorded = / start=(.+)$/.exec(note)?.[1];
+	const current = recorded === undefined ? undefined : processIdentity(pid);
+	return current === undefined ? age >= UNVERIFIED_LOCK_MAX_AGE_MS : current !== recorded;
+}
+
+/** Creates the lock file with `note`; false when something is already at the path. */
+function createLock(lockPath: string, note: string): boolean {
+	try {
+		writeFileSync(lockPath, `${note}\n`, { flag: "wx" });
+		return true;
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === "EEXIST") return false;
+		throw error;
+	}
+}
+
 /**
- * Takes the build lock for `dbPath` and returns its release.
- *
- * The lock is an exclusive SQLite transaction on a guard file beside the index.
- * The kernel drops it when its process dies, so a killed build never blocks the
- * next one and nothing has to guess whether a holder is still alive.
- * `<dbPath>.lock` only names the holder, for operators and skip messages: one
- * found while the guard is free was left behind, and is replaced. A live holder
- * throws `CodeIndexLockError`.
+ * Takes `<dbPath>.lock` and returns its release. The file, created exclusively,
+ * is the whole lock: builds from before this one create it the same way, so the
+ * two exclude each other. A lock whose builder is gone is replaced, so a killed
+ * build never blocks the next one. A live holder throws `CodeIndexLockError`.
  */
 function takeBuildLock(dbPath: string, holder: string): () => void {
 	const lockPath = `${dbPath}.lock`;
-	const guardPath = join(dirname(dbPath), GUARD_FILE);
-	// SQLite follows symlinks: a planted one would lock some other file.
-	if (lstatSync(guardPath, { throwIfNoEntry: false })?.isFile() === false) {
-		throw new Error(`ultrathink-kb: index guard ${guardPath} is not a regular file; remove it`);
+	const identity = processIdentity(process.pid);
+	const note = identity === undefined ? holder : `${holder} start=${identity}`;
+	// The mutation guard is a directory; anything else at its name would wedge every build.
+	const guardPath = `${lockPath}.guard`;
+	if (lstatSync(guardPath, { throwIfNoEntry: false })?.isDirectory() === false) {
+		rmSync(guardPath, { force: true });
 	}
-	let guard: Database | undefined;
-	try {
-		// NOFOLLOW covers a symlink planted after the check above. SQLite applies
-		// it to every component, so the directory is resolved first.
-		guard = new Database(
-			join(repoRealpathSync(dirname(dbPath)), GUARD_FILE),
-			sqliteConstants.SQLITE_OPEN_READWRITE |
-				sqliteConstants.SQLITE_OPEN_CREATE |
-				sqliteConstants.SQLITE_OPEN_NOFOLLOW,
-		);
-		guard.exec("PRAGMA busy_timeout = 0");
-		// A new file is in the rollback journal, where this takes the file lock at
-		// once; the kill test in code-index.test.ts depends on it.
-		guard.exec("BEGIN EXCLUSIVE");
-	} catch (error) {
-		guard?.close();
-		const code = error instanceof Error && "code" in error ? String(error.code) : "";
-		// Extended codes (SQLITE_BUSY_RECOVERY and so on) are a held lock too.
-		if (code.startsWith("SQLITE_BUSY")) {
-			throw new CodeIndexLockError(lockPath, readLockHolder(lockPath));
+	// Under the guard, so two builds cannot both replace one abandoned lock.
+	const taken = withLockMutation(lockPath, () => {
+		if (createLock(lockPath, note)) return true;
+		const stats = lstatSync(lockPath, { throwIfNoEntry: false });
+		if (stats?.isFile()) {
+			if (!isAbandonedLock(lockPath, stats.mtimeMs)) return false;
+			process.stderr.write(
+				`ultrathink-kb: replacing abandoned index lock ${lockPath} (${readLockHolder(lockPath) || "no holder recorded"})\n`,
+			);
+			rmSync(lockPath, { force: true });
+		} else if (stats !== undefined) {
+			// Not a lock any build made. Moved aside: it may be a whole directory.
+			renameSync(lockPath, `${lockPath}.rejected-${randomUUID()}`);
 		}
-		throw new Error(
-			`ultrathink-kb: cannot lock index guard ${guardPath}: ${error instanceof Error ? error.message : String(error)}`,
-			{ cause: error },
-		);
-	}
-	if (existsSync(lockPath)) {
-		process.stderr.write(
-			`ultrathink-kb: replacing leftover index lock ${lockPath} (${readLockHolder(lockPath) || "no holder recorded"})\n`,
-		);
-	}
-	let recorded = false;
-	try {
-		// Remove first, then create exclusively: never write through a symlink.
-		rmSync(lockPath, { force: true });
-		writeFileSync(lockPath, `${holder}\n`, { flag: "wx" });
-		recorded = true;
-	} catch (error) {
-		// The note is for people; the guard is already held.
-		process.stderr.write(
-			`ultrathink-kb: could not record the index lock holder at ${lockPath}: ${error instanceof Error ? error.message : String(error)}\n`,
-		);
-	}
+		return createLock(lockPath, note);
+	});
+	if (taken !== true) throw new CodeIndexLockError(lockPath, readLockHolder(lockPath));
 	return () => {
 		try {
 			// Only our own note: anything else at that path is not ours to remove.
-			if (recorded) rmSync(lockPath, { force: true });
+			if (readLockHolder(lockPath) === note) rmSync(lockPath, { force: true });
 		} catch (error) {
-			// Release runs in a finally: a note left behind must not fail the build or hide its error.
+			// Release runs in a finally: it must not replace the build's outcome.
 			process.stderr.write(
-				`ultrathink-kb: could not remove the index lock holder at ${lockPath}: ${error instanceof Error ? error.message : String(error)}\n`,
+				`ultrathink-kb: could not remove the index lock ${lockPath}: ${error instanceof Error ? error.message : String(error)}\n`,
 			);
-		} finally {
-			try {
-				// close() may defer, so end the transaction that holds the lock first.
-				guard.exec("ROLLBACK");
-			} finally {
-				guard.close();
-			}
 		}
 	};
 }
