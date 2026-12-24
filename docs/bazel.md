@@ -28,9 +28,9 @@ bazel test //...
 Personal flags, such as a remote cache, go in `user.bazelrc` at the repository root. It is read when present
 and must not be committed.
 
-The Bun wrapper targets (`//:bun_test_*`) additionally need a `bun` binary on the machine (found on `PATH`,
-in `$HOME/.bun/bin`, `/usr/local/bin` or `/data/dev/bun/bin`) and network access or a warm Bun cache for
-`bun install`.
+The Bun wrapper targets (`//:bun_test_*`) need network access or a warm Bun cache for `bun install`. On
+linux x86_64 they run the Bun release pinned in `MODULE.bazel`; other hosts need a `bun` binary on the machine
+(found on `PATH`, in `$HOME/.bun/bin`, `/usr/local/bin` or `/data/dev/bun/bin`).
 
 ## Add a target
 

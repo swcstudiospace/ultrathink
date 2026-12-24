@@ -11,3 +11,15 @@ bazel_dep(name = "rules_python", version = "2.5.2")
 
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
 python.toolchain(python_version = "3.13", is_default = True)
+
+# The Bun binary the wrapper-first test targets run on linux x86_64 (CI runners
+# ship none). Checksum: the release's SHASUMS256.txt.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_archive(
+    name = "bun_linux_x64",
+    build_file_content = 'exports_files(["bun"])',
+    sha256 = "a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e",
+    strip_prefix = "bun-linux-x64",
+    urls = ["https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-linux-x64.zip"],
+)
