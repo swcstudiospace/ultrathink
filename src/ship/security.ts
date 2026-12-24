@@ -22,6 +22,7 @@
 import { AI_SECURITY_STAGE, runAiSecurityStage } from "./ai-security.ts";
 import { baseBranch } from "./claude-review.ts";
 import type { RawFinding, StageRun } from "./findings.ts";
+import { SAFE_DIFF_FLAGS } from "./git-safe-diff.ts";
 import { OPENGREP_STAGE, runOpengrepStage } from "./opengrep.ts";
 import type { HierarchyProviderSeams, HierarchySession } from "./review-hierarchy.ts";
 import { runScaStage, SCA_STAGE, type ScaWaiver } from "./sca.ts";
@@ -130,7 +131,7 @@ function getPrDiff(input: {
 	});
 	if (fetched.exitCode !== 0)
 		return { error: `git fetch failed: ${fetched.stderr.trim().slice(0, 160)}` };
-	const diff = run(["git", "diff", `origin/${base}...${input.headSha}`], {
+	const diff = run(["git", "diff", ...SAFE_DIFF_FLAGS, `origin/${base}...${input.headSha}`], {
 		cwd: input.cwd,
 		timeoutMs: input.timeoutMs,
 	});

@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	linkSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
@@ -28,7 +37,9 @@ describe("router-corpus report path (F-2)", () => {
 		try {
 			const link = join(inTreeDir, "report.md");
 			symlinkSync(outsideTarget, link);
-			const proc = Bun.spawnSync([process.execPath, script, relative(repoRoot, link)], { cwd: repoRoot });
+			const proc = Bun.spawnSync([process.execPath, script, relative(repoRoot, link)], {
+				cwd: repoRoot,
+			});
 			expect(proc.exitCode).not.toBe(0);
 			expect(existsSync(outsideTarget)).toBe(false);
 		} finally {
@@ -54,7 +65,9 @@ describe("router-corpus report path (F-2)", () => {
 			writeFileSync(trusted, "trusted content\n");
 			const link = join(inTreeDir, "report.md");
 			symlinkSync(trusted, link);
-			const proc = Bun.spawnSync([process.execPath, script, relative(repoRoot, link)], { cwd: repoRoot });
+			const proc = Bun.spawnSync([process.execPath, script, relative(repoRoot, link)], {
+				cwd: repoRoot,
+			});
 			expect(proc.exitCode).not.toBe(0);
 			expect(readFileSync(trusted, "utf8")).toBe("trusted content\n");
 		} finally {
@@ -69,7 +82,10 @@ describe("router-corpus report path (F-2)", () => {
 		try {
 			const fifo = join(inTreeDir, "report.md");
 			expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
-			const proc = Bun.spawnSync([process.execPath, script, relative(repoRoot, fifo)], { cwd: repoRoot, timeout: 5000 });
+			const proc = Bun.spawnSync([process.execPath, script, relative(repoRoot, fifo)], {
+				cwd: repoRoot,
+				timeout: 5000,
+			});
 			expect(proc.exitCode).not.toBe(0);
 		} finally {
 			scratch = undefined;
@@ -82,7 +98,9 @@ describe("router-corpus report path (F-2)", () => {
 		scratch = inTreeDir;
 		try {
 			const dest = join(inTreeDir, "report.md");
-			const proc = Bun.spawnSync([process.execPath, script, relative(repoRoot, dest)], { cwd: repoRoot });
+			const proc = Bun.spawnSync([process.execPath, script, relative(repoRoot, dest)], {
+				cwd: repoRoot,
+			});
 			expect(proc.exitCode).toBe(0);
 			expect(existsSync(dest)).toBe(true);
 			const body = readFileSync(dest, "utf8");
@@ -101,7 +119,9 @@ describe("router-corpus report path (F-2)", () => {
 			const nested = join(inTreeDir, "sub", "deep");
 			mkdirSync(nested, { recursive: true });
 			const dest = join(nested, "report.md");
-			const proc = Bun.spawnSync([process.execPath, script, relative(repoRoot, dest)], { cwd: repoRoot });
+			const proc = Bun.spawnSync([process.execPath, script, relative(repoRoot, dest)], {
+				cwd: repoRoot,
+			});
 			expect(proc.exitCode).toBe(0);
 			expect(existsSync(dest)).toBe(true);
 		} finally {
@@ -118,7 +138,9 @@ describe("router-corpus report path (F-2)", () => {
 			writeFileSync(trusted, "trusted content\n");
 			const link = join(inTreeDir, "report.md");
 			linkSync(trusted, link);
-			const proc = Bun.spawnSync([process.execPath, script, relative(repoRoot, link)], { cwd: repoRoot });
+			const proc = Bun.spawnSync([process.execPath, script, relative(repoRoot, link)], {
+				cwd: repoRoot,
+			});
 			expect(proc.exitCode).not.toBe(0);
 			expect(readFileSync(trusted, "utf8")).toBe("trusted content\n");
 		} finally {

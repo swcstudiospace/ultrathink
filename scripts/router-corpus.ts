@@ -8,7 +8,18 @@
  * (feature 14: one per NEW Wonder escalation) are written there as JSON.
  * Usage: bun scripts/router-corpus.ts [report-path [receipts-path]]
  */
-import { closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readlinkSync, realpathSync, writeSync } from "node:fs";
+import {
+	closeSync,
+	constants,
+	existsSync,
+	fstatSync,
+	ftruncateSync,
+	lstatSync,
+	openSync,
+	readlinkSync,
+	realpathSync,
+	writeSync,
+} from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { buildGuardrailReport, RouterAccounting } from "../src/router/accounting.ts";
 import corpusCases from "../src/router/corpus-cases.json";
@@ -27,7 +38,9 @@ function canonicalize(p: string, depth = 0): string {
 			if (lstatSync(p).isSymbolicLink()) {
 				return canonicalize(resolve(dirname(p), readlinkSync(p)), depth + 1);
 			}
-		} catch { /* not a symlink: fall through to parent resolution */ }
+		} catch {
+			/* not a symlink: fall through to parent resolution */
+		}
 		const parent = dirname(p);
 		return parent === p ? p : `${canonicalize(parent, depth + 1)}${sep}${basename(p)}`;
 	}
@@ -39,10 +52,15 @@ function canonicalize(p: string, depth = 0): string {
  * alone is not enough (F-4): an in-tree symlink can redirect within the
  * tree onto a different trusted document, so no component of the path at
  * or below the work tree may be a symlink. */
-function validatedOutPath(arg: string, ext: RegExp = /\.(md|markdown|txt)$/i, extName = ".md/.txt"): string {
+function validatedOutPath(
+	arg: string,
+	ext: RegExp = /\.(md|markdown|txt)$/i,
+	extName = ".md/.txt",
+): string {
 	const cwd = canonicalize(process.cwd());
 	const out = canonicalize(resolve(process.cwd(), arg));
-	if (out !== cwd && !out.startsWith(cwd + sep)) throw new Error(`report path escapes work tree: ${arg}`);
+	if (out !== cwd && !out.startsWith(cwd + sep))
+		throw new Error(`report path escapes work tree: ${arg}`);
 	if (!ext.test(out)) throw new Error(`report path must be ${extName}: ${arg}`);
 	const relParts = relative(process.cwd(), resolve(process.cwd(), arg))
 		.split(sep)
@@ -50,7 +68,7 @@ function validatedOutPath(arg: string, ext: RegExp = /\.(md|markdown|txt)$/i, ex
 	let prefix = cwd; // canonical cwd: a symlinked cwd resolves before the component walk (F-5)
 	for (let i = 0; i < relParts.length; i++) {
 		prefix = join(prefix, relParts[i] as string);
-		let stat;
+		let stat: ReturnType<typeof lstatSync>;
 		try {
 			stat = lstatSync(prefix);
 		} catch {
@@ -84,8 +102,15 @@ function validatedOutPath(arg: string, ext: RegExp = /\.(md|markdown|txt)$/i, ex
 function writeReport(dest: string, report: string, ext?: RegExp, extName?: string): void {
 	const validated = validatedOutPath(dest, ext, extName);
 	const cwd = canonicalize(process.cwd());
-	const relParts = relative(cwd, validated).split(sep).filter((p) => p !== "" && p !== ".");
-	if (relParts.length === 0 || relParts.some((p) => p === ".." || p === "." || p.includes("/") || p.includes("\\") || p.includes("\0"))) {
+	const relParts = relative(cwd, validated)
+		.split(sep)
+		.filter((p) => p !== "" && p !== ".");
+	if (
+		relParts.length === 0 ||
+		relParts.some(
+			(p) => p === ".." || p === "." || p.includes("/") || p.includes("\\") || p.includes("\0"),
+		)
+	) {
 		throw new Error(`report path must name a regular file inside the work tree: ${dest}`);
 	}
 	const nofollow = constants.O_NOFOLLOW;
@@ -99,8 +124,10 @@ function writeReport(dest: string, report: string, ext?: RegExp, extName?: strin
 		// F-7: fstat the opened fd before any truncate — the fd pins the
 		// inode, so this check and the truncate are atomic w.r.t. swaps.
 		const st = fstatSync(fd);
-		if (!st.isFile() || st.nlink > 1) throw new Error(`report path must be a regular single-link file: ${dest}`);
-		if (expected && (st.dev !== expected.dev || st.ino !== expected.ino)) throw new Error(`report path changed during open: ${dest}`);
+		if (!st.isFile() || st.nlink > 1)
+			throw new Error(`report path must be a regular single-link file: ${dest}`);
+		if (expected && (st.dev !== expected.dev || st.ino !== expected.ino))
+			throw new Error(`report path changed during open: ${dest}`);
 		ftruncateSync(fd, 0);
 		writeSync(fd, report);
 	};
@@ -113,7 +140,8 @@ function writeReport(dest: string, report: string, ext?: RegExp, extName?: strin
 	let expectedInode: { dev: number; ino: number } | undefined;
 	try {
 		const st = lstatSync(validated);
-		if (!st.isFile() || st.nlink > 1 || st.isSymbolicLink()) throw new Error(`report path must be a regular single-link file: ${dest}`);
+		if (!st.isFile() || st.nlink > 1 || st.isSymbolicLink())
+			throw new Error(`report path must be a regular single-link file: ${dest}`);
 		expectedInode = { dev: st.dev, ino: st.ino };
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
@@ -140,7 +168,8 @@ function writeReport(dest: string, report: string, ext?: RegExp, extName?: strin
 			for (const part of relParts.slice(0, -1)) {
 				prefix = join(prefix, part);
 				const st = lstatSync(prefix);
-				if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`report path must traverse validated in-tree directories: ${dest}`);
+				if (st.isSymbolicLink() || !st.isDirectory())
+					throw new Error(`report path must traverse validated in-tree directories: ${dest}`);
 				expectedDirs.push({ dev: st.dev, ino: st.ino });
 			}
 		}
@@ -148,12 +177,16 @@ function writeReport(dest: string, report: string, ext?: RegExp, extName?: strin
 		{
 			const rootSt = fstatSync(dirFd);
 			const cwdSt = lstatSync(cwd);
-			if (rootSt.dev !== cwdSt.dev || rootSt.ino !== cwdSt.ino) throw new Error(`report path root changed during open: ${dest}`);
+			if (rootSt.dev !== cwdSt.dev || rootSt.ino !== cwdSt.ino)
+				throw new Error(`report path root changed during open: ${dest}`);
 		}
 		const intermediateParts = relParts.slice(0, -1);
 		for (let pi = 0; pi < intermediateParts.length; pi++) {
 			const part = intermediateParts[pi] as string;
-			const next = openSync(`${fdRoot}/${dirFd}/${part}`, constants.O_RDONLY | odirectory | nofollow);
+			const next = openSync(
+				`${fdRoot}/${dirFd}/${part}`,
+				constants.O_RDONLY | odirectory | nofollow,
+			);
 			const st = fstatSync(next);
 			const expected = expectedDirs[pi];
 			if (!st.isDirectory() || !expected || st.dev !== expected.dev || st.ino !== expected.ino) {
@@ -166,7 +199,11 @@ function writeReport(dest: string, report: string, ext?: RegExp, extName?: strin
 		const finalFlags = expectedInode
 			? constants.O_WRONLY | constants.O_NONBLOCK | nofollow
 			: constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NONBLOCK | nofollow;
-		const fd = openSync(`${fdRoot}/${dirFd}/${relParts[relParts.length - 1] as string}`, finalFlags, 0o666);
+		const fd = openSync(
+			`${fdRoot}/${dirFd}/${relParts[relParts.length - 1] as string}`,
+			finalFlags,
+			0o666,
+		);
 		try {
 			writeChecked(fd, expectedInode);
 		} finally {
@@ -182,7 +219,11 @@ function writeReport(dest: string, report: string, ext?: RegExp, extName?: strin
 		throw error;
 	} finally {
 		if (dirFd !== undefined) {
-			try { closeSync(dirFd); } catch { /* already closed */ }
+			try {
+				closeSync(dirFd);
+			} catch {
+				/* already closed */
+			}
 		}
 	}
 }
@@ -211,11 +252,21 @@ if (out) {
 	console.log(`corpus report written to ${dest}`);
 	if (receiptsOut) {
 		const rdest = validatedOutPath(receiptsOut, /\.json$/i, ".json");
-		writeReport(rdest, `${JSON.stringify(receiptLedger.list(), null, 2)}
-`, /\.json$/i, ".json");
+		writeReport(
+			rdest,
+			`${JSON.stringify(receiptLedger.list(), null, 2)}
+`,
+			/\.json$/i,
+			".json",
+		);
 		console.log(`escalation receipts written to ${rdest}`);
 	}
 } else {
 	console.log(report);
 }
-console.log(`escalation receipts filed: ${receiptLedger.size} (${receiptLedger.list().map((r) => r.id).join(", ")})`);
+console.log(
+	`escalation receipts filed: ${receiptLedger.size} (${receiptLedger
+		.list()
+		.map((r) => r.id)
+		.join(", ")})`,
+);

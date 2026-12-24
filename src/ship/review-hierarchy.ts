@@ -45,6 +45,7 @@ import {
 	MAX_DIFF_BYTES,
 	parseReview,
 } from "./claude-review.ts";
+import { SAFE_DIFF_FLAGS } from "./git-safe-diff.ts";
 import { MUSE_REVIEW_MODEL, reviewWithMuse } from "./muse-review.ts";
 import { defaultRun } from "./run.ts";
 import { GREPTILE_MAX_SCORE, type ReviewResult, type Run, type ShipConfig } from "./types.ts";
@@ -283,7 +284,7 @@ function acquireDiff(
 	});
 	if (fetched.exitCode !== 0) return { ok: false, error: `git fetch failed: ${fetched.stderr}` };
 	// The reviewed commit, not the live PR head: the diff is exactly origin/base...headSha.
-	const diff = run(["git", "diff", `origin/${base}...${input.headSha}`], {
+	const diff = run(["git", "diff", ...SAFE_DIFF_FLAGS, `origin/${base}...${input.headSha}`], {
 		cwd: input.cwd,
 		timeoutMs: input.timeoutMs,
 	});
