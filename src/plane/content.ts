@@ -21,7 +21,7 @@ const MAX_PROJECT_NAME = 80;
 const MAX_IDENTIFIER = 10;
 /** Characters Plane refuses in a project name or identifier (`FORBIDDEN_IDENTIFIER_CHARS_PATTERN` in its source). */
 const FORBIDDEN_NAME_CHARS = /[&+,:;$^}{*=?@#|'<>.()%!-]/g;
-const REVISION = /ultrathink rev ([0-9a-f]{12})\b/g;
+const REVISION = /ultrathink rev ([0-9a-f]{12})(?: p:([a-z]+))?\b/g;
 
 function digest(text: string, length: number): string {
 	return createHash("sha256").update(text).digest("hex").slice(0, length);
@@ -118,23 +118,26 @@ export function itemContent(input: {
 	title: string;
 	description: string;
 	footer?: string;
-	/** Part of the revision only, so a changed priority counts as a changed row. */
+	/** Written beside the mark, so a changed priority is seen and an omitted one changes nothing. */
 	priority?: string;
 }): ItemContent {
 	const title = redactSecrets(input.title).replace(/\s+/g, " ").trim() || "Untitled";
 	const body = clip(redactSecrets(input.description).trim(), MAX_DESCRIPTION_CHARS).text;
 	const footer = input.footer?.trim() ?? "";
 	const name = clip(title, MAX_NAME, "...").text;
-	const revision = digest(`${name}\0${body}\0${footer}\0${input.priority ?? ""}`, 12);
-	const mark = `ultrathink rev ${revision}`;
+	const revision = digest(`${name}\0${body}\0${footer}`, 12);
+	const priority = input.priority ? ` p:${input.priority}` : "";
+	const mark = `ultrathink rev ${revision}${priority}`;
 	const tail = footer === "" ? mark : `${escapeHtml(footer)}<br>${mark}`;
 	return { name, html: `${textToHtml(body)}<p>${tail}</p>`, revision };
 }
 
-/** The revision mark in a stored description; undefined when someone removed it or ultrathink never wrote it. */
-export function revisionOf(html: string): string | undefined {
+/** The mark in a stored description; undefined when someone removed it or ultrathink never wrote it. */
+export function revisionOf(html: string): { revision: string; priority?: string } | undefined {
 	// The last one: the footer is written at the end, and text above it may quote another row's mark.
-	return Array.from(html.matchAll(REVISION)).at(-1)?.[1];
+	const mark = Array.from(html.matchAll(REVISION)).at(-1);
+	if (!mark?.[1]) return undefined;
+	return { revision: mark[1], ...(mark[2] ? { priority: mark[2] } : {}) };
 }
 
 export function projectName(raw: string): string {

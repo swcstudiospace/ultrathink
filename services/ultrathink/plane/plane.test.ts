@@ -165,6 +165,17 @@ describe("tools", () => {
 		}
 	});
 
+	test("a repository nested inside the server's directory is not read", async () => {
+		mkdirSync(join(bench.dir, "vendor", ".git"), { recursive: true });
+		mkdirSync(join(bench.dir, "vendor", ".planning"));
+		writeFileSync(
+			join(bench.dir, "vendor", ".planning", "ROADMAP.md"),
+			"## v1.0 X\n\n### Phase 1: Leaked\n",
+		);
+		const refused = await call("plane_sync_gsd_milestone", { root: "vendor", dryRun: true });
+		expect(refused.data.error).toBe("plane_usage");
+	});
+
 	test("a bad priority on a nested row is refused before any request", async () => {
 		const refused = await call("plane_sync_plan", {
 			key: "ut-2",

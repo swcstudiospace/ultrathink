@@ -414,7 +414,9 @@ export function createPlaneService(options: PlaneServiceOptions): PlaneService {
 		const content = itemContent(input);
 		const revise = async (item: PlaneWorkItem) => {
 			const changes: Parameters<PlaneClient["updateWorkItem"]>[2] = {};
-			if (revisionOf(item.descriptionHtml) !== content.revision) {
+			const mark = revisionOf(item.descriptionHtml);
+			const reprioritised = input.priority !== undefined && mark?.priority !== input.priority;
+			if (mark?.revision !== content.revision || reprioritised) {
 				changes.name = content.name;
 				changes.description_html = content.html;
 				if (input.priority) changes.priority = input.priority;
