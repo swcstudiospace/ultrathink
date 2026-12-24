@@ -118,42 +118,6 @@ export function routeWebhookEvent(input: {
 	};
 }
 
-/** A verified delivery plus its routing: authorization first, routing second. */
-export interface WebhookDecision extends WebhookRoute {
-	authorized: boolean;
-}
-
-/**
- * Verifies the signature, then routes. An unverifiable delivery is unauthorized
- * and never triggers the review, whatever event it claims.
- */
-export function handleWebhookRequest(input: {
-	rawBody: string | Uint8Array;
-	signature: string | null | undefined;
-	secret: string | null | undefined;
-	event: string | null | undefined;
-	action?: string | null | undefined;
-	requestedActionId?: string | null | undefined;
-	comment?: { body?: string | null; authorAssociation?: string | null; isPullRequest?: boolean };
-}): WebhookDecision {
-	if (
-		!verifyWebhookSignature({
-			rawBody: input.rawBody,
-			signature: input.signature,
-			secret: input.secret,
-		})
-	) {
-		return { authorized: false, triggerReview: false, reason: "invalid signature" };
-	}
-	const route = routeWebhookEvent({
-		event: input.event,
-		action: input.action,
-		requestedActionId: input.requestedActionId,
-		comment: input.comment,
-	});
-	return { authorized: true, ...route };
-}
-
 /**
  * Extracts the review target (owner/repo/pr/head) from a webhook payload.
  * Returns undefined when the payload carries no usable PR reference.

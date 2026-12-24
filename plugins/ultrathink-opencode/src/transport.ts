@@ -22,6 +22,8 @@ export interface LocalTarget {
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000;
+/** How long an exited stdio server's pipes may take to drain: a process it started can hold them open. */
+const EXIT_DRAIN_MS = 1_000;
 
 /** POST one JSON-RPC message to a Streamable HTTP endpoint and return the parsed reply. */
 export async function remoteCall(target: RemoteTarget, payload: JsonRpcRequest): Promise<JsonRpcResponse> {
@@ -61,21 +63,24 @@ interface PendingCall {
 /**
  * A persistent stdio MCP server child. One instance per plugin load; requests
  * multiplex over it by id. `close()` kills the child; calls after close fail.
+ * A child that exits closes the instance and rejects the calls in flight.
  */
 export class StdioMcp {
 	private readonly child: ReturnType<typeof Bun.spawn>;
+	private readonly timeoutMs: number;
 	private nextId = 1;
 	private readonly pending = new Map<number | string, PendingCall>();
 	private buffer = "";
 	private closed = false;
 	readonly stderrLog: string[] = [];
 
-	private constructor(child: ReturnType<typeof Bun.spawn>) {
+	private constructor(child: ReturnType<typeof Bun.spawn>, timeoutMs: number) {
 		this.child = child;
+		this.timeoutMs = timeoutMs;
 		this.pump();
 	}
 
-	static launch(command: string[], cwd?: string): StdioMcp {
+	static launch(command: string[], cwd?: string, timeoutMs = DEFAULT_TIMEOUT_MS): StdioMcp {
 		if (command.length === 0) throw new Error("refusing to spawn an MCP server with an empty command");
 		const [bin, ...args] = command as [string, ...string[]];
 		const child = Bun.spawn([bin, ...args], {
@@ -84,7 +89,7 @@ export class StdioMcp {
 			stdout: "pipe",
 			stderr: "pipe",
 		});
-		return new StdioMcp(child);
+		return new StdioMcp(child, timeoutMs);
 	}
 
 	get running(): boolean {
@@ -103,20 +108,29 @@ export class StdioMcp {
 		if (typeof stdout === "number" || typeof stderr === "number" || stdout === null || stderr === null) {
 			return;
 		}
-		void (async () => {
+		const replies = (async () => {
 			const decoder = new TextDecoder();
 			for await (const chunk of stdout as unknown as AsyncIterable<Uint8Array>) {
 				this.buffer += decoder.decode(chunk, { stream: true });
 				this.drain();
 			}
 		})();
-		void (async () => {
+		const diagnostics = (async () => {
 			const decoder = new TextDecoder();
 			for await (const chunk of stderr as unknown as AsyncIterable<Uint8Array>) {
 				this.stderrLog.push(decoder.decode(chunk, { stream: true }));
 				if (this.stderrLog.length > 50) this.stderrLog.shift();
 			}
 		})();
+		void this.closeOnExit(Promise.allSettled([replies, diagnostics]));
+	}
+
+	private async closeOnExit(drained: Promise<unknown>): Promise<void> {
+		const code = await this.child.exited;
+		// A reply written just before the exit is still in the pipe: deliver it before failing the rest.
+		await Promise.race([drained, Bun.sleep(EXIT_DRAIN_MS)]);
+		const said = this.stderrLog.join("").trim().slice(-500);
+		this.shutdown(new Error(`MCP stdio server exited with code ${code}${said ? `: ${said}` : ""}`));
 	}
 
 	private drain(): void {
@@ -146,23 +160,33 @@ export class StdioMcp {
 	async request(payload: JsonRpcRequest): Promise<JsonRpcResponse> {
 		if (this.closed) throw new Error("MCP stdio server is closed");
 		const id = payload.id;
-		const { promise, resolve, reject } = Promise.withResolvers<JsonRpcResponse>();
-		this.pending.set(id, { resolve, reject });
 		const stdin = this.child.stdin;
 		if (stdin === undefined || typeof stdin === "number" || stdin === null) {
-			this.pending.delete(id);
 			throw new Error("MCP stdio server has no writable stdin");
 		}
-		stdin.write(`${JSON.stringify(payload)}\n`);
-		return promise;
+		const { promise, resolve, reject } = Promise.withResolvers<JsonRpcResponse>();
+		this.pending.set(id, { resolve, reject });
+		const timer = setTimeout(
+			() => reject(new Error(`MCP stdio server did not answer ${payload.method} within ${this.timeoutMs} ms`)),
+			this.timeoutMs,
+		);
+		try {
+			stdin.write(`${JSON.stringify(payload)}\n`);
+			return await promise;
+		} finally {
+			clearTimeout(timer);
+			this.pending.delete(id);
+		}
 	}
 
 	close(): void {
+		this.shutdown(new Error("MCP stdio server closed with calls in flight"));
+	}
+
+	private shutdown(reason: Error): void {
 		if (this.closed) return;
 		this.closed = true;
-		for (const [, pending] of this.pending) {
-			pending.reject(new Error("MCP stdio server closed with calls in flight"));
-		}
+		for (const pending of this.pending.values()) pending.reject(reason);
 		this.pending.clear();
 		this.child.kill();
 	}

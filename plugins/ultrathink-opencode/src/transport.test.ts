@@ -197,4 +197,34 @@ process.stdin.on("data", (chunk) => {
 	test("empty spawn command is refused", () => {
 		expect(() => StdioMcp.launch([])).toThrow(/empty command/);
 	});
+
+	test("a server that exits rejects its pending calls with what it said", async () => {
+		const mcp = StdioMcp.launch([process.execPath, "-e", "console.error('startup failed'); process.exit(3)"]);
+		await expect(mcp.request({ jsonrpc: "2.0", id: 1, method: "initialize" })).rejects.toThrow(
+			/exited with code 3: startup failed/,
+		);
+		expect(mcp.running).toBe(false);
+		await expect(mcp.request({ jsonrpc: "2.0", id: 2, method: "tools/list" })).rejects.toThrow(/closed/);
+	}, 10_000);
+
+	test("a reply written just before the server exits is still delivered", async () => {
+		const reply = JSON.stringify({ jsonrpc: "2.0", id: 1, result: "last words" });
+		const mcp = StdioMcp.launch([
+			process.execPath,
+			"-e",
+			`process.stdin.once("data", () => process.stdout.write(${JSON.stringify(`${reply}\n`)}, () => process.exit(0)))`,
+		]);
+		expect((await mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" })).result).toBe("last words");
+	}, 10_000);
+
+	test("a request the server never answers times out", async () => {
+		const mcp = StdioMcp.launch([process.execPath, "-e", "process.stdin.resume()"], undefined, 200);
+		try {
+			await expect(mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" })).rejects.toThrow(
+				/did not answer tools\/list within 200 ms/,
+			);
+		} finally {
+			mcp.close();
+		}
+	}, 10_000);
 });

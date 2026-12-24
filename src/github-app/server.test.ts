@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
-import { createHmac } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
+import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { createGithubDispatch, createWebhookHandler, factsFromPayload } from "./server.ts";
 import type { ReviewTarget } from "./webhook.ts";
@@ -25,6 +26,31 @@ const post = (body: string, event: string, signature?: string) => ({
 	path: "/webhooks/github",
 	headers: { "x-hub-signature-256": signature ?? sign(body), "x-github-event": event },
 	body,
+});
+
+/** A GitHub API stand-in whose PR 7 has its head in `headRepo` (null: a deleted fork). */
+function fakeGithub(headRepo: string | null) {
+	const dispatched: string[] = [];
+	const fetch = (async (url: string, init?: RequestInit) => {
+		if (url.endsWith("/pulls/7")) {
+			return Response.json({ head: { repo: headRepo === null ? null : { full_name: headRepo } } });
+		}
+		dispatched.push(`${init?.method} ${url}`);
+		return new Response(null, { status: 204 });
+	}) as typeof globalThis.fetch;
+	return { dispatched, fetch };
+}
+
+const opened = JSON.stringify({
+	action: "opened",
+	repository: { full_name: "acme/app" },
+	pull_request: { number: 7, head: { sha: "abc", ref: "feat/x" } },
+});
+const fixCommand = JSON.stringify({
+	action: "created",
+	repository: { full_name: "acme/app" },
+	issue: { number: 7, pull_request: { url: "https://api.github.com/repos/acme/app/pulls/7" } },
+	comment: { body: "/fix-with-Muse", author_association: "MEMBER" },
 });
 
 describe("createWebhookHandler", () => {
@@ -63,19 +89,56 @@ describe("createWebhookHandler", () => {
 		expect(dispatched).toEqual([]);
 	});
 
-	test("a failing dispatch is 502 so GitHub can redeliver", async () => {
+	test("a failing dispatch is 502 so GitHub can redeliver, and is logged without secrets", async () => {
+		const lines: string[] = [];
 		const failing = createWebhookHandler({
 			secret: SECRET,
+			log: (line) => lines.push(line),
 			dispatch: async () => {
-				throw new Error("boom");
+				throw new Error(`workflow dispatch failed (HTTP 403) ghs_${"A".repeat(36)}`);
 			},
 		});
-		const body = JSON.stringify({
-			action: "opened",
-			repository: { full_name: "acme/app" },
-			pull_request: { number: 7, head: { sha: "abc", ref: "feat/x" } },
+		expect((await failing(post(opened, "pull_request"))).status).toBe(502);
+		expect(lines).toEqual([
+			expect.stringMatching(/acme\/app#7: workflow dispatch failed \(HTTP 403\)/),
+		]);
+		expect(lines[0]).not.toContain("ghs_");
+	});
+
+	test("an unsigned body is refused before it is parsed", async () => {
+		const response = await handler([])(post("not json", "pull_request", sign("other")));
+		expect(response.status).toBe(401);
+	});
+
+	test("a fork pull request is never dispatched, from a delivery or a fix command", async () => {
+		for (const headRepo of ["mallory/app", null]) {
+			const github = fakeGithub(headRepo);
+			const handle = createWebhookHandler({
+				secret: SECRET,
+				dispatch: createGithubDispatch({ token: async () => "t", fetch: github.fetch }),
+			});
+			for (const [body, event] of [
+				[opened, "pull_request"],
+				[fixCommand, "issue_comment"],
+			] as const) {
+				const response = await handle(post(body, event));
+				expect(response.status).toBe(200);
+				expect(response.body).toContain("fork");
+			}
+			expect(github.dispatched).toEqual([]);
+		}
+	});
+
+	test("a same-repository pull request is dispatched once per delivery", async () => {
+		const github = fakeGithub("acme/app");
+		const handle = createWebhookHandler({
+			secret: SECRET,
+			dispatch: createGithubDispatch({ token: async () => "t", fetch: github.fetch }),
 		});
-		expect((await failing(post(body, "pull_request"))).status).toBe(502);
+		expect((await handle(post(fixCommand, "issue_comment"))).status).toBe(202);
+		expect(github.dispatched).toEqual([
+			"POST https://api.github.com/repos/acme/app/actions/workflows/muse-review.yml/dispatches",
+		]);
 	});
 
 	test("an unconfigured host refuses deliveries", async () => {
@@ -115,17 +178,97 @@ describe("createGithubDispatch", () => {
 			ref: "main",
 			fetch: (async (url: string, init?: RequestInit) => {
 				calls.push({ url, init });
-				return new Response(null, { status: 204 });
+				return url.endsWith("/pulls/7")
+					? Response.json({ head: { repo: { full_name: "acme/app" } } })
+					: new Response(null, { status: 204 });
 			}) as typeof fetch,
 		});
 		await dispatch({ owner: "acme", repo: "app", prNumber: 7, headSha: "abc", headRef: "feat/x" });
-		expect(calls).toHaveLength(1);
-		expect(calls[0]?.url).toBe(
+		expect(calls).toHaveLength(2);
+		expect(calls[1]?.url).toBe(
 			"https://api.github.com/repos/acme/app/actions/workflows/muse-review.yml/dispatches",
 		);
-		expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+		expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({
 			ref: "main",
 			inputs: { pr_number: "7", head_ref: "feat/x" },
 		});
 	});
+});
+
+/** The host's status line for a raw request, so its body is declared or chunked exactly as written. */
+async function statusLine(port: number, head: string, body: Uint8Array = new Uint8Array()) {
+	const { promise, resolve } = Promise.withResolvers<string>();
+	const request = Buffer.concat([
+		Buffer.from(`POST /webhooks/github HTTP/1.1\r\nHost: localhost\r\n${head}\r\n\r\n`),
+		body,
+	]);
+	let sent = 0;
+	const send = (socket: { write(data: Uint8Array): number }) => {
+		sent += Math.max(0, socket.write(request.subarray(sent)));
+	};
+	await Bun.connect({
+		hostname: "127.0.0.1",
+		port,
+		socket: {
+			open: send,
+			drain: send,
+			data: (socket, data) => {
+				resolve(data.toString().split("\r\n")[0] ?? "");
+				socket.end();
+			},
+			close: () => resolve(""),
+		},
+	});
+	return promise;
+}
+
+describe("webhook host", () => {
+	test("refuses a body over 25 MB, declared or chunked, and still serves a signed delivery", async () => {
+		const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+		const entry = join(import.meta.dir, "server.ts");
+		const host = Bun.spawn([process.execPath, "--no-env-file", entry], {
+			env: {
+				PATH: process.env.PATH,
+				PORT: "0",
+				GITHUB_APP_ID: "1",
+				GITHUB_APP_INSTALLATION_ID: "2",
+				GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+				GITHUB_APP_WEBHOOK_SECRET: SECRET,
+			},
+			stdout: "pipe",
+			stderr: "inherit",
+		});
+		try {
+			const reader = host.stdout.getReader();
+			const decoder = new TextDecoder();
+			let printed = "";
+			while (!/listening on :\d+\n/.test(printed)) {
+				const { value, done } = await reader.read();
+				if (done) throw new Error(`the host exited before listening: ${printed}`);
+				printed += decoder.decode(value);
+			}
+			const port = Number(/listening on :(\d+)/.exec(printed)?.[1]);
+
+			const cap = 25 * 1024 * 1024;
+			expect(await statusLine(port, `Content-Length: ${cap + 1}`)).toContain("413");
+			// One chunk of exactly the cap, then one byte more.
+			const chunked = Buffer.concat([
+				Buffer.from(`${cap.toString(16)}\r\n`),
+				new Uint8Array(cap),
+				Buffer.from("\r\n1\r\ny\r\n0\r\n\r\n"),
+			]);
+			expect(await statusLine(port, "Transfer-Encoding: chunked", chunked)).toContain("413");
+
+			const body = JSON.stringify({ zen: "ping" });
+			const response = await fetch(`http://127.0.0.1:${port}/webhooks/github`, {
+				method: "POST",
+				headers: { "x-hub-signature-256": sign(body), "x-github-event": "ping" },
+				body,
+			});
+			expect(response.status).toBe(200);
+		} finally {
+			host.kill();
+			await host.exited;
+		}
+	}, 30_000);
 });

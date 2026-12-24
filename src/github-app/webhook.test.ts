@@ -8,7 +8,6 @@ import {
 	buildWorkflowDispatch,
 	extractReviewTarget,
 	FIX_COMMENT_COMMAND,
-	handleWebhookRequest,
 	routeWebhookEvent,
 	verifyWebhookSignature,
 } from "./webhook.ts";
@@ -138,44 +137,6 @@ describe("routeWebhookEvent", () => {
 		expect(routeWebhookEvent({ event: "pull_request", action: "closed" }).triggerReview).toBe(
 			false,
 		);
-	});
-});
-
-describe("handleWebhookRequest", () => {
-	test("good signature routes per event", () => {
-		const opened = handleWebhookRequest({
-			rawBody: BODY,
-			signature: sign(BODY, SECRET),
-			secret: SECRET,
-			event: "pull_request",
-			action: "opened",
-		});
-		expect(opened).toEqual({ authorized: true, triggerReview: true, reason: expect.any(String) });
-
-		const closed = handleWebhookRequest({
-			rawBody: BODY,
-			signature: sign(BODY, SECRET),
-			secret: SECRET,
-			event: "pull_request",
-			action: "closed",
-		});
-		expect(closed.authorized).toBe(true);
-		expect(closed.triggerReview).toBe(false);
-	});
-
-	test("bad signature never triggers, even for trigger events", () => {
-		const decision = handleWebhookRequest({
-			rawBody: BODY,
-			signature: sign(BODY, "wrong-secret"),
-			secret: SECRET,
-			event: "pull_request",
-			action: "opened",
-		});
-		expect(decision).toEqual({
-			authorized: false,
-			triggerReview: false,
-			reason: "invalid signature",
-		});
 	});
 });
 

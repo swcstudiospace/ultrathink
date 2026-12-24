@@ -30,6 +30,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
 - `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.
 - The Muse Review workflow runs a pinned reviewer commit rather than the default branch's driver.
+- GitHub App dispatch failures are logged with the HTTP status, and `docs/github-app-install.md` lists the Actions permission and the `check_run` and `issue_comment` events the app needs.
+- The OpenCode plugin's local mode no longer hangs when the MCP server exits or stays silent: pending calls fail with the exit code or a timeout, and the next call starts a new server.
+- The Prime Agent bridge no longer loses a plan whose text contains U+2028, U+2029 or U+0085.
+- The Hermes and Prime Agent bridges apply the engine's `ULTRATHINK_STATE_DIR` rules (absolute, inside your home directory, outside `.planning`), so their commands and nudges use the directory the engine uses.
+
+### Security
+
+- A repository can no longer run code inside ultrathink through a `bunfig.toml` `preload` or a `BUN_OPTIONS` preload in its `.env`: `bin/run-bun`, which starts every hook and CLI, and the Windows connector launch ignore both files, on Bun 1.2.x too.
+- The GitHub App host no longer dispatches the review workflow, which holds your secrets, for pull requests from forks.
+- The GitHub App host refuses unsigned webhook bodies before parsing them and bodies over 25 MB before reading them whole.
+- The dependency audit, license policy and secret scan gates ignore the pull request's `.env` and `bunfig.toml`, and their installs run no package scripts.
 
 ## [1.21.2] - 2026-11-08
 
