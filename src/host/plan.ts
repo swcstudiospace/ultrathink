@@ -253,8 +253,12 @@ function buildHookDeps(turn: {
 	const log = debugLog(env);
 	// The Sub-Issue closeout writes through the same trackers as the rows: an injected tracker (a test) keeps the
 	// gateway closer off, so a test never opens real credentialed clients.
+	// A caller's own `closeSubIssue` likewise keeps every real tracker move off, starting a step included.
 	const closeoutEnabled =
-		host !== "hermes" && !options.createTracker && trackingEnabled(config, control, env);
+		host !== "hermes" &&
+		!options.createTracker &&
+		!options.closeSubIssue &&
+		trackingEnabled(config, control, env);
 	const closeout = closeoutEnabled ? createHostCloseout(config, { env, log }) : undefined;
 	const closeSubIssue = options.closeSubIssue ?? closeout?.closeSubIssue;
 	return {

@@ -429,6 +429,14 @@ export function createPlaneService(options: PlaneServiceOptions): PlaneService {
 			return { ref: itemRef(project, next, all), action: "updated" as const };
 		};
 
+		/** A ref is only ever taken from the project asked for: an answer naming another is an error, never adopted. */
+		const inProject = (item: PlaneWorkItem): PlaneWorkItem => {
+			if (item.project !== undefined && item.project !== project.id)
+				throw new PlaneUsageError(
+					`Plane answered ${input.key} with a work item of another project than ${project.identifier}`,
+				);
+			return item;
+		};
 		const existing = known?.get(input.key);
 		if (existing) return await revise(existing);
 		return await locked(`item\0${project.id}\0${input.key}`, signal, async () => {
@@ -446,7 +454,7 @@ export function createPlaneService(options: PlaneServiceOptions): PlaneService {
 					},
 					signal,
 				);
-				return { ref: itemRef(project, created, all), action: "created" as const };
+				return { ref: itemRef(project, inProject(created), all), action: "created" as const };
 			} catch (error) {
 				if (!(error instanceof PlaneApiError) || error.status !== 409) throw error;
 				const holder = error.conflictId
@@ -456,7 +464,7 @@ export function createPlaneService(options: PlaneServiceOptions): PlaneService {
 					throw new PlaneUsageError(
 						`the Plane work item for ${input.key} is archived or in intake; restore it in Plane to update it`,
 					);
-				return await revise(holder);
+				return await revise(inProject(holder));
 			}
 		});
 	};

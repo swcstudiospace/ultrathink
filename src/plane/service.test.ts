@@ -124,6 +124,26 @@ describe("projects", () => {
 });
 
 describe("issues and sub-issues", () => {
+	test("a create answered with another project's work item is refused, never recorded", async () => {
+		const { plane, service } = bench;
+		const project = await service.ensureProject("o/core");
+		plane.fault = (request) =>
+			request.method === "POST" && request.path.includes("work-items")
+				? Response.json(
+						{
+							id: "00000000-0000-4000-8000-000000000001",
+							sequence_id: 1,
+							name: "x",
+							project: "00000000-0000-4000-8000-000000000002",
+						},
+						{ status: 201 },
+					)
+				: undefined;
+		expect(service.upsert(project, { key: "k1", title: "x", description: "" })).rejects.toThrow(
+			"another project",
+		);
+	});
+
 	test("a synced plan lands on the board: To do column, sub-issues under their parents", async () => {
 		const { plane, service } = bench;
 		const project = await service.ensureProject("o/core");

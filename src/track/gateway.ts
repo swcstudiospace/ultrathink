@@ -314,7 +314,7 @@ export function trackCommand(
 /** What `closeSubIssue` needs to know about one finished Sub Issue. */
 export interface CloseSubIssueInput {
 	/** The refs `createTracking` recorded: `linear.steps` / `notion.steps` hold the step rows. */
-	readonly refs: Pick<TrackingRefs, "linear" | "notion" | "plane">;
+	readonly refs: Pick<TrackingRefs, "linear" | "notion" | "plane" | "moved">;
 	readonly nodeId: string;
 	readonly step: number;
 	/** ISO timestamp for the Notion `Completed` property; defaults to now. */
@@ -548,7 +548,13 @@ export type SubIssueCloseoutOutcome =
 			/** The HTIL repair batch proposed for the drift; unapproved, never applied. */
 			readonly proposedRepairs?: readonly ProposedRepair[];
 	  }
-	| { readonly status: "held"; readonly key: string; readonly holdText: string }
+	| {
+			readonly status: "held";
+			readonly key: string;
+			readonly holdText: string;
+			/** Linear and Notion were written and only Plane failed: record it, so a retry does not write the pair again. */
+			readonly pairDone?: true;
+	  }
 	| { readonly status: "unavailable"; readonly key: string; readonly note: string };
 
 /** Production deps: the tracker callers plus the idempotency set and the ledger hook. */
@@ -648,7 +654,8 @@ export async function runSubIssueCloseout(
 				? `; Plane ${plane.identifier} is Done`
 				: `; Plane: ${plane.reason}`;
 	let result: CloseSubIssueResult = { key, closedInOrder: [] };
-	if (on.linear || on.notion) {
+	// An earlier closeout wrote the pair and was held by Plane alone: only Plane is left to write.
+	if ((on.linear || on.notion) && input.refs.moved?.[key] !== "paired") {
 		const plan = planSubIssueCloseout(input, deps);
 		if (plan.blocked) {
 			return {
@@ -673,7 +680,8 @@ export async function runSubIssueCloseout(
 				: "";
 		const holdText = `HTIL hold: Sub-Issue ${key} not closed in Plane, ${plane.reason}${elsewhere}`;
 		log(holdText);
-		return { status: "held", key, holdText };
+		const pairDone = result.closedInOrder.length > 0 || input.refs.moved?.[key] === "paired";
+		return { status: "held", key, holdText, ...(pairDone ? { pairDone } : {}) };
 	}
 	if (plane?.ok)
 		result = {

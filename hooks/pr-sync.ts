@@ -103,7 +103,8 @@ const TRACKER_DEADLINE_MS = 20_000;
 
 /**
  * The tracker moves a todo event makes, in the trackers the user configured. None when tracking is off. Loaded only here:
- * this hook also runs after every shell command, which never needs them.
+ * this hook also runs after every shell command, which never needs them. Which trackers, and where their keys are sent,
+ * come from the user's own config files only: a repository's `.claude/ultrathink.json` cannot set them (mergeConfig).
  */
 async function todoTrackers(
 	config: UltrathinkConfig,

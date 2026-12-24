@@ -83,7 +83,7 @@ import type {
 	InjectionGateRecord,
 	InjectionSessionKind,
 } from "../host/uplift-delivery.ts";
-import type { TrackingRefs, TrackPlan } from "../track/types.ts";
+import type { MoveMark, TrackingRefs, TrackPlan } from "../track/types.ts";
 import type { ModelResolution } from "../host/engine.ts";
 import { type ActivityNotice, toActivityNotice } from "../host/activity-notice.ts";
 import type { ProgressEvent, ProgressSink, StageName } from "../host/progress.ts";
@@ -2991,7 +2991,7 @@ function markMoved(
 	deps: ToolResultDeps,
 	session: SessionRecord | undefined,
 	key: string,
-	to: "started" | "completed",
+	to: MoveMark,
 ): void {
 	const graphId = session?.tracking?.graphId;
 	if (session === undefined || graphId === undefined) return;
@@ -3108,6 +3108,8 @@ async function closeoutLinesForFinished(
 		} else {
 			lines.push(outcome.holdText);
 			log(outcome.holdText);
+			if (outcome.status === "held" && outcome.pairDone)
+				markMoved(deps, session, target.key, "paired");
 		}
 	}
 	return lines;

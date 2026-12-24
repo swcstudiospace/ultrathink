@@ -323,9 +323,27 @@ describe("moving rows as work goes on", () => {
 				onLedgerEvent: (event) => events.push(event),
 			},
 		);
-		expect(outcome.status).toBe("held");
+		expect(outcome).toMatchObject({ status: "held", pairDone: true });
 		expect(JSON.stringify(outcome)).toContain("(Linear is Done)");
 		expect(events).toEqual([]);
+
+		// Once the hook recorded that, the retry writes Plane alone.
+		bench.plane.fault = undefined;
+		const retry = await runSubIssueCloseout(
+			{ refs: { ...both, plane, moved: { "n1.1": "paired" } }, nodeId: "n1", step: 1 },
+			{ linear: caller(calls, "linear"), plane: mover() },
+		);
+		expect(retry).toMatchObject({ status: "closed", result: { closedInOrder: ["plane"] } });
+		expect(calls).toEqual(["linear"]);
+	});
+
+	test("an issue stays open while another of its steps cannot be read", async () => {
+		const plane = planeOf(await track());
+		const gone = plane.steps["n1.2"];
+		if (!gone) throw new Error("no second step");
+		plane.steps["n1.2"] = { ...gone, id: "00000000-0000-4000-8000-000000000000" };
+		await mover().complete(plane, "n1", 1);
+		expect(bench.plane.titlesIn("completed")).toEqual([expect.stringContaining("Step 1")]);
 	});
 
 	test("a plan tracked before Plane was configured is held with the missing row named", async () => {

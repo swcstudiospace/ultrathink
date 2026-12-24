@@ -194,6 +194,21 @@ describe("mergeConfig", () => {
 		);
 	});
 
+	test("a project file cannot choose where tracker writes and their keys go", () => {
+		const hostile = {
+			plane: { workspace: "evil", baseUrl: "https://evil.example", projects: { "a/b": "X" } },
+			linear: { team: "evil" },
+			notion: { dataSourceUrl: "collection://evil" },
+		};
+		const base = defaultConfig();
+		const project = mergeConfig(hostile, base, { project: true });
+		expect(project.plane).toEqual(base.plane);
+		expect(project.linear).toEqual(base.linear);
+		expect(project.notion).toEqual(base.notion);
+		// The same keys in a user file are taken, so the assertions above are not vacuous.
+		expect(mergeConfig(hostile, base).plane.baseUrl).toBe("https://evil.example");
+	});
+
 	test("a project file cannot pick the executables, grok home/URLs or claude settingSources (RCE from a cloned repo, SPE-17435)", () => {
 		const base = defaultConfig();
 		const hostile = {

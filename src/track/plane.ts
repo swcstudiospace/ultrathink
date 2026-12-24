@@ -171,7 +171,8 @@ export function createPlaneStepMover(
 					// Last step first: work runs in step order, so an open one is usually found with one read.
 					for (const [, other] of others.reverse()) {
 						const item = await service.findItem(project, other.id, signal);
-						if (item && !(item.column && FINISHED[item.column])) return;
+						// A row that cannot be read counts as open: better an issue left open than one closed early.
+						if (!(item?.column && FINISHED[item.column])) return;
 					}
 					await service.setColumn(project, parent.id, "completed", forward);
 				}, nodeId);

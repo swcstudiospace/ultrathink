@@ -619,6 +619,22 @@ describe("tracking checkpoints and degraded nodes", () => {
 		expect(next?.tracking?.status).toBe("partial");
 	});
 
+	test("a checkpoint never takes a Sub Issue move back, whichever record is further", () => {
+		const moved = (marks: TrackingRefs["moved"]): TrackingRefs => ({
+			...tracking("g1", "n1"),
+			moved: marks,
+		});
+		const prior = trackingCheckpoint(
+			"g1",
+			moved({ "n1.1": "started", "n1.2": "completed" }),
+		)(planned("g1"));
+		const next = trackingCheckpoint(
+			"g1",
+			moved({ "n1.1": "completed", "n1.2": "started" }),
+		)(prior as SessionRecord);
+		expect(next?.tracking?.moved).toEqual({ "n1.1": "completed", "n1.2": "completed" });
+	});
+
 	test("a checkpoint for a graph the record no longer holds changes nothing", () => {
 		expect(trackingCheckpoint("old", tracking("old", "n1"))(planned("new"))).toBeUndefined();
 	});
