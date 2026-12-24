@@ -17,7 +17,7 @@
  * production behaviour is unchanged by default. Mirror failures NEVER
  * throw into the phase loop: they are appended to
  * `<stateDir>/continuum-outbox.jsonl` and warned on the console;
- * `flushOutbox()` retries them.
+ * the next run replays them when the adapter first initialises.
  *
  * The adapter dual-writes NEW transitions only. Existing phase-loop
  * records are never backfilled or migrated by this module.
@@ -87,11 +87,10 @@ interface KernelModule {
 	) => ActorLike & { start(): ActorLike };
 }
 
-const PHASES: readonly PhaseName[] = ["Discuss", "Plan", "Execute", "Verify", "Ship"];
-
 const now = (): string => new Date().toISOString();
 // Backslashes first, then quotes; a NUL (which no argv may carry) is written as its escape.
-const esc = (value: string): string => value.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replaceAll("\0", "\\0");
+const esc = (value: string): string =>
+	value.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replaceAll("\0", "\\0");
 /** The graph a node belongs to: the part before the first slash. */
 const graphOf = (nodeId: string): string => nodeId.split("/")[0] ?? nodeId;
 
@@ -167,12 +166,23 @@ function defaultConfig(stateDir?: string): AdapterConfig {
  */
 export function initContinuumAdapter(stateDir?: string): boolean {
 	if (!continuumEnabled()) return false;
+	const first = config === undefined;
 	config = defaultConfig(stateDir);
+	// Replay mirrors an earlier run queued; once per process keeps a down plane cheap.
+	if (first) {
+		try {
+			flushOutbox();
+		} catch (error) {
+			console.warn(
+				`[continuum-adapter] outbox replay failed: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+	}
 	return true;
 }
 
 /** Whether init has run with the adapter enabled. */
-export function continuumReady(): boolean {
+function continuumReady(): boolean {
 	return config !== undefined && continuumEnabled();
 }
 
@@ -332,8 +342,8 @@ function resolveEvidence(cfg: AdapterConfig, ref: string | undefined): boolean {
 	return rows.length > 0;
 }
 
-/** Seed (replace) one evidence receipt row. Exported for the scenario/proof drivers. */
-export function seedReceipt(id: string, tool: string, outcome: string, detail: string): void {
+/** Seed (replace) one evidence receipt row. */
+function seedReceipt(id: string, tool: string, outcome: string, detail: string): void {
 	if (!continuumReady()) return;
 	const cfg = config as AdapterConfig;
 	guarded("seedReceipt", { id, tool, outcome, detail }, () => {
@@ -442,21 +452,13 @@ export function mirrorShipClose(
 }
 
 /** HTIL entry open -> GATE on the current phase node (question = entry summary). */
-export function mirrorHtilOpen(
-	runtimeId: string,
-	phase: PhaseName,
-	entry: HtilEntry,
-): MirrorResult {
+function mirrorHtilOpen(runtimeId: string, phase: PhaseName, entry: HtilEntry): MirrorResult {
 	const summary = `HTIL ${entry.id} owner ${entry.owner}${entry.severity ? ` severity ${entry.severity}` : ""}`;
 	return mirrorEvent(nodeFor(runtimeId, phase), { type: "GATE", at: now(), question: summary });
 }
 
 /** HTIL entry resolved done -> GATE_APPROVE. */
-export function mirrorHtilResolve(
-	runtimeId: string,
-	phase: PhaseName,
-	entry: HtilEntry,
-): MirrorResult {
+function mirrorHtilResolve(runtimeId: string, phase: PhaseName, entry: HtilEntry): MirrorResult {
 	return mirrorEvent(nodeFor(runtimeId, phase), {
 		type: "GATE_APPROVE",
 		at: now(),
@@ -495,15 +497,15 @@ export function mirrorBlocked(runtimeId: string, phase: PhaseName, reason: strin
 
 /**
  * Verify->Execute rework is NOT a transition (adapter spec): HOLD the
- * verify node (reason 'verification failed — rework'), REPROPOSE it, and
+ * verify node (reason 'verification failed: rework'), REPROPOSE it, and
  * open a fresh execute node (`execute-r<n>`), which is then ACTIVATEd.
  */
-export function mirrorVerifyRework(runtimeId: string): MirrorResult[] {
+function mirrorVerifyRework(runtimeId: string): MirrorResult[] {
 	const graphId = deriveGraphId(runtimeId);
 	const verifyNode = deriveNodeId(graphId, "Verify");
 	const results: MirrorResult[] = [
-		mirrorEvent(verifyNode, { type: "HOLD", at: now(), reason: "verification failed — rework" }),
-		mirrorEvent(verifyNode, { type: "REPROPOSE", at: now(), note: "verification failed — rework" }),
+		mirrorEvent(verifyNode, { type: "HOLD", at: now(), reason: "verification failed: rework" }),
+		mirrorEvent(verifyNode, { type: "REPROPOSE", at: now(), note: "verification failed: rework" }),
 	];
 	const next = (reworkCounts.get(runtimeId) ?? 0) + 1;
 	reworkCounts.set(runtimeId, next);
@@ -584,7 +586,7 @@ export function mirrorRecordDiff(
  * the driver; seedReceipt ops re-seed). Entries that fail again stay in
  * the outbox. Returns how many flushed and how many remain.
  */
-export function flushOutbox(): { flushed: number; remaining: number } {
+function flushOutbox(): { flushed: number; remaining: number } {
 	if (!config) return { flushed: 0, remaining: 0 };
 	const cfg = config;
 	let lines: string[] = [];
@@ -634,6 +636,3 @@ export function flushOutbox(): { flushed: number; remaining: number } {
 	writeFileSync(outboxPath(cfg), remaining.length ? `${remaining.join("\n")}\n` : "");
 	return { flushed, remaining: remaining.length };
 }
-
-/** Test/scenario helper: the phases the adapter knows, in loop order. */
-export const CONTINUUM_PHASES = PHASES;

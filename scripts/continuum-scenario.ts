@@ -242,7 +242,7 @@ resetPhaseLoopStateForTests();
 const conf: LogEntry[] = [];
 const shipNode = `${graphConf}/ship`;
 
-// guard: runtime A — Discuss..Verify via the real loop, then ship-guard shapes.
+// guard: runtime A: Discuss..Verify via the real loop, then ship-guard shapes.
 for (const phase of ["Discuss", "Plan", "Execute", "Verify"] as PhaseName[])
 	attempt(conf, graphConf, "w3a", phase);
 logMirror(
@@ -283,7 +283,7 @@ logMirror(
 	true,
 );
 
-// holds: runtime B — Execute gated, held out of the gate, resumed to the gate, approved, landed.
+// holds: runtime B: Execute gated, held out of the gate, resumed to the gate, approved, landed.
 delete process.env.CONTINUUM_GRAPH;
 for (const phase of ["Discuss", "Plan", "Execute"] as PhaseName[])
 	attempt(conf, graphB, "w3b", phase);
@@ -299,7 +299,7 @@ logMirror(conf, graphB, "w3b", mirrorRestore("w3b", "Execute"), "adapter-direct"
 htilResolve(conf, graphB, "w3b", "htil-b-1");
 attempt(conf, graphB, "w3b", "Verify");
 
-// block: runtime C — Plan blocked (adapter-direct BLOCK; the real
+// block: runtime C: Plan blocked (adapter-direct BLOCK; the real
 // stale-pointer path needs a pinned graph pointer and is not cheaply
 // reproducible here), resumed, then landed by advancing the loop.
 for (const phase of ["Discuss", "Plan"] as PhaseName[]) attempt(conf, graphC, "w3c", phase);
@@ -313,7 +313,7 @@ logMirror(
 logMirror(conf, graphC, "w3c", mirrorRestore("w3c", "Plan"), "adapter-direct");
 attempt(conf, graphC, "w3c", "Execute");
 
-// repropose: runtime D — Verify gated, gate rejected to held, reproposed,
+// repropose: runtime D: Verify gated, gate rejected to held, reproposed,
 // re-activated, then landed (adapter-direct completion: U1 completes Verify
 // only through confirmShip, which would close the whole loop).
 for (const phase of ["Discuss", "Plan", "Execute", "Verify"] as PhaseName[])
@@ -327,7 +327,7 @@ logMirror(
 		"w3d",
 		"Verify",
 		{ id: "htil-d-1", owner: "ove", state: "deferred", decisionId: "decision-d-1" },
-		"HTIL htil-d-1 deferred — gate rejected",
+		"HTIL htil-d-1 deferred: gate rejected",
 	),
 	"adapter-direct",
 );
@@ -338,7 +338,7 @@ logMirror(
 	mirrorEvent(`${graphD}/verify`, {
 		type: "REPROPOSE",
 		at: at(),
-		note: "gate rejected — repropose",
+		note: "gate rejected: repropose",
 	}),
 	"adapter-direct",
 );

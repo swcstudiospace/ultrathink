@@ -141,3 +141,46 @@ describe.skipIf(!smoke)("continuum adapter integration smoke (plane)", () => {
 		).toBe("");
 	});
 });
+
+describe("continuum adapter outbox replay", () => {
+	test("a write queued by an earlier run is replayed on the next run's first init", () => {
+		const dir = mkdtempSync(join(tmpdir(), "continuum-replay-"));
+		const log = join(dir, "argv.log");
+		const script = (name: string, body: string) => {
+			const path = join(dir, name);
+			writeFileSync(path, `#!/bin/sh\n${body}\n`);
+			chmodSync(path, 0o755);
+			return path;
+		};
+		writeFileSync(join(dir, "pass"), "pw-only-in-env");
+		const outbox = join(dir, "continuum-outbox.jsonl");
+		writeFileSync(
+			outbox,
+			`${JSON.stringify({ op: "seedReceipt", args: { id: "r-1", tool: "t", outcome: "ok", detail: "d" } })}\n`,
+		);
+		try {
+			const adapter = join(import.meta.dir, "continuum-adapter.ts");
+			const child = Bun.spawnSync(
+				[
+					process.execPath,
+					"-e",
+					`const { initContinuumAdapter } = await import(${JSON.stringify(adapter)}); initContinuumAdapter(${JSON.stringify(dir)});`,
+				],
+				{
+					env: {
+						...process.env,
+						CONTINUUM_ADAPTER: "on",
+						CONTINUUM_BENDSQL: script("bendsql", `printf '%s\\n' "$*" >> '${log}'`),
+						CONTINUUM_PYTHON: script("python", "echo seq=1"),
+						CONTINUUM_PASS_FILE: join(dir, "pass"),
+					},
+				},
+			);
+			expect(child.exitCode).toBe(0);
+			expect(readFileSync(log, "utf8")).toContain("INSERT INTO continuum_receipts");
+			expect(readFileSync(outbox, "utf8")).toBe("");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});

@@ -2376,7 +2376,12 @@ function transition(
 		try {
 			const after = store.load(runtimeId);
 			if (after.status === "found") {
-				mirrorRecordDiff(runtimeId, beforeState, snapshot(after.record), log?.event ?? "transition");
+				mirrorRecordDiff(
+					runtimeId,
+					beforeState,
+					snapshot(after.record),
+					log?.event ?? "transition",
+				);
 			}
 		} catch {
 			// Mirroring is dual-write only; the loop's own commit already landed.
