@@ -139,9 +139,10 @@ describe("plan", () => {
 
 describe("page", () => {
 	test("round-trips its header, even with a comment terminator in a path", () => {
-		const header = { module: "a-->b", sourcesHash: "h", sourceSha: "s", sources: ["a-->b/c.ts"] };
+		const header = { module: "a-->b", sourcesHash: "h", sourceSha: "s", sources: ["a--!>b/c.ts"] };
 		const page = renderPage(header, "Body.", ["x.ts"]);
 		expect(parsePageHeader(page)).toEqual(header);
+		expect(page.split("\n")[0]?.indexOf(">")).toBe((page.split("\n")[0]?.length ?? 0) - 1);
 		expect(page).toContain("## Used by\n\n- `x.ts`");
 		expect(parsePageHeader("# just markdown\n")).toBeNull();
 	});

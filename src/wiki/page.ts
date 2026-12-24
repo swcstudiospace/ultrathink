@@ -30,8 +30,9 @@ export function renderPage(
 	body: string,
 	importers: readonly string[],
 ): string {
-	// `-->` inside a path must not end the comment early; JSON reads \u003e back.
-	const json = JSON.stringify(header).replace(/-->/g, "--\\u003e");
+	// No `>` inside the comment, so nothing in a path can end it early (`-->` or
+	// `--!>`); JSON reads \u003e back.
+	const json = JSON.stringify(header).replace(/>/g, "\\u003e");
 	const usedBy =
 		importers.length === 0
 			? ""
