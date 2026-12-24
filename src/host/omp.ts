@@ -1528,9 +1528,7 @@ export function recordEditAttribution(
 					if (
 						(verified || !sealable) &&
 						(!before ||
-							!Array.isArray(
-								(before as { edited?: unknown }).edited,
-							) ||
+							!Array.isArray((before as { edited?: unknown }).edited) ||
 							before.edited.join("\n") !== workRepos.join("\n"))
 					) {
 						warning = `Ultrathink: this session edited ${workRepos.join(", ")}, but its plan is labelled ${labelled ?? "with no repo"}. The tracked task row may name the wrong repository.`;
