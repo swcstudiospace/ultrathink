@@ -34,14 +34,11 @@ import {
 	effectiveOrigins,
 	ensureAnchorKey,
 	readAnchorKeyFileBound,
-	pinTrustedAnchorKey,
 	readTrustedAnchorKey,
-	sealForRecord,
 	sealForRecordWithKey,
 	stemOfPath,
 	verifyOriginSeal,
 	verifyOriginSealWithKey,
-	withOriginSeal,
 } from "../claude/origin-seal.ts";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { createDecisions } from "../decisions/gate.ts";
@@ -298,7 +295,7 @@ function writeReviewRound(
 			// current key). Only a seal-stripped/tampered record in a
 			// key-present dir (stampable, yet unverified) contributes only
 			// the fresh round/patch.
-					// F-14: carry only a verified prior, or a seal-absent legacy
+			// F-14: carry only a verified prior, or a seal-absent legacy
 			// record when the key is provably ABSENT (null) - never on a
 			// corrupt key (undefined), so deleting/corrupting the key
 			// cannot launder a stripped record's provenance.
@@ -463,9 +460,7 @@ function authenticatedGhUser(github: Github): string | undefined | null {
 	// fake stubbing only the currentUser alias) falls back to currentUser;
 	// a present-but-invalid login still fails closed below.
 	let login =
-		typeof github.authenticatedUser === "function"
-			? github.authenticatedUser()
-			: undefined;
+		typeof github.authenticatedUser === "function" ? github.authenticatedUser() : undefined;
 	if (login === undefined) login = github.currentUser?.();
 	if (login === undefined) return undefined;
 	return typeof login === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(login)
@@ -2461,17 +2456,6 @@ function hasPriorTrustRoot(lexical: string): boolean {
 	}
 	return false;
 }
-function sessionsDirIdentityProven(lexical: string, candidate: SessionsAnchor): boolean {
-	const key = readTrustedAnchorKey(lexical);
-	if (key === null) return sessionsAnchorBootstrap() && !hasPriorTrustRoot(lexical);
-	if (key === undefined) return false;
-	// F-5: a sidecar match alone (even exact) never proves identity - it
-	// MACs under the very key whose provenance is in doubt, so a planted
-	// key+sidecar pair naming a swapped-in dir would pass. Seal proof in
-	// sessionsDirResetProven is the only key-present proof.
-	void candidate;
-	return false;
-}
 /**
  * F-7: in-code legitimacy proof for a reset re-anchor of a missing-anchor dir.
  * The env var alone is caller-set and the one-shot guard is per-process, so a
@@ -2511,8 +2495,7 @@ function sessionsDirResetProven(
 		return sessionsAnchorBootstrap() && records.length > 0 && !hasPriorTrustRoot(lexical);
 	}
 	if (key === undefined) {
-		// A corrupt/unreadable key fails closed: sessionsDirIdentityProven
-		// is false for a corrupt key and ensureAnchorKey refuses it
+		// A corrupt/unreadable key fails closed: ensureAnchorKey refuses it
 		// (replaceCorrupt=false), so no bootstrap/rotation over it is
 		// reachable. Recovery is the manual key removal in ANCHOR_RECOVERY.
 		return false;
@@ -2694,7 +2677,6 @@ function sessionsDirResetProven(
 			return deletionOk && (sidecarNamesAnchored || sidecarNamesExternalOld);
 		}
 		if (candidateReusesAnchored && pinDeletionProven) return false;
-		return deletionOk && (sidecarNamesCandidate || (sidecarNamesAnchored && candidateIsNew));
 		// F-6: on the mismatched-anchor path require boundary deletion proof of
 		// the anchored dir plus the MACed sidecar naming that anchored dir (the
 		// identity writeAnchor actually wrote), or naming this candidate if a
@@ -2702,7 +2684,7 @@ function sessionsDirResetProven(
 		// F-45: a sidecar naming only the OLD anchored dir plus boundary deletion
 		// proof never binds THIS candidate (seals bind stem+content, not dev/ino),
 		// so it must not re-anchor a replacement dir under the genuine key.
-		return false;
+		return deletionOk && (sidecarNamesCandidate || (sidecarNamesAnchored && candidateIsNew));
 	} catch {
 		return false;
 	}
@@ -2728,9 +2710,14 @@ function establishedMarkerPath(lexical: string): string {
 function establishedMarkerKeyPath(lexical: string): string {
 	return externalAnchorPath(lexical).replace(/\.dir\.json$/, ".established.key");
 }
-{}
-/** F-4: marker keys THIS process generated at establishment (dev/ino+hash pin, cf. trustedAnchorKeys). Only a pinned marker key counts in hasEstablishedMarker: a marker key merely present at the predictable path (planted with a known anchor key + correctly MACed marker before first genuine establishment, or left by a prior process that never established in this one) is adopted by no one and trusted by no one. */
-const productionEstablishedMarkerKeys = new Map<string, { dev: number; ino: number; hash: string }>();
+/**
+ * Marker keys this process has pinned (dev/ino and hash): the ones it generated
+ * at establishment, and the established one it first read from disk.
+ */
+const productionEstablishedMarkerKeys = new Map<
+	string,
+	{ dev: number; ino: number; hash: string }
+>();
 function ensureEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	// F-5: NEVER adopt a bound-valid pre-existing marker key at the
 	// predictable path: a marker key planted before first genuine
@@ -2745,11 +2732,21 @@ function ensureEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	let fd: number | undefined;
 	let landed = false;
 	try {
-		fd = openSync(tmp, (constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+		fd = openSync(
+			tmp,
+			(constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+			0o600,
+		);
 		const bytes = Buffer.from(`${markerKey.toString("hex")}\n`, "utf8");
 		let off = 0;
-		while (off < bytes.length) { const n = writeSync(fd, bytes, off, bytes.length - off, off); if (n <= 0) return undefined; off += n; }
-		fsyncSync(fd); closeSync(fd); fd = undefined;
+		while (off < bytes.length) {
+			const n = writeSync(fd, bytes, off, bytes.length - off, off);
+			if (n <= 0) return undefined;
+			off += n;
+		}
+		fsyncSync(fd);
+		closeSync(fd);
+		fd = undefined;
 		renameSync(tmp, target);
 		landed = true;
 		let kfd: number | undefined;
@@ -2759,14 +2756,34 @@ function ensureEstablishedMarkerKey(lexical: string): Buffer | undefined {
 			if (!kst.isFile() || (kst.mode & 0o077) !== 0) return undefined;
 			const buf = Buffer.alloc(kst.size);
 			let loff = 0;
-			while (loff < kst.size) { const n = readSync(kfd, buf, loff, kst.size - loff, loff); if (n <= 0) return undefined; loff += n; }
+			while (loff < kst.size) {
+				const n = readSync(kfd, buf, loff, kst.size - loff, loff);
+				if (n <= 0) return undefined;
+				loff += n;
+			}
 			const landedKey = Buffer.from(buf.toString("utf8", 0, loff).trim(), "hex");
 			if (landedKey.length !== 32 || !landedKey.equals(markerKey)) return undefined;
-			productionEstablishedMarkerKeys.set(lexical, { dev: kst.dev, ino: kst.ino, hash: createHash("sha256").update(landedKey).digest("hex") });
+			productionEstablishedMarkerKeys.set(lexical, {
+				dev: kst.dev,
+				ino: kst.ino,
+				hash: createHash("sha256").update(landedKey).digest("hex"),
+			});
 			return landedKey;
-		} finally { if (kfd !== undefined) closeSync(kfd); }
-	} catch { return undefined; }
-	finally { if (fd !== undefined) closeSync(fd); if (!landed) { try { unlinkSync(tmp); } catch { /* gone */ } } }
+		} finally {
+			if (kfd !== undefined) closeSync(kfd);
+		}
+	} catch {
+		return undefined;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+		if (!landed) {
+			try {
+				unlinkSync(tmp);
+			} catch {
+				/* gone */
+			}
+		}
+	}
 }
 /** Bound read of the marker key file (0600, nlink 1, exact hex); null = absent, undefined = corrupt. */
 function readEstablishedMarkerKeyFileBound(
@@ -2774,52 +2791,54 @@ function readEstablishedMarkerKeyFileBound(
 ): { key: Buffer; dev: number; ino: number } | null | undefined {
 	let fd: number | undefined;
 	try {
-		fd = openSync(establishedMarkerKeyPath(lexical), (constants.O_RDONLY ?? 0) | (constants.O_NOFOLLOW ?? 0));
+		fd = openSync(
+			establishedMarkerKeyPath(lexical),
+			(constants.O_RDONLY ?? 0) | (constants.O_NOFOLLOW ?? 0),
+		);
 		const st = fstatSync(fd);
-		if (!st.isFile() || st.nlink !== 1 || (st.mode & 0o077) !== 0 || (st.size !== 64 && st.size !== 65)) return undefined;
+		if (
+			!st.isFile() ||
+			st.nlink !== 1 ||
+			(st.mode & 0o077) !== 0 ||
+			(st.size !== 64 && st.size !== 65)
+		)
+			return undefined;
 		const buf = Buffer.alloc(st.size);
 		let off = 0;
-		while (off < st.size) { const n = readSync(fd, buf, off, st.size - off, off); if (n <= 0) return undefined; off += n; }
+		while (off < st.size) {
+			const n = readSync(fd, buf, off, st.size - off, off);
+			if (n <= 0) return undefined;
+			off += n;
+		}
 		const k = Buffer.from(buf.toString("utf8", 0, off).trim(), "hex");
 		if (k.length !== 32) return undefined;
 		return { key: k, dev: st.dev, ino: st.ino };
 	} catch (error) {
 		return (error as { code?: string })?.code === "ENOENT" ? null : undefined;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
 	}
-	finally { if (fd !== undefined) closeSync(fd); }
 }
 function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
-	// F-4: pin on FIRST bound read in a fresh process, exactly like
-	// readTrustedAnchorKey pins the anchor key: a marker key this process
-	// generated at establishment (or a prior production process did) is
-	// bound-read, validated (0600 regular file, exact hex), and pinned by
-	// dev/ino+hash here, so later replacement fails closed. Requiring an
-	// in-process generation pin made hasEstablishedMarker false on every
-	// fresh invocation, rotating the genuine anchor key (and invalidating
-	// every seal under it) on read-only bound/find too. A replaced marker
-	// key after the pin still fails closed; the unestablished/pre-marker
-	// cases are handled by the rotation/legacy-establish checks in
-	// sessionsPin, which consult hasEstablishedMarker's MAC verification
-	// (marker MAC binds candidate core + anchor key hash + key dev/ino),
-	// not mere file presence.
+	// Trust on first bound read, exactly like readTrustedAnchorKey: each CLI
+	// call is a new process, so requiring an in-process pin made every call
+	// rotate the genuine anchor key and orphan every seal under it (F-59).
+	// The read is bound and validated (regular file, 0600, 32 byte hex) and
+	// pinned by dev/ino and hash, so a later replacement fails closed.
+	//
+	// Accepted risk, decided by the repository owner on 2026-12-23: a key, anchor
+	// and marker planted together before the first genuine establishment is
+	// also trusted. Planting them takes write access to the state directory,
+	// which the anchor key's own first-read trust already assumes is absent.
 	const bound = readEstablishedMarkerKeyFileBound(lexical);
 	if (!bound) return undefined;
 	const hash = createHash("sha256").update(bound.key).digest("hex");
 	const pin = productionEstablishedMarkerKeys.get(lexical);
-	// Pin on FIRST bound read in this process (like readTrustedAnchorKey):
-	// a production-established marker key from a prior process must verify
-	// here, or hasEstablishedMarker is false on every fresh invocation and
-	// sessionsPin rotates the genuine anchor key. A later replacement
-	// (dev/ino or content differs from the pin) still fails closed.
-	// F-84: never pin on first bound read: a marker key merely present at
-	// the predictable path (coherently pre-planted with a known anchor
-	// key + MACed marker before first genuine establishment) must not be
-	// adopted as the trust root. Only a marker key this process itself
-	// generated at establishment (ensureEstablishedMarkerKey pins it)
-	// counts; an unpinned key fails closed and sessionsPin rotates it.
-	if (!pin) return undefined;
-	if (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash)
-		return undefined;
+	if (!pin) {
+		productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
+		return bound.key;
+	}
+	if (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash) return undefined;
 	return bound.key;
 }
 function establishedMarkerMac(markerKey: Buffer, core: SessionsAnchor, keyHash: string): string {
@@ -2840,26 +2859,45 @@ function hasEstablishedMarker(lexical: string, candidate: SessionsAnchor): boole
 		// F-88: bound O_NOFOLLOW read with a size cap, like every other
 		// trust-root file: a symlink at the predictable marker path is
 		// never followed and an unbounded plant is never parsed.
-		const markerFd = openSync(establishedMarkerPath(lexical), (constants.O_RDONLY ?? 0) | (constants.O_NOFOLLOW ?? 0));
+		const markerFd = openSync(
+			establishedMarkerPath(lexical),
+			(constants.O_RDONLY ?? 0) | (constants.O_NOFOLLOW ?? 0),
+		);
 		let parsed: Record<string, unknown> | undefined;
 		try {
 			const mst = fstatSync(markerFd);
 			if (!mst.isFile() || mst.size === 0 || mst.size > 4096) return false;
 			const mbuf = Buffer.alloc(mst.size);
 			let moff = 0;
-			while (moff < mst.size) { const n = readSync(markerFd, mbuf, moff, mst.size - moff, moff); if (n <= 0) return false; moff += n; }
+			while (moff < mst.size) {
+				const n = readSync(markerFd, mbuf, moff, mst.size - moff, moff);
+				if (n <= 0) return false;
+				moff += n;
+			}
 			parsed = JSON.parse(mbuf.toString("utf8", 0, moff)) as Record<string, unknown>;
-		} finally { closeSync(markerFd); }
+		} finally {
+			closeSync(markerFd);
+		}
 		if (!parsed) return false;
 		if (parsed.marker !== "established-v1") return false;
-		// F-4: only a marker key generated+pinned by this process at genuine
-		// establishment counts; a planted/adopted marker key never verifies.
+		// The marker key must still be the one this process pinned.
 		const markerKey = trustedEstablishedMarkerKey(lexical);
 		if (!markerKey) return false;
-		if (typeof parsed.keyHash !== "string" || typeof parsed.keyDev !== "number" || typeof parsed.keyIno !== "number") return false;
+		if (
+			typeof parsed.keyHash !== "string" ||
+			typeof parsed.keyDev !== "number" ||
+			typeof parsed.keyIno !== "number"
+		)
+			return false;
 		if (parsed.keyHash !== createHash("sha256").update(key).digest("hex")) return false;
 		const boundKey = readAnchorKeyFileBound(lexical);
-		if (!boundKey || !boundKey.key.equals(key) || parsed.keyDev !== boundKey.dev || parsed.keyIno !== boundKey.ino) return false;
+		if (
+			!boundKey ||
+			!boundKey.key.equals(key) ||
+			parsed.keyDev !== boundKey.dev ||
+			parsed.keyIno !== boundKey.ino
+		)
+			return false;
 		const core: SessionsAnchor = {
 			dev: parsed.dev as number,
 			ino: parsed.ino as number,
@@ -2886,24 +2924,18 @@ function hasEstablishedMarker(lexical: string, candidate: SessionsAnchor): boole
 			core.pino !== candidate.pino
 		)
 			return false;
-		const expected = establishedMarkerMac(markerKey, core, createHash("sha256").update(key).digest("hex"));
+		const expected = establishedMarkerMac(
+			markerKey,
+			core,
+			createHash("sha256").update(key).digest("hex"),
+		);
 		const got = typeof parsed.mac === "string" ? parsed.mac : "";
-		return got.length === expected.length && timingSafeEqual(Buffer.from(got), Buffer.from(expected));
+		return (
+			got.length === expected.length && timingSafeEqual(Buffer.from(got), Buffer.from(expected))
+		);
 	} catch {
 		return false;
 	}
-}
-/** True when any record in lexical verifies its seal under the existing key (F-5 rotation guard). */
-function hasVerifyingSealedRecord(lexical: string): boolean {
-	try {
-		for (const name of readdirSync(lexical)) {
-			if (!name.endsWith(".json") || name === "last.json") continue;
-			const bound = readRecordNoFollowBound(join(lexical, name));
-			if (!bound || (bound.record as { originSeal?: unknown }).originSeal === undefined) continue;
-			if (verifyOriginSeal(bound.record, stemOfPath(name), dirname(lexical))) return true;
-		}
-	} catch { /* fail closed below via caller */ }
-	return false;
 }
 /** Test seam: generate+pinned-by-this-process marker key and write the established marker for a test-seeded anchor (see seedSession in cli.test.ts). */
 export function establishMarkerForTest(lexical: string, candidate: SessionsAnchor): boolean {
@@ -2962,7 +2994,13 @@ function writeAnchorWithBootstrapKey(
 	// rename-overwrites it, so without a backup rollback would restore the
 	// old marker file under a new unrelated marker key that never verifies.
 	const markerKeyTarget = establishedMarkerKeyPath(lexical);
-	const backupTargets = [keyTarget, anchorPath(lexical), externalAnchorPath(lexical), establishedMarkerPath(lexical), markerKeyTarget];
+	const backupTargets = [
+		keyTarget,
+		anchorPath(lexical),
+		externalAnchorPath(lexical),
+		establishedMarkerPath(lexical),
+		markerKeyTarget,
+	];
 	const backupSuffix = `.bak-${process.pid}-${randomBytes(4).toString("hex")}`;
 	const backups = new Map<string, string>();
 	const preExisting = new Map<string, { dev: number; ino: number } | null>();
@@ -3036,10 +3074,7 @@ function writeAnchorWithBootstrapKey(
 	const recordLanded = (target: string): void => {
 		const cur = fileIdentity(target);
 		const pre = preExisting.get(target);
-		if (
-			cur &&
-			(pre === null || pre === undefined || cur.dev !== pre.dev || cur.ino !== pre.ino)
-		)
+		if (cur && (pre === null || pre === undefined || cur.dev !== pre.dev || cur.ino !== pre.ino))
 			landed.set(target, cur);
 	};
 	const restoreBackups = (): void => {
@@ -3052,16 +3087,10 @@ function writeAnchorWithBootstrapKey(
 				if (cur === undefined) continue;
 				if (backup) {
 					const isOriginal =
-						cur !== null &&
-						pre != null &&
-						cur.dev === pre.dev &&
-						cur.ino === pre.ino;
+						cur !== null && pre != null && cur.dev === pre.dev && cur.ino === pre.ino;
 					const mine = landed.get(target);
 					const isMine =
-						cur !== null &&
-						mine !== undefined &&
-						cur.dev === mine.dev &&
-						cur.ino === mine.ino;
+						cur !== null && mine !== undefined && cur.dev === mine.dev && cur.ino === mine.ino;
 					if (cur === null || (isMine && !isOriginal)) renameSync(backup, target);
 					else unlinkSync(backup);
 				} else if (cur !== null) {
@@ -3369,11 +3398,11 @@ function sessionsPin(): SessionsPin | undefined {
 					return undefined;
 				}
 				anchorResetConsumed = true;
-			// F-4: gate on production ESTABLISHMENT, not on verifying seals: a
-			// planted key+anchor+sidecar acquires a verifying genuine record as
-			// soon as host writers seal under it, so hasVerifyingSealedRecord
-			// must not be what keeps it pinned forever. No marker = never
-			// established by production = rotate once (and mark established).
+				// F-4: gate on production ESTABLISHMENT, not on verifying seals: a
+				// planted key+anchor+sidecar acquires a verifying genuine record as
+				// soon as host writers seal under it, so a verifying
+				// seal must not be what keeps it pinned forever. No marker = never
+				// established by production = rotate once (and mark established).
 			} else if (!hasEstablishedMarker(lexical, candidate)) {
 				// F-4: on the default path a matching anchor whose key has
 				// verified no seal yet is indistinguishable from a key+anchor
@@ -3603,8 +3632,7 @@ function attemptHeadOk(
 		!headsCompatible(attemptHead, status.headSha)
 	)
 		return false;
-	if (headsCompatible(entryHead, status.headSha))
-		return headsCompatible(attemptHead, entryHead);
+	if (headsCompatible(entryHead, status.headSha)) return headsCompatible(attemptHead, entryHead);
 	// F-46: a legacy non-hex entry head corroborates only via an attempt that
 	// itself names GitHub's head (checked above); a hex entry incompatible
 	// with GitHub's head never corroborates.
@@ -3825,8 +3853,7 @@ function validatedPrRef(value: unknown): PrRef | null {
 		};
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 	const pr = value as Record<string, unknown>;
-	if (typeof pr.number !== "number" || !Number.isInteger(pr.number) || pr.number <= 0)
-		return null;
+	if (typeof pr.number !== "number" || !Number.isInteger(pr.number) || pr.number <= 0) return null;
 	// F-7: legacy branch-style heads (e.g. feat/x, accepted by isLegacyPrRef
 	// in state.ts) stay visible; GitHub verification (headVerified) decides.
 	if (typeof pr.head !== "string" || pr.head === "" || /\s/.test(pr.head)) return null;
@@ -3998,9 +4025,11 @@ function stepBound(ctx: Ctx): Output {
 		repo === undefined ||
 		originMismatch(record, repo, ctx.statePath) ||
 		forkUnproven(status, repo) ||
-		!(headVerified(status, pr.head) ||
+		!(
+			headVerified(status, pr.head) ||
 			(Array.isArray(record.ship?.attempts) &&
-				record.ship.attempts.some((a) => attemptHeadOk(a.headSha, pr.head, status)))) ||
+				record.ship.attempts.some((a) => attemptHeadOk(a.headSha, pr.head, status)))
+		) ||
 		statusUrlRepo(status.url)?.toLowerCase() !== repo.toLowerCase() ||
 		!status.author ||
 		!authorOk(status.author, pr.author, authUser) ||
@@ -4153,7 +4182,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			// prefix form (headsCompatible, as headVerified does elsewhere): a
 			// pre-existing abbreviated (7-char) entry head still verifies, instead of
 			// silently vanishing from find. Author continuity below still required.
-			const verifyEntry = (entry: PrRef, _attempts: Record<string, unknown>[] = []) =>
+			const verifyEntry = (entry: PrRef, _attempts: readonly { headSha?: unknown }[] = []) =>
 				status !== undefined &&
 				(headsCompatible(status.headSha, entry.head) ||
 					_attempts.some((a) => attemptHeadOk(a.headSha, entry.head, status))) &&
@@ -4163,12 +4192,13 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				// for author-less entries and recorded-author continuity
 				// otherwise; this clause is the recorded-author restatement.
 				(entry.author === undefined || status.author.toLowerCase() === entry.author.toLowerCase());
-			liveOk = liveMatches && validatedLive ? verifyEntry(validatedLive, Array.isArray(ship?.attempts) ? (ship.attempts as Record<string, unknown>[]) : []) : false;
+			liveOk =
+				liveMatches && validatedLive
+					? verifyEntry(validatedLive, Array.isArray(ship?.attempts) ? ship.attempts : [])
+					: false;
 			// F-5: the live slot gets the same merge-provenance gate as history: a merged claim requires GitHub MERGED, and any present mergedAt / merge-SHA token must corroborate. Placement (live vs history) must not change the GitHub proof required.
 			if (liveOk && ship) {
-				const liveAttempts = Array.isArray(ship.attempts)
-					? (ship.attempts as Record<string, unknown>[])
-					: [];
+				const liveAttempts = Array.isArray(ship.attempts) ? ship.attempts : [];
 				const liveMergeAttempts = liveAttempts.filter(
 					(a) => a?.step === "merge" && a?.outcome === "passed",
 				);
@@ -4198,7 +4228,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				if (
 					liveOk &&
 					liveNeedsCorroboration &&
-					validatedLive.author === undefined &&
+					validatedLive?.author === undefined &&
 					authUser === undefined
 				)
 					liveOk = false;
@@ -4221,10 +4251,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 					liveOk = false;
 				if (liveOk)
 					for (const a of liveMergeAttempts) {
-						if (
-							!validatedLive ||
-							!attemptHeadOk(a.headSha, validatedLive.head, status)
-						) {
+						if (!validatedLive || !attemptHeadOk(a.headSha, validatedLive.head, status)) {
 							liveOk = false;
 							break;
 						}
@@ -4233,9 +4260,9 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 						if (
 							tok !== undefined &&
 							(!/^[0-9a-f]{7,64}$/i.test(tok) ||
-							// F-7: gh omission of the merge SHA excuses a present
-							// token (history parity); a present gh SHA must match.
-							(liveGhSha !== undefined && !headsCompatible(tok, liveGhSha)))
+								// F-7: gh omission of the merge SHA excuses a present
+								// token (history parity); a present gh SHA must match.
+								(liveGhSha !== undefined && !headsCompatible(tok, liveGhSha)))
 						) {
 							liveOk = false;
 							break;
@@ -4254,7 +4281,13 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				// The origin seal MAC-covers ship/history, so requiring the
 				// public author/mergedAt fields adds no protection against a
 				// planter who copies them.
-				if (!verifyEntry(h.pr, Array.isArray(h.entry.attempts) ? (h.entry.attempts as Record<string, unknown>[]) : [])) return false;
+				if (
+					!verifyEntry(
+						h.pr,
+						Array.isArray(h.entry.attempts) ? (h.entry.attempts as Record<string, unknown>[]) : [],
+					)
+				)
+					return false;
 				const e = h.entry;
 				// F-4/F-7: phase is unauthenticated file content, so it never
 				// selects the corroboration required. Any claim of merge
@@ -4315,8 +4348,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 					return false;
 				for (const a of mergeAttempts) {
 					if (!a || typeof a !== "object") return false;
-					if (!attemptHeadOk(a.headSha, h.pr.head, status))
-						return false;
+					if (!attemptHeadOk(a.headSha, h.pr.head, status)) return false;
 					const tok =
 						typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
 					if (tok !== undefined) {
@@ -4424,12 +4456,9 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };
 		const ghMergedMs = status.mergedAt ? Date.parse(status.mergedAt) : undefined;
 		const ghMergeSha = status.mergeSha ?? status.mergeCommitSha;
-		const nowMs = ctx.deps.now();
 		if (
 			opts.mergedAt !== undefined &&
-			(ghMergedMs === undefined ||
-				!Number.isFinite(ghMergedMs) ||
-				opts.mergedAt !== ghMergedMs)
+			(ghMergedMs === undefined || !Number.isFinite(ghMergedMs) || opts.mergedAt !== ghMergedMs)
 		)
 			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };
 		if (
@@ -4594,7 +4623,12 @@ async function runShipInner(
 		// too; empty/whitespace keeps the legacy semantic message below.
 		if (flag === "--owner-override" && value?.startsWith("--"))
 			return usageError("--owner-override needs a non-empty reason");
-		if ((flag === "--state" || flag === "--owner-override") && value !== "" && !value?.startsWith("--")) continue;
+		if (
+			(flag === "--state" || flag === "--owner-override") &&
+			value !== "" &&
+			!value?.startsWith("--")
+		)
+			continue;
 		if (value === "" || value?.startsWith("--")) return usageError(`${flag} needs a value`);
 	}
 	if (command === "phase") {
@@ -4744,10 +4778,15 @@ async function runShipInner(
 	}
 	// F-9: pipeline flags on bind/bound/mark-merged/resolve are usage errors, not silently ignored.
 	if (
-		(command === "bind" || command === "bound" || command === "mark-merged" || command === "resolve") &&
+		(command === "bind" ||
+			command === "bound" ||
+			command === "mark-merged" ||
+			command === "resolve") &&
 		(ignoreGsd || approve || strictPreflight)
 	)
-		return usageError("--ignore-gsd, --approve and --strict-preflight apply to assess, pr, review, merge, run and status");
+		return usageError(
+			"--ignore-gsd, --approve and --strict-preflight apply to assess, pr, review, merge, run and status",
+		);
 	let resolution: Resolution | undefined;
 	if (command === "resolve") {
 		if (!present(phase))

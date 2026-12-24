@@ -212,8 +212,7 @@ function parseArgs(argv: string[]): ParseOutcome {
 						return { ok: false, error: "--daemon-notify only applies to sync" };
 					if (name === "--all" || name === "--once")
 						return { ok: false, error: `${name} does not apply to \`gen\`` };
-					if (name === "--json")
-						return { ok: false, error: "--json does not take a value" };
+					if (name === "--json") return { ok: false, error: "--json does not take a value" };
 					if (!(name in VALUE_FLAGS)) return { ok: false, error: `unknown argument ${name}` };
 					if (!genValueFlags.includes(name))
 						return { ok: false, error: `${name} does not apply to \`gen\`` };
@@ -537,7 +536,7 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 		// bytes in the hash. A post-read fstat mismatch marks the
 		// identity blocked so loadConfig is skipped this call instead of
 		// caching a torn snapshot.
-			// F-16: follow a final-component symlink instead of O_NOFOLLOW:
+		// F-16: follow a final-component symlink instead of O_NOFOLLOW:
 		// the fd binds to the resolved target (fstat + bounded read on
 		// the fd, regular-file check), so rotating/replacing a symlinked
 		// config changes the content hash below. O_NOFOLLOW made every
@@ -558,7 +557,10 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 		// hit configCredCache/blockedHarvestCache, forcing a reload and
 		// a rescan of the blocked source on every error line.
 		if (st.size > 16 * 1024 * 1024)
-			return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`, blocked: true };
+			return {
+				id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`,
+				blocked: true,
+			};
 		const chunks: Buffer[] = [];
 		const hash = createHash("sha256");
 		let hashing = false;
@@ -581,7 +583,10 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 			// (identity bound to content, not size/mtime/ino); past a
 			// hard cap, block the load this call rather than hash unbounded.
 			if (total > 16 * 1024 * 1024)
-				return { id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`, blocked: true };
+				return {
+					id: `${p}:large:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`,
+					blocked: true,
+				};
 			if (hashing) hash.update(buf.subarray(0, n));
 			else if (total > 1024 * 1024) {
 				hashing = true;
@@ -611,7 +616,11 @@ function configSourceIdentity(p: string): { id: string; blocked: boolean } {
 		return { id: `${p}:error-${code ?? "unknown"}`, blocked: true };
 	} finally {
 		if (fd !== undefined) {
-			try { closeSync(fd); } catch { /* already closed */ }
+			try {
+				closeSync(fd);
+			} catch {
+				/* already closed */
+			}
 		}
 	}
 }
@@ -748,9 +757,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		// AUTHOR segment does not count.
 		const hasAuthorSegment = segments.some(
 			(s) =>
-				s.startsWith("AUTHOR") &&
-				!s.startsWith("AUTHORIZATION") &&
-				!s.startsWith("AUTHORISATION"),
+				s.startsWith("AUTHOR") && !s.startsWith("AUTHORIZATION") && !s.startsWith("AUTHORISATION"),
 		);
 		const hasAuthSubstring = upperKey.includes("AUTH") && !hasAuthorSegment;
 		const strong =
@@ -771,8 +778,10 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		const lastSeg = segments[segments.length - 1] as string;
 		if (["COUNT", "LENGTH", "SIZE", "BYTES", "VERSION"].includes(lastSeg)) continue;
 		// F-17: endpoint/metadata names (OAUTH_TOKEN_URL, AUTHORITY_URL, *_ENDPOINT/HOST/URI) are not credentials even when the value is long/non-URL-shaped.
-		if (["URL", "URI", "ENDPOINT", "HOST", "HOSTNAME", "PATH", "PORT", "ORIGIN"].includes(lastSeg)) continue;
-		if (segments.includes("AUTHORITY") && !segments.some((s) => s === "TOKEN" || s === "SECRET")) continue;
+		if (["URL", "URI", "ENDPOINT", "HOST", "HOSTNAME", "PATH", "PORT", "ORIGIN"].includes(lastSeg))
+			continue;
+		if (segments.includes("AUTHORITY") && !segments.some((s) => s === "TOKEN" || s === "SECRET"))
+			continue;
 		// Purely numeric values are not exact-scrubbed either (the same
 		// corruption for any credential-named numeric config): they go
 		// to the boundary-only list below, so standalone echoes are
@@ -872,7 +881,10 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// config objects - error formatting must not execute arbitrary
 	// getter side-effects (or hang/throw paths) from those objects.
 	// Getter-backed fields are simply not harvested.
-	const walkCred = (root: unknown, freshSeen?: Map<object, { depth: number; cred: boolean }>): void => {
+	const walkCred = (
+		root: unknown,
+		freshSeen?: Map<object, { depth: number; cred: boolean }>,
+	): void => {
 		// F-16: track the shallowest depth and strongest credential context
 		// each object was visited under: a shared object first reached
 		// non-credential (or deep) must be re-walked when later reached
@@ -934,7 +946,15 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 					["COUNT", "LENGTH", "SIZE", "BYTES", "VERSION"].includes(lastPart);
 				const segCred =
 					keyParts.some((s) =>
-						["TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS", "BEARER"].includes(s),
+						[
+							"TOKEN",
+							"SECRET",
+							"PASSWORD",
+							"PASSWD",
+							"CREDENTIAL",
+							"CREDENTIALS",
+							"BEARER",
+						].includes(s),
 					) ||
 					lastPart === "KEY" ||
 					lastPart === "APIKEY";
@@ -963,8 +983,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		// F-18: also walk the prototype chain (class clients carry data
 		// fields there, invisible to own-property scan of the instance).
 		try {
-			let proto =
-				typeof root === "object" && root !== null ? Object.getPrototypeOf(root) : null;
+			let proto = typeof root === "object" && root !== null ? Object.getPrototypeOf(root) : null;
 			while (proto !== null && proto !== Object.prototype) {
 				// F-17: share the seen map across instance+prototype walks:
 				// walk() already re-walks an object reached shallower or
@@ -1083,15 +1102,15 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				while ((m = pair.exec(text)) !== null) {
 					// F-31: skip matches already fully inside the retained tail (seen last chunk); only crossing/new matches harvest, avoiding duplicate pushes and tail-rescan growth.
 					if (m.index + m[0].length <= tail.length) continue;
-					const unescape = (raw: string): string => {
+					const unescapeJson = (raw: string): string => {
 						try {
 							return JSON.parse(`"${raw}"`) as string;
 						} catch {
 							return raw;
 						}
 					};
-					const key = unescape(m[1] as string);
-					const value = unescape(m[2] as string);
+					const key = unescapeJson(m[1] as string);
+					const value = unescapeJson(m[2] as string);
 					const normalized = key
 						.replace(/([a-z0-9])([A-Z])/g, "$1_$2")
 						.replace(/([A-Z])([A-Z][a-z])/g, "$1_$2")
@@ -1109,9 +1128,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 					// walkCred/env: authorToken/authorSecret are credentials,
 					// only an auth-only author key (authorAuth) stays skipped.
 					const strongCred =
-						/(token|secret|password|passwd|credential|bearer|api[_-]?key|apikey)/.test(
-							normalized,
-						);
+						/(token|secret|password|passwd|credential|bearer|api[_-]?key|apikey)/.test(normalized);
 					if (!metaKey && credKey && (!authorKey || strongCred) && harvestable(value))
 						pushHarvested(value);
 				}
@@ -1132,9 +1149,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 							normalized,
 						);
 					const strongCred =
-						/(token|secret|password|passwd|credential|bearer|api[_-]?key|apikey)/.test(
-							normalized,
-						);
+						/(token|secret|password|passwd|credential|bearer|api[_-]?key|apikey)/.test(normalized);
 					if (!metaKey && credKey && (!authorKey || strongCred)) {
 						const val = nm[2] as string;
 						if (val !== "true" && val !== "false") pushHarvested(val);
@@ -1172,10 +1187,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		}
 		if (cacheKey !== undefined) {
 			const harvested = [
-				...new Set([
-					...secretValues.slice(secretStart),
-					...shortSecretValues.slice(shortStart),
-				]),
+				...new Set([...secretValues.slice(secretStart), ...shortSecretValues.slice(shortStart)]),
 			];
 			blockedHarvestCache.set(cacheKey, harvested);
 			while (blockedHarvestCache.size > BLOCKED_HARVEST_CACHE_MAX) {
@@ -1224,8 +1236,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				}
 				if (tuple !== "") {
 					const hit = configIdentityMemo.get(p);
-					if (hit?.tuple === tuple)
-						return { id: hit.id, blocked: hit.id.includes(":large:") };
+					if (hit?.tuple === tuple) return { id: hit.id, blocked: hit.id.includes(":large:") };
 				}
 				const ident = configSourceIdentity(p);
 				// F-29: never nonce a blocked identity: this id is the
@@ -1233,7 +1244,11 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				// key, so a per-call nonce makes both caches unreachable
 				// and every error line reloads/rescans. The fstat-tuple
 				// ids (dev/ino/size/mtime/ctime) already change on rewrite.
-				if (ident.blocked || /:(large|unstable|not-regular|blocked-eagain|blocked-read)(:|JSON)/.test(ident.id) || ident.id.includes(":blocked-"))
+				if (
+					ident.blocked ||
+					/:(large|unstable|not-regular|blocked-eagain|blocked-read)(:|JSON)/.test(ident.id) ||
+					ident.id.includes(":blocked-")
+				)
 					return ident;
 				if (tuple !== "") {
 					configIdentityMemo.set(p, { tuple, id: ident.id });
@@ -1251,7 +1266,13 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			// rotation with unchanged config files must not reuse the
 			// previously merged config (stale credential values).
 			const envDigest = createHash("sha256")
-				.update(JSON.stringify(Object.keys(envAll).sort().map((k) => [k, envAll[k] ?? null])))
+				.update(
+					JSON.stringify(
+						Object.keys(envAll)
+							.sort()
+							.map((k) => [k, envAll[k] ?? null]),
+					),
+				)
 				.digest("hex");
 			const cacheKey = [cwdKey, envDigest, ...identities.map((i) => i.id)].join("\0");
 			let cfg = configCredCache.get(cacheKey);
@@ -1292,8 +1313,8 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 						// files ARE cached (F-29): their fstat tuple, incl. ctime,
 						// changes on any rewrite.
 						identities[i]?.id.includes(":not-regular:") ||
-						identities[i]?.id.includes(":blocked-eagain") ||
-						identities[i]?.id.includes(":blocked-read")
+							identities[i]?.id.includes(":blocked-eagain") ||
+							identities[i]?.id.includes(":blocked-read")
 							? undefined
 							: [cwdKey, envDigest, identities[i]?.id].join("\0"),
 					);

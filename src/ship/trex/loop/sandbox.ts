@@ -32,10 +32,12 @@
  *    grandchildren do not survive the runner.
  */
 import { spawn } from "node:child_process";
+import type { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import {
 	accessSync,
 	constants as fsConstants,
+	existsSync,
 	lstatSync,
 	mkdirSync,
 	readdirSync,
@@ -48,7 +50,7 @@ import {
 	writeFileSync,
 	type Dirent,
 } from "node:fs";
-import { homedir } from "node:os";
+import { constants as osConstants, homedir } from "node:os";
 import {
 	readdir as readdirAsync,
 	readlink as readlinkAsync,
@@ -64,12 +66,42 @@ import {
 } from "./config.ts";
 import { redactSecrets } from "../../../redact.ts";
 
-// F-51 (round 3): no exit-code-to-signal mapping. Bubblewrap forwards a
-// signal-killed child as 128+signo, but a plain `exit(143)` is
-// indistinguishable from that forwarding (and 137 from a forwarded
-// SIGKILL), so rewriting any 128+signo code to exitCode null/signal
-// misclassifies ordinary exits. Only an actual signal death observed by
-// the host close event (or our own kill) is recorded as a signal.
+// Bubblewrap turns a command killed by signal N into exit code 128+N, the
+// code that a plain `exit(128+N)` also gives, so the number alone never says
+// which one happened and is never mapped to a signal. Instead the command runs
+// under this reporter, which sees the real wait status inside the sandbox and
+// writes the signal number to a pipe that only it holds (closed on exec, so the
+// command never gets it). It exits as bubblewrap would have. Perl is part of
+// every Debian and Ubuntu base system and lies in the /usr bind; where it is
+// missing the command runs bare and a signal death stays its exit code.
+const SIGNAL_REPORTER_FD = 3;
+const SIGNAL_REPORTER_BINARY = "/usr/bin/perl";
+const SIGNAL_REPORTER = [
+	SIGNAL_REPORTER_BINARY,
+	"-e",
+	[
+		"use strict; use POSIX (); use Fcntl;",
+		`open(my $report, ">&=", ${SIGNAL_REPORTER_FD}) or POSIX::_exit(126);`,
+		"fcntl($report, F_SETFD, FD_CLOEXEC) or POSIX::_exit(126);",
+		"my $pid = fork(); defined $pid or POSIX::_exit(126);",
+		'if (!$pid) { exec { $ARGV[0] } @ARGV; print STDERR "exec $ARGV[0]: $!\n"; POSIX::_exit(127); }',
+		"waitpid($pid, 0); my $signal = $? & 127;",
+		"if ($signal) { syswrite($report, $signal); POSIX::_exit(128 + $signal); }",
+		"POSIX::_exit($? >> 8);",
+	].join(" "),
+	"--",
+] as const;
+
+/** The signal that ended the command, or null for an ordinary exit. A report
+ * counts only when the exit code agrees with it: the command runs under the
+ * reporter's uid, so a forged report must not turn any other exit into one. */
+function reportedSignal(exitCode: number | null, report: string): string | null {
+	if (exitCode === null || !/^[1-9]\d?$/.test(report)) return null;
+	const signo = Number(report);
+	if (exitCode !== 128 + signo) return null;
+	const named = Object.entries(osConstants.signals).find(([, value]) => value === signo);
+	return named?.[0] ?? `signal ${signo}`;
+}
 
 export interface SandboxedRunResult {
 	exitCode: number | null;
@@ -185,8 +217,8 @@ function isCredentialEnvValue(value: string, name?: string): boolean {
 	// F-74: recognisably benign runtime shapes under their own names survive (LC_* locales, USER/LOGNAME, COLORTERM/TERM_PROGRAM, and space-bearing PATH lists under path names) instead of failing closed as whitespace/symbol/letters-only credentials.
 	if (
 		name !== undefined &&
-		((/^LC_[A-Za-z]+$/.test(name) || name === "LANG" || name === "LANGUAGE") &&
-			/^[A-Za-z]{2,3}(_[A-Za-z]{2,4})?(\.[A-Za-z0-9]+(-[A-Za-z0-9]+)?)?$/.test(trimmed))
+		(/^LC_[A-Za-z]+$/.test(name) || name === "LANG" || name === "LANGUAGE") &&
+		/^[A-Za-z]{2,3}(_[A-Za-z]{2,4})?(\.[A-Za-z0-9]+(-[A-Za-z0-9]+)?)?$/.test(trimmed)
 	)
 		return false;
 	if (
@@ -233,7 +265,11 @@ function isCredentialEnvValue(value: string, name?: string): boolean {
 	if (/\s/.test(trimmed)) {
 		const spacedPathName =
 			name !== undefined &&
-			(name === "PATH" || name === "HOME" || name === "TMPDIR" || name === "SHELL" || /(?:^|_)(PATH|HOME|DIR|ROOT|BIN|PREFIX)$/i.test(name));
+			(name === "PATH" ||
+				name === "HOME" ||
+				name === "TMPDIR" ||
+				name === "SHELL" ||
+				/(?:^|_)(PATH|HOME|DIR|ROOT|BIN|PREFIX)$/i.test(name));
 		if (
 			spacedPathName &&
 			!/[@\n]/.test(trimmed) &&
@@ -302,9 +338,15 @@ function isCredentialEnvValue(value: string, name?: string): boolean {
 	// short values, version strings, and dotted hostnames survive;
 	// anything else reaching here fails closed.
 	if (trimmed.length < 4)
-		return /^\d+$/.test(trimmed) &&
-			!(name !== undefined &&
-				/(port|count|size|length|ttl|timeout|retries|workers|threads|mb|kb|bytes|ms|seconds|limit|max|min|interval|delay|batch|version|page|offset|index|level|ratio|factor|capacity|quota|width|height|depth|year|month|day|hour)/i.test(name));
+		return (
+			/^\d+$/.test(trimmed) &&
+			!(
+				name !== undefined &&
+				/(port|count|size|length|ttl|timeout|retries|workers|threads|mb|kb|bytes|ms|seconds|limit|max|min|interval|delay|batch|version|page|offset|index|level|ratio|factor|capacity|quota|width|height|depth|year|month|day|hour)/i.test(
+					name,
+				)
+			)
+		);
 	if (/^v?\d+\.\d+(?:\.\d+)?(?:[-+][A-Za-z0-9.]+)?$/.test(trimmed)) return false;
 	if (/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(trimmed)) return false;
 	if (/^\d+(?:ms|s|m|h|mb|kb|gb|bytes?)$/i.test(trimmed)) return false;
@@ -382,7 +424,12 @@ function guessedWritableKind(path: string): "file" | "directory" {
 
 export type TrexCommandRunner = (
 	command: readonly string[],
-	options: { cwd: string; writablePaths?: readonly WritablePathSpec[]; signal?: AbortSignal; onSpawn?: (pid: number) => void },
+	options: {
+		cwd: string;
+		writablePaths?: readonly WritablePathSpec[];
+		signal?: AbortSignal;
+		onSpawn?: (pid: number) => void;
+	},
 ) => Promise<SandboxedRunResult>;
 
 function readRssKb(pid: number): number | undefined {
@@ -551,6 +598,8 @@ export function buildTrexSandboxArgs(
 		shadowPaths?: readonly string[];
 		writablePaths?: readonly WritablePathSpec[];
 		binaryPaths?: readonly string[];
+		/** Argv placed before the command, to report how it ended. */
+		reporter?: readonly string[];
 	},
 ): string[] {
 	const bunDir = opts.bunDir ?? dirname(process.execPath);
@@ -738,7 +787,7 @@ export function buildTrexSandboxArgs(
 		if (name === "PATH" || name === "HOME") continue;
 		args.push("--setenv", name, name === "TMPDIR" ? TREX_SANDBOX_TMP : value);
 	}
-	args.push("--", ...command);
+	args.push("--", ...(opts.reporter ?? []), ...command);
 	return args;
 }
 
@@ -1382,6 +1431,7 @@ export function createSandboxRunner(
 					// discoverShadowPaths bounds the single walk; a second walk
 					// doubled the worst-case event-loop block.
 					const shadowPaths = await discoverShadowPathsAsync(options.cwd);
+					const reporter = existsSync(SIGNAL_REPORTER_BINARY) ? SIGNAL_REPORTER : [];
 					const bwrapArgs = buildTrexSandboxArgs(command, {
 						cwd: options.cwd,
 						env,
@@ -1389,6 +1439,7 @@ export function createSandboxRunner(
 						shadowPaths,
 						writablePaths: options.writablePaths ?? [],
 						binaryPaths: resolvedBinary ? [resolvedBinary] : [],
+						reporter,
 					});
 					for (const rawSpec of options.writablePaths ?? []) {
 						const rel = normalizeWritablePath(rawSpec).path;
@@ -1413,10 +1464,17 @@ export function createSandboxRunner(
 					child = spawn("bwrap", bwrapArgs, {
 						cwd: options.cwd,
 						env: {},
-						stdio: ["ignore", "pipe", "pipe"],
+						// The last pipe is SIGNAL_REPORTER_FD.
+						stdio: ["ignore", "pipe", "pipe", "pipe"],
 						detached: true,
 					});
-					if (child.pid !== undefined) { try { options.onSpawn?.(child.pid); } catch { /* spawn-pid registration is best-effort provenance */ } } // F-67 (overlap): report the exact sanctioned launcher pid synchronously at spawn so the fixer mediation can exempt only the real runner tree (root + its descendants), never any pid first seen while a run is merely in flight
+					if (child.pid !== undefined) {
+						try {
+							options.onSpawn?.(child.pid);
+						} catch {
+							/* spawn-pid registration is best-effort provenance */
+						}
+					} // F-67 (overlap): report the exact sanctioned launcher pid synchronously at spawn so the fixer mediation can exempt only the real runner tree (root + its descendants), never any pid first seen while a run is merely in flight
 				} catch (error) {
 					cleanupPrecreated();
 					const code = (error as NodeJS.ErrnoException).code;
@@ -1459,6 +1517,8 @@ export function createSandboxRunner(
 				let settled = false;
 				let killSent = false;
 				let termSignal: string | null = null;
+				let signalReport = "";
+				const reportPipe = child.stdio[SIGNAL_REPORTER_FD] as Readable | null | undefined;
 				let grace: ReturnType<typeof setTimeout> | undefined;
 				const killGroup = (): void => {
 					if (killSent) return;
@@ -1489,6 +1549,7 @@ export function createSandboxRunner(
 					}
 					child.stdout?.destroy();
 					child.stderr?.destroy();
+					reportPipe?.destroy();
 					// F-53: do not settle on a fixed 250ms grace while a
 					// setsid/reparented grandchild may still be alive and
 					// writing to writable binds. Re-kill enumerated
@@ -1526,20 +1587,12 @@ export function createSandboxRunner(
 					// F-45: never leak the abort listener -- a later abort on a
 					// reused signal must not re-enter killGroup() for a settled run.
 					options.signal?.removeEventListener("abort", onAbort);
-					// F-50: bwrap forwards a signal-killed child as exit 128+signo
-					// (e.g. self-SIGTERM -> 143). Map it back to the signal (137
-					// stays ambiguous/unmapped) so classify takes the signal path
-					// instead of the generic no-error-lines path.
-					// F-51 (round 3): preserve the numeric exit code verbatim;
-					// signal is set only for an observed/own signal death.
-					// F-50: bwrap forwards a signal-killed child as exit 128+signo;
-					// map it back (exitCode null + signal) except 137/SIGKILL,
-					// which stays a plain numeric exit (OOM/plain exit(137) are
-					// indistinguishable -- see the F-51 test).
-					// F-50: never infer a signal from a numeric code: a plain
-					// exit(143) is indistinguishable from a forwarded SIGTERM.
-					const mappedSignal = signal ?? termSignal;
-					const effectiveExitCode = exitCode;
+					// A signal the host saw, or our own kill, outranks the report.
+					// Only a reported signal voids the numeric exit code, which
+					// is then bubblewrap's spelling of that signal.
+					const reported = (signal ?? termSignal) ? null : reportedSignal(exitCode, signalReport);
+					const mappedSignal = signal ?? termSignal ?? reported;
+					const effectiveExitCode = reported === null ? exitCode : null;
 					// F-45: no cleanupPrecreated() here -- untouched placeholders
 					// are removed by the loop's restore handling AFTER
 					// classify(), so a legitimately produced empty artifact
@@ -1587,19 +1640,44 @@ export function createSandboxRunner(
 							if (total > 67_108_864 || seenEntries > 10_000) return;
 							seenEntries += 1;
 							let st: ReturnType<typeof lstatSync>;
-							try { st = lstatSync(p); } catch { return; }
+							try {
+								st = lstatSync(p);
+							} catch {
+								return;
+							}
 							if (st.isSymbolicLink()) return;
-							if (st.isFile()) { total += st.size; return; }
+							if (st.isFile()) {
+								total += st.size;
+								return;
+							}
 							if (st.isDirectory()) {
 								let names: string[] = [];
-								try { names = readdirSync(p); } catch { return; }
+								try {
+									names = readdirSync(p);
+								} catch {
+									return;
+								}
 								for (const n of names) walkSize(join(p, n));
 							}
 						};
-						for (const spec of options.writablePaths) walkSize(join(options.cwd, normalizeWritablePath(spec).path));
+						for (const spec of options.writablePaths)
+							walkSize(join(options.cwd, normalizeWritablePath(spec).path));
 						// F-71: host-backed binds have no bwrap quota -- kill on byte cap, entry/node cap, or a nearly-full runner filesystem, not bytes alone.
-						if (total > 67_108_864 || seenEntries > 10_000) { outputExceeded = true; killGroup(); return; }
-						try { const fsStat = statfsSync(options.cwd); if (fsStat.bavail * fsStat.bsize < 268_435_456) { outputExceeded = true; killGroup(); return; } } catch { /* statfs unavailable */ }
+						if (total > 67_108_864 || seenEntries > 10_000) {
+							outputExceeded = true;
+							killGroup();
+							return;
+						}
+						try {
+							const fsStat = statfsSync(options.cwd);
+							if (fsStat.bavail * fsStat.bsize < 268_435_456) {
+								outputExceeded = true;
+								killGroup();
+								return;
+							}
+						} catch {
+							/* statfs unavailable */
+						}
 					}
 					// Sum RSS over the whole descendant tree: a detached
 					// grandchild must not evade the memory budget.
@@ -1652,6 +1730,10 @@ export function createSandboxRunner(
 				};
 				child.stdout?.on("data", (chunk: Buffer) => onData(true, chunk));
 				child.stderr?.on("data", (chunk: Buffer) => onData(false, chunk));
+				reportPipe?.on("data", (chunk: Buffer) => {
+					// Two digits at most; a longer report is not one of ours.
+					if (signalReport.length < 3) signalReport += chunk.subarray(0, 3).toString("latin1");
+				});
 				child.on("error", (error) => {
 					if ((error as NodeJS.ErrnoException).code === "ENOENT" && !settled) {
 						// bubblewrap missing: fail closed, never fall back to a
@@ -1673,7 +1755,16 @@ export function createSandboxRunner(
 						stderr = `${stderr}${error.name}: ${error.message}`.slice(0, cap);
 					finish(null);
 				});
-				child.on("close", (code, signal) => finish(code, signal));
+				child.on("close", (code, signal) => {
+					// The report was written before the exit, so it is in the pipe:
+					// where "close" does not wait for extra pipes, drain it first.
+					if (code === null || code <= 128 || !reportPipe || reportPipe.readableEnded)
+						return finish(code, signal);
+					const settle = (): void => finish(code, signal);
+					reportPipe.once("end", settle);
+					reportPipe.once("close", settle);
+					setTimeout(settle, 250);
+				});
 			};
 			start().catch(reject);
 		});

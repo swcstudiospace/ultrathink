@@ -13,6 +13,7 @@ import { join } from "node:path";
 import type { MuseCoder, FixFinding } from "../../src/muse/coder.ts";
 import { redactSecrets } from "../../src/redact.ts";
 import { runProver, type ProverRunner, type ProverWitness } from "../../src/review/prover.ts";
+import { SAFE_DIFF_FLAGS } from "../../src/ship/git-safe-diff.ts";
 import { evaluatePatch, parsePatch, type PatchEvaluation } from "./patch-policy.ts";
 import { createSandboxRunner } from "./sandbox.ts";
 
@@ -208,7 +209,7 @@ export async function runFixPipeline(
 				return { status: "rejected", reason: "tests_failed_after_patch", evaluation };
 		}
 
-		const diffResult = await runGit(["diff", "--binary"], { cwd: workDir });
+		const diffResult = await runGit(["diff", ...SAFE_DIFF_FLAGS, "--binary"], { cwd: workDir });
 		if (diffResult.exitCode !== 0) {
 			return { status: "failed", error: "git diff failed after patch" };
 		}

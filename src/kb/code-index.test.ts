@@ -166,6 +166,18 @@ describe("chunkDocsFile", () => {
 });
 
 describe("repoRealpathSync (F-19: backslash filenames)", () => {
+	test("`..` follows the filesystem, not the spelling", () => {
+		const base = realpathSync(mkdtempSync(join(tmpdir(), "kb-realpath-dots-")));
+		mkdirSync(join(base, "deep", "dir"), { recursive: true });
+		writeFileSync(join(base, "real.ts"), "x");
+		writeFileSync(join(base, "deep", "real.ts"), "y");
+		symlinkSync(join("deep", "dir"), join(base, "alias"));
+		expect(repoRealpathSync(`${base}/deep/../real.ts`)).toBe(join(base, "real.ts"));
+		expect(repoRealpathSync(`${base}/alias/../real.ts`)).toBe(join(base, "deep", "real.ts"));
+		expect(() => repoRealpathSync(`${base}/missing/../real.ts`)).toThrow(/ENOENT/);
+		expect(() => repoRealpathSync(`${base}/real.ts/../deep`)).toThrow(/ENOTDIR/);
+	});
+
 	test("resolves files, dirs, and symlinks whose names contain backslashes", () => {
 		if (sep !== "/") return;
 		const root = mkdtempSync(join(tmpdir(), "code-index-"));
@@ -235,7 +247,10 @@ describe("walkRepoSource", () => {
 			symlinkSync(join(root, "src", "real", "file.ts"), join(root, "src", "real", "link.ts"));
 			// "aaa-alias" sorts before "src", so the alias is walked first.
 			symlinkSync(join(root, "src", "real"), join(root, "aaa-alias"));
-			expect(walkRepoSource(root).map((f) => f.path)).toEqual(["src/real/file.ts", "src/real/link.ts"]);
+			expect(walkRepoSource(root).map((f) => f.path)).toEqual([
+				"src/real/file.ts",
+				"src/real/link.ts",
+			]);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
