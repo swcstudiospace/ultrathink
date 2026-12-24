@@ -78,9 +78,9 @@ export function looksLikeUpliftXml(text: string): boolean {
 	return matchRootTag(stripFences(text)) !== null;
 }
 
-/** Index and name of the first `<ROOT_TAG` opener (case-insensitive, whole tag name), or undefined. */
-function findRootOpen(text: string): { index: number; name: string } | undefined {
-	for (let from = text.indexOf("<"); from !== -1; from = text.indexOf("<", from + 1)) {
+/** Index and name of the first `<ROOT_TAG` opener (case-insensitive, whole tag name) at or after `start`, or undefined. */
+function findRootOpen(text: string, start = 0): { index: number; name: string } | undefined {
+	for (let from = text.indexOf("<", start); from !== -1; from = text.indexOf("<", from + 1)) {
 		const head = text.slice(from + 1, from + 1 + 16);
 		for (const tag of ROOT_TAGS) {
 			if (head.slice(0, tag.length).toUpperCase() !== tag) continue;
@@ -1395,17 +1395,31 @@ export function checkUpliftXml(
 	// sanitizeUpliftXml delegates here, so the live path is capped throughout.
 	if (raw.length > MAX_UPLIFT_INPUT_LENGTH) return { ok: false, reason: "oversize" };
 	const stripped = stripFences(stripInvalid(raw));
-	const root = findRootOpen(stripped);
-	if (!root) return { ok: false, reason: "no_root" };
-	// F-4: quote-aware root open end - a `>` (or trailing `/`) inside a quoted
-	// root attribute value must not truncate the tag or fake a self-close.
-	let openEnd = tagEndAt(stripped, root.index);
-	if (openEnd === -1) openEnd = tagEndAtLenient(stripped, root.index);
-	if (openEnd === -1) return { ok: false, reason: "unclosed_root" };
-	if (selfClosingSlashAt(stripped, root.index, openEnd) !== -1)
-		return { ok: false, reason: "no_root" };
-	const close = findMatchingClose(stripped, root.name, openEnd + 1);
-	if (close === -1) return { ok: false, reason: "unclosed_root" };
+	const first = findRootOpen(stripped);
+	if (!first) return { ok: false, reason: "no_root" };
+	let root: { index: number; name: string } = first;
+	let openEnd: number;
+	let close: number;
+	// A preamble may name the root tag ("the root is <FIX_PROMPT>."): an opener that never closes is
+	// passed over for the next one. A closing tag in between means a cut-off document, not prose. The
+	// retry count is capped because each attempt scans to the end of the reply.
+	for (let retries = 0; ; retries++) {
+		// F-4: quote-aware root open end - a `>` (or trailing `/`) inside a quoted
+		// root attribute value must not truncate the tag or fake a self-close.
+		openEnd = tagEndAt(stripped, root.index);
+		if (openEnd === -1) openEnd = tagEndAtLenient(stripped, root.index);
+		if (openEnd !== -1) {
+			if (selfClosingSlashAt(stripped, root.index, openEnd) !== -1)
+				return { ok: false, reason: "no_root" };
+			close = findMatchingClose(stripped, root.name, openEnd + 1);
+			if (close !== -1) break;
+		}
+		const next: ReturnType<typeof findRootOpen> =
+			retries < 8 ? findRootOpen(stripped, root.index + 1) : undefined;
+		if (!next || stripped.slice(root.index, next.index).includes("</"))
+			return { ok: false, reason: "unclosed_root" };
+		root = next;
+	}
 	const closeEnd = stripped.indexOf(">", close) + 1;
 	// F-5: single-root seam - slice to the FIRST matching close (above), never
 	// the last, and reject any element after it instead of absorbing a second

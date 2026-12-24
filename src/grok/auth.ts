@@ -11,6 +11,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { GROK_CLIENT_VERSION_FALLBACK } from "./types.ts";
+import { runChild } from "../resilience/child.ts";
 import { readJson } from "../shared.ts";
 
 export interface GrokAuth {
@@ -201,34 +202,6 @@ export interface EnsureFreshOptions {
 	env?: Record<string, string | undefined>;
 }
 
-/** Runs the CLI; resolves `true` when the timeout killed it. An abort also kills it. */
-async function spawnGrok(
-	cmd: string[],
-	env: Record<string, string | undefined>,
-	timeoutMs: number,
-	signal: AbortSignal,
-): Promise<boolean> {
-	const proc = Bun.spawn(cmd, { env, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-	let timedOut = false;
-	const timer =
-		timeoutMs > 0
-			? setTimeout(() => {
-					timedOut = true;
-					proc.kill();
-				}, timeoutMs)
-			: undefined;
-	const onAbort = (): void => proc.kill();
-	signal.addEventListener("abort", onAbort, { once: true });
-	if (signal.aborted) onAbort();
-	try {
-		await proc.exited;
-		return timedOut;
-	} finally {
-		clearTimeout(timer);
-		signal.removeEventListener("abort", onAbort);
-	}
-}
-
 /** Back-to-back fills inside this window reuse the last refresh instead of spawning `grok models` again. */
 const REFRESH_WINDOW_MS = 60_000;
 
@@ -261,7 +234,17 @@ function startFlight(
 		let timedOut = false;
 		try {
 			if (opts.spawn) await opts.spawn(cmd, env, controller.signal);
-			else timedOut = await spawnGrok(cmd, env, opts.timeoutMs ?? 20_000, controller.signal);
+			else {
+				// runChild escalates to SIGKILL, so a CLI that ignores SIGTERM cannot hang the caller.
+				({ timedOut } = await runChild({
+					cmd,
+					env,
+					timeoutMs: opts.timeoutMs ?? 20_000,
+					signal: controller.signal,
+					maxStdoutBytes: 0,
+					maxStderrBytes: 0,
+				}));
+			}
 			if (!timedOut && !controller.signal.aborted) refreshedAt.set(key, now);
 		} catch {
 			// reason: The CLI is optional here: fall through and report whatever auth.json holds now.
