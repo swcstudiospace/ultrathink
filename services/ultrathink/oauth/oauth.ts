@@ -33,8 +33,11 @@ export const DEFAULT_REDIRECT_ORIGINS: readonly string[] = [
 
 const ACCESS_TTL_MS = 60 * 60 * 1000;
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-/** A rotated refresh token keeps its record until it expires, so reuse is detected. Most kept per grant: 30 days of hourly rotation. */
-const MAX_SPENT_REFRESH_RECORDS = 30 * 24;
+/**
+ * A rotated refresh token keeps its record until it expires, so reuse is detected. A grant holding this many, 30 days
+ * of rotating every half hour, is refused further rotation: dropping a record would lose its reuse detection.
+ */
+const MAX_SPENT_REFRESH_RECORDS = 30 * 24 * 2;
 const CODE_TTL_MS = 60 * 1000;
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const SWEEP_INTERVAL_MS = 30 * 1000;
@@ -677,8 +680,6 @@ interface OAuthStore {
 	prune(): boolean;
 	/** Writes the store, pending table included, durably. */
 	flush(): void;
-	/** True while the last write failed, so the file may lag the state in memory. */
-	unsaved(): boolean;
 	/** Prunes, then flushes. */
 	persist(): void;
 }
@@ -740,18 +741,10 @@ function createOAuthStore(
 		return changed;
 	}
 
-	let dirty = false;
-
 	function flush(): void {
 		data.pending = {};
 		for (const [key, request] of pending) data.pending[key] = { ...request };
-		try {
-			writeFileDurably(stateDir, path, JSON.stringify(data));
-		} catch (error) {
-			dirty = true;
-			throw error;
-		}
-		dirty = false;
+		writeFileDurably(stateDir, path, JSON.stringify(data));
 	}
 
 	function persist(): void {
@@ -759,7 +752,7 @@ function createOAuthStore(
 		flush();
 	}
 
-	return { data, pending, prune, flush, persist, unsaved: () => dirty };
+	return { data, pending, prune, flush, persist };
 }
 
 export function createOAuth(options: OAuthOptions): OAuth {
@@ -775,7 +768,7 @@ export function createOAuth(options: OAuthOptions): OAuth {
 	const maxClients = options.maxClients ?? MAX_CLIENTS;
 	// A fake clock means a test. Wall-clock polling would race that clock, so only production arms it.
 	const schedule = options.schedule ?? (options.now === undefined ? realSchedule : undefined);
-	const { data, pending, prune, flush, persist, unsaved } = createOAuthStore(
+	const { data, pending, prune, flush, persist } = createOAuthStore(
 		options.stateDir,
 		path,
 		now,
@@ -896,21 +889,27 @@ export function createOAuth(options: OAuthOptions): OAuth {
 		return { key, request };
 	}
 
+	/** Token digests revoked in memory and not yet confirmed on disk. A retried revocation of one saves before its 200. */
+	const unsavedRevocations = new Set<string>();
+
 	function revokeGrant(grantId: string): void {
 		delete data.grants[grantId];
-		for (const [key, record] of Object.entries(data.tokens))
-			if (record.grantId === grantId) delete data.tokens[key];
+		for (const [key, record] of Object.entries(data.tokens)) {
+			if (record.grantId !== grantId) continue;
+			unsavedRevocations.add(key);
+			delete data.tokens[key];
+		}
 		for (const [key, record] of Object.entries(data.codes))
 			if (record.grantId === grantId) delete data.codes[key];
 	}
 
-	/** Drops a grant's oldest spent refresh records past the cap. Records are stored in issue order; the next save writes this. */
-	function capSpentRecords(grantId: string): void {
-		const spent = Object.keys(data.tokens).filter((key) => {
-			const record = data.tokens[key];
-			return record?.grantId === grantId && record.used;
-		});
-		for (const key of spent.slice(0, -MAX_SPENT_REFRESH_RECORDS)) delete data.tokens[key];
+	/** Unexpired spent refresh records a grant still holds. */
+	function spentRecords(grantId: string): number {
+		const t = now();
+		let count = 0;
+		for (const record of Object.values(data.tokens))
+			if (record.used && record.grantId === grantId && record.expiresAt > t) count += 1;
+		return count;
 	}
 
 	function sameResource(value: string | null): boolean {
@@ -1268,6 +1267,13 @@ export function createOAuth(options: OAuthOptions): OAuth {
 		if (presented !== null && presented !== "" && !sameResource(presented)) {
 			return oauthError(400, "invalid_target", "resource must be the ultrathink MCP endpoint.");
 		}
+		if (spentRecords(record.grantId) >= MAX_SPENT_REFRESH_RECORDS) {
+			return oauthError(
+				429,
+				"temporarily_unavailable",
+				"This authorization was refreshed too often. Try again later or authorize again.",
+			);
+		}
 		record.used = true;
 		const issued = issueTokens(
 			record.grantId,
@@ -1283,7 +1289,6 @@ export function createOAuth(options: OAuthOptions): OAuth {
 			issued.undo();
 			return oauthError(500, "server_error", "OAuth state could not be saved.");
 		}
-		capSpentRecords(record.grantId);
 		audit("token_refreshed", { clientId });
 		return jsonResponse(200, issued.body);
 	}
@@ -1502,7 +1507,8 @@ export function createOAuth(options: OAuthOptions): OAuth {
 		if (refused !== null) return refuseForm("/oauth/revoke", refused, ip);
 		const presented = form.get("token") ?? "";
 		if (presented === "") return oauthError(400, "invalid_request", "token is required.");
-		const record = own(data.tokens, digest(presented));
+		const key = digest(presented);
+		const record = own(data.tokens, key);
 		const clientId = form.get("client_id") ?? "";
 		// Possession is enough, but a client that names itself must be the token's client.
 		const owned =
@@ -1510,8 +1516,11 @@ export function createOAuth(options: OAuthOptions): OAuth {
 				? record
 				: undefined;
 		if (owned !== undefined) revokeGrant(owned.grantId);
-		// After a failed write an unknown token may be one revoked only in memory, so it is saved before the 200.
-		if (owned !== undefined || unsaved()) persist();
+		// A token whose revocation failed to save is unknown here, yet the file may still hold it.
+		if (owned !== undefined || unsavedRevocations.has(key)) {
+			persist();
+			unsavedRevocations.clear();
+		}
 		if (owned !== undefined) audit("token_revoked", { clientId: owned.clientId });
 		// RFC 7009: the answer never reveals whether the token existed.
 		return new Response(null, { status: 200, headers: API_HEADERS });

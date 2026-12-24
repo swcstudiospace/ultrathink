@@ -219,9 +219,6 @@ class FixedWindowLimiter {
 	}
 }
 
-/** Session cookie copies checked per request. A browser sends one, or a few when a stray copy shadows it. */
-const MAX_SESSION_COOKIES = 8;
-
 function retryAfterOf(hit: Hit | null, windowMs: number): number {
 	return hit ? hit.retryAfterSec : Math.ceil(windowMs / 1000);
 }
@@ -302,7 +299,7 @@ export function createAuth(options: AuthOptions): Auth {
 		return attributes.join("; ");
 	}
 
-	/** The first session cookie values, in header order. A stray copy may precede the real one. */
+	/** Every value of the session cookie, in header order. A stray copy may precede the real one. */
 	function readCookies(req: Request): string[] {
 		const header = req.headers.get("cookie");
 		if (!header) return [];
@@ -314,10 +311,7 @@ export function createAuth(options: AuthOptions): Auth {
 		for (const part of header.split(";")) {
 			const eq = part.indexOf("=");
 			if (eq < 0) continue;
-			if (part.slice(0, eq).trim() !== cookieName) continue;
-			values.push(part.slice(eq + 1).trim());
-			// Each value costs a check, so a header stuffed with copies is cut off.
-			if (values.length === MAX_SESSION_COOKIES) break;
+			if (part.slice(0, eq).trim() === cookieName) values.push(part.slice(eq + 1).trim());
 		}
 		return values;
 	}

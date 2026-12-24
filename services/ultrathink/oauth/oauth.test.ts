@@ -1984,7 +1984,7 @@ describe("OAuth state file", () => {
 		expect(savedKeys(h, "tokens")).toEqual([]);
 	});
 
-	test("a grant keeps a bounded number of spent refresh tokens, dropping the oldest", async () => {
+	test("a grant at the spent-token cap stops rotating and keeps every reuse record", async () => {
 		const first = await makeHarness();
 		const clientId = await registered(first);
 		const tokens = await grant(first, clientId);
@@ -1992,16 +1992,19 @@ describe("OAuth state file", () => {
 			tokens: Record<string, { kind: string; used: boolean }>;
 		};
 		const live = Object.values(state.tokens).find((record) => record.kind === "refresh");
-		const spent = Array.from({ length: 720 }, (_, i) => [`spent-${i}`, { ...live, used: true }]);
-		state.tokens = { ...Object.fromEntries(spent), ...state.tokens };
+		for (let i = 0; i < 1440; i += 1) state.tokens[`spent-${i}`] = { ...live!, used: true };
 		writeFileSync(first.statePath, JSON.stringify(state));
 		const h = await makeHarness({}, first);
-		await rotate(h, clientId, tokens.refresh);
+		const refused = await tokenCall(h, {
+			grant_type: "refresh_token",
+			refresh_token: tokens.refresh,
+			client_id: clientId,
+		});
+		expect(refused.status).toBe(429);
 		// Registration writes the store.
 		await registered(h);
-		const kept = savedKeys(h, "tokens").filter((key) => key.startsWith("spent-"));
-		expect(kept).toHaveLength(719);
-		expect(kept).not.toContain("spent-0");
+		expect(savedKeys(h, "tokens").filter((key) => key.startsWith("spent-"))).toHaveLength(1440);
+		expect(h.oauth.verifyAccessToken(tokens.access)).toBe(true);
 	});
 
 	for (const [label, content] of [
@@ -2712,6 +2715,8 @@ describe("token lifecycle regressions", () => {
 			await expect(revokeCall(h, { token: tokens.refresh })).rejects.toThrow();
 			// The grant is gone from memory, but the retry must not report success while the file still holds it.
 			await expect(revokeCall(h, { token: tokens.refresh })).rejects.toThrow();
+			// A token that never existed needs no write, so it gets the usual 200.
+			expect((await revokeCall(h, { token: "ut_rt_never-issued" })).status).toBe(200);
 		} finally {
 			chmodSync(h.dir, 0o700);
 		}

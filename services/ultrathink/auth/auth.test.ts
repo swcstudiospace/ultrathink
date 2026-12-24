@@ -561,7 +561,9 @@ describe("refused input", () => {
 			expect(auth.sessionFor(flooded)).toBeNull();
 			expect(recorder.validation).toHaveLength(1);
 			const mixed = new Request(ORIGIN, {
-				headers: { cookie: `${stray}; ${COOKIE_PREFIX}${cookieValueOf(result.setCookie)}` },
+				headers: {
+					cookie: `${Array<string>(20).fill(stray).join("; ")}; ${COOKIE_PREFIX}${cookieValueOf(result.setCookie)}`,
+				},
 			});
 			expect(auth.sessionFor(mixed)).toEqual({ ownerId: "owner" });
 		} finally {
