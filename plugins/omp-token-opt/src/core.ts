@@ -14,10 +14,7 @@ import {
 } from "./normalize.ts";
 import { estimateTokens } from "./estimate.ts";
 import { type Flags, readFlags } from "./flags.ts";
-import {
-	createSkimArchive,
-	skimSource,
-} from "./skim.ts";
+import { createSkimArchive, skimSource } from "./skim.ts";
 import { runGraphify } from "./graph.ts";
 import type {
 	Host,
