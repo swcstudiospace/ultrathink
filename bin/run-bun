@@ -42,7 +42,10 @@ fi
 # bun and everything it starts must not inherit the CLI flag.
 unset ULTRATHINK_BUN_REQUIRED
 export PATH="$(dirname "$BUN_BIN"):${PATH:-/usr/bin:/bin}"
-# --no-env-file: a cloned repository's .env* must not reach ultrathink's environment (for example
-# OPENROUTER_API_KEY, ULTRATHINK_DECISIONS_URL, proxy or TLS variables). Bun 1.3.3 and later honour
-# it; older Bun ignores the flag and still loads .env* from the working directory.
-exec "$BUN_BIN" --no-env-file "$@"
+# --no-env-file and --env-file=/dev/null: a cloned repository's .env* must not reach ultrathink's
+# environment (for example OPENROUTER_API_KEY, ULTRATHINK_DECISIONS_URL, proxy or TLS variables, or
+# a BUN_OPTIONS preload that every child Bun would run). Bun older than 1.3.3 ignores --no-env-file;
+# an explicit --env-file replaces the default .env* files on every Bun.
+# --config=/dev/null: hooks and CLIs start in the user's project, whose bunfig.toml `preload` would
+# otherwise run inside ultrathink. Keep the `=`: with a space Bun reads /dev/null as the script.
+exec "$BUN_BIN" --no-env-file --env-file=/dev/null --config=/dev/null "$@"

@@ -197,4 +197,56 @@ process.stdin.on("data", (chunk) => {
 	test("empty spawn command is refused", () => {
 		expect(() => StdioMcp.launch([])).toThrow(/empty command/);
 	});
+
+	test("a server that exits rejects its pending calls with what it said", async () => {
+		const mcp = StdioMcp.launch([process.execPath, "-e", "console.error('startup failed'); process.exit(3)"]);
+		await expect(mcp.request({ jsonrpc: "2.0", id: 1, method: "initialize" })).rejects.toThrow(
+			/exited with code 3: startup failed/,
+		);
+		expect(mcp.running).toBe(false);
+		await expect(mcp.request({ jsonrpc: "2.0", id: 2, method: "tools/list" })).rejects.toThrow(/closed/);
+	}, 10_000);
+
+	test("a reply written just before the server exits is still delivered", async () => {
+		const reply = JSON.stringify({ jsonrpc: "2.0", id: 1, result: "last words" });
+		const mcp = StdioMcp.launch([
+			process.execPath,
+			"-e",
+			`process.stdin.once("data", () => process.stdout.write(${JSON.stringify(`${reply}\n`)}, () => process.exit(0)))`,
+		]);
+		expect((await mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" })).result).toBe("last words");
+	}, 10_000);
+
+	test("a server that leaves a request unanswered is killed, closed and its late reply dropped", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "ultrathink-hung-"));
+		const pidFile = join(dir, "pid");
+		// Survives SIGTERM and would answer the first request long after its deadline.
+		const stub = `process.on("SIGTERM", () => {});
+require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+process.stdin.on("data", () => setTimeout(() => process.stdout.write('{"jsonrpc":"2.0","id":1,"result":"late"}\\n'), 5_000));`;
+		const mcp = StdioMcp.launch([process.execPath, "-e", stub], undefined, 1_000);
+		try {
+			const first = mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+			const second = mcp.request({ jsonrpc: "2.0", id: 2, method: "tools/call" });
+			await Promise.all([
+				expect(first).rejects.toThrow(/did not answer tools\/list within 1000 ms/),
+				expect(second).rejects.toThrow(/did not answer/),
+			]);
+			expect(mcp.running).toBe(false);
+			await expect(mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" })).rejects.toThrow(/closed/);
+			const pid = Number(await Bun.file(pidFile).text());
+			const alive = () => {
+				try {
+					return process.kill(pid, 0);
+				} catch {
+					return false;
+				}
+			};
+			// A real child's exit has no event here, so the platform is polled for it.
+			while (alive()) await Bun.sleep(10);
+		} finally {
+			mcp.close();
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}, 10_000);
 });
