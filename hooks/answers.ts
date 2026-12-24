@@ -57,40 +57,19 @@ async function main(): Promise<void> {
 			const existing: Clarification[] = Array.isArray(record.clarifications)
 				? record.clarifications
 				: [];
-			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
-			// Prune any unverified record in a key-present/corrupt-key dir
-			// (anchorKey !== null): a seal-stripped record is indistinguishable
-			// from tampered, so prior clarifications and result.xml drop. Only
-			// a seal-absent record with no key (null) carries unsealed.
-			const prune = anchorKey !== null && !verified;
-			const applied = applyAnswers(
-				prune ? [] : existing,
-				input.tool_input,
-				input.tool_response,
-				Date.now(),
-			);
+			const applied = applyAnswers(existing, input.tool_input, input.tool_response, Date.now());
 			matched = applied.matched;
 			// F-11: the seal covers result.xml in the JSON record, not the
 			// unauthenticated companion file; never carry companion content
 			// into a resealed record. The companion is written back below.
-			const xml = injectClarificationsXml(
-				prune ? "" : (record.result?.xml ?? ""),
-				applied.list,
-			).trimEnd();
+			const xml = injectClarificationsXml(record.result?.xml ?? "", applied.list).trimEnd();
 			writeFileAtomic(xmlPath, `${xml}\n`);
-			if (prune) {
-				// Rebuild minimally: no spread of the tampered record, so planted
-				// top-level fields and result.original/root/source cannot survive.
-				return {
-					sessionId: input.session_id,
-					at: Date.now(),
-					result: { xml, original: "", root: "", source: "fallback" as const },
-					clarifications: applied.list,
-				};
-			}
 			const next = { ...record, result: { ...record.result, xml }, clarifications: applied.list };
-			// Re-stamp only over a verified record under a captured key; anything else stays unsealed.
-			if (!verified || anchorKey === null || anchorKey === undefined) {
+			// F-7: clarifications are MAC-covered, so re-stamp over the new
+			// answers only when the prior seal verifies. An unverified record keeps
+			// its plan and earlier answers and is written unsealed: dropping them
+			// would protect no seal and only destroy the spec.
+			if (!verifyOriginSealWithKey(anchorKey, record, stem)) {
 				const { originSeal: _droppedSeal, ...preserved } = record;
 				return { ...preserved, result: next.result, clarifications: applied.list };
 			}

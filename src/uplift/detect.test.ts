@@ -609,7 +609,7 @@ describe("decideUplift on Grok's <user_query> wrapper", () => {
 		expect(decide("uplift: add a flag", { enabled: false }).action).toBe("uplift");
 	});
 
-	test("a wrapped slash invocation skips as a command, like the unwrapped path", () => {
-		expect(decide("/my-skill do x")).toEqual({ action: "skip", reason: "command" });
+	test("a wrapped slash invocation still plans the whole prompt", () => {
+		expect(decide("/my-skill do x")).toEqual({ action: "uplift", text: wrap("/my-skill do x") });
 	});
 });

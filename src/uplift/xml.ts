@@ -1416,19 +1416,7 @@ export function checkUpliftXml(
 		}
 		const next: ReturnType<typeof findRootOpen> =
 			retries < 8 ? findRootOpen(stripped, root.index + 1) : undefined;
-		// Only a prose opener may be passed over: the reply must carry prose before
-		// the first opener (e.g. "the root is <BUILD_PROMPT> (see <example>)"),
-		// and non-empty text between this opener and the next. A document that
-		// opens with the root has no such prefix, so a cut-off outer root followed
-		// by inner/nested content is unclosed_root, never silently discarded.
-		const between = next
-			? stripped.slice(
-					openEnd !== -1 ? openEnd + 1 : root.index + 1 + root.name.length,
-					next.index,
-				)
-			: "";
-		const hasProsePrefix = stripped.slice(0, first.index).trim() !== "";
-		if (!next || between.trim() === "" || !hasProsePrefix)
+		if (!next || stripped.slice(root.index, next.index).includes("</"))
 			return { ok: false, reason: "unclosed_root" };
 		root = next;
 	}

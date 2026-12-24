@@ -30,7 +30,7 @@ import { classifyFailure } from "../failover/classify.ts";
 import { ROUTE_DEFAULT_MODELS } from "../route-defaults.ts";
 import { readReport } from "../completion-report.ts";
 import { hangingFetch } from "../test.helpers.ts";
-import { isNestedChildPrompt } from "../uplift/skill.ts";
+import { CHILD_PROMPT_SENTINEL, isNestedChildPrompt } from "../uplift/skill.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -521,7 +521,7 @@ describe("grokComplete (cli)", () => {
 			reasoningEffort: "high",
 			cwd: "/nonexistent",
 		});
-		expect(text).toBe("<X>USER TEXT</X>");
+		expect(text).toBe(`<X>${CHILD_PROMPT_SENTINEL}\nUSER TEXT</X>`);
 		const seen = JSON.parse(await Bun.file(argsPath).text()) as {
 			args: string[];
 			prompt: string;
@@ -529,10 +529,10 @@ describe("grokComplete (cli)", () => {
 			cwdMode: number;
 			env: Record<string, string | undefined>;
 		};
-		// The env marker alone stops nesting; the prompt stays verbatim, no sentinel leak.
+		// Both nesting markers: the child's prompt hook must not plan the engine's own prompt, whether or not it sees the env.
 		expect((seen as { child?: string }).child).toBe("1");
-		expect(isNestedChildPrompt(`<user_query>\n${seen.prompt}\n</user_query>`)).toBe(false);
-		expect(seen.prompt).toBe("USER TEXT");
+		expect(isNestedChildPrompt(`<user_query>\n${seen.prompt}\n</user_query>`)).toBe(true);
+		expect(seen.prompt).toEndWith("\nUSER TEXT");
 		expect(seen.env).toEqual({
 			GROK_HOME: home,
 			GROK_SUBAGENTS: "0",

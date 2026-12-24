@@ -77,36 +77,26 @@ export function recordAnswers(
 				else byQuestion[key] = value;
 			}
 			if (unknownIds.length > 0) return { matched: [], unknownIds, list: existing };
-			const xmlPath = statePath.replace(/\.json$/, ".xml");
-			const stem = stemOfPath(statePath);
-			const anchorKey = anchorKeyForStateDir(dirname(dirname(statePath)));
-			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
-			// Prune any unverified record in a key-present/corrupt-key dir
-			// (anchorKey !== null): a seal-stripped record is indistinguishable
-			// from tampered. Only a seal-absent record with no key (null)
-			// carries unsealed.
-			const prune = anchorKey !== null && !verified;
 			const { list, matched } = applyAnswers(
-				prune ? [] : existing,
+				existing,
 				undefined,
 				{ answers: byQuestion, ...(input.response ? { response: input.response } : {}) },
 				now,
 			);
-			// Never take the companion .xml file as currentXml: it is
-			// unauthenticated and not covered by the seal, in both the
-			// verified and unverified cases (parity with hooks/answers.ts).
-			const currentXml = prune ? "" : record.result.xml;
+			const xmlPath = statePath.replace(/\.json$/, ".xml");
+			const stem = stemOfPath(statePath);
+			const anchorKey = anchorKeyForStateDir(dirname(dirname(statePath)));
+			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
+			// The seal does not cover the companion file, so a record about to be resealed never takes its content.
+			const currentXml =
+				!verified && existsSync(xmlPath) ? readFileSync(xmlPath, "utf8") : record.result.xml;
 			const xml = injectClarificationsXml(currentXml, list).trimEnd();
-			// Pruned (tampered): rebuild minimally, never spread the tampered record.
-			const next: SessionRecord = prune
-				? {
-						sessionId: record.sessionId,
-						at: record.at,
-						result: { xml, original: "", root: "", source: "fallback" },
-						clarifications: list,
-					}
-				: { ...record, result: { ...record.result, xml }, clarifications: list };
-			// Re-stamp only over a record that verified; anything else stays unverified.
+			const next: SessionRecord = {
+				...record,
+				result: { ...record.result, xml },
+				clarifications: list,
+			};
+			// Re-stamp only over a record that verified; anything else is written unsealed.
 			if (verified) next.originSeal = sealForRecordWithKey(anchorKey, next, stem);
 			else delete next.originSeal;
 			writeFileAtomic(statePath, `${JSON.stringify(next, null, 2)}\n`);

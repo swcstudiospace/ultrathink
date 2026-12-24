@@ -236,7 +236,6 @@ function startFlight(
 			if (opts.spawn) await opts.spawn(cmd, env, controller.signal);
 			else {
 				// runChild escalates to SIGKILL, so a CLI that ignores SIGTERM cannot hang the caller.
-				// Cap 0 is runChild's discard mode: output is drained and dropped, never an error.
 				({ timedOut } = await runChild({
 					cmd,
 					env,

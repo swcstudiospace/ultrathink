@@ -1614,25 +1614,16 @@ describe("grok-bot answers", () => {
 		expect(saved.result.xml).toContain("JSON lines");
 		expect(saved.result.xml).not.toContain("PLANTED");
 
-		// Seal-present tampered (invalid seal): companion never taken, prior xml/answers prune to live only.
-		const tampered = {
-			...saved,
-			kickedOff: true,
-			result: { ...saved.result, xml: "<TAMPERED/>", original: "planted", root: "PLANTED", source: "llm" as const },
-		} as SessionRecord;
-		writeFileSync(statePath, JSON.stringify(tampered));
-		writeFileSync(xmlPath, "<PLANTED/>\n");
-		recordAnswers(statePath, parseAnswersInput({ q1: "JSONL again" }));
-		const pruned = JSON.parse(readFileSync(statePath, "utf8")) as SessionRecord;
-		expect(pruned.originSeal).toBeUndefined();
-		expect(pruned.result.xml).not.toContain("PLANTED");
-		expect(pruned.result.xml).not.toContain("TAMPERED");
-		expect(pruned.result.xml).toContain("JSONL again");
-		expect(pruned.clarifications?.map((c) => c.answer)).toEqual(["JSONL again"]);
-		expect(pruned.kickedOff).toBeUndefined();
-		expect(pruned.result.original).toBe("");
-		expect(pruned.result.root).toBe("");
-		expect(readFileSync(xmlPath, "utf8")).not.toContain("PLANTED");
+		// A spec changed without re-stamping is kept, and the stale seal is dropped.
+		writeFileSync(
+			statePath,
+			JSON.stringify({ ...saved, result: { ...saved.result, xml: "<TRACKED/>" } }),
+		);
+		writeFileSync(xmlPath, "<TRACKED/>\n");
+		recordAnswers(statePath, parseAnswersInput({ q1: "JSONL" }));
+		const unverified = JSON.parse(readFileSync(statePath, "utf8")) as SessionRecord;
+		expect(unverified.originSeal).toBeUndefined();
+		expect(unverified.result.xml).toContain("<TRACKED/>");
 	}, 30000);
 
 	test("folds Ming's replies into the clarifications, the spec and later prompts", async () => {

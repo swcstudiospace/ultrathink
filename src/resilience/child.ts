@@ -36,9 +36,9 @@ export interface RunChildOptions {
 	graceMs?: number;
 	/** How long to keep reading pipes after the child exits. Default 2000. */
 	drainMs?: number;
-	/** Default 8 MiB. 0 means discard all output: drained, never buffered, never an error/truncation. */
+	/** Default 8 MiB. */
 	maxStdoutBytes?: number;
-	/** Default 256 KiB. 0 means discard all output (see maxStdoutBytes). */
+	/** Default 256 KiB. */
 	maxStderrBytes?: number;
 }
 
@@ -68,7 +68,6 @@ class CappedBuffer {
 	constructor(readonly cap: number) {}
 
 	push(chunk: Buffer): void {
-		if (this.cap === 0) return; // discard mode: drain and drop, never truncated/error
 		const room = this.cap - this.#bytes;
 		if (chunk.length <= room) {
 			this.#chunks.push(chunk);

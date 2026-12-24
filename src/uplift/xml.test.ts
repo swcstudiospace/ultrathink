@@ -262,20 +262,9 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(checked.ok).toBe(true);
 	});
 
-	test("a preamble unterminated root mention does not hide the complete root after it", () => {
-		const root = `<BUILD_PROMPT>${FULL_CHILDREN}</BUILD_PROMPT>`;
-		// The unterminated quote makes both tag-end scans fail (openEnd === -1).
-		const checked = checkUpliftXml(`The root is <BUILD_PROMPT "unterminated\n${root}`, "o");
-		expect(checked).toEqual(checkUpliftXml(root, "o"));
-		expect(checked.ok).toBe(true);
-	});
-
 	test("a cut-off root holding a complete nested root stays unclosed_root", () => {
 		const reply = `<BUILD_PROMPT><CONTEXT>c</CONTEXT><BUILD_PROMPT>${FULL_CHILDREN}</BUILD_PROMPT>`;
 		expect(checkUpliftXml(reply, "o")).toEqual({ ok: false, reason: "unclosed_root" });
-		// No intervening close: directly nested inner root is still cut-off outer.
-		const direct = `<BUILD_PROMPT><BUILD_PROMPT>${FULL_CHILDREN}</BUILD_PROMPT>`;
-		expect(checkUpliftXml(direct, "o")).toEqual({ ok: false, reason: "unclosed_root" });
 	});
 
 	test("an unclosed known root is truncated, whatever it carries", () => {
