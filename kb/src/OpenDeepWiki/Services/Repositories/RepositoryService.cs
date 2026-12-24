@@ -592,13 +592,19 @@ public class RepositoryService(
             return WikiLanguageNames.DefaultLanguageCode;
         }
 
-        if (!string.Equals(languageCode.Trim(), WikiLanguageNames.DefaultLanguageCode, StringComparison.OrdinalIgnoreCase))
+        var normalized = languageCode.Trim().ToLowerInvariant();
+
+        // Known English codes are the previous defaults sent by existing
+        // clients; normalize them to the pinned wiki language instead of
+        // rejecting a previously valid request.
+        if (normalized is "en" or "en-us" or "en-gb" or "en-au")
         {
-            throw new InvalidOperationException(
-                $"Unsupported wiki language '{languageCode}'. This deployment generates wikis in en-AU only.");
+            return WikiLanguageNames.DefaultLanguageCode;
         }
 
-        return WikiLanguageNames.DefaultLanguageCode;
+        throw new ArgumentException(
+            "Unsupported wiki language. This deployment generates wikis in en-AU only.",
+            nameof(languageCode));
     }
 
     private async Task<Repository> CreateRepositoryAsync(
