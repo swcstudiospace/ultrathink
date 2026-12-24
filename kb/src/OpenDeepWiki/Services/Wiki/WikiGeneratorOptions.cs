@@ -217,7 +217,9 @@ public class WikiGeneratorOptions
         // normalises Languages to en-au). Never mint non-en-AU variants, and
         // never silently disable translation for a legacy primary just
         // because Languages was misconfigured without en-au.
-        if (string.Equals(primaryLanguage, WikiLanguageNames.DefaultLanguageCode, StringComparison.OrdinalIgnoreCase))
+        var normalizedPrimary = WikiLanguageNames.Normalize(primaryLanguage);
+        if (normalizedPrimary is "en" or "en-us" or "en-gb"
+            || string.Equals(normalizedPrimary, WikiLanguageNames.DefaultLanguageCode, StringComparison.Ordinal))
         {
             return new List<string>();
         }

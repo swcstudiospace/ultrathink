@@ -315,11 +315,11 @@ public class TranslationWorker : BackgroundService
             task.ErrorMessage = ex.Message;
             task.RetryCount = task.MaxRetryCount;
             task.UpdateTimestamp();
-            await context.SaveChangesAsync(stoppingToken);
+            await context.SaveChangesAsync(CancellationToken.None);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-            await translationService.MarkAsFailedAsync(task.Id, "Task cancelled", stoppingToken);
+            await translationService.MarkAsFailedAsync(task.Id, "Task cancelled", CancellationToken.None);
             throw;
         }
         catch (Exception ex)
@@ -329,7 +329,7 @@ public class TranslationWorker : BackgroundService
                 "Translation task failed. TaskId: {TaskId}, TargetLang: {TargetLang}, Duration: {Duration}ms",
                 task.Id, task.TargetLanguageCode, stopwatch.ElapsedMilliseconds);
 
-            await translationService.MarkAsFailedAsync(task.Id, ex.Message, stoppingToken);
+            await translationService.MarkAsFailedAsync(task.Id, ex.Message, CancellationToken.None);
 
             if (processingLogService != null)
             {

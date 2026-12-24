@@ -602,6 +602,8 @@ public class RepositoryService(
         int starCount,
         int forkCount)
     {
+        var guardedLanguageCode = GuardLanguageCode(languageCode);
+
         var exists = await context.Repositories
             .AsNoTracking()
             .Where(r => r.GitUrl == storedSource && !r.IsDeleted)
@@ -653,7 +655,7 @@ public class RepositoryService(
         {
             Id = Guid.NewGuid().ToString(),
             RepositoryBranchId = branchId,
-            LanguageCode = GuardLanguageCode(languageCode),
+            LanguageCode = guardedLanguageCode,
             UpdateSummary = string.Empty,
             IsDefault = true
         };

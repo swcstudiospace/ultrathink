@@ -61,6 +61,11 @@ public class WikiLanguageNamesTests
         var options = new WikiGeneratorOptions { Languages = "en-au,zh,ja,ko" };
 
         Assert.Empty(options.GetTranslationLanguages("en-au"));
+        // Legacy English primaries normalize to en-AU: no duplicate variant.
+        Assert.Empty(options.GetTranslationLanguages("en"));
+        Assert.Empty(options.GetTranslationLanguages("en-US"));
+        Assert.Empty(options.GetTranslationLanguages("en-GB"));
+        Assert.Empty(options.GetTranslationLanguages("EN-AU"));
         Assert.Equal(new[] { "en-au" }, options.GetTranslationLanguages("zh"));
         // Misconfigured Languages without en-au must not silently disable
         // translation for a legacy primary.
