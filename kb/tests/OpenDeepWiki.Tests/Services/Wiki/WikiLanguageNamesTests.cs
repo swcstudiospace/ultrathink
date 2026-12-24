@@ -6,6 +6,8 @@ namespace OpenDeepWiki.Tests.Services.Wiki;
 public class WikiLanguageNamesTests
 {
     [Theory]
+    [InlineData("en-au", "English (Australia)")]
+    [InlineData("en-AU", "English (Australia)")]
     [InlineData("zh", "Chinese (Simplified)")]
     [InlineData("zh-CN", "Chinese (Simplified)")]
     [InlineData("zh-tw", "Chinese (Traditional)")]
@@ -34,24 +36,45 @@ public class WikiLanguageNamesTests
     }
 
     [Fact]
-    public void GetTranslationLanguages_ShouldExcludePrimaryAndKeepNewDefaults()
+    public void DefaultLanguage_ShouldBePinnedToEnAu()
     {
+        // Owner ruling 2026-12-25: en-AU for the whole wiki, pinned not derived.
+        Assert.Equal("en-au", WikiLanguageNames.DefaultLanguageCode);
+        Assert.Equal("en-au", WikiLanguageNames.DefaultLanguages);
+    }
+
+    [Fact]
+    public void GetTranslationLanguages_WithDefaultOptions_ShouldCreateNoVariants()
+    {
+        // With the single-language default list, the translation worker has
+        // nothing to auto-create: no zh (or any other) variant is ever minted.
         var options = new WikiGeneratorOptions();
 
-        var languages = options.GetTranslationLanguages("en");
+        var languages = options.GetTranslationLanguages("en-au");
 
-        Assert.DoesNotContain("en", languages);
-        Assert.Contains("zh", languages);
-        Assert.Contains("zh-tw", languages);
-        Assert.Contains("ja", languages);
-        Assert.Contains("ko", languages);
-        Assert.Contains("es", languages);
-        Assert.Contains("fr", languages);
-        Assert.Contains("de", languages);
-        Assert.Contains("pt-br", languages);
-        Assert.Contains("pl", languages);
-        Assert.Contains("ru", languages);
-        Assert.Contains("ar", languages);
-        Assert.Equal(11, languages.Count);
+        Assert.Empty(languages);
+    }
+
+    [Fact]
+    public void GetTranslationLanguages_ShouldHonourConfiguredLanguages()
+    {
+        var options = new WikiGeneratorOptions { Languages = "en-au,zh,ja,ko" };
+
+        Assert.Equal(new[] { "zh", "ja", "ko" }, options.GetTranslationLanguages("en-au"));
+        Assert.Equal(new[] { "en-au", "zh", "ja", "ko" }, options.GetTranslationLanguages("en"));
+        Assert.Empty(new WikiGeneratorOptions { Languages = "en-au" }.GetTranslationLanguages("EN-AU"));
+        Assert.Empty(new WikiGeneratorOptions { Languages = "en-au" }.GetTranslationLanguages("EN_AU"));
+        // Empty/absent Languages disables translation; absent primary has no targets.
+        Assert.Empty(new WikiGeneratorOptions { Languages = "" }.GetTranslationLanguages("zh"));
+        Assert.Empty(new WikiGeneratorOptions { Languages = null }.GetTranslationLanguages("zh"));
+        Assert.Empty(options.GetTranslationLanguages(""));
+        Assert.Empty(options.GetTranslationLanguages(null!));
+        // Creation pinning never throws, whatever the legacy code.
+        Assert.Equal("en-au", WikiLanguageNames.GuardLanguageCode("zh"));
+        Assert.Equal("en-au", WikiLanguageNames.GuardLanguageCode("en"));
+        Assert.Equal("en-au", WikiLanguageNames.GuardLanguageCode("en_AU"));
+        Assert.Equal("en-au", WikiLanguageNames.GuardLanguageCode(" EN-US "));
+        Assert.Equal("en-au", WikiLanguageNames.GuardLanguageCode(null));
+        Assert.Equal("en-au", WikiLanguageNames.Normalize("EN_AU"));
     }
 }

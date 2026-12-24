@@ -211,16 +211,21 @@ public class WikiGeneratorOptions
     /// <returns>List of language codes to translate to.</returns>
     public List<string> GetTranslationLanguages(string primaryLanguage)
     {
-        if (string.IsNullOrWhiteSpace(Languages))
+        // Honour the configured Languages list (the sole mint path:
+        // TranslationWorker enumerates only via this method). Empty/null
+        // Languages disables translation (previous contract); an absent
+        // primary has no basis for targets. Otherwise targets are the
+        // configured codes minus the primary, normalized and de-duplicated.
+        var normalizedPrimary = WikiLanguageNames.Normalize(primaryLanguage);
+        if (normalizedPrimary.Length == 0 || string.IsNullOrWhiteSpace(Languages))
         {
             return new List<string>();
         }
 
-        return Languages
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(l => l.ToLowerInvariant())
-            .Where(l => !string.Equals(l, primaryLanguage, StringComparison.OrdinalIgnoreCase))
-            .Distinct()
+        return Languages.Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(WikiLanguageNames.Normalize)
+            .Where(code => code.Length > 0 && !string.Equals(code, normalizedPrimary, StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal)
             .ToList();
     }
 

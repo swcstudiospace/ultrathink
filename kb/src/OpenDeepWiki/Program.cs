@@ -387,6 +387,31 @@ try
     var app = builder.Build();
 
     // Configure the HTTP request pipeline.
+    // Map validation ArgumentExceptions (e.g. an explicit non-en-AU wiki
+    // language from an existing API client) to 400 instead of an unhandled 500.
+    app.Use(async (httpContext, next) =>
+    {
+        try
+        {
+            await next();
+        }
+        catch (UnsupportedWikiLanguageException ex)
+        {
+            if (!httpContext.Response.HasStarted)
+            {
+                httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
+                await httpContext.Response.WriteAsJsonAsync(new { error = true, message = ex.Message });
+            }
+            else
+            {
+                // Response already started: status can no longer be changed.
+                // Log and stop instead of rethrowing as an unhandled 500.
+                var logger = httpContext.RequestServices.GetService<ILogger<Program>>();
+                logger?.LogError(ex, "Unsupported wiki language after response started on {Path}", httpContext.Request.Path);
+            }
+        }
+    });
+
     app.UseCors("AllowAll");
 
     // 添加静态文件支持（用于 Skill assets 等）

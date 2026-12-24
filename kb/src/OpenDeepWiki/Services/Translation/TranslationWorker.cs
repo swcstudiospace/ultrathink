@@ -306,9 +306,43 @@ public class TranslationWorker : BackgroundService
                 await repositoryAnalyzer.CleanupWorkspaceAsync(workspace, stoppingToken);
             }
         }
+        catch (UnsupportedWikiLanguageException ex)
+        {
+            // Terminal skip (no retry): route through MarkAsFailedAsync (set
+            // RetryCount to Max-1 so its increment reaches Max and marks
+            // Failed) plus the processing-log audit entry, like generic
+            // failures. Never let a save/log failure escape to the poll loop.
+            stopwatch.Stop();
+            _logger.LogWarning(ex, "Skipping translation task {TaskId}: unsupported target language {TargetLang}", task.Id, task.TargetLanguageCode);
+            try
+            {
+                task.RetryCount = Math.Max(0, task.MaxRetryCount - 1);
+                await translationService.MarkAsFailedAsync(task.Id, ex.Message, CancellationToken.None);
+            }
+            catch (Exception saveEx)
+            {
+                _logger.LogError(saveEx, "Failed to persist skipped translation task {TaskId}", task.Id);
+            }
+
+            if (processingLogService != null)
+            {
+                try
+                {
+                    await processingLogService.LogAsync(
+                        task.RepositoryId,
+                        ProcessingStep.Translation,
+                        $"翻译失败: {task.TargetLanguageCode} - {ex.Message}",
+                        cancellationToken: CancellationToken.None);
+                }
+                catch (Exception logEx)
+                {
+                    _logger.LogError(logEx, "Failed to write processing log for skipped translation task {TaskId}", task.Id);
+                }
+            }
+        }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-            await translationService.MarkAsFailedAsync(task.Id, "Task cancelled", stoppingToken);
+            await translationService.MarkAsFailedAsync(task.Id, "Task cancelled", CancellationToken.None);
             throw;
         }
         catch (Exception ex)
@@ -318,7 +352,7 @@ public class TranslationWorker : BackgroundService
                 "Translation task failed. TaskId: {TaskId}, TargetLang: {TargetLang}, Duration: {Duration}ms",
                 task.Id, task.TargetLanguageCode, stopwatch.ElapsedMilliseconds);
 
-            await translationService.MarkAsFailedAsync(task.Id, ex.Message, stoppingToken);
+            await translationService.MarkAsFailedAsync(task.Id, ex.Message, CancellationToken.None);
 
             if (processingLogService != null)
             {

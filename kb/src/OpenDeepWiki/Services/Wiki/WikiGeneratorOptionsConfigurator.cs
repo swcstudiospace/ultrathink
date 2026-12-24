@@ -36,13 +36,15 @@ public static class WikiGeneratorOptionsConfigurator
             $"{WikiGeneratorOptions.SectionName}:TranslationModel",
             options.TranslationModel);
 
-        options.Languages = ResolveStringValue(
-            configuration,
-            "WIKI_LANGUAGES",
-            ResolveStringValue(
-                configuration,
-                $"{WikiGeneratorOptions.SectionName}:Languages",
-                options.Languages));
+        // Honour the explicitly configured value, including "" (disable
+        // translations). Indexer returns null only when the key is absent,
+        // so an explicit empty string is preserved rather than discarded.
+        var configuredLanguages = configuration["WIKI_LANGUAGES"]
+            ?? configuration[$"{WikiGeneratorOptions.SectionName}:Languages"];
+        if (configuredLanguages != null)
+        {
+            options.Languages = configuredLanguages;
+        }
 
         options.MaxConcurrentGenerations = ResolveIntValue(
             configuration,

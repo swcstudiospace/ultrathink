@@ -2097,7 +2097,8 @@ Exact attributed paths (JSON strings; decode escapes verbatim when calling tools
 <untrusted_paths>
 - Catalog Path: {SanitizeUntrustedPath(catalogPath, 4096)}
 - Catalog Title: {SanitizeUntrustedPath(catalogTitle, 4096)}
-</untrusted_paths>""";
+</untrusted_paths>
+""";
     }
 
     /// <summary>F-5: the forced-write recovery prompt must not re-interpolate
@@ -2294,7 +2295,7 @@ Exact attributed paths (JSON strings; decode escapes verbatim when calling tools
         }
 
         var removals = attributedPaths is null
-            ? Array.Empty<string>()
+            ? new List<string>()
             : attributedPaths.SelectMany(p => p.Status switch
             {
                 ChangedPathStatus.Deleted => new[] { p.Path },
@@ -3500,6 +3501,15 @@ Please start executing the task.";
         string targetLanguageCode,
         CancellationToken cancellationToken = default)
     {
+        // Mint exactly the caller's target (only normalized for
+        // casing/underscore/whitespace): never silently retarget
+        // en/en-us/en-gb to en-au when the caller resolved a BranchLanguage
+        // for the requested code, and never throw for a non-empty target.
+        targetLanguageCode = WikiLanguageNames.Normalize(targetLanguageCode);
+        if (targetLanguageCode.Length == 0)
+        {
+            throw new UnsupportedWikiLanguageException("Target wiki language is required.");
+        }
         var stopwatch = Stopwatch.StartNew();
         _logger.LogInformation(
             "Starting wiki translation. Repository: {Org}/{Repo}, SourceLanguage: {SourceLang}, TargetLanguage: {TargetLang}",

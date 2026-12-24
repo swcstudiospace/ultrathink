@@ -102,7 +102,7 @@ public class UserProfileService : IUserProfileService
         return new UserSettingsDto
         {
             Theme = "system",
-            Language = "zh",
+            Language = OpenDeepWiki.Services.Wiki.WikiLanguageNames.DefaultLanguageCode,
             EmailNotifications = true,
             PushNotifications = false
         };
@@ -123,6 +123,11 @@ public class UserProfileService : IUserProfileService
         user.UpdatedAt = DateTime.UtcNow;
         await _context.SaveChangesAsync();
 
+        settings.Language = OpenDeepWiki.Services.Wiki.WikiLanguageNames.Normalize(settings.Language) switch
+        {
+            "" or "en" or "en-us" or "en-gb" or "en-au" => OpenDeepWiki.Services.Wiki.WikiLanguageNames.DefaultLanguageCode,
+            var other => other
+        };
         return settings;
     }
 
