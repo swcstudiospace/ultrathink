@@ -8,7 +8,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
 
 /** Most source one page is written from; anything larger is split, never truncated. */
@@ -27,8 +27,8 @@ const EXCLUDED =
 /** One tracked source file as git sees it. */
 export interface SourceFile {
 	path: string;
-	/** Git blob id: changes exactly when the content does. */
-	blob: string;
+	/** SHA-256 of the bytes on disk, which are the bytes a page is written from. */
+	digest: string;
 	bytes: number;
 	/** Set when the file is too big for one page: which piece of it this is. */
 	slice?: { index: number; count: number };
@@ -57,13 +57,13 @@ export function listSourceFiles(repoRoot: string): SourceFile[] {
 	});
 	const files: SourceFile[] = [];
 	for (const entry of listing.split("\0")) {
-		const match = /^(100644|100755) ([0-9a-f]+) 0\t([\s\S]+)$/.exec(entry);
-		const blob = match?.[2];
-		const path = match?.[3];
-		if (blob === undefined || path === undefined || !isWikiSource(path)) continue;
-		const bytes = statSync(join(repoRoot, path), { throwIfNoEntry: false })?.size;
+		const path = /^(?:100644|100755) [0-9a-f]+ 0\t([\s\S]+)$/.exec(entry)?.[1];
+		if (path === undefined || !isWikiSource(path)) continue;
+		const full = join(repoRoot, path);
+		const bytes = statSync(full, { throwIfNoEntry: false })?.size;
 		if (bytes === undefined || bytes > MAX_FILE_BYTES) continue;
-		files.push({ path, blob, bytes });
+		const digest = createHash("sha256").update(readFileSync(full)).digest("hex");
+		files.push({ path, digest, bytes });
 	}
 	return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
@@ -141,7 +141,8 @@ export function planModules(
 		if (own.length > 0) modules.push(...paginate(prefix || "(root)", own, pageBytes));
 	};
 	visit("", files);
-	return modules.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+	// Numeric, so page (10/12) follows (9/12) rather than (1/12).
+	return modules.sort((a, b) => a.key.localeCompare(b.key, "en", { numeric: true }));
 }
 
 /** Identity of a page's inputs: it changes when a file is added, removed or edited. */
@@ -149,7 +150,7 @@ export function sourcesHash(module: WikiModule, salt: string): string {
 	const hash = createHash("sha256").update(salt);
 	for (const file of module.files)
 		hash.update(
-			`\0${file.path}\0${file.blob}\0${file.slice?.index ?? 0}/${file.slice?.count ?? 1}`,
+			`\0${file.path}\0${file.digest}\0${file.slice?.index ?? 0}/${file.slice?.count ?? 1}`,
 		);
 	return hash.digest("hex");
 }

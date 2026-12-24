@@ -2,12 +2,14 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * `bun src/wiki/cli.ts --out <dir>`: writes or refreshes the codebase wiki for
- * a checkout with the Muse CLI. Exit 1 when any page failed, so a broken run
- * is visible; pages that did succeed stay written.
+ * a checkout with the Muse CLI. Exit 0: done. Exit 1: some pages failed, and
+ * the index and the other pages are written. Exit 2: bad usage. Exit 3: the
+ * build stopped part way, so `--out` must not be published.
  */
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { createMuseCompleter, type MuseCompleter } from "../muse/complete.ts";
+import { redactSecrets } from "../redact.ts";
 import { buildWiki } from "./build.ts";
 
 const USAGE =
@@ -53,23 +55,34 @@ export async function runWikiCli(
 		print(`openwiki: ${args.error}\n${USAGE}`);
 		return 2;
 	}
-	const complete =
-		completer ??
-		createMuseCompleter({
-			preset: "empty",
-			// Away from the checkout: the page is written from the prompt alone, and
-			// no workspace file or absolute path can leak into it.
-			cwd: tmpdir(),
-			timeoutMs: PAGE_TIMEOUT_MS,
-			...(args.model !== undefined ? { model: args.model } : {}),
+	// A dry run calls no model, so it needs none.
+	const complete: MuseCompleter = args.dryRun
+		? async () => {
+				throw new Error("a dry run calls no model");
+			}
+		: (completer ??
+			createMuseCompleter({
+				preset: "empty",
+				// Away from the checkout: the page is written from the prompt alone, and
+				// no workspace file or absolute path can leak into it.
+				cwd: tmpdir(),
+				timeoutMs: PAGE_TIMEOUT_MS,
+				...(args.model !== undefined ? { model: args.model } : {}),
+			}));
+	let report: Awaited<ReturnType<typeof buildWiki>>;
+	try {
+		report = await buildWiki({
+			repoRoot: resolve(args.repo),
+			outDir: resolve(args.out),
+			complete,
+			dryRun: args.dryRun,
+			...(args.maxPages !== undefined ? { maxPages: args.maxPages } : {}),
 		});
-	const report = await buildWiki({
-		repoRoot: resolve(args.repo),
-		outDir: resolve(args.out),
-		complete,
-		dryRun: args.dryRun,
-		...(args.maxPages !== undefined ? { maxPages: args.maxPages } : {}),
-	});
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		print(`openwiki: build stopped: ${redactSecrets(message).slice(0, 500)}`);
+		return 3;
+	}
 	const verb = args.dryRun ? "would write" : "wrote";
 	print(
 		`openwiki: ${verb} ${report.written.length}, unchanged ${report.unchanged.length}, removed ${report.removed.length}, deferred ${report.deferred.length}, failed ${report.failed.length}`,

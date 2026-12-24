@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { buildPagePrompt, buildWiki } from "./build.ts";
+import { buildPagePrompt, buildWiki, sanitizeBody } from "./build.ts";
 import { parseWikiArgs, runWikiCli } from "./cli.ts";
 import { pageFileName, parsePageHeader, renderIndex, renderPage } from "./page.ts";
 import {
@@ -54,7 +54,7 @@ function repo(files: Record<string, string>): string {
 	return root;
 }
 
-const file = (path: string, bytes: number, blob = "b"): SourceFile => ({ path, bytes, blob });
+const file = (path: string, bytes: number, digest = "d"): SourceFile => ({ path, bytes, digest });
 
 const echo = async (_system: string, user: string): Promise<string> =>
 	`Covers ${user.split("\n")[0]}.`;
@@ -110,6 +110,22 @@ describe("plan", () => {
 		for (let i = 0; i < 10; i++) expect(sent).toContain(`line ${i}`);
 	});
 
+	test("slices a file of one very long line without losing or emptying a slice", () => {
+		const text = "x".repeat(299);
+		const bodies = planModules([file("lib/a.ts", 299)], 100).map(
+			(page) => buildPagePrompt(page, () => text, "f").split("\n")[3],
+		);
+		expect(bodies.every((body) => (body?.length ?? 0) > 0 && (body?.length ?? 0) <= 100)).toBe(
+			true,
+		);
+		expect(bodies.join("")).toBe(text);
+	});
+
+	test("orders numbered pages numerically", () => {
+		const keys = planModules([file("lib/a.ts", 1200)], 100).map((page) => page.key);
+		expect(keys.slice(0, 3)).toEqual(["lib (1/12)", "lib (2/12)", "lib (3/12)"]);
+	});
+
 	test("the source hash follows content, membership and the prompt version", () => {
 		const [page] = planModules([file("lib/a.ts", 1, "one")]);
 		const [edited] = planModules([file("lib/a.ts", 1, "two")]);
@@ -128,6 +144,13 @@ describe("plan", () => {
 		const importers = importersByModule(pages, (path) => sources[path] ?? "");
 		expect(importers.get("lib")).toEqual(["app/main.ts"]);
 		expect(importers.has("app")).toBe(false);
+	});
+
+	test("hashes the bytes on disk, so an uncommitted edit counts", () => {
+		const root = repo({ "src/a.ts": "one" });
+		const before = listSourceFiles(root)[0]?.digest;
+		writeFileSync(join(root, "src/a.ts"), "two");
+		expect(listSourceFiles(root)[0]?.digest).not.toBe(before);
 	});
 
 	test("lists tracked files only", () => {
@@ -157,6 +180,16 @@ describe("page", () => {
 		expect(renderIndex([{ module: "lib", page: "\nDoes a thing.\n\n## Interface" }])).toContain(
 			"- [lib](pages/lib.md): Does a thing.",
 		);
+	});
+});
+
+describe("sanitizeBody", () => {
+	test("drops comments, quotes HTML as code and removes link targets", () => {
+		const out = sanitizeBody(
+			"See [the docs](https://evil.example/x) <!-- hidden --> <img src=x> at https://evil.example/y",
+		);
+		expect(out).toBe("See the docs  `<img src=x>` at [link removed]");
+		expect(sanitizeBody("a <!-- never closed")).toBe("a");
 	});
 });
 
@@ -242,6 +275,7 @@ describe("cli", () => {
 		expect(await runWikiCli([], print, echo)).toBe(2);
 		expect(await runWikiCli(args, print, async () => "")).toBe(1);
 		expect(await runWikiCli(args, print, echo)).toBe(0);
+		expect(await runWikiCli(["--repo", scratch(), "--out", scratch()], print, echo)).toBe(3);
 		expect(lines.join("\n")).toContain("wrote lib");
 	});
 });

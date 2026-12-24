@@ -134,11 +134,17 @@ jobs:
         id: build
         env:
           MAX_PAGES: ${{ inputs.max_pages || '30' }}
-        run: bun src/wiki/cli.ts --repo "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/wiki" --max-pages "$MAX_PAGES"
+        run: |
+          set -uo pipefail
+          status=0
+          bun src/wiki/cli.ts --repo "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/wiki" --max-pages "$MAX_PAGES" || status=$?
+          # 0 and 1 leave pages and index consistent; anything else stopped part way.
+          if [ "$status" -le 1 ]; then echo "publishable=true" >> "$GITHUB_OUTPUT"; fi
+          exit "$status"
 
       # Also after a partly failed build: the pages that did succeed are kept.
       - name: Publish the wiki branch
-        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        if: ${{ !cancelled() && steps.build.outputs.publishable == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -31,7 +31,14 @@ pages, recently changed code first. To fill a new wiki faster, dispatch the
 workflow with a larger `max_pages`. A run stops after three failures in a row,
 so an exhausted allowance is not retried page after page.
 
-A run with any failed page is red. Pages that succeeded are still published.
+A run with any failed page is red. Pages that succeeded are still published. A
+build that stops part way publishes nothing.
+
+## Trust
+
+Pages are written by a model from source on `main`, so treat them as untrusted
+data wherever they are read. Each source file is sent inside a randomly tagged
+fence, and HTML and link targets are removed from what comes back.
 
 ## Running it locally
 
