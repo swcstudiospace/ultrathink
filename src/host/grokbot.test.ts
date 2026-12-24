@@ -1613,6 +1613,19 @@ describe("grok-bot answers", () => {
 		expect(verifyOriginSeal(saved, stem, stateDir)).toBe(true);
 		expect(saved.result.xml).toContain("JSON lines");
 		expect(saved.result.xml).not.toContain("PLANTED");
+
+		// Unverified: companion content is never taken, and prior xml/answers prune to live only.
+		const tampered = { ...saved, originSeal: undefined, result: { ...saved.result, xml: "<TAMPERED/>" } } as SessionRecord;
+		writeFileSync(statePath, JSON.stringify(tampered));
+		writeFileSync(xmlPath, "<PLANTED/>\n");
+		recordAnswers(statePath, parseAnswersInput({ q1: "JSONL again" }));
+		const pruned = JSON.parse(readFileSync(statePath, "utf8")) as SessionRecord;
+		expect(pruned.originSeal).toBeUndefined();
+		expect(pruned.result.xml).not.toContain("PLANTED");
+		expect(pruned.result.xml).not.toContain("TAMPERED");
+		expect(pruned.result.xml).toContain("JSONL again");
+		expect(pruned.clarifications?.map((c) => c.answer)).toEqual(["JSONL again"]);
+		expect(readFileSync(xmlPath, "utf8")).not.toContain("PLANTED");
 	}, 30000);
 
 	test("folds Ming's replies into the clarifications, the spec and later prompts", async () => {

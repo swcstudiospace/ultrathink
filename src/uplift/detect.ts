@@ -226,7 +226,7 @@ export function decideUplift(
 
 	// `uplift:` is the user overriding the guards: a command-shaped or already-uplifted prompt is redone on request.
 	if (!force) {
-		if (isCommandPrompt(text)) return { action: "skip", reason: "command" };
+		if (isCommandPrompt(typed)) return { action: "skip", reason: "command" };
 		if (isAlreadyUplifted(typed)) return { action: "skip", reason: "already-uplifted" };
 		if (referencesPlannedGraph(typed)) return { action: "skip", reason: "graph-reference" };
 	}

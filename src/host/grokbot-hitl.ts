@@ -77,19 +77,24 @@ export function recordAnswers(
 				else byQuestion[key] = value;
 			}
 			if (unknownIds.length > 0) return { matched: [], unknownIds, list: existing };
-			const { list, matched } = applyAnswers(
-				existing,
-				undefined,
-				{ answers: byQuestion, ...(input.response ? { response: input.response } : {}) },
-				now,
-			);
 			const xmlPath = statePath.replace(/\.json$/, ".xml");
 			const stem = stemOfPath(statePath);
 			const anchorKey = anchorKeyForStateDir(dirname(dirname(statePath)));
 			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
-			// The seal does not cover the companion file, so a record about to be resealed never takes its content.
-			const currentXml =
-				!verified && existsSync(xmlPath) ? readFileSync(xmlPath, "utf8") : record.result.xml;
+			// Strip-detection (uniform with hooks/answers.ts): in a key-present
+			// dir an unverified record prunes to only the live answers; prior
+			// clarifications and result.xml drop instead of being carried.
+			const prune = anchorKey !== null && anchorKey !== undefined && !verified;
+			const { list, matched } = applyAnswers(
+				prune ? [] : existing,
+				undefined,
+				{ answers: byQuestion, ...(input.response ? { response: input.response } : {}) },
+				now,
+			);
+			// Never take the companion .xml file as currentXml: it is
+			// unauthenticated and not covered by the seal, in both the
+			// verified and unverified cases (parity with hooks/answers.ts).
+			const currentXml = prune ? "" : record.result.xml;
 			const xml = injectClarificationsXml(currentXml, list).trimEnd();
 			const next: SessionRecord = {
 				...record,

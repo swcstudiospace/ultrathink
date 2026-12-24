@@ -265,6 +265,9 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 	test("a cut-off root holding a complete nested root stays unclosed_root", () => {
 		const reply = `<BUILD_PROMPT><CONTEXT>c</CONTEXT><BUILD_PROMPT>${FULL_CHILDREN}</BUILD_PROMPT>`;
 		expect(checkUpliftXml(reply, "o")).toEqual({ ok: false, reason: "unclosed_root" });
+		// No intervening close: directly nested inner root is still cut-off outer.
+		const direct = `<BUILD_PROMPT><BUILD_PROMPT>${FULL_CHILDREN}</BUILD_PROMPT>`;
+		expect(checkUpliftXml(direct, "o")).toEqual({ ok: false, reason: "unclosed_root" });
 	});
 
 	test("an unclosed known root is truncated, whatever it carries", () => {

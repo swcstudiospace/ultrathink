@@ -169,6 +169,23 @@ describe("evaluateFlowHook", () => {
 		expect(h.fetchCalls).toBe(0);
 	});
 
+	test("a shell output with only one of stdout/stderr empty is still skipped empty", async () => {
+		for (const tool_response of [{ stdout: "" }, { stderr: "" }, { stdout: "", interrupted: false }]) {
+			const h = harness({ ULTRATHINK_OPENROUTER_KEY: OPENROUTER_KEY }, openRouterAnswer);
+			await evaluateFlowHook(
+				{
+					session_id: "s1",
+					tool_name: "Bash",
+					tool_input: { command: "gsd-execute-phase 3" },
+					tool_response,
+				},
+				h.deps,
+			);
+			expect(noteOf(h.lines)).toBe("Jev · skipped · empty output. Not an approval.");
+			expect(h.fetchCalls).toBe(0);
+		}
+	});
+
 	test("a cached success is replayed without a request and without a second record", async () => {
 		const h = harness({ ULTRATHINK_OPENROUTER_KEY: OPENROUTER_KEY }, openRouterAnswer);
 		await evaluateFlowHook(GSD, h.deps);

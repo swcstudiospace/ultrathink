@@ -12,7 +12,7 @@ afterEach(() => {
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-test("answering keeps the spec and earlier answers of a record whose seal no longer verifies", async () => {
+test("answering prunes an unverified record to only the live answers", async () => {
 	const root = mkdtempSync(join(tmpdir(), "ut-answers-"));
 	dirs.push(root);
 	const stateDir = join(root, "state");
@@ -64,9 +64,11 @@ test("answering keeps the spec and earlier answers of a record whose seal no lon
 	expect(await proc.exited).toBe(0);
 
 	const xml = readFileSync(sessionPath(stateDir, "s1").replace(/\.json$/, ".xml"), "utf8");
-	expect(xml).toContain("tracked scope");
+	expect(xml).not.toContain("tracked scope");
+	expect(xml).not.toContain("sealed scope");
 	expect(xml).toContain("Postgres");
 	const saved = readSession(stateDir, "s1");
-	expect(saved?.clarifications?.map((c) => c.answer)).toEqual(["none", "Postgres"]);
+	expect(saved?.result.xml).not.toContain("tracked scope");
+	expect(saved?.clarifications?.map((c) => c.answer)).toEqual(["Postgres"]);
 	expect(saved?.originSeal).toBeUndefined();
 });

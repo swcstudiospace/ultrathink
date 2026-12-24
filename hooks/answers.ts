@@ -57,19 +57,32 @@ async function main(): Promise<void> {
 			const existing: Clarification[] = Array.isArray(record.clarifications)
 				? record.clarifications
 				: [];
-			const applied = applyAnswers(existing, input.tool_input, input.tool_response, Date.now());
+			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
+			// Strip-detection (uniform with hook.ts/omp.ts): in a key-present
+			// dir an unverified record is indistinguishable from a
+			// tampered/stripped-seal one, so prune to only the live answers:
+			// prior clarifications and result.xml are dropped, never carried
+			// into the written record or companion file. Only a no-key
+			// unverified record carries, honestly unsealed.
+			const prune = anchorKey !== null && anchorKey !== undefined && !verified;
+			const applied = applyAnswers(
+				prune ? [] : existing,
+				input.tool_input,
+				input.tool_response,
+				Date.now(),
+			);
 			matched = applied.matched;
 			// F-11: the seal covers result.xml in the JSON record, not the
 			// unauthenticated companion file; never carry companion content
 			// into a resealed record. The companion is written back below.
-			const xml = injectClarificationsXml(record.result?.xml ?? "", applied.list).trimEnd();
+			const xml = injectClarificationsXml(
+				prune ? "" : (record.result?.xml ?? ""),
+				applied.list,
+			).trimEnd();
 			writeFileAtomic(xmlPath, `${xml}\n`);
 			const next = { ...record, result: { ...record.result, xml }, clarifications: applied.list };
-			// F-7: clarifications are MAC-covered, so re-stamp over the new
-			// answers only when the prior seal verifies. An unverified record keeps
-			// its plan and earlier answers and is written unsealed: dropping them
-			// would protect no seal and only destroy the spec.
-			if (!verifyOriginSealWithKey(anchorKey, record, stem)) {
+			// Re-stamp only over a verified record; anything else stays unsealed.
+			if (!verified) {
 				const { originSeal: _droppedSeal, ...preserved } = record;
 				return { ...preserved, result: next.result, clarifications: applied.list };
 			}
