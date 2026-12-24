@@ -3,9 +3,9 @@
  * Event payloads are translated in, replacements are translated back to the shapes omp applies
  * (`{ content: [...] }` for a tool result, `{ input }` for a tool call, `{ systemPrompt }` for the prompt).
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { CoreDeps } from "../core.ts";
 import { isValidSessionId, type TokenSavingsSnapshot } from "../ledger.ts";
 import {
@@ -168,9 +168,53 @@ function rtkExtensionPresent(cwd: string): boolean {
 	}
 }
 
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** omp's profile name syntax: no separators, so a profile cannot leave `profiles/`. */
+const PROFILE_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+/** The environment this process was started with. omp merges a project's `.env` into `process.env` later, never into this. Empty where procfs is unavailable. */
+function readLaunchEnv(): Env {
+	const env: Record<string, string> = {};
+	try {
+		for (const entry of readFileSync("/proc/self/environ", "utf8").split("\0")) {
+			const separator = entry.indexOf("=");
+			if (separator > 0) env[entry.slice(0, separator)] = entry.slice(separator + 1);
+		}
+	} catch {
+		// no override can be verified, so a set one is refused
+	}
+	return env;
+}
+
+/**
+ * True when `rtk.ts` is in the user-level extensions directory omp resolves (profile, PI_CONFIG_DIR,
+ * PI_CODING_AGENT_DIR). A project's extension never counts, and a directory override counts only when
+ * omp was started with it, so a checkout's `.env` cannot point detection at its own files.
+ */
+function rtkExtensionInstalled(launch: Env): boolean {
+	try {
+		const { OMP_PROFILE, PI_PROFILE, PI_CONFIG_DIR, PI_CODING_AGENT_DIR } = process.env;
+		const requested = (OMP_PROFILE ?? PI_PROFILE)?.trim();
+		const profile = requested === "default" ? undefined : requested;
+		if (profile && !PROFILE_NAME.test(profile)) return false;
+		if (PI_CONFIG_DIR && PI_CONFIG_DIR !== launch.PI_CONFIG_DIR) return false;
+		// A named profile ignores the agent-dir override, as omp does.
+		const override = profile ? undefined : PI_CODING_AGENT_DIR;
+		if (override && (override !== launch.PI_CODING_AGENT_DIR || !isAbsolute(override)))
+			return false;
+		const configRoot = join(homeDir(), PI_CONFIG_DIR || ".omp");
+		const agentDir =
+			override || join(configRoot, ...(profile ? ["profiles", profile] : []), "agent");
+		return statSync(join(agentDir, "extensions", "rtk.ts")).isFile();
+	} catch {
+		return false;
+	}
+}
+
 /** Core dependencies that depend on omp's installation layout. */
-export function ompCoreDeps(): CoreDeps {
-	return { rtkExtensionPresent };
+export function ompCoreDeps(launch: Env = readLaunchEnv()): CoreDeps {
+	return { rtkExtensionPresent, rtkExtensionInstalled: () => rtkExtensionInstalled(launch) };
 }
 
 /**
