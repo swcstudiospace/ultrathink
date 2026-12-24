@@ -569,6 +569,53 @@ describe("omp phase strict opt-in (E6)", () => {
 		).toThrow(InvalidTransitionError);
 		expect(readRecord(root).humanItems).toEqual([]);
 	});
+
+	test("repeated GSD prompts record no refused HTIL opens; a caller that asks for them gets them", () => {
+		const root = newRoot();
+		const project = newRoot();
+		openLoop(root);
+		const phases = join(project, ".planning", "phases");
+		mkdirSync(join(phases, "01-core"), { recursive: true });
+		writeFileSync(
+			join(phases, "01-core", "VERIFICATION.md"),
+			"---\nstatus: human_needed\n---\nCheck.\n",
+		);
+		const prompt = () =>
+			recordGsdPhase({
+				stateDir: root,
+				cwd: project,
+				sessionId: SESSION,
+				prompt: DISCUSS,
+				plan: { context: "plan", view: llmView() },
+				now: KILL_AT,
+			});
+		const refusedOpens = () =>
+			(readRecord(root).transitions ?? []).filter(
+				(entry) => entry.traceId === `${SESSION}:open(HTIL)` && !entry.accepted,
+			);
+		prompt();
+		prompt();
+		expect(readRecord(root).humanItems).toHaveLength(1);
+		expect(refusedOpens()).toEqual([]);
+		openHtilEntries(
+			project,
+			SESSION,
+			fileStore(join(root, "phase-loop")),
+			{},
+			{ at: KILL_AT, traceId: `${SESSION}:open(HTIL)`, recordRefusals: true },
+		);
+		expect(refusedOpens()).toHaveLength(1);
+	});
+
+	test("shutdown after a shipped loop reports nothing and writes nothing", () => {
+		const root = newRoot();
+		completeLoop(root);
+		const before = readFileSync(recordPath(root), "utf8");
+		const session = { stateDir: root, sessionId: SESSION, at: KILL_AT };
+		expect(pauseSessionPhases(session)).toEqual({ kind: "none" });
+		expect(killSessionPhases(session)).toEqual({ kind: "none" });
+		expect(readFileSync(recordPath(root), "utf8")).toBe(before);
+	});
 });
 
 describe("restoreSessionPhases signals", () => {

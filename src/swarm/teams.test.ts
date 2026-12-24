@@ -566,13 +566,16 @@ describe("planLanes", () => {
 			writeFileSync(join(full, name, "SKILL.md"), `# ${name}\n`);
 		}
 		const dir = join(full, "how");
+		const workerDir = join(full, "poteto-mode");
+		mkdirSync(workerDir, { recursive: true });
+		writeFileSync(join(workerDir, "worker.md"), "# worker\n");
 		const [lane] = planLanes(["build it"], {
 			...baseOpts("/s"),
 			poteto: true,
 			potetoSkillDir: join(full, "poteto-mode"),
 		});
-		expect(lane!.laneBrief.split("\n")[0]).toBe(potetoWorkerFirstLine(dir));
-		expect(lane!.laneBrief.split("\n")[0]).toBe(`Read ${dir}/worker.md before anything else.`);
+		expect(lane!.laneBrief.split("\n")[0]).toBe(potetoWorkerFirstLine(workerDir));
+		expect(existsSync(join(workerDir, "worker.md"))).toBe(true);
 		expect(lane!.laneBrief).toContain(`${dir}/SKILL.md`);
 		expect(lane!.laneBrief).toContain("build it");
 		expect(lane!.brief).toBe("build it");
@@ -598,7 +601,7 @@ describe("planLanes", () => {
 		// Lane 1 rotates to discuss: exact-match-first resolves the how skill,
 		// never the poteto dir fallback.
 		expect(lane!.laneBrief.split("\n")[0]).toBe(
-			`Read ${skillsDir}/how/worker.md before anything else.`,
+			`Read ${skillsDir}/poteto-mode/worker.md before anything else.`,
 		);
 		expect(lane!.laneBrief).toContain(`Graph ID: ${GRAPH}`);
 		expect(lane!.laneBrief).toContain(`${skillsDir}/how/SKILL.md`);
@@ -625,7 +628,7 @@ describe("planLanes", () => {
 		});
 		// Lane 1 rotates to the discuss stage, not the poteto dir.
 		expect(lane!.laneBrief.split("\n")[0]).toBe(
-			`Read ${skillsDir}/how/worker.md before anything else.`,
+			`Read ${skillsDir}/poteto-mode/worker.md before anything else.`,
 		);
 		expect(lane!.laneBrief).toContain(`${skillsDir}/how/SKILL.md`);
 		expect(lane!.laneBrief).toContain("build it");
@@ -681,10 +684,11 @@ describe("planLanes", () => {
 			potetoSkillDir: join(skillsDir, "poteto-mode"),
 		});
 		const stages = ["discuss", "plan", "execute", "review"] as const;
-		expect(plans.map((lane) => lane.laneBrief.split("\n")[0])).toEqual(
-			stages.map(
-				(stage) => `Read ${skillsDir}/${STAGE_SKILLS[stage][0]!}/worker.md before anything else.`,
-			),
+		expect(plans.map((lane) => lane.laneBrief.split("\n").slice(0, 2))).toEqual(
+			stages.map((stage) => [
+				`Read ${skillsDir}/poteto-mode/worker.md before anything else.`,
+				`Skill: ${skillsDir}/${STAGE_SKILLS[stage][0]!}/SKILL.md`,
+			]),
 		);
 	});
 
@@ -721,7 +725,7 @@ describe("planLanes", () => {
 		});
 		const block = requiredWorkbooksBlock(workbooks);
 		expect(lane!.laneBrief.split("\n")[0]).toBe(
-			`Read ${skillsDir}/how/worker.md before anything else.`,
+			`Read ${skillsDir}/poteto-mode/worker.md before anything else.`,
 		);
 		expect(lane!.laneBrief).toContain(block);
 		for (const path of [
