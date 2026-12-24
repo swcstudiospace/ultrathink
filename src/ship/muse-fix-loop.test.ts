@@ -667,6 +667,23 @@ describe("fixMuseFindings verified-code freeze + batching (fix-loop-overtake DES
 		expect(calls.filter((argv) => argv[0] === "git" && argv.includes("commit"))).toHaveLength(1);
 	});
 
+	test.each([" M .gitignore\0?? .env\0", "?? certs/.gitignore\0?? certs/dev.key\0"])(
+		"touches nothing when the fixer changed an ignore file (%j)",
+		async (changed) => {
+			const { run, calls } = freezeRun({ statuses: [changed] });
+			const result = await fixMuseFindings({
+				...freezeInput,
+				run,
+				findings: [{ body: "src/x.ts: unchecked input", path: "src/x.ts" }],
+			});
+			expect(result).toMatchObject({ ok: false });
+			const mutations = calls.filter((argv) =>
+				["restore", "clean", "add", "commit"].some((verb) => argv.includes(verb)),
+			);
+			expect(mutations).toEqual([]);
+		},
+	);
+
 	test("commits nothing when every fixer edit is outside the findings (FM-2)", async () => {
 		const { run, calls } = freezeRun({ statuses: [" M src/other.ts\0", ""] });
 		const result = await fixMuseFindings({

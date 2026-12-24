@@ -300,9 +300,20 @@ export async function fixMuseFindings(input: {
 	if (!fixer) {
 		return failed(`fixer failed on all transports: ${failures.join("; ")}`);
 	}
-	const status = run(["git", "status", "--porcelain=v1", "-z"], { cwd: input.cwd, timeoutMs });
+	// Every untracked file is listed, so a .gitignore inside a new directory is seen.
+	const status = run(["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"], {
+		cwd: input.cwd,
+		timeoutMs,
+	});
 	if (status.exitCode !== 0) return failed(`git status failed: ${status.stderr}`);
 	if (!status.stdout.trim()) return { ok: true, headSha: input.headSha, committed: false, fixer };
+	// Ignored files are safe from the clean and add below only while they stay
+	// ignored, so stop before either when the fixer touched an ignore file.
+	if (porcelainZPaths(status.stdout).some((path) => /(^|\/)\.gitignore$/.test(path))) {
+		return failed(
+			"fixer changed a .gitignore, which could expose ignored files to deletion or commit; review the change by hand",
+		);
+	}
 	// Verified-code freeze (fix-loop-overtake DESIGN §2.2, FM-2): the round's
 	// editable file set is the set of files its findings name. Any other path
 	// the fixer touched is reverted before commit, so code a completed round
