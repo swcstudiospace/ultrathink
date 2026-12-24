@@ -189,9 +189,18 @@ function mergeMoments(old: TeachableMoment, fresh: TeachableMoment): TeachableMo
 		body: better ? fresh.body : old.body,
 		description: better && fresh.description !== "" ? fresh.description : old.description,
 		sourcePhase: old.sourcePhase || fresh.sourcePhase,
-		sourceArtifacts: unique([...old.sourceArtifacts, ...fresh.sourceArtifacts], {
-			max: MAX_LIST_ITEMS,
-		}),
+		// A blocked candidate keeps a trail of its discarded wording here, so
+		// the diagnostic text is not lost when it cannot rewrite a reviewed lesson.
+		sourceArtifacts: unique(
+			[
+				...old.sourceArtifacts,
+				...fresh.sourceArtifacts,
+				...(!better && fresh.body !== old.body
+					? [`candidate-sighting: ${collapseWhitespace(fresh.body).slice(0, 300)}`]
+					: []),
+			],
+			{ max: MAX_LIST_ITEMS },
+		),
 		tags: unique([...old.tags, ...fresh.tags], { max: MAX_TAGS }),
 		relatedIds: unique([...old.relatedIds, ...fresh.relatedIds], { max: MAX_LIST_ITEMS }),
 		status,

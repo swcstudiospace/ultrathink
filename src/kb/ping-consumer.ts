@@ -19,8 +19,8 @@
  *
  * Phase 191, KB-42-02.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createEmbedClient, resolveEmbedConfig, type EmbedClient } from "./embed.ts";
 import { applyGeneration, readGenerationPointer } from "./generations.ts";
 import type { PingChangedPath } from "./ping-envelope.ts";
@@ -89,7 +89,7 @@ export interface DrainDeps {
 	git?: PingGitRunner;
 	/** Clone source for the managed mirror (`<dir>/.kb-pings/mirrors/<slug>`); default from the manifest. */
 	repoUrlFor?: (repo: string) => string | null;
-	/** Repos manifest holding clone URLs; defaults to `kb/repos.json` under the working directory. */
+	/** Repos manifest holding clone URLs; defaults to `kb/repos.json` under the KB dir. */
 	manifestPath?: string;
 	/** Embed client for the real generation stack; default built from `env`. */
 	embed?: EmbedClient;
@@ -137,8 +137,14 @@ export const defaultGitRunner: PingGitRunner = {
 			timeout: GIT_TIMEOUT_MS,
 			env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
 		});
+		if (proc.exitCode === null) {
+			throw new Error(`git ${args.join(" ")} timed out after ${GIT_TIMEOUT_MS}ms`);
+		}
 		if (proc.exitCode !== 0) {
-			throw new Error(`git ${args.join(" ")} failed: ${proc.stderr.toString().trim()}`);
+			const detail = proc.stderr.toString().trim();
+			throw new Error(
+				`git ${args.join(" ")} failed (exit ${proc.exitCode})${detail ? `: ${detail}` : ""}`,
+			);
 		}
 		return proc.stdout.toString();
 	},
@@ -162,7 +168,14 @@ function ensureRepoMirror(
 	const worktree = join(mirrorDir, slug);
 	mkdirSync(mirrorDir, { recursive: true });
 	if (!existsSync(bare)) {
-		git.run(mirrorDir, ["clone", "--bare", "--", repoUrl, bare]);
+		try {
+			git.run(mirrorDir, ["clone", "--bare", "--", repoUrl, bare]);
+		} catch (error) {
+			// A failed/timed-out clone leaves a partial mirror; remove it so the
+			// next tick clones fresh instead of treating it as existing.
+			rmSync(bare, { recursive: true, force: true });
+			throw error;
+		}
 	}
 	git.run(bare, ["fetch", "--quiet", "origin", "+refs/heads/*:refs/remotes/origin/*"]);
 	if (!existsSync(worktree)) {
@@ -286,22 +299,15 @@ export async function drainPings(
 	for (const repo of repos) {
 		const plan = planDrain(queue, repo);
 		if (plan === null) continue;
-		const pointer = stack.readGenerationPointer(dir);
-		if (pointer === null || pointer.repo !== repo) {
-			// No generation chain for this repo. Bootstrapping is out of scope
-			// here (SC3 - pings never trigger a first full build); leave queued.
-			skipped.push(repo);
-			continue;
-		}
-		const base = pointer.headSha;
+		// Ensure/fetch the mirror FIRST (§3.1 managed bare mirror + worktree,
+		// clone-on-first-use) so base/target are judged against a fresh mirror:
+		// a stale mirror may have force-moved the target SHA. No manifest URL
+		// (private repo not wired) → leave queued; pings never force ingestion.
 		let repoRoot = deps.repoRootFor?.(repo) ?? null;
 		if (repoRoot === null || !existsSync(repoRoot)) {
-			// §3.1: maintain the managed bare mirror + worktree, clone-on-first-use
-			// from the repos manifest. No manifest URL (private repo not wired) →
-			// leave queued; pings never force an ingestion path.
 			const url =
 				deps.repoUrlFor?.(repo) ??
-				repoUrlFromManifest(deps.manifestPath ?? resolve("kb", "repos.json"), repo);
+				repoUrlFromManifest(deps.manifestPath ?? join(dir, "kb", "repos.json"), repo);
 			if (url === null) {
 				skipped.push(repo);
 				continue;
@@ -318,6 +324,23 @@ export async function drainPings(
 				continue;
 			}
 		}
+		// Base chain: the live pointer when it names this repo, else the queue's
+		// lastApplied ledger (callers that wired a repoRoot before any pointer
+		// exists). Neither → no generation chain; bootstrapping is out of scope
+		// (SC3 - pings never trigger a first full build); leave queued.
+		const livePointer = stack.readGenerationPointer(dir);
+		const fallback = queue.lastApplied(repo);
+		const pointer: PingPointer | null =
+			livePointer !== null && livePointer.repo === repo
+				? livePointer
+				: fallback !== null
+					? { repo, currentGeneration: fallback.generation, headSha: fallback.lastAppliedSha }
+					: null;
+		if (pointer === null) {
+			skipped.push(repo);
+			continue;
+		}
+		const base = pointer.headSha;
 		if (base === plan.target.mergeSha) {
 			// Pointer already at target (manual apply / earlier success): terminal no-op.
 			markRecords(dir, [
@@ -461,15 +484,29 @@ export async function drainPingsIfWired(
 	deps: DrainDeps = { log: () => undefined },
 ): Promise<DrainOutcome> {
 	try {
+		// Build the embed client once, only when queued work exists, so an idle
+		// queue never needs one. A config failure here is an unwired-safe skip
+		// (log + failed, records stay queued) - never a per-repo apply failure
+		// that would write incidents/counters.
+		let embed = deps.embed ?? null;
+		if (embed === null && loadQueue(dir).all().some((record) => record.status === "queued")) {
+			try {
+				embed = createEmbedClient(resolveEmbedConfig(deps.env ?? process.env));
+			} catch (error) {
+				deps.log({
+					event: "ping-apply-fail",
+					repo: "*",
+					error: error instanceof Error ? error.message : String(error),
+				});
+				return { status: "failed" };
+			}
+		}
 		return await drainPings(
 			dir,
 			{
 				readGenerationPointer,
-				// The embed client is built per apply so an idle queue never needs one.
 				applyGeneration: async (target, opts) =>
-					applyGeneration(target, opts, {
-						embed: deps.embed ?? createEmbedClient(resolveEmbedConfig(deps.env ?? process.env)),
-					}),
+					applyGeneration(target, opts, { embed: embed as EmbedClient }),
 			},
 			deps,
 		);

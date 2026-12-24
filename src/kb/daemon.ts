@@ -917,7 +917,8 @@ export class Daemon {
 		if (this.pending) {
 			this.pending = false;
 			const parked = outcome.outcome === "failed" && (readDaemonState(this.dir)?.parked ?? false);
-			if (!parked) return this.runOnce();
+			// Run the coalesced follow-up, but this call's caller observes THIS run's outcome.
+			if (!parked) await this.runOnce();
 		}
 		return outcome;
 	}

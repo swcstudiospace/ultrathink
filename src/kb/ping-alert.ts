@@ -221,6 +221,16 @@ export async function raiseLinearApplyFailure(
 			id: parentId,
 		});
 		const teamId = (parent.issue as { team?: { id?: string } } | undefined)?.team?.id;
+		if (teamId === undefined || teamId === "") {
+			// Parent lookup failed (wrong/deleted parentId): never attempt create
+			// with an undefined teamId, which would mask the real cause.
+			return {
+				raised: false,
+				degraded: `linear-parent-lookup-failed: parent ${parentId} has no team`,
+				issueId: null,
+				deduped: false,
+			};
+		}
 		const created = await call(
 			`mutation KbPingCreate($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id title } } }`,
 			{

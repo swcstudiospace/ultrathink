@@ -1270,5 +1270,7 @@ describe("captureMoment: candidate repeats of a reviewed lesson", () => {
 			status: "confirmed",
 			occurrences: 2,
 		});
+		// The discarded candidate wording survives as a trail, not a rewrite.
+		expect(repeat.moment.sourceArtifacts).toContain("candidate-sighting: unreviewed body");
 	});
 });

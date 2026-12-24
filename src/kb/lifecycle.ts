@@ -696,12 +696,12 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 		});
 		const newLocalPaths = new Set(entries.map((entry) => entry.localPath));
 		// Only docs a previous sync wrote are ours to delete. A state file from
-		// before `docHashes` cannot say which, so all its markdown counts.
+		// before `docHashes` cannot say which files it wrote, so nothing is
+		// deleted on that upgrade (hand-written markdown in a shared/manual dir
+		// must survive); the new state written below records ownership.
 		const owned = existingState?.docHashes;
-		const legacy =
-			existingState !== null && existingState.repos === undefined && owned === undefined;
 		const removedDocs = listLocalDocs(dir).filter(
-			(rel) => !newLocalPaths.has(rel) && (legacy || (owned !== undefined && rel in owned)),
+			(rel) => !newLocalPaths.has(rel) && owned !== undefined && Object.hasOwn(owned, rel),
 		);
 		let indexDiffers = true;
 		try {
@@ -757,6 +757,24 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 		};
 		writeFileAtomically(join(dir, KB_INDEX_FILE), indexContent);
 		writeFileAtomically(join(dir, KB_STATE_FILE), `${JSON.stringify(state, null, "\t")}\n`);
+		// A successful single-repo sync clears this repo from a parent multi-repo
+		// registry's `failed` list, so computeStatus does not stay stale forever.
+		try {
+			const registryPath = join(dirname(dir), KB_STATE_FILE);
+			const parsed = asRecord(JSON.parse(readFileSync(registryPath, "utf8")) as unknown);
+			if (
+				parsed !== null &&
+				Array.isArray(parsed.repos) &&
+				Array.isArray(parsed.failed) &&
+				parsed.failed.includes(deps.repo)
+			) {
+				parsed.failed = parsed.failed.filter((repo) => repo !== deps.repo);
+				if (parsed.failed.length === 0) delete parsed.failed;
+				writeFileAtomically(registryPath, `${JSON.stringify(parsed, null, "\t")}\n`);
+			}
+		} catch {
+			// No parent registry (single-repo dir): nothing to clear.
+		}
 		return {
 			dir,
 			state,

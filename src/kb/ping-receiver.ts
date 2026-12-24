@@ -188,6 +188,13 @@ function createPingFetchHandler(
 		if (request.method !== "POST" || path !== "/kb/ping") {
 			return json(404, { error: "not-found" });
 		}
+		// Refuse oversize declared bodies before buffering them (chunked bodies
+		// are still bounded by Bun's maxRequestBodySize below).
+		const declared = Number(request.headers.get("content-length") ?? "");
+		if (Number.isFinite(declared) && declared > KB_PING_MAX_BODY_BYTES) {
+			log({ event: "ping-reject", repo: "", code: "body-too-large" });
+			return json(413, { error: "body-too-large" });
+		}
 		const rawBody = await request.text();
 		return handlePingBody(
 			{
@@ -215,8 +222,9 @@ export function startPingReceiver(opts: PingReceiverOptions): PingReceiverHandle
 	const server = Bun.serve({
 		hostname: opts.hostname ?? "127.0.0.1",
 		port: opts.port ?? Number(process.env.ULTRATHINK_KB_PING_PORT ?? KB_PING_DEFAULT_PORT),
-		// Refused before buffering; above the app cap so near-cap bodies keep the JSON 413.
-		maxRequestBodySize: 2 * KB_PING_MAX_BODY_BYTES,
+		// Bound buffering just above the app cap (small header allowance so
+		// near-cap legit bodies keep the JSON 413 instead of Bun's own).
+		maxRequestBodySize: KB_PING_MAX_BODY_BYTES + 8192,
 		fetch: createPingFetchHandler(opts),
 	});
 	return { port: server.port ?? 0, stop: () => server.stop(true) };
