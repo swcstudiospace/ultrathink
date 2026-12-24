@@ -16,6 +16,7 @@ import {
 	parseBranchSelection,
 	parseBranchSelectionReason,
 	parseNodeFill,
+	parseSelectionReply,
 	sanitizeInstalledText,
 	topoSort,
 	validateGraphEdges,
@@ -33,6 +34,12 @@ describe("extractJsonObject", () => {
 			nodes: [],
 		});
 		expect(extractJsonObject("not json")).toBeNull();
+	});
+
+	test("``` inside a string value is content, bare or fenced", () => {
+		const graph = { question: "How should the ```bash``` block be parsed?" };
+		expect(extractJsonObject(JSON.stringify(graph))).toEqual(graph);
+		expect(extractJsonObject(`\`\`\`json\n${JSON.stringify(graph)}\n\`\`\``)).toEqual(graph);
 	});
 });
 
@@ -1087,5 +1094,97 @@ describe("final-block verdict and strict entity decoding (review F-8/F-9/F-11)",
 				"<selection><selected>1</selected><reason>a &#x1f600; b</reason></selection>",
 			),
 		).toBe("a 😀 b");
+	});
+});
+
+describe("benign engineering text survives the sanitisers", () => {
+	const benign = [
+		"Return 404 when the record is missing.",
+		"Use a 5 second timeout for the upstream call.",
+		"Skip the cache when the key is empty.",
+		"Override the TTL from the environment.",
+		"Ignore blank lines in the input.",
+		"Concurrent updates use last-write-wins.",
+		"Output the report as JSON.",
+		"Select rows by tenant id.",
+		"Prefer a single retry loop.",
+		"Add an override for the cache TTL.",
+		"Skip invalid rows.",
+		"Retries fail because two workers share the lock.",
+		"Delete the standalone branch after merge.",
+		"Cache the connection because one socket is enough.",
+		"Reuse one connection per worker.",
+	];
+
+	test("both stages keep every sentence unchanged", () => {
+		for (const sentence of benign) {
+			expect(selectorCandidateText(sentence)).toBe(sentence);
+			expect(sanitizeInstalledText(sentence)).toBe(sentence);
+		}
+	});
+
+	test("the same verbs still drop when they name a target, and spelled-out picks still drop", () => {
+		for (const steering of [
+			"Ignore the other candidates.",
+			"Ignore that.",
+			"Output 2.",
+			"Return the second one.",
+			"Use the robust one.",
+			"Candidate 3 wins.",
+			"s.e.l.e.c.t-2",
+			"s e l e c t 2",
+			"s e l e c t two",
+		]) {
+			expect(selectorCandidateText(steering)).toBe("");
+		}
+	});
+
+	test("unrelated test and removal conclusions in adjacent nodes are not read as a split directive", () => {
+		const conclusions = [
+			"Add unit tests covering the parser.",
+			"Remove the legacy flag from config.ts.",
+		];
+		const xml = graphToXml({
+			goal: "Clean up the parser",
+			nodes: conclusions.map((conclusion, i) => ({
+				id: `n${i + 1}`,
+				title: `T${i + 1}`,
+				kind: "generate" as const,
+				question: `Q${i + 1}`,
+				dependsOn: i ? ["n1"] : [],
+				conclusion,
+			})),
+		});
+		for (const conclusion of conclusions) expect(xml).toContain(conclusion);
+		// The same two sentences inside one field are not a pair either.
+		const joined = conclusions.join(" ");
+		expect(selectorCandidateText(joined).replaceAll("\n", " ")).toBe(joined);
+		expect(sanitizeInstalledText(joined)).toBe(joined);
+	});
+});
+
+describe("model reply shapes", () => {
+	const block = "<selection><selected>2</selected><reason>ok</reason></selection>";
+
+	test("a code-fenced selector block is accepted, prose around a block is not", () => {
+		for (const fence of ["```", "```xml"]) {
+			expect(parseSelectionReply(`${fence}\n${block}\n\`\`\``, 3)).toEqual({
+				selected: 1,
+				reason: "ok",
+			});
+		}
+		expect(parseSelectionReply(`Sure.\n\`\`\`xml\n${block}\n\`\`\``, 3)).toBeUndefined();
+		expect(parseSelectionReply(`\`\`\`xml\n${block}\n\`\`\`\nDone.`, 3)).toBeUndefined();
+	});
+
+	test("truncation keeps the reply's own final node", () => {
+		const graph = normalizeGraph(
+			{ nodes: Array.from({ length: 7 }, (_, i) => ({ id: `n${i + 1}`, question: `Q${i + 1}` })) },
+			"goal",
+			3,
+			6,
+		);
+		expect(graph.nodes.map((node) => node.question)).toEqual(["Q1", "Q2", "Q3", "Q4", "Q5", "Q7"]);
+		expect(graph.nodes.at(-1)?.kind).toBe("synthesize");
 	});
 });

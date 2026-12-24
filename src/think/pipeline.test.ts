@@ -80,6 +80,47 @@ function carriedNodes(error: unknown): ThoughtNode[] {
 }
 
 describe("F-26/F-27/F-28 runThink sweep", () => {
+	test("ordinary engineering prose keeps every step, sentence, title and the goal", async () => {
+		const goal = "Add an override for the cache TTL";
+		const conclusion =
+			"Return 404 when the record is missing. Use a 5 second timeout for the upstream call. Skip the cache when the key is empty. Add a retry with backoff.";
+		const rationale =
+			"1. Read the handler.\n2. Return 404 when the record is missing.\n3. Use a 5 second timeout.\n4. Skip the cache on empty keys.\n5. Ship it.";
+		const other: Record<string, string> = {
+			n2: "Add unit tests covering the parser.",
+			n3: "Remove the legacy flag from config.ts.",
+		};
+		const result = await runThink({
+			uplift,
+			minNodes: 3,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT)
+					return JSON.stringify({
+						goal,
+						nodes: [1, 2, 3].map((i) => ({
+							id: `n${i}`,
+							title: "Skip invalid rows",
+							question: "Which status is returned on a miss?",
+							depends_on: i > 1 ? [`n${i - 1}`] : [],
+						})),
+					});
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
+				return `<node><rationale>${rationale}</rationale><conclusion>${other[nodeId(user)] ?? conclusion}</conclusion></node>`;
+			},
+		});
+		expect(result.graph.goal).toBe(goal);
+		expect(result.graph.nodes.map((node) => node.title)).toEqual(
+			Array(3).fill("Skip invalid rows"),
+		);
+		for (const node of result.graph.nodes) {
+			expect(node.thinking).toBe(rationale);
+			// The selector stage puts one kept sentence per line.
+			expect(node.conclusion?.replaceAll("\n", " ")).toBe(other[node.id] ?? conclusion);
+		}
+		expect(result.degraded.fills).toEqual([]);
+	});
+
 	test("goal pair drops node omission, emptied sole conclusion degrades with fills/partial, steering title stripped", async () => {
 		const result = await runThink({
 			uplift,
