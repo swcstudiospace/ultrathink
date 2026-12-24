@@ -215,7 +215,9 @@ if (import.meta.main) {
 						);
 						return;
 					}
-					every(15000, "merge failed", (signal) => merge.runOnce(undefined, signal));
+					every(15000, "merge failed", (signal) =>
+						signal.aborted ? undefined : merge.runOnce(),
+					);
 				})
 				.catch((error: unknown) => {
 					process.stderr.write(
@@ -238,7 +240,7 @@ if (import.meta.main) {
 				},
 			});
 			every(15000, "work-orders: tick failed", (signal) =>
-				workOrders.runOnce(undefined, signal),
+				signal.aborted ? undefined : workOrders.runOnce(),
 			);
 			// KB context packs (Greptile-Parity Phase 3): the pack service
 			// scans the same stored deliveries on its own tick and watermark,
@@ -252,7 +254,9 @@ if (import.meta.main) {
 					process.stderr.write(`${message}\n`);
 				},
 			});
-			every(15000, "kb-packs: tick failed", (signal) => kbPacks.runOnce(undefined, signal));
+			every(15000, "kb-packs: tick failed", (signal) =>
+				signal.aborted ? undefined : kbPacks.runOnce(),
+			);
 		}
 	}
 	const stop = (): void => {
@@ -268,8 +272,9 @@ if (import.meta.main) {
 			]);
 			if (!finished) {
 				process.stderr.write(
-					"ultrathink-review drain timed out; exiting without awaiting in-flight ticks (their leases are reclaimed after expiry)\n",
+					"ultrathink-review drain timed out; awaiting signal-aborted in-flight ticks before exit\n",
 				);
+				await all;
 			}
 			app.close();
 			process.exit(0);

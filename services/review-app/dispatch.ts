@@ -830,7 +830,7 @@ export function createDispatchService(deps: DispatchDeps): {
 			current?.state === "leased" &&
 			(current.leaseOwner !== owner || current.leaseToken !== (job.leaseToken ?? null));
 		deps.store.appendJobEvent(job.id, "dispatch.lease_lost", "stopped without publishing", now());
-		if ((superseded || leasedToOther) && openCheckRunId !== undefined) {
+		if (superseded && openCheckRunId !== undefined) {
 			try {
 				await deps.publisher.failCheck(job, {
 					checkRunId: openCheckRunId,
