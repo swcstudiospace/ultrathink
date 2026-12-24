@@ -57,7 +57,15 @@ export function scheduleTick(
 		if (stopped) return;
 		timer = setTimeout(() => {
 			if (stopped || controller.signal.aborted) return;
-			inFlight = run();
+			// Publish the in-flight promise before invoking the tick: run() calls
+			// tick synchronously, so assigning from run()'s return value would let
+			// a stop() issued from that synchronous prefix (or an abort listener
+			// it triggers) capture the previous, already-settled promise.
+			let settle!: () => void;
+			inFlight = new Promise<void>((resolve) => {
+				settle = resolve;
+			});
+			void run().finally(() => settle());
 		}, intervalMs);
 		timer.unref();
 	};
@@ -67,6 +75,10 @@ export function scheduleTick(
 			stopped = true;
 			controller.abort();
 			clearTimeout(timer);
+			timer = undefined;
+			// Capture after abort/clear: abort listeners run synchronously and
+			// may re-enter stop(); inFlight is the deferred published before
+			// the in-flight tick started, so this awaits that run settling.
 			return inFlight;
 		},
 	};
