@@ -603,11 +603,28 @@ describe("runGraphify options", () => {
 		try {
 			setGraphifyBinForTests(bin);
 			const result = await runGraphify(cwd, ["query", "capped"]);
-			expect(result.text).toBe("x".repeat(8000));
+			const marker = "\n[graphify: output capped]";
+			expect(result.text).toBe("x".repeat(8000 - marker.length) + marker);
+			expect(result.exitCode).toBe(0);
 			expect(result.cached).toBe(false);
 			expect(result.ms).toBeLessThan(10_000);
 			const pid = Number(readFileSync(pidFile, "utf8"));
 			expect(() => process.kill(pid, 0)).toThrow();
+		} finally {
+			setGraphifyBinForTests(null);
+		}
+	});
+
+	test("output past the cap does not turn a non-zero exit into success", async () => {
+		const root = mkdtempSync(join(tmpdir(), "graphify-cap-exit-"));
+		const bin = join(root, "graphify");
+		// Ignoring TERM lets the child finish with its own exit code after the cap stop.
+		writeFileSync(bin, "#!/bin/sh\ntrap '' TERM\nhead -c 9000 /dev/zero | tr '\\0' x\nexit 3\n");
+		chmodSync(bin, 0o755);
+		try {
+			setGraphifyBinForTests(bin);
+			const result = await runGraphify(root, ["query", "capped-failure"]);
+			expect(result.exitCode).not.toBe(0);
 		} finally {
 			setGraphifyBinForTests(null);
 		}
