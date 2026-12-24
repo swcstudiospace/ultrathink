@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gitAuthEnv, prepareCheckout, type GitRunner } from "./checkout.ts";
+import { createGitRunner, gitAuthEnv, prepareCheckout, type GitRunner } from "./checkout.ts";
 
 describe("prepareCheckout", () => {
 	test("the token rides the child env, never argv, and HEAD is verified", async () => {
@@ -60,6 +60,14 @@ describe("prepareCheckout", () => {
 			),
 		).rejects.toThrow("is not the reviewed head");
 		expect(existsSync(join(stateDir, "jobs", "job-2"))).toBe(false);
+	});
+
+	test("a hung git command is stopped together with its child processes", async () => {
+		const result = await createGitRunner(200)(["-c", "alias.hang=!sleep 30", "hang"], {
+			env: { ...process.env },
+		});
+		expect(result.exitCode).toBeNull();
+		expect(result.stderr).toContain("timed out");
 	});
 
 	test("gitAuthEnv carries the credential as a basic extraheader only", () => {

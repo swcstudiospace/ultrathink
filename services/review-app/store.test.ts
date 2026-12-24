@@ -173,8 +173,8 @@ describe("review store", () => {
 			expect(s.heartbeatJob(jobId as string, "worker-b", 1000, 2200)).toBe(false);
 			expect(s.heartbeatJob(jobId as string, "worker-a", 1000, 2200)).toBe(true);
 			expect(s.getJob(jobId as string)?.leaseExpiresAt).toBe(3200);
-			const reclaimed = s.claimNextJob("worker-b", 1000, 3201);
-			expect(reclaimed).toMatchObject({ id: jobId, leaseOwner: "worker-b", attempts: 2 });
+			const reclaimed = s.claimNextJob("worker-a", 1000, 3201);
+			expect(reclaimed).toMatchObject({ id: jobId, leaseOwner: "worker-a", attempts: 2 });
 			s.transitionJob(jobId as string, "reviewing", {
 				now: 3300,
 				eventKind: "ingestion.verified",
@@ -191,6 +191,45 @@ describe("review store", () => {
 			s.close();
 		}
 	});
+	test("an expired dispatch or merger lease is reclaimed only by its own stage", () => {
+		const s = store();
+		try {
+			const { jobId } = s.recordDelivery(delivery());
+			const id = jobId as string;
+			s.transitionJob(id, "reviewing", { now: 1500, eventKind: "t", eventDetail: "t" });
+			s.claimReviewingJob("dispatch-main", 1000, 2000);
+			expect(s.claimNextJob("ingestion", 1000, 9000)).toBeNull();
+			expect(s.claimGateReadyJob("merge-main", 1000, 9000)).toBeNull();
+			expect(s.claimReviewingJob("dispatch-main", 1000, 9000)).toMatchObject({ id, attempts: 2 });
+			s.transitionJob(id, "gate_ready", { now: 9100, eventKind: "t", eventDetail: "t" });
+			expect(s.claimGateReadyJob("merge-main", 1000, 9200)).toMatchObject({ id, attempts: 1 });
+			expect(s.claimNextJob("ingestion", 1000, 20_000)).toBeNull();
+			expect(s.claimReviewingJob("dispatch-main", 1000, 20_000)).toBeNull();
+		} finally {
+			s.close();
+		}
+	});
+
+	test("a held job is not claimed before it is due", () => {
+		const s = store();
+		try {
+			const { jobId } = s.recordDelivery(delivery());
+			s.transitionJob(jobId as string, "queued", {
+				now: 1500,
+				heldUntil: 5000,
+				eventKind: "ingestion.retryable",
+				eventDetail: "503",
+			});
+			expect(s.claimNextJob("ingestion", 1000, 4999)).toBeNull();
+			expect(s.claimNextJob("ingestion", 1000, 5000)).toMatchObject({
+				id: jobId,
+				heldUntil: null,
+			});
+		} finally {
+			s.close();
+		}
+	});
+
 	test("awaiting_ci jobs requeue to reviewing for their head only", () => {
 		const s = store();
 		try {

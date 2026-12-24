@@ -140,15 +140,16 @@ function fixture() {
 			throw new Error("unused in ingestion tests");
 		},
 	};
+	const clock = { now: 1000 };
 	const service = createIngestionService({
 		config: { mode: "shadow" },
 		store,
 		broker,
 		github,
-		now: () => 1000,
+		now: () => clock.now,
 		owner: "test-ingestion",
 	});
-	return { store, service, state, mintCalls };
+	return { store, service, state, mintCalls, clock };
 }
 
 function enqueue(store: ReviewStore): string {
@@ -216,14 +217,16 @@ describe("ingestion", () => {
 		}
 	});
 
-	test("a retryable API failure requeues and the next run can verify", async () => {
-		const { store, service, state } = fixture();
+	test("a retryable API failure is held, then verifies once due", async () => {
+		const { store, service, state, clock } = fixture();
 		try {
 			const jobId = enqueue(store);
 			state.prError = new GitHubApiError("github api request failed (503)", 503);
 			expect(await service.runOnce()).toMatchObject({ claimed: 1, requeued: 1 });
 			expect(store.getJob(jobId)).toMatchObject({ state: "queued", attempts: 1 });
 			state.prError = undefined;
+			expect(await service.runOnce()).toMatchObject({ claimed: 0 });
+			clock.now += 60_000;
 			expect(await service.runOnce()).toMatchObject({ claimed: 1, verified: 1 });
 			expect(store.getJob(jobId)).toMatchObject({ state: "reviewing", attempts: 2 });
 		} finally {

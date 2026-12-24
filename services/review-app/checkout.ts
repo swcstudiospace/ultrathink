@@ -11,6 +11,11 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { redactSecrets } from "../../src/redact.ts";
 
+/** Upper bound on one git command; a stalled transfer is also cut by the low-speed limits. */
+const GIT_TIMEOUT_MS = 10 * 60 * 1000;
+/** Time git gets after SIGTERM to remove its lock files before it is killed. */
+const GIT_KILL_GRACE_MS = 5000;
+
 class CheckoutError extends Error {
 	constructor(message: string) {
 		super(message);
@@ -30,23 +35,56 @@ export type GitRunner = (
 	opts: { env: Record<string, string | undefined> },
 ) => Promise<GitRunResult>;
 
-const defaultGitRunner: GitRunner = (argv, opts) => {
-	const { promise, resolve } = Promise.withResolvers<GitRunResult>();
-	const child = spawn("git", [...argv], { env: opts.env, stdio: ["ignore", "pipe", "pipe"] });
-	let stdout = "";
-	let stderr = "";
-	child.stdout.on("data", (chunk: Buffer) => {
-		stdout += chunk.toString("utf8");
-	});
-	child.stderr.on("data", (chunk: Buffer) => {
-		stderr += chunk.toString("utf8");
-	});
-	child.on("error", (error) =>
-		resolve({ exitCode: null, stdout, stderr: `${stderr}${error.message}` }),
-	);
-	child.on("close", (code) => resolve({ exitCode: code, stdout, stderr }));
-	return promise;
-};
+/** Spawns git in its own process group so a timeout also stops its transport helpers. */
+export function createGitRunner(timeoutMs: number = GIT_TIMEOUT_MS): GitRunner {
+	return (argv, opts) => {
+		const { promise, resolve } = Promise.withResolvers<GitRunResult>();
+		const child = spawn("git", [...argv], {
+			env: { GIT_HTTP_LOW_SPEED_LIMIT: "1000", GIT_HTTP_LOW_SPEED_TIME: "60", ...opts.env },
+			stdio: ["ignore", "pipe", "pipe"],
+			detached: true,
+		});
+		let stdout = "";
+		let stderr = "";
+		let timedOut = false;
+		let killTimer: ReturnType<typeof setTimeout> | undefined;
+		const signalGroup = (signal: NodeJS.Signals): void => {
+			if (child.pid === undefined) return;
+			try {
+				process.kill(-child.pid, signal);
+			} catch {
+				// reason: the group already exited.
+			}
+		};
+		const timer = setTimeout(() => {
+			timedOut = true;
+			signalGroup("SIGTERM");
+			killTimer = setTimeout(() => signalGroup("SIGKILL"), GIT_KILL_GRACE_MS);
+		}, timeoutMs);
+		const settle = (result: GitRunResult): void => {
+			clearTimeout(timer);
+			clearTimeout(killTimer);
+			resolve(result);
+		};
+		child.stdout.on("data", (chunk: Buffer) => {
+			stdout += chunk.toString("utf8");
+		});
+		child.stderr.on("data", (chunk: Buffer) => {
+			stderr += chunk.toString("utf8");
+		});
+		child.on("error", (error) =>
+			settle({ exitCode: null, stdout, stderr: `${stderr}${error.message}` }),
+		);
+		child.on("close", (code) =>
+			settle(
+				timedOut
+					? { exitCode: null, stdout, stderr: `timed out after ${timeoutMs}ms ${stderr}` }
+					: { exitCode: code, stdout, stderr },
+			),
+		);
+		return promise;
+	};
+}
 
 /** The auth env for one fetch: the token rides a git config env pair, never argv or the remote URL. */
 export function gitAuthEnv(token: string): Record<string, string | undefined> {
@@ -78,7 +116,7 @@ export async function prepareCheckout(
 	input: { repoId: number; repoFullName: string; headSha: string; jobId: string; token: string },
 	deps: CheckoutDeps,
 ): Promise<PreparedCheckout> {
-	const runGit = deps.runGit ?? defaultGitRunner;
+	const runGit = deps.runGit ?? createGitRunner();
 	const authEnv = gitAuthEnv(input.token);
 	const plainEnv: Record<string, string | undefined> = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
 	const mirrorDir = join(deps.stateDir, "repos", `${input.repoId}.git`);
@@ -98,7 +136,7 @@ export async function prepareCheckout(
 				.trim()
 				.slice(0, 200);
 			throw new CheckoutError(
-				`git ${argv[0] ?? ""} failed (${result.exitCode ?? "spawn"}): ${detail}`,
+				`git ${argv[0] ?? ""} failed (${result.exitCode ?? "no exit code"}): ${detail}`,
 			);
 		}
 		return result.stdout;
@@ -108,10 +146,16 @@ export async function prepareCheckout(
 		if (existsSync(join(mirrorDir, "HEAD"))) {
 			await git(["-C", mirrorDir, "fetch", "--prune", "origin"], authEnv);
 		} else {
-			await git(
-				["clone", "--mirror", `https://github.com/${input.repoFullName}.git`, mirrorDir],
-				authEnv,
-			);
+			try {
+				await git(
+					["clone", "--mirror", `https://github.com/${input.repoFullName}.git`, mirrorDir],
+					authEnv,
+				);
+			} catch (error) {
+				// A partial mirror would be mistaken for a usable one on the next attempt.
+				rmSync(mirrorDir, { recursive: true, force: true });
+				throw error;
+			}
 		}
 		await git(["clone", "--shared", "--no-checkout", mirrorDir, checkoutDir], plainEnv);
 		await git(["-C", checkoutDir, "checkout", "--detach", input.headSha], plainEnv);
