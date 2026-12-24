@@ -212,6 +212,11 @@ export interface TrexLoopInput {
 	signal?: AbortSignal;
 	/** Credential values fixer edits are audited against. Defaults to {@link trexHostSecretValues}, which reads this host's environment and credential files. */
 	hostSecretValues?: (cwd: string) => readonly string[];
+	/**
+	 * Reads the /proc/net tables behind the fixer session's network audit. Defaults to the files themselves. They
+	 * count every process in this network namespace, so a test of anything else passes a reader that returns "".
+	 */
+	readHostNetFile?: (path: string) => string;
 }
 
 type CheckClassification =
@@ -5789,6 +5794,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		Math.min(config.maxFixerRounds, input.roundBudget ?? config.maxFixerRounds),
 	);
 	const transitions: TrexTransition[] = [];
+	// Read once, before any fixer session, so a session cannot swap it.
+	const readHostNetFile =
+		input.readHostNetFile ?? ((path: string): string => readFileSync(path, "utf8"));
 	const rounds: TrexRoundRecord[] = [];
 	const errorsById = new Map<string, TrexError>();
 	const fixerInputs: FixerSessionInput[] = [];
@@ -7693,7 +7701,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					const s = new Set<string>();
 					for (const f of ["/proc/net/tcp", "/proc/net/tcp6", "/proc/net/udp", "/proc/net/udp6"]) {
 						try {
-							for (const line of readFileSync(f, "utf8").split("\n").slice(1)) {
+							for (const line of readHostNetFile(f).split("\n").slice(1)) {
 								const cols = line.trim().split(/\s+/);
 								if (cols.length >= 4 && cols[1]) s.add(`${f}:${cols[1]}>${cols[2]}:${cols[3]}`);
 							}
@@ -7707,7 +7715,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				// F-67: durable ledger for a synchronous captured-FFI sendto block (JS thread blocked: no sampler/fd/net row can be observed mid-call and UDP leaves no row after close): per-netns UDP OutDatagrams in /proc/net/snmp is monotonic across the session. /proc environ atime cannot serve (per-lookup proc inodes).
 				const udpOutNow = (): number | null => {
 					try {
-						const lines = readFileSync("/proc/net/snmp", "utf8").split("\n");
+						const lines = readHostNetFile("/proc/net/snmp").split("\n");
 						for (let i = 0; i + 1 < lines.length; i += 1) {
 							if (lines[i]?.startsWith("Udp:")) {
 								const names = (lines[i] as string).slice(4).trim().split(/\s+/);
@@ -8269,7 +8277,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				}; // F-70 (round 3): durable per-task kernel counters (syscr/read_bytes) -- a synchronous captured-FFI open/read/sendto block increments these even though no sampler/ledger can interleave mid-block
 				const tcpActiveOpensNow = (): number | null => {
 					try {
-						const lines = readFileSync("/proc/net/snmp", "utf8").split("\n");
+						const lines = readHostNetFile("/proc/net/snmp").split("\n");
 						for (let i = 0; i + 1 < lines.length; i += 1) {
 							if (lines[i]?.startsWith("Tcp:")) {
 								const names = (lines[i] as string).slice(4).trim().split(/\s+/);
