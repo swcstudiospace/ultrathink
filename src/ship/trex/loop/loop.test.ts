@@ -30,8 +30,12 @@ import {
 import { SandboxRefusal, type SandboxedRunResult, type TrexCommandRunner } from "./sandbox.ts";
 import { buildFixerSessionInput, type FixerSessionInput, type TrexFixer } from "./fixer.ts";
 
-/** The loop, audited against no credentials: the machine's own would set how long each test takes. */
-const runTrexLoop: typeof runLoop = (input) => runLoop({ hostSecretValues: () => [], ...input });
+/**
+ * The loop, audited against no credentials (the machine's own would set how long each test takes) and no host network
+ * tables (any other process's traffic during a fixer session would refuse the fix).
+ */
+const runTrexLoop: typeof runLoop = (input) =>
+	runLoop({ hostSecretValues: () => [], readHostNetFile: () => "", ...input });
 
 const config: TrexLoopConfig = resolveTrexLoopConfig({
 	configVersion: "trex-loop/test",
@@ -242,6 +246,7 @@ describe("F-45/F-46 fixer audit", () => {
 					runner,
 					fixer,
 					now: clock(),
+					readHostNetFile: (path) => readFileSync(path, "utf8"),
 				});
 				expect(artefact.outcome).toBe("UNRESOLVED");
 			} finally {
@@ -970,6 +975,7 @@ describe("trex full loop fixtures", () => {
 			now: clock(),
 		});
 		expect(artefact.outcome).toBe("UNRESOLVED");
+		expect(artefact.rounds, why(artefact)).toHaveLength(2);
 		expect(artefact.errors.map((e) => e.id)).toContain(artefact.rounds[1]!.errorIds[0]!);
 		expect(artefact.findings.map((f) => f.id)).toEqual([...artefact.rounds[1]!.errorIds]);
 		expect(artefact.comment?.body).toContain("second failure");
@@ -1140,7 +1146,7 @@ describe("trex full loop fixtures", () => {
 					fixer: async () => ({ patched: true, summary: "p", changedFiles: [file] }),
 					now: clock(),
 				});
-				expect(art.outcome).toBe("RESOLVED");
+				expect(art.outcome, why(art)).toBe("RESOLVED");
 				expect(s.calls()).toBe(2);
 			}
 			// F18: same-size node_modules edit with restored mtime during recheck quarantines.
