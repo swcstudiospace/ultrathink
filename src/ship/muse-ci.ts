@@ -141,6 +141,7 @@ import {
 	type Run,
 	type ShipConfig,
 } from "./types.ts";
+import { loadWikiContext, type WikiContext, wikiContextEnabled } from "../wiki/context.ts";
 
 export interface MuseCiInput {
 	run?: Run;
@@ -310,6 +311,12 @@ function fixLoopSuspended(
 }
 
 /** One line of a failure message, at most 200 chars (postMuseCheck already redacts its own). */
+function wikiLogLine(wiki: WikiContext): string {
+	return wiki.pages.length > 0
+		? `fed ${wiki.pages.length} page(s): ${wiki.pages.join(", ")}`
+		: `not fed (${wiki.reason ?? "unavailable"})`;
+}
+
 function short(text: string): string {
 	return text.replace(/\s+/g, " ").trim().slice(0, 200) || "unknown error";
 }
@@ -758,11 +765,26 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// per-spawn uplift prefix when ULTRATHINK_CI_UPLIFT is on. Absent
 	// prefix = no behaviour change.
 	let ciSuites: CiSuitesSession;
+	let lastWiki: WikiContext | undefined;
 	const review =
 		input.review ??
 		(async (headSha: string) => {
 			const promptPrefix = await ciSuites.prefixFor({ headSha, changedFiles: getPrFiles() });
-			const upliftExtra: { promptPrefix?: string } = promptPrefix ? { promptPrefix } : {};
+			// The codebase wiki pages covering this PR's files, read from the
+			// openwiki branch; a miss leaves the review exactly as before.
+			if (wikiContextEnabled(process.env)) {
+				lastWiki = loadWikiContext({
+					run,
+					cwd: input.cwd,
+					timeoutMs,
+					changedFiles: getPrFiles(),
+				});
+				console.log(`muse-ci: codebase wiki: ${wikiLogLine(lastWiki)}`);
+			}
+			const upliftExtra: { promptPrefix?: string; reference?: string } = {
+				...(promptPrefix ? { promptPrefix } : {}),
+				...(lastWiki?.text ? { reference: lastWiki.text } : {}),
+			};
 			return hierarchyEnabled(process.env)
 				? reviewWithHierarchy({
 						run,
@@ -1692,6 +1714,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					...(readjudicatedThisRun.length > 0 ? { readjudicated: readjudicatedThisRun } : {}),
 					...(ignoredMarkers.length > 0 ? { ignoredMarkers } : {}),
 					...(cp02 ? { cp02 } : {}),
+					...(lastWiki ? { wiki: lastWiki } : {}),
 					kb: {
 						requestedParts: kbRequestedParts,
 						...(kbPack ? { pack: kbPack } : {}),
