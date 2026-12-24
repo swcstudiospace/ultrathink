@@ -196,6 +196,23 @@ Phases 101-108 (107 verified; 108 closed as accepted tech debt), 30 requirements
 
 **Tab6a complete** (graphId association, Omp gate, GSD 18 adapters) for v1.23 plugin portability. Direct GoT execution (n2/n4/n6 waves, gsd-n6-18-plugin-connection example); no GSD phases. Recorded in .planning/milestones/v1.23-plugin-portability.md (status + Graph Association updated), STATE.md (Graph Association + Tab6a GoT close updated), docs/gsd-review.md. v1.23 plugin AC3/AC5 remain partial; Tab6a marked complete.
 
+## Planned Milestone: v1.43 Review continuums and waves
+
+**Goal**: A PR the CI fix loop cannot resolve is handed to an AI surface with a traceable record, and still merges only at 5/5 with green CI. Design: [ADR-0028](../docs/adr/0028-review-continuum-and-waves.md).
+
+- [ ] **Phase 201: Review continuum core** (wave 1) - REV-43-01
+  - Vendor the Continuum kernel phase machine; append-only per-PR log; state only by folding
+  - Carry the log in the verdict comment; drop unusable entries on read; stay inside the comment budget
+- [ ] **Phase 202: Wave-out policy and driver integration** (wave 2) - REV-43-02
+  - Recurrence, pattern and stalled signals; no round cap
+  - Waves on fixer stop, workflow files, red CI and merge conflict; the CI fixer stands down while a wave is open
+- [ ] **Phase 203: Surface pickup** (wave 2) - REV-43-03
+  - `wave:<surface>` labels; marker comments from write-access accounts only
+  - `ultrathink-wave` list, show, claim, ask, answer, release, cancel
+- [ ] **Phase 204: Landing and rollout** (wave 3) - REV-43-04
+  - Merge at 5/5 with green CI; move the reviewer pins of adopted repositories
+  - Muse and Duet watch their wave labels; one real PR waves out and lands
+
 ## Next Milestone
 **v1.13 vendored.** Plugin source is `plugins/omp-token-opt`, commit `40f34b9`, finished in `1392f75`, with fixes in `5f2281b` and `bbef5f6`, linked as `omp-token-opt`.
 
