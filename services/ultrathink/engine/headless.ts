@@ -635,7 +635,11 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 				: childSpan({ traceId: ctx.traceId, spanId: ctx.spanId, sampled: true }).spanId;
 		let slot: Acquire | undefined;
 		let started: { wall: number; mono: number } | undefined;
+		let admitted = false;
 		const admit = (): void => {
+			// Once only: a second beforeSend must not overwrite (leaking) the first breaker slot or its start time.
+			if (admitted) return;
+			admitted = true;
 			slot = opts.breaker?.tryAcquire();
 			if (slot !== undefined && !slot.ok) throw new BreakerRefusal(slot.retryAfterMs);
 			started = { wall: Date.now(), mono: performance.now() };

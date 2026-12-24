@@ -206,13 +206,15 @@ function recordId(name: string): string | undefined {
 	return isSessionId(id) ? id : undefined;
 }
 
-function removeFile(path: string, tally: Tally, place: "jobs" | "sessions"): void {
+function removeFile(path: string, tally: Tally, place: "jobs" | "sessions"): boolean {
 	try {
 		unlinkSync(path);
 		tally.removed[place] += 1;
+		return true;
 	} catch {
 		// reason: the failure is counted in tally.errors, which the sweep returns
 		tally.errors += 1;
+		return false;
 	}
 }
 
@@ -250,16 +252,18 @@ function sweepSessions(stateDir: string, walk: Walk): void {
 			continue;
 		}
 		if (!spec) {
+			// Record first: if its removal fails the paired spec stays, so the next sweep retries both.
+			if (!removeFile(path, tally, "sessions")) continue;
 			const beside = join(dir, `${id}${XML_SUFFIX}`);
 			if (kindOf(beside).kind === "file") {
 				try {
 					unlinkSync(beside);
 				} catch {
-					// reason: counted in tally.errors; the record stays, so the next sweep retries both
+					// reason: counted in tally.errors; the orphan spec is retried by its own age next sweep
 					tally.errors += 1;
-					continue;
 				}
 			}
+			continue;
 		}
 		removeFile(path, tally, "sessions");
 	}
