@@ -3,6 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
+	chmodSync,
 	existsSync,
 	mkdtempSync,
 	mkdirSync,
@@ -318,6 +319,53 @@ describe("computeStatus", () => {
 		expect(joined).toContain("repos: 2");
 		expect(joined).toContain("docCount: 2");
 		expect(described.repos).toHaveLength(2);
+	});
+});
+
+describe("syncKb parent registry clear", () => {
+	test("trimmed failed membership clears even when parent repos is shape-different (F-3)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "ultrathink-kb-parent-"));
+		const parent = join(root, "kb");
+		const dir = join(parent, "acme--widgets");
+		mkdirSync(parent, { recursive: true });
+		writeFileSync(
+			join(parent, "kb-state.json"),
+			JSON.stringify({ docCount: 0, repos: "shape-different", failed: [" acme/widgets "] }),
+		);
+		await syncKb(syncDeps(dir, fakeFetch().fetch));
+		const cleared = JSON.parse(readFileSync(join(parent, "kb-state.json"), "utf8")) as {
+			failed?: unknown;
+		};
+		expect(cleared.failed).toBeUndefined();
+	});
+
+	test("a parent-registry write failure does not fail a completed sync (F-3)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "ultrathink-kb-parent-ro-"));
+		const parent = join(root, "kb");
+		const dir = join(parent, "acme--widgets");
+		mkdirSync(parent, { recursive: true });
+		writeFileSync(
+			join(parent, "kb-state.json"),
+			JSON.stringify({
+				docCount: 1,
+				repos: [{ repo: "acme/widgets", branch: "main", headSha: SHA, docCount: 1 }],
+				failed: ["acme/widgets"],
+			}),
+		);
+		await syncKb(syncDeps(dir, fakeFetch().fetch));
+		// Re-list the failure, make the parent read-only, and sync again
+		// (already-current path): the clear write fails and must be swallowed.
+		writeFileSync(
+			join(parent, "kb-state.json"),
+			JSON.stringify({ docCount: 1, repos: [], failed: ["acme/widgets"] }),
+		);
+		chmodSync(parent, 0o555);
+		try {
+			const again = await syncKb(syncDeps(dir, fakeFetch().fetch));
+			expect(again.alreadyCurrent).toBe(true);
+		} finally {
+			chmodSync(parent, 0o755);
+		}
 	});
 });
 

@@ -41,7 +41,7 @@ import {
 import { startPingReceiver } from "./ping-receiver.ts";
 import { bootstrapGenerations, readGenerationPointer } from "./generations.ts";
 import type { EmbedClient } from "./embed.ts";
-import { enqueuePing, loadQueue, pingQueuePaths } from "./ping-queue.ts";
+import { enqueuePing, loadQueue, pingQueuePaths, recordLastApplied } from "./ping-queue.ts";
 import {
 	defaultGitRunner,
 	drainPings,
@@ -501,6 +501,64 @@ describe("failure semantics (§5, offline equivalents)", () => {
 		expect(outcome.status === "drained" && outcome.skipped).toEqual(["acme/widget"]);
 		expect(stack.applies.length).toBe(0);
 		expect(loadQueue(dir).find("acme/widget", fixture.shas.merge as string)?.status).toBe("queued");
+	});
+
+	test("live pointer naming another repo: lastApplied fallback does not bypass it, no mirror clone (F-2/F-6)", async () => {
+		const dir = freshKbDir();
+		const stack = makeStubStack(dir);
+		stack.setPointer({
+			repo: "acme/other",
+			currentGeneration: 3,
+			headSha: fixture.shas.seed as string,
+		});
+		recordLastApplied(dir, {
+			repo: "acme/widget",
+			lastAppliedSha: fixture.shas.seed as string,
+			generation: 0,
+			appliedAt: "2026-12-08T00:00:00.000Z",
+			result: "applied",
+		});
+		enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "t0");
+		const mirror = join(dir, ".kb-pings", "mirrors", "acme--widget");
+		const outcome = await drainPings(dir, stack, {
+			log: () => undefined,
+			repoRootFor: () => mirror,
+			repoUrlFor: () => fixture.root,
+		});
+		expect(outcome.status === "drained" && outcome.skipped).toEqual(["acme/widget"]);
+		expect(stack.applies.length).toBe(0);
+		expect(stack.readGenerationPointer(dir)?.repo).toBe("acme/other");
+		expect(loadQueue(dir).find("acme/widget", fixture.shas.merge as string)?.status).toBe("queued");
+		expect(existsSync(mirror)).toBe(false);
+	});
+
+	test("lazy EmbedConfigError from apply is an unwired skip: queued, no incident/counter/fail log (F-5)", async () => {
+		const dir = freshKbDir();
+		const baseStack = makeStubStack(dir);
+		baseStack.setPointer({
+			repo: "acme/widget",
+			currentGeneration: 0,
+			headSha: fixture.shas.seed as string,
+		});
+		const stack: PingGenerationStack = {
+			readGenerationPointer: (target) => baseStack.readGenerationPointer(target),
+			async applyGeneration() {
+				const error = new Error("embed endpoint misconfigured") as Error & { name: string };
+				error.name = "EmbedConfigError";
+				throw error;
+			},
+		};
+		enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "t0");
+		const logs: { event: string; repo: string; error: string }[] = [];
+		const outcome = await drainPings(dir, stack, {
+			log: (event) => logs.push(event),
+			repoRootFor: () => join(dir, ".kb-pings", "mirrors", "acme--widget"),
+			repoUrlFor: () => fixture.root,
+		});
+		expect(outcome.status === "drained" && outcome.skipped).toEqual(["acme/widget"]);
+		expect(loadQueue(dir).find("acme/widget", fixture.shas.merge as string)?.status).toBe("queued");
+		expect(existsSync(pingQueuePaths(dir).incidentsDir)).toBe(false);
+		expect(logs).toEqual([]);
 	});
 
 	test("wrong-base recovery: diverged pointer re-chains onto the live pointer next tick, never forces", async () => {

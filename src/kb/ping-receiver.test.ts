@@ -274,7 +274,7 @@ describe("ping receiver on 127.0.0.1 (port 0)", () => {
 	});
 });
 
-test("a body far over the cap is refused before the handler buffers it", async () => {
+test("a chunked body over the cap is refused by the bounded reader before buffering", async () => {
 	const events: unknown[] = [];
 	const receiver = startPingReceiver({
 		dir: mkdtempSync(join(tmpdir(), "kb-ping-huge-")),
@@ -283,10 +283,24 @@ test("a body far over the cap is refused before the handler buffers it", async (
 		log: (event) => events.push(event),
 	});
 	try {
+		// A stream body carries no Content-Length: only the bounded-reader
+		// (cancel-at-cap) path can refuse it, unlike a string body which
+		// fetch sends with a declared length taken by the early reject.
+		const chunk = new TextEncoder().encode("y".repeat(8192));
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				for (let sent = 0; sent < KB_PING_MAX_BODY_BYTES + 8192; sent += chunk.byteLength)
+					controller.enqueue(chunk);
+				controller.close();
+			},
+		});
 		const response = await fetch(`http://127.0.0.1:${receiver.port}/kb/ping`, {
 			method: "POST",
-			body: "y".repeat(1024 * 1024),
-		});
+			headers: { "content-type": "application/json" },
+			body: stream,
+			// Node's fetch requires duplex for stream bodies; Bun accepts it.
+			duplex: "half",
+		} as RequestInit);
 		expect(response.status).toBe(413);
 		expect(((await response.json()) as { error: unknown }).error).toBe("body-too-large");
 		expect(events).toEqual([{ event: "ping-reject", repo: "", code: "body-too-large" }]);

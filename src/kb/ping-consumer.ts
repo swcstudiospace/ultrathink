@@ -299,43 +299,26 @@ export async function drainPings(
 	for (const repo of repos) {
 		const plan = planDrain(queue, repo);
 		if (plan === null) continue;
-		// Ensure/fetch the mirror FIRST (§3.1 managed bare mirror + worktree,
-		// clone-on-first-use) so base/target are judged against a fresh mirror:
-		// a stale mirror may have force-moved the target SHA. No manifest URL
-		// (private repo not wired) → leave queued; pings never force ingestion.
-		let repoRoot = deps.repoRootFor?.(repo) ?? null;
-		if (repoRoot === null || !existsSync(repoRoot)) {
-			const url =
-				deps.repoUrlFor?.(repo) ??
-				repoUrlFromManifest(deps.manifestPath ?? join(dir, "kb", "repos.json"), repo);
-			if (url === null) {
-				skipped.push(repo);
-				continue;
-			}
-			try {
-				repoRoot = ensureRepoMirror(dir, repo, url, plan.target.mergeSha, git);
-			} catch (error) {
-				deps.log({
-					event: "ping-apply-fail",
-					repo,
-					error: error instanceof Error ? error.message : String(error),
-				});
-				skipped.push(repo);
-				continue;
-			}
-		}
-		// Base chain: the live pointer when it names this repo, else the queue's
-		// lastApplied ledger (callers that wired a repoRoot before any pointer
-		// exists). Neither → no generation chain; bootstrapping is out of scope
-		// (SC3 - pings never trigger a first full build); leave queued.
+		// Base chain FIRST, mirror second: a repo with no generation chain, a
+		// live pointer naming a different repo, or a target already at the
+		// pointer is a cheap skip/no-op and must never pay a mirror
+		// clone/fetch (120s timeout, failure logs) on every tick. The
+		// lastApplied fallback applies only when NO live pointer exists - it
+		// must not bypass the live-pointer repo check (generations.ts has one
+		// pointer per KB dir; chaining another repo's SHA onto it is refused
+		// there as WrongRepoError and skipped here). Neither → no chain;
+		// bootstrapping is out of scope (SC3); leave queued.
 		const livePointer = stack.readGenerationPointer(dir);
-		const fallback = queue.lastApplied(repo);
+		if (livePointer !== null && livePointer.repo !== repo) {
+			skipped.push(repo);
+			continue;
+		}
+		const fallback = livePointer === null ? queue.lastApplied(repo) : null;
 		const pointer: PingPointer | null =
-			livePointer !== null && livePointer.repo === repo
-				? livePointer
-				: fallback !== null
-					? { repo, currentGeneration: fallback.generation, headSha: fallback.lastAppliedSha }
-					: null;
+			livePointer ??
+			(fallback !== null
+				? { repo, currentGeneration: fallback.generation, headSha: fallback.lastAppliedSha }
+				: null);
 		if (pointer === null) {
 			skipped.push(repo);
 			continue;
@@ -358,6 +341,30 @@ export async function drainPings(
 			]);
 			applied.push({ repo, mergeSha: plan.target.mergeSha, generation: pointer.currentGeneration });
 			continue;
+		}
+		// Only repos that may actually apply pay for the mirror (§3.1 managed
+		// bare mirror + worktree, clone-on-first-use, checkout at mergeSha).
+		// No manifest URL (private repo not wired) → leave queued.
+		let repoRoot = deps.repoRootFor?.(repo) ?? null;
+		if (repoRoot === null || !existsSync(repoRoot)) {
+			const url =
+				deps.repoUrlFor?.(repo) ??
+				repoUrlFromManifest(deps.manifestPath ?? join(dir, "kb", "repos.json"), repo);
+			if (url === null) {
+				skipped.push(repo);
+				continue;
+			}
+			try {
+				repoRoot = ensureRepoMirror(dir, repo, url, plan.target.mergeSha, git);
+			} catch (error) {
+				deps.log({
+					event: "ping-apply-fail",
+					repo,
+					error: error instanceof Error ? error.message : String(error),
+				});
+				skipped.push(repo);
+				continue;
+			}
 		}
 		if (isAncestor(git, repoRoot, plan.target.mergeSha, base)) {
 			// Ping is BEHIND the live pointer: stale, no-op (§3.5).
@@ -426,13 +433,22 @@ export async function drainPings(
 			}
 			applied.push({ repo, mergeSha: plan.target.mergeSha, generation: result.generation });
 		} catch (error) {
-			if (error instanceof Error && error.name === "PingEmbedUnwiredError") {
-				// Embed not wired at apply time (snapshot raced a fresh enqueue):
-				// unwired-safe skip - record stays queued, no incident/counter.
+			if (
+				error instanceof Error &&
+				(error.name === "PingEmbedUnwiredError" || error.name === "EmbedConfigError")
+			) {
+				// Embed unwired/unconfigured at apply time - whether thrown by the
+				// wrapper's ensureEmbed or lazily by the embed client at its first
+				// embedBatch inside applyGeneration (a ping enqueued after the
+				// snapshot may reach apply before any pre-invoke): unwired-safe
+				// skip - record stays queued, no incident/counter/log failure.
 				skipped.push(repo);
 				continue;
 			}
-			if (error instanceof Error && error.name === "WrongBaseError") {
+			if (
+				error instanceof Error &&
+				(error.name === "WrongBaseError" || error.name === "WrongRepoError")
+			) {
 				// Chain diverged: re-drain next tick against the live pointer - the
 				// newest-queued target still ahead covers the missed commits (§3.5).
 				skipped.push(repo);
@@ -509,7 +525,9 @@ export async function drainPingsIfWired(
 			} catch (error) {
 				embedFailure =
 					error instanceof Error ? error.message : String(error);
-				deps.log({ event: "ping-apply-fail", repo: "*", error: embedFailure });
+				// No ping-apply-fail log here: an unwired embed is not an apply
+				// failure (monitors keyed on that event would incident on it).
+				// The {status:"failed"} outcome is the signal; records stay queued.
 				const unwired = new Error(embedFailure);
 				unwired.name = "PingEmbedUnwiredError";
 				throw unwired;

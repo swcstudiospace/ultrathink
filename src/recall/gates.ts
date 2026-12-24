@@ -146,11 +146,14 @@ function normalizeScopePath(path: string): string {
 	return collapsed.length > 1 && collapsed.endsWith("/") ? collapsed.slice(0, -1) : collapsed;
 }
 
-/** A path: an optional drive, then segments joined by `/` or `\`, with at least one separator. Lowercased input. */
-// No lookbehind: one would block matches preceded by a word/dot char (e.g. a
-// drive letter after a word char) and let the engine match a later suffix,
-// changing normalized signatures for paths embedded in longer tokens.
-const PATH_PATTERN = /(?:[a-z]:)?[\w.@~+-]*[\\/][\w.@~+\\/-]*/g;
+/**
+ * A path: an optional drive, then segments joined by `/` or `\`, with at least one separator. Lowercased input.
+ * The consuming `(^|[^\w.@~+\\/-])` boundary prefix (re-emitted by the replacer, like FILE_PATTERN) anchors the
+ * match to a token boundary: without it the engine retries at every offset of a long separator-free run, each
+ * retry scanning to end-of-run (quadratic). No lookbehind (engine support varies); a path glued to a preceding
+ * word/path char is part of that longer token and does not match from its middle.
+ */
+const PATH_PATTERN = /(^|[^\w.@~+\\/-])((?:[a-z]:)?[\w.@~+-]*[\\/][\w.@~+\\/-]*)/g;
 /**
  * A bare file name with a source, config or document extension, as it appears in a compiler or test message.
  * The consuming `(^|[^\w-])` prefix replaces a negative lookbehind (the PATH_PATTERN note): lookbehind support
@@ -169,7 +172,7 @@ const BARE_ADDRESS_PATTERN = /\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{8,}\b/
 function normalizeErrorSignature(error: string): string {
 	return error
 		.toLowerCase()
-		.replace(PATH_PATTERN, "<path>")
+		.replace(PATH_PATTERN, (_match, prefix: string) => `${prefix}<path>`)
 		.replace(FILE_PATTERN, (_match, prefix: string) => `${prefix}<file>`)
 		.replace(PREFIXED_ADDRESS_PATTERN, "<addr>")
 		.replace(BARE_ADDRESS_PATTERN, "<addr>")

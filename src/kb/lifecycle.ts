@@ -582,8 +582,12 @@ export interface SyncKbResult {
  * registry's expected subdir for `repo` (`<parent>/org--name`) AND the
  * parent registry actually lists `repo` in its `repos` (basename equality
  * alone does not prove ownership - an unrelated registry may share the
- * leaf name). Missing/corrupt/non-registry parents are a no-op; a write
- * failure propagates instead of silently leaving computeStatus stale.
+ * leaf name). Missing/corrupt/non-registry parents are a no-op. Membership
+ * uses the same trimmed-string rule as `parseRegistry` (which drives
+ * `computeStatus` staleness) and does not require a parseable `repos`
+ * array, so a shape-different registry cannot leave `failed` stale forever.
+ * Best-effort: a write failure never fails an already-completed sync (its
+ * own state is already written); the next successful sync retries the clear.
  */
 function clearParentRegistryFailed(dir: string, repo: string): void {
 	let expected: string;
@@ -601,14 +605,21 @@ function clearParentRegistryFailed(dir: string, repo: string): void {
 	} catch {
 		return;
 	}
-	if (parsed === null || !Array.isArray(parsed.failed) || !parsed.failed.includes(repo)) return;
-	const registryRepos = parseRepoEntries(parsed.repos);
-	if (registryRepos === null || !registryRepos.some((entry) => entry.repo === repo)) return;
+	if (parsed === null || !Array.isArray(parsed.failed)) return;
+	const listed =
+		parsed.failed.some(
+			(entry) => typeof entry === "string" && entry.trim() !== "" && entry.trim() === repo,
+		);
+	if (!listed) return;
 	parsed.failed = parsed.failed.filter(
 		(entry) => !(typeof entry === "string" && entry.trim() === repo),
 	);
 	if (parsed.failed.length === 0) delete parsed.failed;
-	writeFileAtomically(registryPath, `${JSON.stringify(parsed, null, "\t")}\n`);
+	try {
+		writeFileAtomically(registryPath, `${JSON.stringify(parsed, null, "\t")}\n`);
+	} catch {
+		// Best-effort clear (see header): never fail a completed sync for it.
+	}
 }
 
 /**
