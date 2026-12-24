@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureAnchorKey, sessionsLexical, withOriginSeal } from "../src/claude/origin-seal.ts";
@@ -47,6 +47,14 @@ test("answering prunes an unverified record to only the live answers", async () 
 		],
 	});
 
+	// Forge the stored identity fields the prune rebuild must not trust.
+	const tamperedPath = sessionPath(stateDir, "s1");
+	const tampered = JSON.parse(readFileSync(tamperedPath, "utf8")) as Record<string, unknown>;
+	tampered.sessionId = "forged";
+	tampered.at = 42;
+	writeFileSync(tamperedPath, JSON.stringify(tampered));
+	const before = Date.now();
+
 	const proc = Bun.spawn([process.execPath, join(import.meta.dir, "answers.ts")], {
 		cwd: root,
 		env: { PATH: process.env.PATH, HOME: root, ULTRATHINK_STATE_DIR: stateDir },
@@ -72,6 +80,8 @@ test("answering prunes an unverified record to only the live answers", async () 
 	expect(saved?.clarifications?.map((c) => c.answer)).toEqual(["Postgres"]);
 	expect(saved?.originSeal).toBeUndefined();
 	// Tampered top-level/result fields do not survive a prune rebuild.
+	expect(saved?.sessionId).toBe("s1");
+	expect(saved?.at).toBeGreaterThanOrEqual(before);
 	expect(saved?.kickedOff).toBeUndefined();
 	expect(saved?.result.original).toBe("");
 	expect(saved?.result.root).toBe("");

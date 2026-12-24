@@ -173,7 +173,15 @@ describe("evaluateFlowHook", () => {
 	});
 
 	test("a shell output with only one of stdout/stderr empty is still skipped empty", async () => {
-		for (const tool_response of [{ stdout: "" }, { stderr: "" }, { stdout: "", interrupted: false }]) {
+		for (const tool_response of [
+			{ stdout: "" },
+			{ stderr: "" },
+			{ stdout: "", interrupted: false },
+			{ stdout: "", stderr: 123 },
+			{ stdout: 123, stderr: "" },
+			{ stdout: "", stderr: null },
+			{ stdout: null, stderr: "" },
+		]) {
 			const h = harness({ ULTRATHINK_OPENROUTER_KEY: OPENROUTER_KEY }, openRouterAnswer);
 			await evaluateFlowHook(
 				{

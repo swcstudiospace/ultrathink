@@ -1421,7 +1421,12 @@ export function checkUpliftXml(
 		// and non-empty text between this opener and the next. A document that
 		// opens with the root has no such prefix, so a cut-off outer root followed
 		// by inner/nested content is unclosed_root, never silently discarded.
-		const between = next && openEnd !== -1 ? stripped.slice(openEnd + 1, next.index) : "";
+		const between = next
+			? stripped.slice(
+					openEnd !== -1 ? openEnd + 1 : root.index + 1 + root.name.length,
+					next.index,
+				)
+			: "";
 		const hasProsePrefix = stripped.slice(0, first.index).trim() !== "";
 		if (!next || between.trim() === "" || !hasProsePrefix)
 			return { ok: false, reason: "unclosed_root" };

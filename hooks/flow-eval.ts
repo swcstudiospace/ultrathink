@@ -74,16 +74,16 @@ export async function evaluateFlowHook(input: HookInput, deps: FlowHookDeps): Pr
 	const command = commandOf(input);
 	if (!isGsdFlowCommand(input.tool_name, command)) return;
 	// A shell tool answers with an object: score what the command printed, not the JSON around it.
-	// Only a Bash-like tool may hijack scoring this way, and only when every present
-	// stdout/stderr field is a string; a non-Bash tool's stray stdout/stderr, or a
-	// shell field coerced to a non-string, falls back to responseText.
+	// Only a Bash-like tool may hijack scoring this way, and only when at least
+	// one stdout/stderr field is a string; non-string shell fields carry no
+	// printed output, so an all-empty string field stays reliably empty instead
+	// of falling back to the JSON scaffold. No string field at all (a non-Bash
+	// tool's stray stdout/stderr) falls back to responseText.
 	const shell = input.tool_response as { stdout?: unknown; stderr?: unknown } | null | undefined;
 	const bashLike = /(^|[:/])bash(tool)?$/i.test(input.tool_name ?? "");
 	const shellFields = [shell?.stdout, shell?.stderr];
 	const output =
-		bashLike &&
-		shellFields.some((v) => typeof v === "string") &&
-		shellFields.every((v) => v === undefined || typeof v === "string")
+		bashLike && shellFields.some((v) => typeof v === "string")
 			? shellFields.filter((v): v is string => typeof v === "string" && v !== "").join("\n")
 			: responseText(input.tool_response);
 	const subject = `${input.session_id ?? "unknown"}:${command}`;

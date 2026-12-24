@@ -82,18 +82,15 @@ async function main(): Promise<void> {
 				// Rebuild minimally: no spread of the tampered record, so planted
 				// top-level fields and result.original/root/source cannot survive.
 				return {
-					sessionId:
-						typeof record.sessionId === "string" && record.sessionId
-							? record.sessionId
-							: input.session_id,
-					at: typeof record.at === "number" ? record.at : Date.now(),
+					sessionId: input.session_id,
+					at: Date.now(),
 					result: { xml, original: "", root: "", source: "fallback" as const },
 					clarifications: applied.list,
 				};
 			}
 			const next = { ...record, result: { ...record.result, xml }, clarifications: applied.list };
-			// Re-stamp only over a verified record; anything else stays unsealed.
-			if (!verified) {
+			// Re-stamp only over a verified record under a captured key; anything else stays unsealed.
+			if (!verified || anchorKey === null || anchorKey === undefined) {
 				const { originSeal: _droppedSeal, ...preserved } = record;
 				return { ...preserved, result: next.result, clarifications: applied.list };
 			}
