@@ -92,9 +92,7 @@ const VENDORED_SKILLS_SUFFIX = join("adapters", "pstack", "skills");
  * this file's directory). Returns undefined when no ancestor holds it —
  * callers then report blocked, never fall back to a home-dir path.
  */
-export function resolveVendoredSkillsDir(
-	startDir: string = dirname(new URL(import.meta.url).pathname),
-): string | undefined {
+export function resolveVendoredSkillsDir(startDir: string = import.meta.dir): string | undefined {
 	let dir = startDir;
 	for (;;) {
 		const candidate = join(dir, VENDORED_SKILLS_SUFFIX);
@@ -305,7 +303,7 @@ export interface PoolAdapterRunOptions {
 export function buildPoolTaskPrompt(worker: PoolWorker, task: PoolTask, attempt: number): string {
 	const skillDir = dirname(worker.skillPath);
 	return (
-		`Read ${skillDir}/worker.md before anything else.\n` +
+		`Read ${join(dirname(skillDir), "poteto-mode", "worker.md")} before anything else.\n` +
 		`Skill: ${worker.skillPath}\n\n` +
 		`Verify task ${task.id} (stage ${task.stage}, skill ${worker.skill}, attempt ${attempt}).`
 	);

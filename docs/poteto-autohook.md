@@ -5,11 +5,11 @@ Opt-in prepend for `/ultrathink-swarm` lane kickoffs, per `adapters/pstack/skill
 When enabled, `planLanes` (`src/swarm/teams.ts`) opens each lane brief with:
 
 ```
-Read <skillDir>/worker.md before anything else.
+Read <potetoDir>/worker.md before anything else.
 Skill: <skillDir>/SKILL.md
 ```
 
-`<skillDir>` is the absolute poteto-mode skill folder. The first line is the SKILL.md "Starting any agent" rule; the second line satisfies "put this file's absolute path in every `poteto-agent` prompt".
+`<potetoDir>` is the absolute poteto-mode skill folder and `<skillDir>` is the lane's stage skill folder next to it (for example `how` or `tdd`). The first line is the SKILL.md "Starting any agent" rule; the second line satisfies "put this file's absolute path in every `poteto-agent` prompt".
 
 ## Opt in (default off)
 

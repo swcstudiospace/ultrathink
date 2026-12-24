@@ -569,6 +569,35 @@ describe("omp phase strict opt-in (E6)", () => {
 		).toThrow(InvalidTransitionError);
 		expect(readRecord(root).humanItems).toEqual([]);
 	});
+
+	test("reopening an existing HTIL entry leaves the record and its history untouched", () => {
+		const root = newRoot();
+		const project = newRoot();
+		openLoop(root);
+		const phases = join(project, ".planning", "phases");
+		mkdirSync(join(phases, "01-core"), { recursive: true });
+		writeFileSync(
+			join(phases, "01-core", "VERIFICATION.md"),
+			"---\nstatus: human_needed\n---\nCheck.\n",
+		);
+		const store = fileStore(join(root, "phase-loop"));
+		const record = () => readFileSync(recordPath(root), "utf8");
+		openHtilEntries(project, SESSION, store, {}, { at: KILL_AT, recordRefusals: true });
+		expect(readRecord(root).humanItems).toHaveLength(1);
+		const before = record();
+		openHtilEntries(project, SESSION, store, {}, { at: KILL_AT, recordRefusals: true });
+		expect(record()).toBe(before);
+	});
+
+	test("shutdown after a shipped loop reports nothing and writes nothing", () => {
+		const root = newRoot();
+		completeLoop(root);
+		const before = readFileSync(recordPath(root), "utf8");
+		const session = { stateDir: root, sessionId: SESSION, at: KILL_AT };
+		expect(pauseSessionPhases(session)).toEqual({ kind: "none" });
+		expect(killSessionPhases(session)).toEqual({ kind: "none" });
+		expect(readFileSync(recordPath(root), "utf8")).toBe(before);
+	});
 });
 
 describe("restoreSessionPhases signals", () => {

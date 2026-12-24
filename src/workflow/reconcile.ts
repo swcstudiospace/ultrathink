@@ -6,6 +6,7 @@ import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { createMcpClientIfCredentialed } from "../mcp/client.ts";
 import { storePath as mcpStorePath } from "../mcp/store.ts";
 import type { ToolCaller } from "../track/create.ts";
+import { hasJoinKey } from "../track/join-key.ts";
 import { projectPhaseLoop, transitionSeqOf } from "./projection.ts";
 import { setReconcileResult, type PhaseLoopState } from "./phase-loop.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -132,7 +133,7 @@ export function reconcileLoop(
 	for (const view of ["linear", "notion"] as const) {
 		const snapshot = views[view];
 		if (snapshot === undefined) continue;
-		if ((snapshot.status.trim().toLowerCase() === "done") !== expectedClosed) {
+		if (isDone(snapshot.status) !== expectedClosed) {
 			findings.push({
 				field: "status",
 				fsmValue: expected,
@@ -290,6 +291,10 @@ function statusOf(entry: Record<string, unknown>): string | undefined {
 	return undefined;
 }
 
+function isDone(status: string): boolean {
+	return status.trim().toLowerCase() === "done";
+}
+
 function shortReason(error: unknown): string {
 	const text = (error instanceof Error ? error.message : String(error))
 		.replace(/\s+/g, " ")
@@ -324,11 +329,14 @@ export async function fetchLiveViews(
 			try {
 				const key = keyOf(record);
 				const result = await deps.linear.call("list_issues", { limit: 250, query: key });
-				const entries = listEntries(result);
-				const matching = entries.filter((e) => JSON.stringify(e).includes(key));
-				const status = (matching.length > 0 ? matching : entries)
-					.map(statusOf)
-					.find((s) => s !== undefined);
+				// The search is free text: only issues stamped with this graph's footer belong to the loop.
+				const statuses = listEntries(result)
+					.filter((e) => typeof e.description === "string" && hasJoinKey(e.description, key))
+					.map(statusOf);
+				// Done only when every issue of the loop is done; one finished step says nothing.
+				const status =
+					statuses.find((s) => s !== undefined && !isDone(s)) ??
+					(statuses.includes(undefined) ? undefined : statuses[0]);
 				if (status !== undefined) (views[record.runtimeId] as ReconcileViews).linear = { status };
 			} catch (error) {
 				skip("linear", `linear: live read failed (${shortReason(error)})`);
@@ -510,8 +518,9 @@ export function loadPersistedReconcileResults(stateDir: string): number {
 /**
  * CLI honoring the nightly-job contract (see reconcile-schedule.yml):
  * `bun reconcile.ts --all [--state-dir <dir>] [--views-json <file>] [--verbose] [--help]`.
- * Loads every `*.json` record under `<dir>` (`$ULTRATHINK_STATE_DIR`, else cwd;
- * a missing dir is quiet, not an error) and compares against view snapshots:
+ * Loads every `*.json` record under `<dir>/phase-loop` when it exists, else `<dir>`
+ * (`$ULTRATHINK_STATE_DIR`, else cwd; a missing dir is quiet, not an error),
+ * prints the loaded record count on stderr, and compares against view snapshots:
  * `--views-json` (`{runtimeId: {projection?, linear?, notion?}}`) is the
  * injected source (tests, offline runs); without it, live Linear/Notion
  * status is fetched through the gateway-backed MCP clients, and any view
@@ -558,17 +567,21 @@ if (import.meta.main) {
 		console.error(`${stateDir}: no state directory; nothing to reconcile`);
 		process.exit(0);
 	}
+	// Hosts keep the records in `<stateDir>/phase-loop/`; a directory without one holds them itself.
+	const hostDir = join(stateDir, "phase-loop");
+	const recordsDir = existsSync(hostDir) ? hostDir : stateDir;
 	const records: PhaseLoopState[] = [];
-	for (const name of readdirSync(stateDir).sort()) {
+	for (const name of readdirSync(recordsDir).sort()) {
 		if (!name.endsWith(".json") || name === RECONCILE_RESULTS_FILE) continue;
 		try {
-			const record = JSON.parse(readFileSync(join(stateDir, name), "utf8")) as PhaseLoopState;
+			const record = JSON.parse(readFileSync(join(recordsDir, name), "utf8")) as PhaseLoopState;
 			if (typeof record.runtimeId !== "string") throw new Error("not a phase-loop record");
 			records.push(record);
 		} catch (error) {
 			console.error(`${name}: skipped (${error instanceof Error ? error.message : String(error)})`);
 		}
 	}
+	console.error(`reconcile: ${records.length} loop record(s) read from ${recordsDir}`);
 	let snapshots: Record<string, ReconcileViews>;
 	if (viewsFlag !== -1) {
 		const viewsPath = resolve(argv[viewsFlag + 1] as string);
@@ -595,7 +608,7 @@ if (import.meta.main) {
 	}));
 	const report = reconcileAll(entries);
 	persistReconcileReport(
-		stateDir,
+		recordsDir,
 		report,
 		records.map((record) => record.runtimeId),
 	);
