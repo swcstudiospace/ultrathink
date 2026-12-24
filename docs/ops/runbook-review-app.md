@@ -208,10 +208,11 @@ broker-down and GitHub-5xx legs requeue retryable, publish nothing,
 write no review JSON). The queue drains after reset without operator
 replay; confirm `jobsQueued` falls and new check runs publish.
 
-A requeued job is held (`review_jobs.held_until`) for 1, 2, 4 and 8
-minutes, or longer when GitHub sends a retry hint, before the next
-claim. Ingestion, dispatch and merge each count attempts separately; the
-fifth failed ingestion or dispatch attempt ends `needs_human`.
+A requeued ingestion or dispatch job is held (`review_jobs.held_until`)
+for 1, 2, 4 and 8 minutes, or longer when GitHub sends a retry hint,
+before the next claim, and the fifth failed attempt ends `needs_human`.
+A requeued merge job is not held: the next merge tick checks it again,
+up to 240 attempts. Each of the three stages counts attempts separately.
 
 ## 6. Alert table
 
