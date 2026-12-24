@@ -397,6 +397,7 @@ export function buildVerdictComment(input: {
 				`- **[${evidenceToken(finding.id)}]** fixed in \`${evidenceToken(finding.resolution?.path ?? "")}\``,
 			);
 		}
+		if (confirmed.length > 50) lines.push(`- … and ${confirmed.length - 50} more`);
 	}
 	if (ledger) {
 		if (openFindings.length > 0) {

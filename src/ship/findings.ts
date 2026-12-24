@@ -337,29 +337,52 @@ function comparablePath(path: string | undefined): string {
 }
 
 /**
- * Whether a raw finding may be folded into an existing record because the
- * reviewer named its id. Same file, same producer, and never a step up in
- * severity: a worse problem must stand as its own finding.
+ * Whether a raw finding may be folded into an open record because the reviewer
+ * named its id. Same file, same kind, same producer, and never a step up in
+ * severity: a worse or different problem must stand as its own finding.
  */
 function namesRecord(raw: RawFinding, record: Finding): boolean {
 	return (
 		raw.priorId === record.id &&
 		raw.provenance === record.provenance &&
+		raw.kind === record.kind &&
 		comparablePath(raw.path) === comparablePath(record.location?.path) &&
 		SEVERITY_RANK[raw.severity] <= SEVERITY_RANK[record.severity]
 	);
 }
 
+/** How far a re-raise may sit from a closed note's line and still be taken as the same point. */
+const SAME_POINT_LINES = 20;
+
 /**
- * Whether the reviewer's own word can close this record. Blockers, security
- * findings and the deterministic stages keep the stricter rule: the cited
- * line has to change, or a maintainer disposes of them.
+ * Whether naming a maintainer-closed note is enough to drop a re-raise. This
+ * hides a comment, so it is stricter than folding into an open note: never a
+ * blocker or a security finding (those are decided again), and only near the
+ * line the note was about. Identical wording needs none of this.
+ */
+function repeatsClosedNote(raw: RawFinding, record: Finding): boolean {
+	const line = record.location?.lineStart;
+	return (
+		namesRecord(raw, record) &&
+		record.severity !== "blocker" &&
+		record.kind !== "security" &&
+		(line === undefined
+			? raw.line === undefined
+			: raw.line !== undefined && Math.abs(raw.line - line) <= SAME_POINT_LINES)
+	);
+}
+
+/**
+ * Whether the reviewer's own word can close this record. Only minor findings
+ * and nits: a major or blocker is a defect, so it keeps the stricter rule (the
+ * cited line has to change, or a maintainer disposes of it). Security findings
+ * and the deterministic stages never close this way.
  */
 function closableByReviewer(finding: Finding): boolean {
 	return (
 		finding.disposition.status === "open" &&
 		finding.provenance === INCUMBENT_PROVENANCE &&
-		finding.severity !== "blocker" &&
+		(finding.severity === "minor" || finding.severity === "nit") &&
 		finding.kind !== "security" &&
 		finding.location !== undefined &&
 		finding.disposition.evidence?.includes("unverified relocation candidate") !== true
@@ -463,14 +486,14 @@ export function reconcileRound(
 		if (!existing) {
 			const decided = closedByHuman.find(
 				(record) =>
-					(namesRecord(raw, record) ||
+					(repeatsClosedNote(raw, record) ||
 						(record.provenance === raw.provenance &&
+							SEVERITY_RANK[raw.severity] <= SEVERITY_RANK[record.severity] &&
 							findingMatchKey({
 								path: record.location?.path,
 								kind: record.kind,
 								body: record.body,
 							}) === key)) &&
-					SEVERITY_RANK[raw.severity] <= SEVERITY_RANK[record.severity] &&
 					stillSameCode(record),
 			);
 			if (decided) {
@@ -497,6 +520,12 @@ export function reconcileRound(
 			if (!anchorPinned) existing.headSha = input.headSha;
 			// Raised again: any earlier claim that it was fixed is spent.
 			delete existing.resolution;
+			// A reworded repeat shows its latest wording, so the ledger never
+			// hides what the reviewer now says behind the old text.
+			if (namesRecord(raw, existing)) {
+				existing.body = raw.body;
+				existing.title = findingTitle(raw.body);
+			}
 			if (
 				raw.path &&
 				prevPath &&
@@ -611,7 +640,13 @@ export function reconcileRound(
 		// quotes the fixing line, and the driver checks that the diff since the
 		// note really added that line. Silence alone never closes anything.
 		const claim = claims.get(finding.id) ?? finding.resolution;
-		if (claim && closableByReviewer(finding)) {
+		// The fix must be in the file the note cites: a line added anywhere
+		// else says nothing about this note.
+		if (
+			claim &&
+			closableByReviewer(finding) &&
+			comparablePath(claim.path) === comparablePath(finding.location?.path)
+		) {
 			const path = normaliseFindingPath(claim.path);
 			if (addedCodeLine(input.addedSince?.(finding.headSha), path, claim.line)) {
 				finding.resolution = { path, line: claim.line.trim() };
@@ -1318,6 +1353,9 @@ export function rederiveImportedDispositions(
 /** Above this many base64 characters the ledger is stored gzipped. */
 const LEDGER_PLAIN_MAX_CHARS = 100_000;
 const LEDGER_GZIP_PREFIX = "gz:";
+/** The compressed block's budget, leaving room for the rest of the comment. */
+const LEDGER_PACKED_MAX_CHARS = 200_000;
+const CLOSED_BODY_CHARS = 300;
 const LEDGER_MAX_INFLATED_BYTES = 32 * 1024 * 1024;
 
 /** HTML-comment marker carrying the serialised ledger inside the verdict comment. */
@@ -1342,13 +1380,31 @@ export function serialiseLedger(ledger: FindingLedger): string {
 			kind: normaliseKind(f.kind),
 		})),
 	};
-	const json = Buffer.from(JSON.stringify(sanitised), "utf8");
-	const plain = json.toString("base64");
+	const plain = encodePlain(sanitised);
 	// GitHub refuses a comment much past 250,000 characters, and a ledger that
 	// cannot be written is lost with every id in it. Small ledgers stay in the
 	// form older drivers read.
 	if (plain.length <= LEDGER_PLAIN_MAX_CHARS) return plain;
-	return `${LEDGER_GZIP_PREFIX}${gzipSync(json).toString("base64")}`;
+	const packed = encodeGzip(sanitised);
+	if (packed.length <= LEDGER_PACKED_MAX_CHARS) return packed;
+	// Still too big: keep every record and id, but only the opening of the text
+	// of notes the machine already closed.
+	return encodeGzip({
+		...sanitised,
+		findings: sanitised.findings.map((f) =>
+			f.disposition.status === "addressed" || f.disposition.status === "superseded"
+				? { ...f, body: f.body.slice(0, CLOSED_BODY_CHARS), evidence: undefined }
+				: f,
+		),
+	});
+}
+
+function encodePlain(ledger: FindingLedger): string {
+	return Buffer.from(JSON.stringify(ledger), "utf8").toString("base64");
+}
+
+function encodeGzip(ledger: FindingLedger): string {
+	return `${LEDGER_GZIP_PREFIX}${gzipSync(JSON.stringify(ledger)).toString("base64")}`;
 }
 
 /** Reverses `serialiseLedger`; throws on anything unusable, including an oversized inflate. */
