@@ -505,8 +505,16 @@ export async function drainPingsIfWired(
 			dir,
 			{
 				readGenerationPointer,
-				applyGeneration: async (target, opts) =>
-					applyGeneration(target, opts, { embed: embed as EmbedClient }),
+				applyGeneration: async (target, opts) => {
+					// Never hand a null cast to the real stack: an apply attempted
+					// without a built/injected client is a clear config error.
+					if (embed === null)
+						throw new Error(
+							"embed client is not configured for ping generation apply (resolveEmbedConfig failed or not wired)",
+						);
+					const embedClient: EmbedClient = embed;
+					return applyGeneration(target, opts, { embed: embedClient });
+				},
 			},
 			deps,
 		);

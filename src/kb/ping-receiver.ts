@@ -172,6 +172,31 @@ function defaultKick(dir: string): void {
 	notifyDaemon(dir);
 }
 
+/**
+ * Stream the body under the app cap instead of buffering it whole: a
+ * chunked/undeclared body just over the cap is refused (null) as soon as
+ * the cap is crossed, cancelling the reader, rather than after
+ * `request.text()` has buffered it under Bun's larger limit.
+ */
+async function readPingBodyBounded(request: Request): Promise<string | null> {
+	if (request.body === null) return "";
+	const reader = request.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		if (value === undefined || value.byteLength === 0) continue;
+		total += value.byteLength;
+		if (total > KB_PING_MAX_BODY_BYTES) {
+			await reader.cancel().catch(() => undefined);
+			return null;
+		}
+		chunks.push(value);
+	}
+	return Buffer.concat(chunks, total).toString("utf8");
+}
+
 /** The single request router for the receiver server (§2). */
 function createPingFetchHandler(
 	opts: PingReceiverOptions,
@@ -188,14 +213,18 @@ function createPingFetchHandler(
 		if (request.method !== "POST" || path !== "/kb/ping") {
 			return json(404, { error: "not-found" });
 		}
-		// Refuse oversize declared bodies before buffering them (chunked bodies
-		// are still bounded by Bun's maxRequestBodySize below).
+		// Refuse oversize declared bodies before buffering them; chunked or
+		// undeclared bodies are refused by the bounded stream read below.
 		const declared = Number(request.headers.get("content-length") ?? "");
 		if (Number.isFinite(declared) && declared > KB_PING_MAX_BODY_BYTES) {
 			log({ event: "ping-reject", repo: "", code: "body-too-large" });
 			return json(413, { error: "body-too-large" });
 		}
-		const rawBody = await request.text();
+		const rawBody = await readPingBodyBounded(request);
+		if (rawBody === null) {
+			log({ event: "ping-reject", repo: "", code: "body-too-large" });
+			return json(413, { error: "body-too-large" });
+		}
 		return handlePingBody(
 			{
 				dir: opts.dir,

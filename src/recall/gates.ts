@@ -151,8 +151,12 @@ function normalizeScopePath(path: string): string {
 // drive letter after a word char) and let the engine match a later suffix,
 // changing normalized signatures for paths embedded in longer tokens.
 const PATH_PATTERN = /(?:[a-z]:)?[\w.@~+-]*[\\/][\w.@~+\\/-]*/g;
-/** A bare file name with a source, config or document extension, as it appears in a compiler or test message. */
-const FILE_PATTERN = /(?<![\w-])[\w-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|sh|json|ya?ml|toml|md)\b/g;
+/**
+ * A bare file name with a source, config or document extension, as it appears in a compiler or test message.
+ * The consuming `(^|[^\w-])` prefix replaces a negative lookbehind (the PATH_PATTERN note): lookbehind support
+ * varies across engines and would throw at load where unsupported; the replacer below re-emits the prefix.
+ */
+const FILE_PATTERN = /(^|[^\w-])([\w-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|sh|json|ya?ml|toml|md)\b)/g;
 /** A hexadecimal address with its `0x` prefix. */
 const PREFIXED_ADDRESS_PATTERN = /\b0x[0-9a-f]+\b/g;
 /** A bare hexadecimal address: eight or more hex digits holding at least one letter and one digit. */
@@ -166,7 +170,7 @@ function normalizeErrorSignature(error: string): string {
 	return error
 		.toLowerCase()
 		.replace(PATH_PATTERN, "<path>")
-		.replace(FILE_PATTERN, "<file>")
+		.replace(FILE_PATTERN, (_match, prefix: string) => `${prefix}<file>`)
 		.replace(PREFIXED_ADDRESS_PATTERN, "<addr>")
 		.replace(BARE_ADDRESS_PATTERN, "<addr>")
 		.replace(/\d+/g, "#")

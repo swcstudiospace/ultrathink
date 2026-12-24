@@ -31,7 +31,7 @@ import {
 	writeFileSync,
 	writeSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { userConfigPath } from "../config.ts";
 import type { Run } from "../ship/types.ts";
 
@@ -214,7 +214,9 @@ function parseRegistry(parsed: { [key: string]: unknown }): KbRegistryState | nu
 			? parsed.docCount
 			: repos.reduce((total, entry) => total + entry.docCount, 0);
 	const failed = Array.isArray(parsed.failed)
-		? parsed.failed.filter((repo): repo is string => typeof repo === "string")
+		? parsed.failed.filter(
+				(repo): repo is string => typeof repo === "string" && repo.trim() !== "",
+			)
 		: [];
 	return { docCount, repos, ...(failed.length > 0 ? { failed } : {}) };
 }
@@ -335,7 +337,7 @@ export function computeStatus(dir: string, git: GitInfo | null): KbStatus {
 	if (state.repos !== undefined) {
 		// Multi-repo registry: stale while any repo failed to sync, else fresh
 		// when HEAD matches any synced repo entry.
-		if (state.failed !== undefined) return "stale";
+		if (state.failed !== undefined && state.failed.length > 0) return "stale";
 		if (git === null || git.headSha === "") return "stale";
 		if (state.headSha !== "" && state.headSha === git.headSha) return "fresh";
 		return state.repos.some((entry) => entry.headSha !== "" && entry.headSha === git.headSha)
@@ -575,6 +577,38 @@ export interface SyncKbResult {
 }
 
 /**
+ * Clear `repo` from the parent multi-repo registry's `failed` after a
+ * successful single-repo sync. Only mutates the parent when `dir` is the
+ * registry's expected subdir for `repo` (`<parent>/org--name`), so a nested
+ * single-repo dir cannot clear another context's entry on a repo-string
+ * match alone. Missing/corrupt/non-registry parents are a no-op; a write
+ * failure propagates instead of silently leaving computeStatus stale.
+ */
+function clearParentRegistryFailed(dir: string, repo: string): void {
+	let expected: string;
+	try {
+		expected = kbRepoSubdir(repo);
+	} catch {
+		return;
+	}
+	if (basename(dir) !== expected) return;
+	const registryPath = join(dirname(dir), KB_STATE_FILE);
+	if (!existsSync(registryPath)) return;
+	let parsed: Record<string, unknown> | null;
+	try {
+		parsed = asRecord(JSON.parse(readFileSync(registryPath, "utf8")) as unknown);
+	} catch {
+		return;
+	}
+	if (parsed === null || !Array.isArray(parsed.failed) || !parsed.failed.includes(repo)) return;
+	parsed.failed = parsed.failed.filter(
+		(entry) => !(typeof entry === "string" && entry.trim() === repo),
+	);
+	if (parsed.failed.length === 0) delete parsed.failed;
+	writeFileAtomically(registryPath, `${JSON.stringify(parsed, null, "\t")}\n`);
+}
+
+/**
  * Fetches the catalog + docs for `repo` from kb at `baseUrl` and mirrors them into `dir`.
  * See the module header for the atomic/last-known-good guarantees.
  */
@@ -717,6 +751,7 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 			removedDocs.length === 0 &&
 			!indexDiffers
 		) {
+			clearParentRegistryFailed(dir, deps.repo);
 			return {
 				dir,
 				state: existingState,
@@ -759,22 +794,7 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 		writeFileAtomically(join(dir, KB_STATE_FILE), `${JSON.stringify(state, null, "\t")}\n`);
 		// A successful single-repo sync clears this repo from a parent multi-repo
 		// registry's `failed` list, so computeStatus does not stay stale forever.
-		try {
-			const registryPath = join(dirname(dir), KB_STATE_FILE);
-			const parsed = asRecord(JSON.parse(readFileSync(registryPath, "utf8")) as unknown);
-			if (
-				parsed !== null &&
-				Array.isArray(parsed.repos) &&
-				Array.isArray(parsed.failed) &&
-				parsed.failed.includes(deps.repo)
-			) {
-				parsed.failed = parsed.failed.filter((repo) => repo !== deps.repo);
-				if (parsed.failed.length === 0) delete parsed.failed;
-				writeFileAtomically(registryPath, `${JSON.stringify(parsed, null, "\t")}\n`);
-			}
-		} catch {
-			// No parent registry (single-repo dir): nothing to clear.
-		}
+		clearParentRegistryFailed(dir, deps.repo);
 		return {
 			dir,
 			state,

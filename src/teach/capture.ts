@@ -191,13 +191,15 @@ function mergeMoments(old: TeachableMoment, fresh: TeachableMoment): TeachableMo
 		sourcePhase: old.sourcePhase || fresh.sourcePhase,
 		// A blocked candidate keeps a trail of its discarded wording here, so
 		// the diagnostic text is not lost when it cannot rewrite a reviewed lesson.
+		// Trail first so `unique({max})` truncation can never drop it when
+		// old+fresh artifacts already fill the cap.
 		sourceArtifacts: unique(
 			[
-				...old.sourceArtifacts,
-				...fresh.sourceArtifacts,
 				...(!better && fresh.body !== old.body
 					? [`candidate-sighting: ${collapseWhitespace(fresh.body).slice(0, 300)}`]
 					: []),
+				...old.sourceArtifacts,
+				...fresh.sourceArtifacts,
 			],
 			{ max: MAX_LIST_ITEMS },
 		),
