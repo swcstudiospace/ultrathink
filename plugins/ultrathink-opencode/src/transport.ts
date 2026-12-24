@@ -63,7 +63,8 @@ interface PendingCall {
 /**
  * A persistent stdio MCP server child. One instance per plugin load; requests
  * multiplex over it by id. `close()` kills the child; calls after close fail.
- * A child that exits closes the instance and rejects the calls in flight.
+ * A child that exits, or leaves a request unanswered past the timeout, closes
+ * the instance and rejects the calls in flight.
  */
 export class StdioMcp {
 	private readonly child: ReturnType<typeof Bun.spawn>;
@@ -166,10 +167,11 @@ export class StdioMcp {
 		}
 		const { promise, resolve, reject } = Promise.withResolvers<JsonRpcResponse>();
 		this.pending.set(id, { resolve, reject });
-		const timer = setTimeout(
-			() => reject(new Error(`MCP stdio server did not answer ${payload.method} within ${this.timeoutMs} ms`)),
-			this.timeoutMs,
-		);
+		// A hung server is killed, not reused: closing also drops any reply it sends late.
+		const timer = setTimeout(() => {
+			this.child.kill("SIGKILL");
+			this.shutdown(new Error(`MCP stdio server did not answer ${payload.method} within ${this.timeoutMs} ms`));
+		}, this.timeoutMs);
 		try {
 			stdin.write(`${JSON.stringify(payload)}\n`);
 			return await promise;

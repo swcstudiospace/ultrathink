@@ -3,7 +3,12 @@
 import { createHmac, generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { createGithubDispatch, createWebhookHandler, factsFromPayload } from "./server.ts";
+import {
+	createGithubDispatch,
+	createHostFetch,
+	createWebhookHandler,
+	factsFromPayload,
+} from "./server.ts";
 import type { ReviewTarget } from "./webhook.ts";
 
 /** Fixture-only secret: never a real credential, never leaves the test. */
@@ -33,7 +38,8 @@ function fakeGithub(headRepo: string | null) {
 	const dispatched: string[] = [];
 	const fetch = (async (url: string, init?: RequestInit) => {
 		if (url.endsWith("/pulls/7")) {
-			return Response.json({ head: { repo: headRepo === null ? null : { full_name: headRepo } } });
+			const repo = headRepo === null ? null : { full_name: headRepo };
+			return Response.json({ head: { ref: "feat/x", sha: "abc", repo } });
 		}
 		dispatched.push(`${init?.method} ${url}`);
 		return new Response(null, { status: 204 });
@@ -129,8 +135,8 @@ describe("createWebhookHandler", () => {
 		}
 	});
 
-	test("a same-repository pull request is dispatched once per delivery", async () => {
-		const github = fakeGithub("acme/app");
+	test("a same-repository pull request is dispatched once per delivery, whatever the name's case", async () => {
+		const github = fakeGithub("Acme/App");
 		const handle = createWebhookHandler({
 			secret: SECRET,
 			dispatch: createGithubDispatch({ token: async () => "t", fetch: github.fetch }),
@@ -170,8 +176,50 @@ describe("factsFromPayload", () => {
 	});
 });
 
+describe("createHostFetch", () => {
+	const delivery = (body: ReadableStream | string, signature?: string) =>
+		new Request("http://host/webhooks/github", {
+			method: "POST",
+			headers: signature ? { "x-hub-signature-256": signature } : {},
+			body,
+		});
+	const echo = async (request: { body: string }) => ({ status: 200, body: request.body });
+
+	test("an unsigned delivery is answered without reading its body", async () => {
+		const request = delivery("unread");
+		const response = await createHostFetch(echo)(request);
+		expect(await response.text()).toBe("");
+		expect(request.bodyUsed).toBe(false);
+	});
+
+	test("refuses deliveries past the total held, and accepts them again once it is released", async () => {
+		const host = createHostFetch(echo, { body: 8, buffered: 10 });
+		// With no read-ahead, the second pull means the host took the first chunk and wants more.
+		const taken = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		let pulls = 0;
+		const slow = new ReadableStream(
+			{
+				async pull(controller) {
+					if (pulls++ === 0) return controller.enqueue(new Uint8Array(8));
+					taken.resolve();
+					await release.promise;
+					controller.close();
+				},
+			},
+			{ highWaterMark: 0 },
+		);
+		const first = host(delivery(slow, "sha256=x"));
+		await taken.promise;
+		expect((await host(delivery("abc", "sha256=x"))).status).toBe(503);
+		release.resolve();
+		expect((await first).status).toBe(200);
+		expect((await host(delivery("abcdefgh", "sha256=x"))).status).toBe(200);
+	});
+});
+
 describe("createGithubDispatch", () => {
-	test("posts the dispatch for the target repo and workflow with the target inputs", async () => {
+	test("posts the dispatch with the head the API lookup reports, not the delivery's", async () => {
 		const calls: { url: string; init?: RequestInit }[] = [];
 		const dispatch = createGithubDispatch({
 			token: async () => "fixture-installation-token",
@@ -179,7 +227,9 @@ describe("createGithubDispatch", () => {
 			fetch: (async (url: string, init?: RequestInit) => {
 				calls.push({ url, init });
 				return url.endsWith("/pulls/7")
-					? Response.json({ head: { repo: { full_name: "acme/app" } } })
+					? Response.json({
+							head: { ref: "feat/current", sha: "def", repo: { full_name: "acme/app" } },
+						})
 					: new Response(null, { status: 204 });
 			}) as typeof fetch,
 		});
@@ -190,7 +240,7 @@ describe("createGithubDispatch", () => {
 		);
 		expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({
 			ref: "main",
-			inputs: { pr_number: "7", head_ref: "feat/x" },
+			inputs: { pr_number: "7", head_ref: "feat/current" },
 		});
 	});
 });
@@ -257,7 +307,8 @@ describe("webhook host", () => {
 				new Uint8Array(cap),
 				Buffer.from("\r\n1\r\ny\r\n0\r\n\r\n"),
 			]);
-			expect(await statusLine(port, "Transfer-Encoding: chunked", chunked)).toContain("413");
+			const signed = `Transfer-Encoding: chunked\r\nX-Hub-Signature-256: ${sign("")}`;
+			expect(await statusLine(port, signed, chunked)).toContain("413");
 
 			const body = JSON.stringify({ zen: "ping" });
 			const response = await fetch(`http://127.0.0.1:${port}/webhooks/github`, {

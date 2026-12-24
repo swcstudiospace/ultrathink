@@ -26,7 +26,7 @@ export interface UltrathinkPluginOptions {
 interface McpCaller {
 	call(tool: string, args: Record<string, unknown>): Promise<string>;
 	dispose(): void;
-	/** False once a local server has exited; the next call starts a new one. */
+	/** False once a local server has exited or hung; the next call starts a new one. */
 	readonly running: boolean;
 }
 
@@ -156,14 +156,24 @@ export default Plugin.define({
 
 		// The creation is cached, not the caller, so calls that arrive while a server starts share it.
 		let caller: Promise<McpCaller> | undefined;
+		const startCaller = (): Promise<McpCaller> => {
+			const starting =
+				target.kind === "remote" ? createRemoteCaller(target.url) : createLocalCaller(target.command, target.cwd);
+			// A failed start is not cached: the calls waiting on it get its error, the next one starts again.
+			starting.catch(() => {
+				if (caller === starting) caller = undefined;
+			});
+			return starting;
+		};
 		const getCaller = async (): Promise<McpCaller> => {
 			const cached = caller;
-			const live = await cached?.catch(() => undefined);
-			if (live?.running) return live;
-			// A failed start or an exited server is dropped once, by the first call that sees it.
-			if (caller === cached) caller = undefined;
-			caller ??=
-				target.kind === "remote" ? createRemoteCaller(target.url) : createLocalCaller(target.command, target.cwd);
+			if (cached) {
+				const live = await cached;
+				if (live.running) return live;
+				// A closed server is dropped once, by the first call that sees it.
+				if (caller === cached) caller = undefined;
+			}
+			caller ??= startCaller();
 			return caller;
 		};
 

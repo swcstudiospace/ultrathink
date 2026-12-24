@@ -32,6 +32,8 @@ const WEBHOOK_SECRET_ENV = "GITHUB_APP_WEBHOOK_SECRET";
 const DISPATCH_REF_ENV = "ULTRATHINK_APP_DISPATCH_REF";
 /** GitHub caps a webhook payload at 25 MB; a larger body is refused unread. */
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
+/** Body bytes held across all deliveries not yet answered; past it a delivery is refused. */
+const MAX_BUFFERED_BYTES = 4 * MAX_BODY_BYTES;
 
 export interface WebhookHttpRequest {
 	method: string;
@@ -131,6 +133,7 @@ export function createWebhookHandler(
  * Dispatches the review workflow for a target with an installation token, for
  * same-repository pull requests only: muse-review.yml checks out the PR head
  * next to its secrets, and its own fork guard covers only `pull_request` runs.
+ * The inputs name the head the API lookup reports, not the delivery's snapshot.
  * Resolves with the reason when the pull request is from a fork.
  */
 export function createGithubDispatch(input: {
@@ -153,11 +156,19 @@ export function createGithubDispatch(input: {
 			{ headers },
 		);
 		if (!lookup.ok) throw new Error(`pull request lookup failed (HTTP ${lookup.status})`);
-		const pull = (await lookup.json()) as { head?: { repo?: { full_name?: unknown } | null } };
-		if (pull.head?.repo?.full_name !== repository) {
+		const pull = (await lookup.json()) as {
+			head?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown } | null };
+		};
+		const headRepo = pull.head?.repo?.full_name;
+		// GitHub owner and repository names are case-insensitive.
+		if (typeof headRepo !== "string" || headRepo.toLowerCase() !== repository.toLowerCase()) {
 			return `ignored fork pull request #${target.prNumber}: only same-repository branches are reviewed`;
 		}
-		const dispatch = buildWorkflowDispatch(target);
+		const { ref: headRef, sha: headSha } = pull.head ?? {};
+		if (typeof headRef !== "string" || typeof headSha !== "string") {
+			throw new Error("pull request lookup named no head branch");
+		}
+		const dispatch = buildWorkflowDispatch({ ...target, headRef, headSha });
 		const response = await doFetch(
 			`https://api.github.com/repos/${repository}/actions/workflows/${dispatch.workflow}/dispatches`,
 			{
@@ -167,6 +178,44 @@ export function createGithubDispatch(input: {
 			},
 		);
 		if (!response.ok) throw new Error(`workflow dispatch failed (HTTP ${response.status})`);
+	};
+}
+
+/**
+ * The host's `fetch`: reads a delivery's body under the per-delivery and total caps, then runs the handler.
+ * A request without a signature is answered unread.
+ */
+export function createHostFetch(
+	handler: (request: WebhookHttpRequest) => Promise<WebhookHttpResponse>,
+	limits = { body: MAX_BODY_BYTES, buffered: MAX_BUFFERED_BYTES },
+): (request: Request) => Promise<Response> {
+	let buffered = 0;
+	return async (request) => {
+		const signature = request.headers.get("x-hub-signature-256") ?? undefined;
+		const chunks: Uint8Array[] = [];
+		let size = 0;
+		try {
+			// Bun 1.2 holds only a declared Content-Length to maxRequestBodySize, so a chunked body is counted here.
+			for await (const chunk of (signature && request.body) || []) {
+				size += chunk.byteLength;
+				buffered += chunk.byteLength;
+				if (size > limits.body) return new Response("payload too large", { status: 413 });
+				if (buffered > limits.buffered) return new Response("busy", { status: 503 });
+				chunks.push(chunk);
+			}
+			const result = await handler({
+				method: request.method,
+				path: new URL(request.url).pathname,
+				headers: {
+					"x-hub-signature-256": signature,
+					"x-github-event": request.headers.get("x-github-event") ?? undefined,
+				},
+				body: Buffer.concat(chunks).toString("utf8"),
+			});
+			return new Response(result.body, { status: result.status });
+		} finally {
+			buffered -= size;
+		}
 	};
 }
 
@@ -192,27 +241,7 @@ async function main(): Promise<void> {
 	const server = Bun.serve({
 		port,
 		maxRequestBodySize: MAX_BODY_BYTES,
-		fetch: async (request) => {
-			// Bun 1.2 holds only a declared Content-Length to maxRequestBodySize, so a chunked body is counted here.
-			const chunks: Uint8Array[] = [];
-			let size = 0;
-			for await (const chunk of request.body ?? []) {
-				size += chunk.byteLength;
-				if (size > MAX_BODY_BYTES) return new Response("payload too large", { status: 413 });
-				chunks.push(chunk);
-			}
-			const url = new URL(request.url);
-			const result = await handler({
-				method: request.method,
-				path: url.pathname,
-				headers: {
-					"x-hub-signature-256": request.headers.get("x-hub-signature-256") ?? undefined,
-					"x-github-event": request.headers.get("x-github-event") ?? undefined,
-				},
-				body: Buffer.concat(chunks).toString("utf8"),
-			});
-			return new Response(result.body, { status: result.status });
-		},
+		fetch: createHostFetch(handler),
 	});
 	console.log(`github-app host: listening on :${server.port}`);
 }
