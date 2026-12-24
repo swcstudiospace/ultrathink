@@ -14,13 +14,7 @@ import {
 } from "./normalize.ts";
 import { estimateTokens } from "./estimate.ts";
 import { type Flags, readFlags } from "./flags.ts";
-import {
-	clearSkimArchive,
-	readSkimSpan,
-	rememberSkim,
-	skimArchiveSize,
-	skimSource,
-} from "./skim.ts";
+import { createSkimArchive, skimSource } from "./skim.ts";
 import { runGraphify } from "./graph.ts";
 import type {
 	Host,
@@ -1459,6 +1453,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	/** One `rtk gain` at a time; hook-driven calls are rate limited and a skipped one schedules a trailing read, /token-status forces a fresh read. */
 	const refreshRtkDelta = createTrailingRefresh(readRtkDelta, RTK_REFRESH_MIN_MS);
 	const seenResults = new Map<string, BoundedSet>();
+	const skimArchive = createSkimArchive();
 	let turnStartedAt: number | null = null;
 	let lastMessageEndAt: number | null = null;
 	let budget: BudgetState | null = null;
@@ -1476,7 +1471,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		prefixHash = null;
 		toolsHash = null;
 		seenResults.clear();
-		clearSkimArchive();
+		skimArchive.clear();
 		budget = openBudget();
 		try {
 			turnStartedAt = null;
@@ -1909,7 +1904,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						isError: true,
 					};
 				}
-				const text = readSkimSpan(path, start, end);
+				const text = skimArchive.read(path, start, end);
 				if (text === null) {
 					return {
 						content: [{ type: "text", text: "token-opt: path not in skim archive" }],
@@ -2009,7 +2004,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			? `\nbudget ${budget.handle.tier()} used ${budget.handle.used()} limit ${budget.limit}`
 			: "";
 		ctx.notify(
-			`${base}\nskim archive ${skimArchiveSize()}\n${graphStatusLine(cwd)}${budgetLine}`,
+			`${base}\nskim archive ${skimArchive.size()}\n${graphStatusLine(cwd)}${budgetLine}`,
 			"info",
 		);
 	}
@@ -2217,6 +2212,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				}
 				seen.add(hash);
 			}
+			// read_span already normalized, capped and booked its text; shrinking it again would lose what it recovers.
+			if (toolName === "read_span") return undefined;
 			if (event.toolName === "bash" && isRtkCommand(String(event.input?.command ?? ""))) {
 				// rtk already rewrote the command, so no shrink here; normalize-on still strips escapes from its
 				// output. A CRLF/TAB-only difference is left verbatim, as on the main path below.
@@ -2251,7 +2248,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// skimmed result, then shrink to cap so estimates match the emitted text.
 				const skimmedRaw = skimSource(joined, event.input.path);
 				if (skimmedRaw.length < joined.length) {
-					rememberSkim(event.input.path, joined);
+					skimArchive.remember(event.input.path, joined);
 					const skimChecked = flags.normalizeOutput
 						? normalizeCheckedBounded(skimmedRaw, capNow())
 						: null;
@@ -2286,7 +2283,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						})
 					: null;
 			const elided = elision !== null && elision.count > 0;
-			if (elided) rememberSkim(blobKey.value, normalizedText);
+			if (elided) skimArchive.remember(blobKey.value, normalizedText);
 			const text = elision ? elision.text : normalizedText;
 			const cap = capNow();
 			const shrunk = shrinkToolText(text, cap);
