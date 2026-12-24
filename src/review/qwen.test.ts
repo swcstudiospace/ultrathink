@@ -164,6 +164,7 @@ describe("createQwenCompleter", () => {
 			env: {
 				QWEN_API_KEY: SECRET,
 				OPENAI_API_KEY: "openai-test-key",
+				QWEN_UNRELATED_SECRET: "not-auth",
 				OPENROUTER_API_KEY: "or-test-key",
 				SOME_OTHER_SECRET: "must-not-pass",
 				AI_GATEWAY_API_KEY: "jev-must-not-pass",
@@ -174,6 +175,7 @@ describe("createQwenCompleter", () => {
 		expect(env.ULTRATHINK_CHILD).toBe("1");
 		expect(env.QWEN_API_KEY).toBe(SECRET);
 		expect(env.OPENAI_API_KEY).toBe("openai-test-key");
+		expect(env.QWEN_UNRELATED_SECRET).toBeUndefined();
 		expect(env.OPENROUTER_API_KEY).toBe("or-test-key");
 		expect(env.QWEN_CONFIG_DIR).toBeTruthy();
 		expect(env.SOME_OTHER_SECRET).toBeUndefined();

@@ -98,15 +98,6 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "author=$author" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ steps.pr.outputs.sha }}
-          fetch-depth: 0
-          # PR-controlled ref: never persist the workflow token into it. The
-          # driver pushes fix commits with its own muse-code-review[bot] App
-          # token, so fix pushes keep working.
-          persist-credentials: false
-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.0"
@@ -118,9 +109,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.x"
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
 
       # Fail closed: the reviewer runs headless with subscription OAuth auth only.
       # The token is read from the step env (never echoed) and the job stops here when unset.
@@ -226,6 +214,25 @@ jobs:
         with:
           qwen-auth-json: ${{ secrets.QWEN_AUTH_JSON }}
 
+      # The PR tree is checked out only after every tool install and credential step, so
+      # none of them reads its files (.npmrc, a module shadowing a Python import).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pr.outputs.sha }}
+          fetch-depth: 0
+          # PR-controlled ref: never persist the workflow token into it. The
+          # driver pushes fix commits with its own muse-code-review[bot] App
+          # token, so fix pushes keep working.
+          persist-credentials: false
+
+      # The install runs no PR code: no lifecycle script, and Bun takes no config or .env
+      # file from the PR tree (a bunfig security scanner would run during install).
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          : > "$RUNNER_TEMP/bunfig.toml"
+          bun --config="$RUNNER_TEMP/bunfig.toml" --env-file=/dev/null install --frozen-lockfile --ignore-scripts
+
       # The gate end to end (src/ship/muse-ci.ts): review, fix loop to 5/5 with
       # pushes to the PR branch, verdict check run, then GitHub auto-merge.
       # Exit 0 only when the PR merged or auto-merge is armed on a passing gate.
@@ -242,8 +249,8 @@ jobs:
       # Trusted driver. The driver holds the bot's credentials, so it runs from a
       # pinned commit, never from the PR head. The PR checkout above stays the
       # review target: the driver reads the PR's diff, files and STATE as data.
-      # The driver copy lives in an excluded subdirectory so that the PR
-      # repository's own git operations (status, the fix loop's add) never see it.
+      # The driver copy is then moved out of the workspace, so the PR
+      # repository never contains it.
       #
       # The pin is the reviewer this organisation's other repositories run
       # (branch pin/reviewer-5a16401-waivers; keep that branch). It stands in for
@@ -258,11 +265,13 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Keep the trusted driver out of the PR repository
-        run: echo "/.trusted-driver/" >> "$(git rev-parse --git-path info/exclude)"
+      # Out of the workspace: a driver import that its own node_modules cannot satisfy
+      # must not resolve upward into the PR tree's node_modules.
+      - name: Move the trusted driver out of the PR tree
+        run: mv .trusted-driver "$RUNNER_TEMP/trusted-driver"
 
       - name: Install the trusted driver's dependencies
-        working-directory: .trusted-driver
+        working-directory: ${{ runner.temp }}/trusted-driver
         run: bun install --frozen-lockfile
 
       - name: Run Muse review + fix loop
@@ -303,8 +312,8 @@ jobs:
           # tsconfig.json (whose `paths` could redirect the driver's imports).
           : > "$RUNNER_TEMP/bunfig.toml"
           bun --config="$RUNNER_TEMP/bunfig.toml" --env-file=/dev/null --no-install \
-            --tsconfig-override="$GITHUB_WORKSPACE/.trusted-driver/tsconfig.json" \
-            "$GITHUB_WORKSPACE/.trusted-driver/src/ship/muse-ci.ts"
+            --tsconfig-override="$RUNNER_TEMP/trusted-driver/tsconfig.json" \
+            "$RUNNER_TEMP/trusted-driver/src/ship/muse-ci.ts"
 
   # SPK-42-01 bounded shadow experiment (EVALUATION.md §6). Default OFF: this
   # job only exists for `workflow_dispatch` runs with hosted_swarm=on — a PR

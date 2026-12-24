@@ -111,12 +111,13 @@ describe("payload delivery size ladder (real spawn, stub CLIs)", () => {
 	test("qwen: PR #22-class payload with a large environment still spawns", async () => {
 		const { dir, bin } = stubDir(QWEN_STUB, "qwen");
 		try {
-			// A large TOTAL environment: 16 x 64 KiB values (~1 MiB).
+			// A large TOTAL environment: 4 x 64 KiB forwarded values.
 			// (A single env string over MAX_ARG_STRLEN can never spawn at
 			// all: the per-string limit binds env too; that is an OS
 			// fact, not a delivery channel this fix controls.)
 			const bigEnv: Record<string, string> = {};
-			for (let i = 0; i < 16; i++) bigEnv[`QWEN_LADDER_BIG_${i}`] = "y".repeat(64 * 1024);
+			for (const name of ["QWEN_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"])
+				bigEnv[name] = "y".repeat(64 * 1024);
 			const completer = createQwenCompleter({
 				bin,
 				cwd: dir,

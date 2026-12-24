@@ -9,7 +9,7 @@ The CI review driver (`src/ship/muse-ci.ts` via `src/ship/review-hierarchy.ts`) 
 | 1 | Muse | `muse exec` CLI | `muse-ember-1.1` (pinned) |: | `MUSE_OAUTH_TOKEN` + `MUSE_AUTH_JSON` | `muse-ember` |
 | 2 | Claude | Anthropic Messages API (`api.anthropic.com`) | `claude-haiku-5-5` | `ULTRATHINK_CLAUDE_REVIEW_MODEL` | `ANTHROPIC_API_KEY` | `claude-api` |
 | 3 | DeepSeek | DeepSeek API (`api.deepseek.com`, text diff only) | `deepseek-v4-flash-vision-exp` | `ULTRATHINK_DEEPSEEK_REVIEW_MODEL` | `DEEPSEEK_API_KEY` | `deepseek-api` |
-| 4 | Qwen | `qwen` CLI | `qwen4-max` | `ULTRATHINK_QWEN_REVIEW_MODEL` | `QWEN_AUTH_JSON` (legacy `QWEN_*`/`OPENAI_*`) | `qwen-code` |
+| 4 | Qwen | `qwen` CLI | `qwen4-max` | `ULTRATHINK_QWEN_REVIEW_MODEL` | `QWEN_AUTH_JSON` (legacy `QWEN_API_KEY`/`OPENAI_API_KEY`) | `qwen-code` |
 | 5 | OpenRouter | `omp -p` CLI | `meta/muse-ember-1.1:free` | `ULTRATHINK_REVIEW_MODEL` / `ULTRATHINK_OPENROUTER_MODEL` | `OPENROUTER_API_KEY` | `omp-openrouter` |
 
 Semantics:

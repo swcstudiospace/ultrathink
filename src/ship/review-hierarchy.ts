@@ -37,7 +37,12 @@ import {
 	resolveDeepseekReviewModel,
 } from "../review/api-providers.ts";
 import { balancedObjectEnd, lastScoredJsonObject } from "../review/json-object.ts";
-import { QWEN_REVIEW_EFFORT, createQwenCompleter, resolveQwenReviewModel } from "../review/qwen.ts";
+import {
+	QWEN_REVIEW_EFFORT,
+	createQwenCompleter,
+	qwenAuthEnv,
+	resolveQwenReviewModel,
+} from "../review/qwen.ts";
 import {
 	baseBranch,
 	claudeReviewPrompt,
@@ -97,12 +102,7 @@ type EnvMap = Record<string, string | undefined>;
 
 /** Qwen runs on its own stored login (`~/.qwen/settings.json`) or a credential env var the child would inherit. */
 function qwenCredentialed(env: EnvMap): boolean {
-	for (const [key, value] of Object.entries(env)) {
-		if (!value?.trim()) continue;
-		if (key.startsWith("QWEN_") || key.startsWith("OPENAI_") || key === "OPENROUTER_API_KEY") {
-			return true;
-		}
-	}
+	if (Object.values(qwenAuthEnv(env)).some((value) => value.trim())) return true;
 	const home = env.HOME?.trim() || homedir();
 	return existsSync(join(home, ".qwen", "settings.json"));
 }

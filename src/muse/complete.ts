@@ -99,6 +99,19 @@ const MUSE_CHILD_ENV_ALLOWLIST: Record<string, true> = {
 	LANG: true,
 	LC_ALL: true,
 	TZ: true,
+	USER: true,
+	SHELL: true,
+	TERM: true,
+	// A runner behind a proxy or a private CA cannot reach any model without these.
+	HTTP_PROXY: true,
+	HTTPS_PROXY: true,
+	NO_PROXY: true,
+	http_proxy: true,
+	https_proxy: true,
+	no_proxy: true,
+	SSL_CERT_FILE: true,
+	SSL_CERT_DIR: true,
+	NODE_EXTRA_CA_CERTS: true,
 };
 
 /**

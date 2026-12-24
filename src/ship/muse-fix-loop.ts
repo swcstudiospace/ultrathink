@@ -229,8 +229,12 @@ export async function fixMuseFindings(input: {
 	const prompt = `${input.promptPrefix ? `${input.promptPrefix}\n\n` : ""}${museFixPrompt(input.findings, input.headSha, input.round)}`;
 	const dir = mkdtempSync(join(tmpdir(), "ultrathink-muse-fix-"));
 	const promptFile = join(dir, "prompt.txt");
+	const ompConfigFile = join(dir, "omp.yml");
+	const task = `The repository is at ${input.cwd}. Finding paths are relative to it; edit files only there.\n\n${prompt}`;
 	try {
-		writeFileSync(promptFile, prompt, { encoding: "utf8", mode: 0o600 });
+		writeFileSync(promptFile, task, { encoding: "utf8", mode: 0o600 });
+		// omp's read tool also fetches URLs unless this is off.
+		writeFileSync(ompConfigFile, "fetch:\n  enabled: false\n", { mode: 0o600 });
 	} catch (error) {
 		rmSync(dir, { recursive: true, force: true });
 		return failed(
@@ -238,7 +242,10 @@ export async function fixMuseFindings(input: {
 		);
 	}
 	// Each fixer acts on text from an untrusted diff: it gets an exact, allowlisted
-	// env with only its own credential, never this process's other secrets.
+	// env with only its own credential, never this process's other secrets. It also
+	// starts in the scratch dir, so no config, .env, extension or MCP server of the
+	// PR tree loads beside that credential; the prompt names the tree instead.
+	// No fixer gets a shell, eval or web tool to read its own env with.
 	const token = resolveMuseOAuthToken();
 	const attempts: { fixer: MuseFixer; env: Record<string, string>; argv: string[] }[] = [
 		{
@@ -260,6 +267,8 @@ export async function fixMuseFindings(input: {
 				"never",
 				"--max-model-steps",
 				String(MUSE_FIX_MAX_MODEL_STEPS),
+				"--workspace",
+				input.cwd,
 				"--model",
 				MUSE_REVIEW_MODEL,
 				"--reasoning-effort",
@@ -271,7 +280,25 @@ export async function fixMuseFindings(input: {
 		{
 			fixer: "omp",
 			env: buildOmpChildEnv(process.env),
-			argv: ["env", "ULTRATHINK_CHILD=1", "omp", "-p", prompt, "--approval-mode", "yolo"],
+			argv: [
+				"env",
+				"ULTRATHINK_CHILD=1",
+				"omp",
+				"-p",
+				task,
+				// Only these file tools; no MCP, extensions, skills or rules.
+				"--config",
+				ompConfigFile,
+				"--no-tools",
+				"--tools",
+				"read,edit,write,grep,glob",
+				"--no-extensions",
+				"--no-skills",
+				"--no-rules",
+				"--no-lsp",
+				"--approval-mode",
+				"yolo",
+			],
 		},
 		{
 			fixer: "qwen",
@@ -281,7 +308,11 @@ export async function fixMuseFindings(input: {
 				"ULTRATHINK_CHILD=1",
 				"qwen",
 				"-p",
-				prompt,
+				task,
+				"--include-directories",
+				input.cwd,
+				"--exclude-tools",
+				"run_shell_command,web_fetch,web_search",
 				"--approval-mode",
 				"auto-edit",
 				"-m",
@@ -296,7 +327,7 @@ export async function fixMuseFindings(input: {
 			let reply: { exitCode: number; stdout: string; stderr: string };
 			try {
 				reply = run(attempt.argv, {
-					cwd: input.cwd,
+					cwd: dir,
 					timeoutMs,
 					env: attempt.env,
 					exactEnv: true,
@@ -398,6 +429,20 @@ export async function fixMuseFindings(input: {
 	if (add.exitCode !== 0) return failed(`git add failed: ${add.stderr}`);
 	const restaged = formatStagedFiles(run, input.cwd, timeoutMs);
 	if (restaged) return failed(restaged);
+	// A fixer steered by the diff could write its own key into a file, and the commit is pushed.
+	const patch = run(["git", "diff", ...SAFE_DIFF_FLAGS, "--cached", "--text"], {
+		cwd: input.cwd,
+		timeoutMs,
+	});
+	if (patch.exitCode !== 0) return failed(`git diff --cached failed: ${patch.stderr}`);
+	const credentials = attempts.flatMap((attempt) =>
+		Object.entries(attempt.env)
+			.filter(([name, value]) => /_(KEY|TOKEN)$/.test(name) && value.trim())
+			.map(([, value]) => value.trim()),
+	);
+	if (credentials.some((value) => patch.stdout.includes(value))) {
+		return failed("fixer wrote a credential into the change; nothing committed");
+	}
 	const commit = run(
 		[
 			"git",
@@ -452,7 +497,8 @@ function formatStagedFiles(run: Run, cwd: string, timeoutMs: number): string | u
 			"--",
 			...files,
 		],
-		{ cwd, timeoutMs },
+		// The binary comes from the PR's lockfile: it gets none of this process's secrets.
+		{ cwd, timeoutMs, env: buildMuseChildEnv(process.env), exactEnv: true },
 	);
 	const add = run(["git", "add", "-A"], { cwd, timeoutMs });
 	return add.exitCode === 0 ? undefined : `git add failed: ${add.stderr}`;

@@ -495,6 +495,8 @@ describe("fixMuseFindings", () => {
 			"never",
 			"--max-model-steps",
 			"20",
+			"--workspace",
+			"/repo",
 			"--model",
 			MUSE_REVIEW_MODEL,
 			"--reasoning-effort",
@@ -526,6 +528,7 @@ describe("fixMuseFindings", () => {
 			"git diff",
 			"node_modules/.bin/biome check",
 			"git add",
+			"git diff",
 			"commit",
 			"git rev-parse",
 		]);
@@ -569,6 +572,42 @@ describe("fixMuseFindings", () => {
 		expect(omp).toContain("--approval-mode");
 		expect(omp?.at(-1)).toBe("yolo");
 		expect(omp?.join(" ")).toContain("src/x.ts: unchecked input");
+	});
+
+	test("no fixer starts in the PR tree or gets a shell", async () => {
+		const cwds: (string | undefined)[] = [];
+		const { run, calls } = fixRun({ statusOut: " M src/x.ts\0", museExit: 1, ompExit: 1 });
+		const recording: Run = (argv, opts) => {
+			if (argv[0] === "env") cwds.push(opts?.cwd);
+			return run(argv, opts);
+		};
+		await fixMuseFindings({ ...input, run: recording });
+		expect(cwds).toHaveLength(3);
+		expect(cwds).not.toContain("/repo");
+		const [muse, omp, qwen] = calls.filter((argv) => argv[0] === "env");
+		expect(muse).toContain("--disable-shell");
+		expect(omp).toContain("--no-tools");
+		expect(omp?.[omp.indexOf("--tools") + 1]).toBe("read,edit,write,grep,glob");
+		expect(qwen?.[qwen.indexOf("--exclude-tools") + 1]).toContain("run_shell_command");
+		expect(qwen?.[qwen.indexOf("--include-directories") + 1]).toBe("/repo");
+	});
+
+	test("never commits a change that carries a fixer's credential", async () => {
+		const { run, calls } = fixRun({ statusOut: " M src/x.ts\0" });
+		const leaking: Run = (argv, opts) => {
+			const reply = run(argv, opts);
+			return argv.includes("--text") ? { ...reply, stdout: "+const k = 'leaked-key';" } : reply;
+		};
+		const saved = process.env.OPENROUTER_API_KEY;
+		process.env.OPENROUTER_API_KEY = "leaked-key";
+		try {
+			const result = await fixMuseFindings({ ...input, run: leaking });
+			expect(result.ok).toBe(false);
+		} finally {
+			if (saved === undefined) delete process.env.OPENROUTER_API_KEY;
+			else process.env.OPENROUTER_API_KEY = saved;
+		}
+		expect(calls.some((argv) => argv.includes("commit"))).toBe(false);
 	});
 
 	test("each fixer gets an exact env with only its own credential", async () => {

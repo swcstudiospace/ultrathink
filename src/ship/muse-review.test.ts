@@ -156,6 +156,18 @@ describe("reviewWithMuse", () => {
 			"LANG",
 			"LC_ALL",
 			"TZ",
+			"USER",
+			"SHELL",
+			"TERM",
+			"HTTP_PROXY",
+			"HTTPS_PROXY",
+			"NO_PROXY",
+			"http_proxy",
+			"https_proxy",
+			"no_proxy",
+			"SSL_CERT_FILE",
+			"SSL_CERT_DIR",
+			"NODE_EXTRA_CA_CERTS",
 		];
 		expect(Object.keys(inherited).filter((name) => !allowed.includes(name))).toEqual([]);
 		const prompt = calls[3]?.prompt ?? "";

@@ -14,8 +14,8 @@
  * settings, but subscription auth lives in `~/.qwen/subscription_credentials.json`
  * (the CI qwen-auth step materializes it there), so when the caller did not
  * pin their own `QWEN_CONFIG_DIR` the credentials file is copied into the
- * scratch dir (best-effort, mode 0600); env auth (`QWEN_*` / `OPENAI_*` /
- * `OPENROUTER_API_KEY`) passes through either way. Note the copied refresh
+ * scratch dir (best-effort, mode 0600); env auth (the {@link qwenAuthEnv}
+ * names) passes through either way. Note the copied refresh
  * token can race the host's own rotation; on failure the call throws and the
  * hierarchy replaces this bot. Every failure is a throw with secrets
  * redacted, which the hierarchy treats as "replace this bot".
@@ -73,20 +73,21 @@ export function resolveQwenReviewModel(
 	return raw;
 }
 
-/** Env prefixes whose values a Qwen child may inherit as its credentials. */
-const QWEN_AUTH_ENV_PREFIXES = ["QWEN_", "OPENAI_"] as const;
-/** Additional single auth variable a Qwen child may inherit (OpenAI-compatible route). */
-const QWEN_AUTH_ENV_NAMES = ["OPENROUTER_API_KEY"] as const;
+/** The only variables a Qwen child may take as credentials and endpoint settings. */
+const QWEN_AUTH_ENV_NAMES = [
+	"QWEN_API_KEY",
+	"OPENAI_API_KEY",
+	"OPENAI_BASE_URL",
+	"OPENAI_MODEL",
+	"OPENROUTER_API_KEY",
+] as const;
 
 /** The variables of `source` a Qwen child may use as its credentials. */
 export function qwenAuthEnv(source: Record<string, string | undefined>): Record<string, string> {
 	const env: Record<string, string> = {};
-	for (const [name, value] of Object.entries(source)) {
-		if (value === undefined) continue;
-		const auth =
-			QWEN_AUTH_ENV_PREFIXES.some((prefix) => name.startsWith(prefix)) ||
-			(QWEN_AUTH_ENV_NAMES as readonly string[]).includes(name);
-		if (auth) env[name] = value;
+	for (const name of QWEN_AUTH_ENV_NAMES) {
+		const value = source[name];
+		if (value !== undefined) env[name] = value;
 	}
 	return env;
 }
@@ -131,7 +132,7 @@ function errorText(error: unknown): string {
 
 /**
  * Child env for one Qwen call: the Muse allowlist (HOME/XDG/PATH/…) plus the
- * child marker, the caller's `QWEN_*`/`OPENAI_*` auth variables when present,
+ * child marker, the caller's auth variables ({@link qwenAuthEnv}) when present,
  * and the scratch config dir last so nothing in the source env can redirect it.
  * Returns the env and the exact secret values it carries, for redaction.
  */
