@@ -124,6 +124,19 @@ describe("projects", () => {
 });
 
 describe("issues and sub-issues", () => {
+	test("leaving a priority out keeps edits made in Plane; a new priority is written", async () => {
+		const { plane, service } = bench;
+		const project = await service.ensureProject("o/core");
+		const row = { key: "k1", title: "x", description: "d" };
+		await service.upsert(project, { ...row, priority: "high" });
+		(plane.items[0] as Record<string, unknown>).name = "renamed by hand";
+		expect((await service.upsert(project, row)).action).toBe("unchanged");
+		expect((await service.upsert(project, { ...row, priority: "high" })).action).toBe("unchanged");
+		expect(plane.items[0]?.name).toBe("renamed by hand");
+		expect((await service.upsert(project, { ...row, priority: "low" })).action).toBe("updated");
+		expect(plane.items[0]?.priority).toBe("low");
+	});
+
 	test("another integration's project is never taken for ours by its description", async () => {
 		const { plane, service } = bench;
 		const theirs = plane.addProject({ name: "Theirs", identifier: "THEIRS" });
@@ -370,9 +383,11 @@ describe("text rules", () => {
 		);
 		const content = itemContent({ title: `run with ${TEST_KEY}`, description: `key=${TEST_KEY}` });
 		expect(content.name + content.html).not.toContain(TEST_KEY);
-		expect(revisionOf(`<div>${content.html}</div>`)).toBe(content.revision);
+		expect(revisionOf(`<div>${content.html}</div>`)?.revision).toBe(content.revision);
 		// Text above the footer that quotes another row's mark does not stand for this row's.
-		expect(revisionOf(`<p>ultrathink rev 000000000000</p>${content.html}`)).toBe(content.revision);
+		expect(revisionOf(`<p>ultrathink rev 000000000000</p>${content.html}`)?.revision).toBe(
+			content.revision,
+		);
 	});
 
 	test("works without a lock directory", async () => {
