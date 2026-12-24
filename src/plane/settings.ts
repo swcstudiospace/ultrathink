@@ -85,7 +85,7 @@ export function resolvePlane(
 		};
 	const stateDir = deps.stateDir ?? planeStateDir(env);
 	const limiter = createRateLimiter({
-		path: rateWindowFile(stateDir, url.url, key.key),
+		path: rateWindowFile(stateDir, url.url),
 		perMinute: config.requestsPerMinute,
 		now: deps.now,
 		sleep: deps.sleep,

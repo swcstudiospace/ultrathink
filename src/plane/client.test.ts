@@ -174,7 +174,7 @@ describe("rate limiter", () => {
 	});
 
 	test("the window file is named by a digest and holds neither the key nor a readable name", async () => {
-		const file = rateWindowFile(bench.dir, "https://api.plane.so", TEST_KEY);
+		const file = rateWindowFile(bench.dir, "https://api.plane.so");
 		expect(file).not.toContain(TEST_KEY);
 		await createRateLimiter({ path: file, perMinute: 5 }).acquire();
 		expect(existsSync(file)).toBe(true);
