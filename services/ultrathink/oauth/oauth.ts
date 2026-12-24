@@ -33,10 +33,8 @@ export const DEFAULT_REDIRECT_ORIGINS: readonly string[] = [
 
 const ACCESS_TTL_MS = 60 * 60 * 1000;
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-// A rotated refresh token keeps its record this long; after that only its digest on the grant detects reuse.
-const SPENT_REFRESH_TTL_MS = 5 * 60 * 1000;
-/** Spent refresh token digests kept per grant: 30 days of hourly rotation. The oldest is dropped first. */
-const MAX_SPENT_REFRESH_DIGESTS = 30 * 24;
+/** A rotated refresh token keeps its record until it expires, so reuse is detected. Most kept per grant: 30 days of hourly rotation. */
+const MAX_SPENT_REFRESH_RECORDS = 30 * 24;
 const CODE_TTL_MS = 60 * 1000;
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const SWEEP_INTERVAL_MS = 30 * 1000;
@@ -145,8 +143,6 @@ interface GrantRecord {
 	resource: string;
 	createdAt: number;
 	lastUsedAt?: number;
-	/** Digests of rotated-out refresh tokens, oldest first. */
-	spentRefresh?: string[];
 }
 
 interface CodeRecord {
@@ -324,7 +320,7 @@ function consentPage(
 	const redirect = new URL(redirectUri);
 	const redirectOrigin = redirect.origin;
 	// A CSP source cannot name an IPv6 literal: a browser ignores it and blocks the redirect, so allow the scheme.
-	const redirectSource = redirect.hostname === "[::1]" ? "http:" : redirectOrigin;
+	const redirectSource = redirect.hostname === "[::1]" ? redirect.protocol : redirectOrigin;
 	const alert = message === "" ? "" : `<p class="err">${encodeHtml(message)}</p>`;
 	const content =
 		`<p data-approval-state="PENDING_APPROVAL">Allow <strong>${encodeHtml(clientName)}</strong> to use the ultrathink planning tools on this server? Enter the owner password to approve.</p>` +
@@ -908,6 +904,15 @@ export function createOAuth(options: OAuthOptions): OAuth {
 			if (record.grantId === grantId) delete data.codes[key];
 	}
 
+	/** Drops a grant's oldest spent refresh records past the cap. Records are stored in issue order; the next save writes this. */
+	function capSpentRecords(grantId: string): void {
+		const spent = Object.keys(data.tokens).filter((key) => {
+			const record = data.tokens[key];
+			return record?.grantId === grantId && record.used;
+		});
+		for (const key of spent.slice(0, -MAX_SPENT_REFRESH_RECORDS)) delete data.tokens[key];
+	}
+
 	function sameResource(value: string | null): boolean {
 		return value === resource || value === `${resource}/`;
 	}
@@ -1249,14 +1254,7 @@ export function createOAuth(options: OAuthOptions): OAuth {
 	}
 
 	function refreshGrant(form: URLSearchParams, clientId: string): Response {
-		const key = digest(form.get("refresh_token") ?? "");
-		const record = own(data.tokens, key);
-		if (!record) {
-			// The record of a rotated-out token is pruned, but its grant still lists the digest.
-			for (const [grantId, grant] of Object.entries(data.grants))
-				if (grant.clientId === clientId && grant.spentRefresh?.includes(key))
-					return revokeReusedGrant(grantId, clientId);
-		}
+		const record = own(data.tokens, digest(form.get("refresh_token") ?? ""));
 		if (!record || record.kind !== "refresh") return invalidGrant("The refresh token is unknown.");
 		if (record.clientId !== clientId)
 			return invalidGrant("The refresh token belongs to another client.");
@@ -1270,14 +1268,7 @@ export function createOAuth(options: OAuthOptions): OAuth {
 		if (presented !== null && presented !== "" && !sameResource(presented)) {
 			return oauthError(400, "invalid_target", "resource must be the ultrathink MCP endpoint.");
 		}
-		const previousExpiresAt = record.expiresAt;
 		record.used = true;
-		// Keep the spent token only for the reuse-detection window so prune() reclaims it.
-		record.expiresAt = Math.min(record.expiresAt, now() + SPENT_REFRESH_TTL_MS);
-		grant.spentRefresh ??= [];
-		const spent = grant.spentRefresh;
-		if (spent.length >= MAX_SPENT_REFRESH_DIGESTS) spent.shift();
-		spent.push(key);
 		const issued = issueTokens(
 			record.grantId,
 			record.clientId,
@@ -1289,11 +1280,10 @@ export function createOAuth(options: OAuthOptions): OAuth {
 		} catch (error) {
 			logger.error("refreshGrant: state save failed", { error: failureLabel(error) });
 			record.used = false;
-			record.expiresAt = previousExpiresAt;
-			spent.pop();
 			issued.undo();
 			return oauthError(500, "server_error", "OAuth state could not be saved.");
 		}
+		capSpentRecords(record.grantId);
 		audit("token_refreshed", { clientId });
 		return jsonResponse(200, issued.body);
 	}
