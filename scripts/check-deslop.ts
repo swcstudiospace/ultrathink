@@ -154,6 +154,21 @@ export function checkDeslop(files: DeslopFile[]): DeslopResult {
 	return violations.length === 0 ? { ok: true } : { ok: false, violations };
 }
 
+/** The named escapes of git's C-style path quoting; any other escaped character is itself. */
+const C_ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+
+/** Decodes a C-quoted git path. Octal escapes are UTF-8 bytes, so the bytes are joined before decoding. */
+function unquotePath(quoted: string): string {
+	const parts = quoted.slice(1, -1).match(/\\(?:[0-7]{3}|.)|[^\\]+/g) ?? [];
+	const bytes = parts.map((part) => {
+		if (!part.startsWith("\\")) return Buffer.from(part);
+		const code = part.slice(1);
+		if (code.length === 3) return Buffer.of(Number.parseInt(code, 8));
+		return Buffer.of(C_ESCAPES[code] ?? code.charCodeAt(0));
+	});
+	return Buffer.concat(bytes).toString("utf8");
+}
+
 /**
  * Parses `git diff -U0` output into added (new-file) line numbers per path.
  * Only `+` content lines count (never `+++` headers); hunk headers give the
@@ -164,10 +179,11 @@ export function parseAddedLines(diffText: string): Map<string, Set<number>> {
 	let path: string | undefined;
 	let line = 0;
 	for (const raw of diffText.split("\n")) {
-		// git ends a name holding a space with a tab, and C-quotes one holding a quote, backslash or control character.
+		// git ends a name holding a space with a tab, and C-quotes one holding a quote, backslash, control character
+		// or, by default, non-ASCII bytes.
 		const fileMatch = /^\+{3} (?:b\/([^\t]*)\t?|("b\/.*"))$/.exec(raw);
 		if (fileMatch !== null) {
-			path = fileMatch[1] ?? (JSON.parse(fileMatch[2] ?? '""') as string).slice(2);
+			path = fileMatch[1] ?? unquotePath(fileMatch[2] ?? '""').slice(2);
 			if (path !== undefined && !added.has(path)) added.set(path, new Set());
 			continue;
 		}
@@ -201,13 +217,7 @@ if (import.meta.main) {
 		range = hasParent.success ? ["HEAD~1", "HEAD"] : [await getEmptyTree(), "HEAD"];
 	}
 	const globs = TEXT_EXTENSIONS.map((ext) => `*.${ext}`);
-	// quotepath off: a non-ASCII name must reach parseAddedLines as itself, not as octal escapes.
-	const diffProc = Bun.spawnSync([
-		...["git", "-c", "core.quotepath=false", "diff", "-U0", "--no-color"],
-		...range,
-		"--",
-		...globs,
-	]);
+	const diffProc = Bun.spawnSync(["git", "diff", "-U0", "--no-color", ...range, "--", ...globs]);
 	if (!diffProc.success) {
 		console.error("check-deslop FAIL: could not diff changed files");
 		process.exit(1);

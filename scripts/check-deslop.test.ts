@@ -107,6 +107,11 @@ describe("parseAddedLines", () => {
 		expect([...(added.get("x.md") ?? [])]).toEqual([6]);
 	});
 
+	test("a C-quoted path is decoded, octal UTF-8 bytes included", () => {
+		const diff = [String.raw`+++ "b/caf\303\251 \"x\"\t.md"`, "@@ -0,0 +1 @@", "+text"].join("\n");
+		expect([...parseAddedLines(diff).keys()]).toEqual(['café "x"\t.md']);
+	});
+
 	test("files without hunks and unknown files yield empty or absent sets", () => {
 		const added = parseAddedLines("diff --git a/y.md b/y.md\n");
 		expect(added.get("y.md")).toBeUndefined();
