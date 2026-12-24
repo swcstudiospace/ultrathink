@@ -23,6 +23,7 @@
 		"services/ultrathink/ui/harness/serve.ts",
 		"src/review/cli.ts",
 		"src/kb/cli.ts",
+		"src/wiki/cli.ts",
 		"src/kb/ping-main.ts",
 		"scripts/kb-ping.ts",
 		"**/*.test.ts"
