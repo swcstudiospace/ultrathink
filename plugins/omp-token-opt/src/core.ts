@@ -1600,6 +1600,15 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		} else trySpendBudget(emittedText);
 	}
 
+	/** Single booking helper for read_span emissions (F-3): first and repeated spans share it, so booking/spend cannot drift or double-charge. */
+	function bookSpanEmission(baseline: number, normalizedTokens: number, emittedText: string): void {
+		try {
+			bookTelescoped(baseline, normalizedTokens, emittedText);
+		} catch {
+			trySpendBudget(emittedText);
+		}
+	}
+
 	function capNow(): number {
 		return budget ? capFor(budget.handle.tier(), DEFAULT_CAP) : DEFAULT_CAP;
 	}
@@ -1815,8 +1824,16 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		return ledger.snapshot()?.sessionId ?? "default";
 	}
 
-	/** The line to send in place of a long result this session still has in context, or null (and the result is remembered) the first time. */
-	function repeatPointer(toolName: string, text: string, subject: string): string | null {
+	/**
+	 * The line to send in place of a long result this session still has in context, or null (and the result is remembered) the first time.
+	 * `hashText` (F-2) is hashed instead of the capped `text` when supplied, so spans that only differ beyond the cap are not false repeats.
+	 */
+	function repeatPointer(
+		toolName: string,
+		text: string,
+		subject: string,
+		hashText?: string,
+	): string | null {
 		if (text.length <= DEDUPE_MIN_CHARS) return null;
 		const sessionId = activeSession();
 		let seen = seenResults.get(sessionId);
@@ -1829,7 +1846,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			.update("\0")
 			.update(toolName)
 			.update("\0")
-			.update(text)
+			.update(hashText ?? text)
 			.digest("hex");
 		if (!seen.has(hash)) {
 			seen.add(hash);
@@ -1945,41 +1962,42 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const normalized = checkedSpan ? checkedSpan.text : text;
 				const cappedLines = normalized.split("\n").slice(0, 200).join("\n");
 				// headTail adds its omitted-chars marker on top of the length it is given, so leave room for it.
-				const cutCap = spanCap - 64;
+				const cutCap = Math.max(0, spanCap - 64);
+				const capLong = (s: string): string =>
+					s.length <= spanCap ? s : cutCap > 0 ? headTail(s, cutCap) : s.slice(0, spanCap);
 				const shrunkSpan =
-					cappedLines.length > spanCap ? shrinkToolText(cappedLines, cutCap).text : cappedLines;
+					cappedLines.length > spanCap
+						? cutCap > 0
+							? shrinkToolText(cappedLines, cutCap).text
+							: cappedLines.slice(0, spanCap)
+						: cappedLines;
 				// shrinkToolText can return its input unchanged (e.g. editable-source/diff/hashline spans) and the finalize pass is a no-op when normalizeOutput is off, so enforce the cap directly: a long-line span must never bypass the tool-result cap just because it skips the tool_result pipeline.
-				const hardCapped = shrunkSpan.length > spanCap ? headTail(shrunkSpan, cutCap) : shrunkSpan;
+				const hardCapped = capLong(shrunkSpan);
 				const finalized = finalizeAlreadyNormalized(hardCapped, spanCap);
-				const capped = finalized.length > spanCap ? headTail(finalized, cutCap) : finalized;
+				const capped = capLong(finalized);
 				// A span still in context is not sent again: without this, a loop of identical read_span calls re-emits elided output each time.
-				const pointer = repeatPointer("read_span", capped, path);
+				// F-2: hash path+start+end+uncapped span, not the capped text, so distinct spans that cap to identical output are not false repeats.
+				const pointer = repeatPointer(
+					"read_span",
+					capped,
+					path,
+					`${path}\0${start}\0${end}\0${text}`,
+				);
 				if (pointer !== null) {
 					const gated = flags.normalizeOutput
 						? finalizeNormalized(normalizeBounded(pointer, spanCap), spanCap)
 						: pointer;
-					try {
-						compressRecord(estimateTokens(capped), estimateTokens(gated), gated);
-					} catch {
-						trySpendBudget(gated);
-					}
+					bookSpanEmission(estimateTokens(capped), estimateTokens(capped), gated);
 					return { content: [{ type: "text", text: gated }] };
 				}
-				// Book exactly once (F-2): repeated spans charge the emitted tokens through the same
-				// telescoping contract as tool results, so capNow() tiers actually tighten.
-				try {
-					bookTelescoped(
-						estimateTokens(text),
-						checkedSpan?.sanitized && !checkedSpan.preCapped
-							? estimateTokens(normalized)
-							: estimateTokens(text),
-						capped,
-					);
-				} catch {
-					// bookTelescoped spends exactly once internally (F-1); this catch fires only
-					// on a record fault before spend, so one guarded spend here cannot double-book.
-					trySpendBudget(capped);
-				}
+				// Book exactly once through the shared helper (F-3), so capNow() tiers actually tighten.
+				bookSpanEmission(
+					estimateTokens(text),
+					checkedSpan?.sanitized && !checkedSpan.preCapped
+						? estimateTokens(normalized)
+						: estimateTokens(text),
+					capped,
+				);
 				return { content: [{ type: "text", text: capped }] };
 			} catch {
 				return {

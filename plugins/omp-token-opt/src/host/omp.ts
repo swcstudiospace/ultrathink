@@ -100,27 +100,40 @@ export interface PiLike {
 function sessionIdFrom(event: unknown, ctx: unknown): string | undefined {
 	try {
 		const candidates: unknown[] = [];
-		if (event && typeof event === "object") {
-			if ("sessionId" in event) candidates.push(event.sessionId);
-			if ("session_id" in event) candidates.push(event.session_id);
-			if (
-				"session" in event &&
-				event.session &&
-				typeof event.session === "object" &&
-				"id" in event.session
-			) {
-				candidates.push(event.session.id);
+		const pushFields = (obj: unknown) => {
+			if (!obj || typeof obj !== "object") return;
+			const rec = obj as Record<string, unknown>;
+			// F-8: check every plausible omp spelling/nesting for a branch's new id, not only sessionId/session_id.
+			for (const key of [
+				"sessionId",
+				"session_id",
+				"newSessionId",
+				"new_session_id",
+				"branchedSessionId",
+				"targetSessionId",
+				"target_session_id",
+				"id",
+			]) {
+				if (key in rec) candidates.push(rec[key]);
 			}
-		}
-		if (ctx && typeof ctx === "object" && "sessionManager" in ctx) {
-			const manager = ctx.sessionManager;
-			if (
-				manager &&
-				typeof manager === "object" &&
-				"getSessionId" in manager &&
-				typeof manager.getSessionId === "function"
-			) {
-				candidates.push(manager.getSessionId());
+			for (const key of ["session", "newSession", "branch", "result", "target"]) {
+				if (key in rec) pushFields(rec[key]);
+			}
+		};
+		pushFields(event);
+		if (ctx && typeof ctx === "object") {
+			const rec = ctx as Record<string, unknown>;
+			pushFields(rec.session);
+			pushFields(rec.sessionManager);
+			for (const key of ["sessionId", "session_id"]) {
+				if (key in rec) candidates.push(rec[key]);
+			}
+			const manager = rec.sessionManager;
+			if (manager && typeof manager === "object") {
+				const m = manager as Record<string, unknown>;
+				for (const fn of ["getSessionId", "getSessionID", "getCurrentSessionId"]) {
+					if (typeof m[fn] === "function") candidates.push((m[fn] as () => unknown)());
+				}
 			}
 		}
 		for (const candidate of candidates) {
@@ -185,28 +198,53 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 		...capabilities,
 	};
 	let compactHandler: (() => void) | undefined;
+	let startHandler: HostEventMap["sessionStart"] | undefined;
+	// F-7: a branch may fire before sessionCompact/sessionStart registration; queue it and replay.
+	let pendingBranch: { sessionId?: string } | null = null;
+	let branchRegistered = false;
+	const dispatchBranch = (sessionId?: string) => {
+		if (sessionId !== undefined) {
+			if (startHandler) startHandler({ sessionId });
+			else pendingBranch = { sessionId };
+		} else if (compactHandler) compactHandler();
+		else pendingBranch = {};
+	};
+	const ensureBranchListener = () => {
+		if (branchRegistered) return;
+		branchRegistered = true;
+		// /branch moves to a new session without a session_switch, but only a branch carrying a
+		// parseable session id is a full new-session start: sessionStart also clears the skim
+		// archive and resets the budget, so an unparseable branch must leave both intact.
+		// Dedupe is different: a branch drops earlier results from context just like
+		// compaction, so clear it on every branch via the sessionCompact path.
+		pi.on("session_branch", (event: unknown, ctx: unknown) =>
+			dispatchBranch(sessionIdFrom(event, ctx)),
+		);
+	};
 	const on: { [K in keyof HostEventMap]: (handler: HostEventMap[K]) => void } = {
 		sessionStart(handler) {
+			startHandler = handler;
 			const listener = (event: unknown, ctx: unknown) =>
 				handler({ sessionId: sessionIdFrom(event, ctx) });
 			pi.on("session_start", listener);
 			pi.on("session_switch", listener);
-			// /branch moves to a new session without a session_switch, but only a branch carrying a
-			// parseable session id is a full new-session start: sessionStart also clears the skim
-			// archive and resets the budget, so an unparseable branch must leave both intact.
-			// Dedupe is different: a branch drops earlier results from context just like
-			// compaction, so clear it on every branch via the sessionCompact path.
-			pi.on("session_branch", (event: unknown, ctx: unknown) => {
-				const sessionId = sessionIdFrom(event, ctx);
-				if (sessionId !== undefined) handler({ sessionId });
-				else compactHandler?.();
-			});
+			ensureBranchListener();
+			if (pendingBranch?.sessionId !== undefined) {
+				const { sessionId } = pendingBranch;
+				pendingBranch = null;
+				dispatchBranch(sessionId);
+			}
 		},
 		sessionCompact(handler) {
 			compactHandler = handler;
 			pi.on("session_compact", () => handler());
 			// /tree rewinds the conversation, so earlier results may be gone just as after compaction.
 			pi.on("session_tree", () => handler());
+			ensureBranchListener();
+			if (pendingBranch !== null && pendingBranch.sessionId === undefined) {
+				pendingBranch = null;
+				handler();
+			}
 		},
 		turnStart(handler) {
 			pi.on("turn_start", () => handler());

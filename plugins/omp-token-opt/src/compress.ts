@@ -148,9 +148,14 @@ function collapseDuplicateLines(text: string): string {
 }
 
 export function headTail(text: string, cap: number): string {
-	const headLen = Math.floor(cap * 0.6);
-	const tailLen = cap - headLen;
-	if (text.length <= headLen + tailLen) return text;
+	// F-4: a non-positive or tiny cap must never emit the marker on top of the cap.
+	const safeCap = Number.isSafeInteger(cap) && cap > 0 ? cap : 0;
+	if (safeCap === 0) return "";
+	if (text.length <= safeCap) return text;
+	const markerLen = `\n… omitted ${text.length} chars …\n`.length;
+	if (safeCap < markerLen) return text.slice(0, safeCap);
+	const headLen = Math.floor(safeCap * 0.6);
+	const tailLen = safeCap - headLen;
 	let headEnd = headLen;
 	let tailStart = text.length - tailLen;
 	// A slice can split a surrogate pair at the cut; drop the orphan half so neither side carries a lone surrogate.

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { balanceDirectionalIsolates, shrinkToolText } from "./compress.ts";
+import { balanceDirectionalIsolates, headTail, shrinkToolText } from "./compress.ts";
 
 describe("shrinkToolText", () => {
 	test("no-op under 4000 chars", () => {
@@ -107,6 +107,14 @@ describe("shrinkToolText", () => {
 		const out = balanceDirectionalIsolates("\u2066\u2066a\u2069", 3);
 		expect(out).toBe("\u2066\u2069");
 		expect(out.length).toBeLessThanOrEqual(3);
+	});
+
+	test("headTail respects non-positive and tiny caps (F-4)", () => {
+		const text = "x".repeat(10000);
+		expect(headTail(text, 0)).toBe("");
+		expect(headTail(text, -1)).toBe("");
+		expect(headTail(text, 5)).toBe("xxxxx");
+		expect(headTail(text, 5).length).toBeLessThanOrEqual(5);
 	});
 
 	test("a cap below 4000 applies to results shorter than 4000 chars", () => {

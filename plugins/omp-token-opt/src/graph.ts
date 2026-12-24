@@ -300,8 +300,12 @@ export async function runGraphify(
 	}
 	const killer = new AbortController();
 	const timer = setTimeout(() => killer.abort(), TIMEOUT_MS);
-	let capped = false;
-	let stderrCapped = false;
+	// F-6: latch only the first cap reason; a later cap during teardown must not re-attribute it.
+	let capReason: "stdout" | "stderr" | null = null;
+	const latchCap = (reason: "stdout" | "stderr") => {
+		if (capReason === null) capReason = reason;
+		killer.abort();
+	};
 	const onAbort = () => killer.abort();
 	signal?.addEventListener("abort", onAbort, { once: true });
 	try {
@@ -313,20 +317,21 @@ export async function runGraphify(
 			signal: killer.signal,
 		});
 		const [stdout, stderr] = await Promise.all([
-			readCapped(proc.stdout, CAP, () => {
-				capped = true;
-				killer.abort();
-			}),
-			readCapped(proc.stderr, CAP, () => {
-				stderrCapped = true;
-				killer.abort();
-			}),
+			readCapped(proc.stdout, CAP, () => latchCap("stdout")),
+			readCapped(proc.stderr, CAP, () => latchCap("stderr")),
 		]);
 		const exited = await proc.exited;
-		const capStopped = capped || stderrCapped;
-		// Stopping a child that filled the stdout cap is not a failed query. A stderr-cap
-		// abort must not mask a killed/failed child as a truncated success.
-		const exitCode = capped && proc.signalCode !== null && !signal?.aborted ? 0 : exited;
+		const capStopped = capReason !== null;
+		// F-5/F-6: only the latched stdout cap, stopped by our own killer (SIGTERM, the abort
+		// signal), is a truncated success. Any other signal death (crash/SIGKILL/timeout) or a
+		// stderr-first cap stays a failure instead of being masked as exit 0.
+		const exitCode =
+			capReason === "stdout" &&
+			killer.signal.aborted &&
+			proc.signalCode === "SIGTERM" &&
+			!signal?.aborted
+				? 0
+				: exited;
 		const combined =
 			stderr.length > 0 ? `${stdout}${stdout.length > 0 ? "\n" : ""}${stderr}` : stdout;
 		const truncated = capStopped || combined.length > CAP;
