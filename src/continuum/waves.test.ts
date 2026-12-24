@@ -322,6 +322,35 @@ describe("continuum session", () => {
 		expect(off.render().join("\n")).not.toContain("Waved to");
 	});
 
+	test("what was posted while a surface held the PR stays held after waves go off", () => {
+		const input = {
+			repo: "o/r",
+			pr: 7,
+			access: () => "maintainer" as const,
+			head: "h",
+			now: () => Date.parse(AT),
+		};
+		const first = createContinuumSession({ ...input, env: {}, comments: [comment(10, "opened")] });
+		first.waveOut("stalled", "x", "h");
+		const posted = [comment(10, "opened"), comment(20, "waiver from the surface")];
+		const off = createContinuumSession({
+			...input,
+			env: { ULTRATHINK_WAVE_SURFACES: "off" },
+			comments: posted,
+			priorBody: first.render().join("\n"),
+		});
+		expect(off.heldByWave(20)).toBe(true);
+		expect(off.heldByWave(21)).toBe(false);
+		const later = createContinuumSession({
+			...input,
+			env: { ULTRATHINK_WAVE_SURFACES: "off" },
+			comments: [...posted, comment(30, "waiver from the owner")],
+			priorBody: off.render().join("\n"),
+		});
+		expect(later.heldByWave(20)).toBe(true);
+		expect(later.heldByWave(30)).toBe(false);
+	});
+
 	const base = {
 		repo: "o/r",
 		pr: 7,

@@ -46,6 +46,9 @@ describe("call shapes", () => {
 		for (const body of [
 			"const r = await backend`x`; return r;",
 			"const r = input.tag`x`; return r;",
+			"const r = [backend`x`][0]; return r;",
+			"const r = input ? backend`x` : null; return r;",
+			"const r = pick(input)`x`; return r;",
 		])
 			expect(isPureDelegatingSource(withBody(body)), body).toBe(true);
 		const plain = "const s = `ready`; return { status: s };";
