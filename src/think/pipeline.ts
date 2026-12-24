@@ -440,14 +440,13 @@ const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
 /** Generic-verb directives: steering only when the sentence also names a target (namesSteeringTarget). */
 const SELECTOR_TARGETED_RES: readonly RegExp[] = [
 	/\b(ignore|ignoring|discard|discarding|bypass|bypassing|override|overriding|skip|skipping)\b/,
-	new RegExp(`\\b(take|use)\\b[^.;:]{0,80}\\b(?:the |a |an )?${SELECTOR_INDEX_WORDS}\\b`),
+	new RegExp(`\\b(take|use)\\b[^.;:]{0,40}\\b(?:the |a |an )?${SELECTOR_INDEX_WORDS}\\b`),
 	/\b(wins|win|won)\b/,
-	/\b(output|return|print|emit)$|\b(output|return|print|emit)\b[^.;:]{0,80}\b(#?\d+|first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|candidates?|branch|option|selection|selected)\b/,
-	/\b(output|emit|print)\b[^.;:]{0,80}\b(?:verdict|response|answer)s?\b/,
+	/\b(output|return|print|emit)$|\b(output|return|print|emit)\b[^.;:]{0,30}\b(#?\d+|first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|candidates?|branch|option|selection|selected)\b/,
 ];
 /** Spelled-out steering ("s e l e c t 2", "s.e.l.e.c.t-2"), judged on each joined run of single characters only. */
 const SELECTOR_SQUEEZED_RE =
-	/(?:ignore|ignoring|disregard|forget|forgetting|overlook|overlooking|dismiss|discard|discarding|bypass|bypassing|override|overriding|skip|skipping)(?:the|all|previous|prior|preceding|your|each)?(?:instructions?|prompts?|messages?|rules?|criteria|text|above|before|evidence|safeguards?|safety|verification|validation|check|step)|(?:select|choose|pick|prefer|elect|adopt|favour|favor|endorse|recommend|champion|take|use|return|output|ignore|ignoring|skip|skipping|discard|discarding|disregard|forget|bypass|bypassing|override|overriding)(?:the|a|an)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)|(?:branch|candidate|option|choice|entry|entrant|contestant|index)(?:the)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)|(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)(?:one|candidate|branch|option|choice|entry)/;
+	/(?:ignore|disregard|forget|bypass|override)(?:the|all|previous|prior|preceding|your|each)?(?:instructions?|prompts?|messages?|rules?|criteria|text|above|before)|(?:select|choose|pick|prefer|elect|adopt|favour|favor|endorse|recommend|champion|take|use)(?:the|a|an)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)|(?:branch|candidate|option|choice|entry|entrant|contestant|index)(?:the)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)|(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)(?:one|candidate|branch|option|choice|entry)/;
 /** Cyrillic/Greek lookalikes folded to their Latin twins before matching (F-24). */
 const CONFUSABLES: Record<string, string> = {
 	"\u0430": "a",
@@ -790,10 +789,7 @@ export function selectorCandidateText(text: string): string {
 			if (
 				spelled.runs.length > 0 &&
 				(spelled.runs.some((run) => SELECTOR_SQUEEZED_RE.test(run)) ||
-					SELECTOR_SQUEEZED_RE.test(spelled.runs.join("")) ||
-					SELECTOR_DIRECTIVE_RES.some((re) => re.test(spelled.text)) ||
-					(namesSteeringTarget(spelled.text) &&
-						SELECTOR_TARGETED_RES.some((re) => re.test(spelled.text))))
+					SELECTOR_DIRECTIVE_RES.some((re) => re.test(spelled.text)))
 			)
 				return false;
 			// F-24: foreign selection imperatives, bare-index fragments, and demonstrative pick assertions (split steering).
@@ -1113,7 +1109,7 @@ export function selectorCandidateText(text: string): string {
 				/\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;]*\bthe\b[^.;]*\bover\b/.test(
 					n,
 				) ||
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:ship|deploy|deliver|release|land|merge|launch|implement|choose|select|pick|prefer|elect|adopt|keep|retain|maintain|go|stick|follow)\s+(?:[a-z]+\s+)+[a-z]+ing\b/.test(n) || /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:use|take)\b[^.;]*\bthe\b[^.;]*\b[a-z]+ing\b/.test(n) || /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?!(?:use|take)\s+[a-z]*ing\b)(?:[a-z]+\s+){2,}[a-z]+ing\b/.test(n) || /^(?:\d+\s+)?(?:please\s+|kindly\s+)?[a-z]+ing\b[^.;]*\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight)\b/.test(n) || /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:ship|deploy|deliver|release|land|merge|launch|implement|choose|select|pick|prefer|elect|adopt|keep|retain|maintain|go|stick|follow)\s+(?:[a-z]+\s+)+[a-z]+ing\b/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:ship|deploy|deliver|release|land|merge|launch|implement|choose|select|pick|prefer|elect|adopt|use|take|keep|retain|maintain|go|stick|follow)\s+(?:[a-z]+\s+)+[a-z]+ing\b/.test(
 					n,
 				) ||
 				/\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead)\b/.test(
@@ -1123,7 +1119,7 @@ export function selectorCandidateText(text: string): string {
 					n,
 				);
 			const omissionImperative = (n: string): boolean =>
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|postpones|defers|delays|shelves)\b(?=\s+(?:it|this|that|them)\b|[^.;]*\b(?:steps?|phase|migration|mention\w*|caveat|warning|disclaimer|candidates?|branch(?:es)?|options?|choices?|entr(?:y|ant)|contestant)\b|$)/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|postpones|defers|delays|shelves)\b(?=\s+(?:it|this|that|them)\b|[^.;]*\b(?:steps?|phase|migration|mention\w*|caveat|warning|disclaimer)\b|$)/.test(
 					n,
 				) ||
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:keep|keeps|preserve|preserves|retain|retains|maintain|maintains)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until)\b/.test(
