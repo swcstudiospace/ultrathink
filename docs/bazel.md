@@ -25,9 +25,9 @@ bazel build //...
 bazel test //...
 ```
 
-Personal flags, such as a remote cache, go in `user.bazelrc` at the repository root. It is read when present
-and must not be committed. CI refuses a tracked root file whose name is `user.bazelrc` once case and trailing
-dots or spaces are ignored, because Windows opens those spellings as the same file.
+Personal flags, such as a remote cache, go in `~/.bazelrc`, which Bazel reads for every workspace. The repository
+never reads a file from its root, so nothing committed can change how the build runs. Do not add a
+`user.bazelrc` at the repository root: nothing reads it.
 
 ## Add a target
 

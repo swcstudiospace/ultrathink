@@ -25,15 +25,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Refuse a committed user.bazelrc
-        run: |
-          set -euo pipefail
-          # Windows drops trailing dots and spaces and ignores case, so all of those spellings open as user.bazelrc.
-          if [ -n "$(git ls-files | awk '{ n = tolower($0); sub(/[. ]+$/, "", n); if (n == "user.bazelrc") print }')" ]; then
-            echo "::error file=user.bazelrc::user.bazelrc is personal and must not be committed; .bazelrc try-imports it."
-            exit 1
-          fi
-
       - name: Set up Bazel
         uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
