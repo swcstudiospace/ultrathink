@@ -63,9 +63,12 @@ export function createGitRunner(timeoutMs: number = GIT_TIMEOUT_MS): GitRunner {
 			signalGroup("SIGTERM");
 			killTimer = setTimeout(() => signalGroup("SIGKILL"), GIT_KILL_GRACE_MS);
 		}, timeoutMs);
-		const settle = (result: GitRunResult): void => {
+		let settled = false;
+		const settle = (result: GitRunResult, keepKillTimer = false): void => {
+			if (settled) return;
+			settled = true;
 			clearTimeout(timer);
-			clearTimeout(killTimer);
+			if (!keepKillTimer) clearTimeout(killTimer);
 			resolve(result);
 		};
 		child.unref();
@@ -82,7 +85,7 @@ export function createGitRunner(timeoutMs: number = GIT_TIMEOUT_MS): GitRunner {
 		child.on("error", (error) => {
 			signalGroup("SIGTERM");
 			killTimer = setTimeout(() => signalGroup("SIGKILL"), GIT_KILL_GRACE_MS);
-			settle({ exitCode: null, stdout, stderr: `${stderr}${error.message}` });
+			settle({ exitCode: null, stdout, stderr: `${stderr}${error.message}` }, true);
 		});
 		child.on("close", (code) =>
 			settle(

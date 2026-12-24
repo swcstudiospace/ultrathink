@@ -347,7 +347,7 @@ export interface WorkOrderServiceDeps {
 }
 
 export function createWorkOrderService(deps: WorkOrderServiceDeps): {
-	runOnce(limit?: number): Promise<WorkOrderSummary>;
+	runOnce(limit?: number, signal?: AbortSignal): Promise<WorkOrderSummary>;
 } {
 	const now = deps.now ?? Date.now;
 	const fetchImpl = deps.fetch ?? fetch;
@@ -758,7 +758,7 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 	}
 
 	return {
-		async runOnce(limit = 25): Promise<WorkOrderSummary> {
+		async runOnce(limit = 25, signal?: AbortSignal): Promise<WorkOrderSummary> {
 			const summary: WorkOrderSummary = {
 				scanned: 0,
 				candidates: 0,
@@ -778,6 +778,7 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 			}
 			const deliveries = deps.store.listUnscannedDeliveries(limit);
 			for (const delivery of deliveries) {
+				if (signal?.aborted) break;
 				summary.scanned += 1;
 				try {
 					const candidate = detectCandidate(delivery);
@@ -808,6 +809,7 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 				limit,
 			});
 			for (const emission of [...stalePendings, ...dueFailures]) {
+				if (signal?.aborted) break;
 				try {
 					await retryEmission(emission, summary);
 				} catch (error) {

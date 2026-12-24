@@ -378,7 +378,7 @@ interface Candidate {
 }
 
 export function createKbPackService(deps: KbPackServiceDeps): {
-	runOnce(limit?: number): Promise<KbPackSummary>;
+	runOnce(limit?: number, signal?: AbortSignal): Promise<KbPackSummary>;
 } {
 	const now = deps.now ?? Date.now;
 	const fetchImpl = deps.fetch ?? fetch;
@@ -1160,7 +1160,7 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 	}
 
 	return {
-		async runOnce(limit = 25): Promise<KbPackSummary> {
+		async runOnce(limit = 25, signal?: AbortSignal): Promise<KbPackSummary> {
 			const summary: KbPackSummary = {
 				scanned: 0,
 				candidates: 0,
@@ -1181,6 +1181,7 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 			}
 			const deliveries = deps.store.listKbUnscannedDeliveries(limit);
 			for (const delivery of deliveries) {
+				if (signal?.aborted) break;
 				summary.scanned += 1;
 				try {
 					const candidates = detectCandidates(delivery);
@@ -1207,6 +1208,7 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 				limit,
 			});
 			for (const emission of [...stalePendings, ...dueFailures]) {
+				if (signal?.aborted) break;
 				try {
 					await retryEmission(emission, summary);
 				} catch (error) {

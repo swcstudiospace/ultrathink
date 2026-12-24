@@ -345,7 +345,7 @@ const TERMINAL_GATE_REASONS: readonly string[] = [
 ];
 
 export function createMergeService(deps: MergeDeps): {
-	runOnce(limit?: number): Promise<MergeSummary>;
+	runOnce(limit?: number, signal?: AbortSignal): Promise<MergeSummary>;
 	verifyMergeMode(): Promise<{ ok: boolean; checked: number; failures: string[] }>;
 } {
 	const now = deps.now ?? Date.now;
@@ -831,7 +831,7 @@ export function createMergeService(deps: MergeDeps): {
 
 	return {
 		verifyMergeMode,
-		async runOnce(limit = 5): Promise<MergeSummary> {
+		async runOnce(limit = 5, signal?: AbortSignal): Promise<MergeSummary> {
 			const summary: MergeSummary = {
 				claimed: 0,
 				armed: 0,
@@ -844,10 +844,11 @@ export function createMergeService(deps: MergeDeps): {
 			running = true;
 			try {
 				for (const job of deps.store.listJobsByState("merging").slice(0, limit)) {
+					if (signal?.aborted) break;
 					await processMerging(job, summary);
 				}
 				const processed = new Set<string>();
-				for (let i = 0; i < limit; i += 1) {
+				for (let i = 0; i < limit && !signal?.aborted; i += 1) {
 					const job = deps.store.claimGateReadyJob(owner, MERGE_LEASE_MS, now(), [...processed]);
 					if (!job) break;
 					processed.add(job.id);
