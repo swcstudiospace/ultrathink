@@ -1920,7 +1920,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		wave?: WaveTrigger;
 	}): void => {
 		// A wave already open (opened earlier in this run or before it) still routes.
-		const opened = input2.wave ? waveUnlessSuspended(input2.wave, input2.reason, head) : undefined;
+		const endHead = input2.rounds.at(-1)?.headSha ?? head;
+		const opened = input2.wave
+			? waveUnlessSuspended(input2.wave, input2.reason, endHead)
+			: undefined;
 		const wave = opened ?? (input2.wave ? advisory((session) => session.wave()) : undefined);
 		if (wave?.assignee && wave.assignee !== "muse") {
 			// The Session Lane queue is Muse's: another assignee is reached by label.
@@ -3366,6 +3369,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				},
 			);
 			if (push.exitCode !== 0) {
+				// Another push got there first: the next run reviews it, so no wave.
+				if (/stale info|non-fast-forward|fetch first/.test(push.stderr)) transientStop = true;
 				return {
 					ok: false,
 					error: short(`git push of fix round ${round} failed: ${push.stderr || push.stdout}`),
