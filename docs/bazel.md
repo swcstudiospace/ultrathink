@@ -40,9 +40,9 @@ never reads a file from its root, so nothing committed can change how the build 
 
 ## Lockfile policy
 
-`.bazelrc` sets `--lockfile_mode=error`, so a build never rewrites the lockfile. CI runs
-`bazel mod deps --lockfile_mode=update` and fails if `MODULE.bazel.lock` changes, which means the committed
-lockfile is stale.
+`.bazelrc` sets `--lockfile_mode=error`, so a build never rewrites the lockfile. A stale lockfile fails the
+build and test steps, and CI checks that `MODULE.bazel.lock` is committed. CI never runs a resolution that
+rewrites the lockfile.
 
 ## CI
 
