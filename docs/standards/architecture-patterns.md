@@ -18,7 +18,7 @@ mechanisms, never the reverse.
 | `src/think/` | Planning-graph core: graph model, pipeline, prompts, uplift passes. |
 | `src/host/` | OMP host runtime: session hosting, rendering, flight control, cross-session coordination. |
 | `src/substrate/` | Shared substrate client: brief/contract/surface/inject primitives other layers compose. |
-| `src/pstack/` | Parallel-stack execution: dispatcher, background hosts, outcomes, phase summaries. |
+| `src/pstack/` | Parallel-stack execution: dispatcher, outcomes, phase summaries. |
 | `src/swarm/` | Agent-swarm orchestration: lanes, teams, commands, run/skill/skip routing. |
 | `src/uplift/` | Plan-uplift tooling: prompt/run/detect/fallback passes over stored plans. |
 | `src/track/` | Run tracking and closeout: gateway, pending set, verification matrix, observability, sync. |

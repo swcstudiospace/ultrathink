@@ -6,8 +6,8 @@
  * The host-agnostic lifecycle every TREX sandbox honours: bounded slots,
  * explicit yield, and no preemption. A holder can only ever affect its
  * own handle; `killAll` is the separate, explicit kill switch (SPE-46309)
- * and never part of normal lifecycle. Expiry is clock-injected (the
- * `src/swarm/lease.ts` pattern), so every path is deterministic in tests.
+ * and never part of normal lifecycle. Expiry is clock-injected, so every path
+ * is deterministic in tests.
  *
  * The Realm sandbox adapter (`realm-host.ts`, SPE-46304) implements this
  * interface over the sibling Realm daemon; the echo host below stands in
