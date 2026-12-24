@@ -9,6 +9,7 @@ import {
 	readFileSync,
 	realpathSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	utimesSync,
 	writeFileSync,
@@ -650,9 +651,25 @@ describe("buildUnifiedIndex lock recovery", () => {
 		}
 	});
 
-	test("clears a guarded lock even when its pid is in use again", async () => {
+	test("clears a lock written under the current guard even when its pid is in use again", async () => {
+		const { root, dbPath, lockPath } = lockedIndex("");
+		rmSync(lockPath);
+		await build(root, dbPath);
+		const guard = statSync(join(dirname(dbPath), ".index-build.guard")).ino;
 		// Pid 1 is always alive: only holding the guard proves the writer is gone.
-		const { root, dbPath } = lockedIndex("pid=1 startedAt=2026-12-06T00:00:00.000Z guard=1\n");
+		writeFileSync(lockPath, `pid=1 startedAt=2026-12-06T00:00:00.000Z guard=${guard}\n`);
+		expect(await build(root, dbPath)).toBeGreaterThan(0);
+	});
+
+	test("judges a lock marked for some other guard by its pid", async () => {
+		const content = "pid=1 startedAt=2026-12-06T00:00:00.000Z guard=1\n";
+		const { root, dbPath, lockPath } = lockedIndex(content);
+		await expect(build(root, dbPath)).rejects.toThrow("already in progress");
+		expect(readFileSync(lockPath, "utf8")).toBe(content);
+	});
+
+	test("clears a legacy lock whose pid cannot exist", async () => {
+		const { root, dbPath } = lockedIndex("pid=999999999 startedAt=2026-12-06T00:00:00.000Z\n");
 		expect(await build(root, dbPath)).toBeGreaterThan(0);
 	});
 
@@ -696,9 +713,10 @@ describe("buildUnifiedIndex lock recovery", () => {
 		const script = `
 			const { Database } = require("bun:sqlite");
 			const fs = require("node:fs");
-			const guard = new Database(process.argv[1] + ".guard");
+			const file = require("node:path").join(require("node:path").dirname(process.argv[1]), ".index-build.guard");
+			const guard = new Database(file);
 			guard.exec("BEGIN EXCLUSIVE");
-			fs.writeFileSync(process.argv[1] + ".lock", "pid=" + process.pid + " guard=1");
+			fs.writeFileSync(process.argv[1] + ".lock", "pid=" + process.pid + " guard=" + fs.statSync(file).ino);
 			process.stdout.write("held");
 			setInterval(() => {}, 1000);
 		`;

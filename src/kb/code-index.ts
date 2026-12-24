@@ -2008,8 +2008,11 @@ export interface BuildUnifiedIndexResult {
 	skipped: string[];
 }
 
-/** Marks a `.lock` written under the guard, whose writer therefore cannot outlive it. */
-const GUARDED_LOCK_MARK = "guard=1";
+/**
+ * One guard per index directory. It is never deleted: unlinking it would let
+ * two builders lock two different files.
+ */
+const GUARD_FILE = ".index-build.guard";
 /** Age past which an unguarded lock naming no pid belongs to a builder that died taking it. */
 const UNREADABLE_LOCK_STALE_MS = 60_000;
 
@@ -2024,47 +2027,51 @@ function readLockHolder(lockPath: string): string {
 
 /**
  * True when the writer of an existing lock cannot still be building. The caller
- * holds the guard, so a guarded lock's writer is gone by definition. A lock
- * from a build that predates the guard is judged by its pid: only a pid that
- * no longer exists frees it.
+ * holds the guard, so a lock marked with this very guard's inode was written by
+ * a process that no longer holds it. Any other lock (from a build without the
+ * guard, or under a guard file since replaced) is judged by its pid.
  */
-function isAbandonedBuildLock(lockPath: string): boolean {
+function isAbandonedBuildLock(lockPath: string, guardMark: string): boolean {
 	const holder = readLockHolder(lockPath);
-	if (holder.split(" ").includes(GUARDED_LOCK_MARK)) return true;
+	if (holder.split(" ").includes(guardMark)) return true;
 	const pid = /(?:^| )pid=([1-9]\d{0,8})(?= |$)/.exec(holder)?.[1];
 	if (pid === undefined) {
 		const written = statSync(lockPath, { throwIfNoEntry: false })?.mtimeMs;
 		return written !== undefined && Date.now() - written > UNREADABLE_LOCK_STALE_MS;
 	}
-	// Every build in this process takes the guard, so an unguarded lock naming
+	// Every build in this process takes the guard, so an unmarked lock naming
 	// our pid was left by an earlier process that had the same number.
 	if (Number(pid) === process.pid) return true;
 	try {
 		process.kill(Number(pid), 0);
 		return false;
 	} catch (error) {
-		// EPERM means the process exists under another user; only ESRCH proves it is gone.
-		return error instanceof Error && "code" in error && error.code === "ESRCH";
+		// EPERM means the process exists under another user; any other answer
+		// (no such process, impossible pid) proves there is no holder.
+		return !(error instanceof Error && "code" in error && error.code === "EPERM");
 	}
 }
 
 /**
  * Takes the build lock for `dbPath` and returns its release.
  *
- * The guard is an exclusive SQLite transaction on `<dbPath>.guard`: the kernel
- * drops it when its process dies, so a killed build never blocks the next one,
- * and only one builder at a time can clear a leftover lock. `<dbPath>.lock`
- * names the holder for operators and for builds that predate the guard.
- * The guard file is never deleted: unlinking it would let two builders lock
- * two different files. A live holder throws `CodeIndexLockError`.
+ * The guard is an exclusive SQLite transaction on a file beside the index: the
+ * kernel drops it when its process dies, so a killed build never blocks the
+ * next one, and only one builder at a time can clear a leftover lock.
+ * `<dbPath>.lock` names the holder for operators and for builds that predate
+ * the guard. A live holder throws `CodeIndexLockError`.
  */
-function takeBuildLock(dbPath: string, content: string): () => void {
+function takeBuildLock(dbPath: string, holder: string): () => void {
 	const lockPath = `${dbPath}.lock`;
-	const guard = new Database(`${dbPath}.guard`);
+	const guardPath = join(dirname(dbPath), GUARD_FILE);
+	const guard = new Database(guardPath);
+	let content: string;
 	try {
 		guard.exec("PRAGMA busy_timeout = 0");
 		guard.exec("BEGIN EXCLUSIVE");
-		if (existsSync(lockPath) && isAbandonedBuildLock(lockPath)) {
+		const guardMark = `guard=${statSync(guardPath).ino}`;
+		content = `${holder} ${guardMark}`;
+		if (existsSync(lockPath) && isAbandonedBuildLock(lockPath, guardMark)) {
 			process.stderr.write(
 				`ultrathink-kb: removing abandoned index lock ${lockPath} (${readLockHolder(lockPath) || "no holder recorded"})\n`,
 			);
@@ -2072,7 +2079,7 @@ function takeBuildLock(dbPath: string, content: string): () => void {
 		}
 		const fd = openSync(lockPath, "wx");
 		try {
-			writeSync(fd, content);
+			writeSync(fd, `${content}\n`);
 		} catch {
 			// Lock is held regardless; holder info is best-effort.
 		} finally {
@@ -2087,7 +2094,8 @@ function takeBuildLock(dbPath: string, content: string): () => void {
 		throw error;
 	}
 	return () => {
-		rmSync(lockPath, { force: true });
+		// Only our own lock: never remove one that has since replaced it.
+		if (readLockHolder(lockPath) === content) rmSync(lockPath, { force: true });
 		guard.close();
 	};
 }
@@ -2144,10 +2152,7 @@ export async function buildUnifiedIndex(
 	const pid = deps.pid ?? process.pid;
 
 	mkdirSync(dirname(dbPath), { recursive: true });
-	const releaseBuildLock = takeBuildLock(
-		dbPath,
-		`pid=${pid} startedAt=${now().toISOString()} ${GUARDED_LOCK_MARK}\n`,
-	);
+	const releaseBuildLock = takeBuildLock(dbPath, `pid=${pid} startedAt=${now().toISOString()}`);
 	try {
 		const tmpDb = `${dbPath}.tmp-${pid}`;
 		const oldDb = `${dbPath}.old`;

@@ -2506,7 +2506,7 @@ export function acquireLock(dir: string, pid: number, now: () => Date): HeldLock
 				const owner = Number(scratch[1]);
 				if (owner === pid || isAlive(owner)) continue;
 				const base = name.replace(
-					/(\.db)(?:-wal|-shm|-journal|-wal\.old|-shm\.old|-journal\.old|\.old|\.state\.json|\.lock|\.guard)$/,
+					/(\.db)(?:-wal|-shm|-journal|-wal\.old|-shm\.old|-journal\.old|\.old|\.state\.json|\.lock)$/,
 					"$1",
 				);
 				for (const suffix of [
@@ -2520,7 +2520,6 @@ export function acquireLock(dir: string, pid: number, now: () => Date): HeldLock
 					"-journal.old",
 					".state.json",
 					".lock",
-					".guard",
 				])
 					rmSync(join(genDir, `${base}${suffix}`), { force: true });
 			}
@@ -3066,7 +3065,6 @@ export async function bootstrapGenerations(
 				rmSync(`${scratchPath}${suffix}`, { force: true });
 			rmSync(`${scratchPath}.state.json`, { force: true });
 			rmSync(`${scratchPath}.lock`, { force: true });
-			rmSync(`${scratchPath}.guard`, { force: true });
 		};
 		cleanScratch();
 		const bootstrapPin = makeHeadPin(root, bootstrapHead);
@@ -3253,7 +3251,6 @@ async function publishFullBuild(
 			rmSync(`${escalatedScratchPath}${suffix}`, { force: true });
 		rmSync(`${escalatedScratchPath}.state.json`, { force: true });
 		rmSync(`${escalatedScratchPath}.lock`, { force: true });
-		rmSync(`${escalatedScratchPath}.guard`, { force: true });
 	};
 	cleanEscalated();
 	let fullResult: Awaited<ReturnType<typeof buildUnifiedIndex>>;
