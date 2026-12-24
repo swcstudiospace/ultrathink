@@ -81,11 +81,11 @@ export function recordAnswers(
 			const stem = stemOfPath(statePath);
 			const anchorKey = anchorKeyForStateDir(dirname(dirname(statePath)));
 			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
-			// Prune only a seal-present record that fails verification (tampered);
-			// seal-absent legacy/no-key records carry unsealed, as before.
-			const sealPresent = typeof record.originSeal === "string" && record.originSeal !== "";
-			const prune =
-				anchorKey !== null && anchorKey !== undefined && sealPresent && !verified;
+			// Prune any unverified record in a key-present/corrupt-key dir
+			// (anchorKey !== null): a seal-stripped record is indistinguishable
+			// from tampered. Only a seal-absent record with no key (null)
+			// carries unsealed.
+			const prune = anchorKey !== null && !verified;
 			const { list, matched } = applyAnswers(
 				prune ? [] : existing,
 				undefined,

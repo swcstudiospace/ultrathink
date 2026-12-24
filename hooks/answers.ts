@@ -58,14 +58,11 @@ async function main(): Promise<void> {
 				? record.clarifications
 				: [];
 			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
-			// Prune only a seal-present record that fails verification (tampered):
-			// prior clarifications and result.xml drop. A seal-absent legacy record
-			// (written before seals, or before an anchor key existed) and no-key
-			// records carry unsealed, as before, so upgrading a dir after creating
-			// a key does not wipe saved plans/answers.
-			const sealPresent = typeof record.originSeal === "string" && record.originSeal !== "";
-			const prune =
-				anchorKey !== null && anchorKey !== undefined && sealPresent && !verified;
+			// Prune any unverified record in a key-present/corrupt-key dir
+			// (anchorKey !== null): a seal-stripped record is indistinguishable
+			// from tampered, so prior clarifications and result.xml drop. Only
+			// a seal-absent record with no key (null) carries unsealed.
+			const prune = anchorKey !== null && !verified;
 			const applied = applyAnswers(
 				prune ? [] : existing,
 				input.tool_input,
