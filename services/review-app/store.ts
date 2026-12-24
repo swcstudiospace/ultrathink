@@ -130,6 +130,7 @@ CREATE TABLE IF NOT EXISTS kb_pack_emissions (
 const ADDED_JOB_COLUMNS = [
 	["held_until", "INTEGER"],
 	["attempt_stage", "TEXT"],
+	["lease_token", "TEXT"],
 ] as const;
 
 /** The claim stages; each has its own `attempts` count. */
@@ -155,6 +156,7 @@ interface JobRow {
 	round: number;
 	state: JobState;
 	lease_owner: string | null;
+	lease_token: string | null;
 	lease_expires_at: number | null;
 	attempts: number;
 	score: number | null;
@@ -210,6 +212,7 @@ function toJob(row: JobRow): ReviewJob {
 		round: row.round,
 		state: row.state,
 		leaseOwner: row.lease_owner,
+		leaseToken: row.lease_token ?? null,
 		leaseExpiresAt: row.lease_expires_at,
 		attempts: row.attempts,
 		score: row.score,
@@ -468,7 +471,7 @@ export interface ReviewStore {
 	 */
 	completeReviewJobIf(
 		jobId: string,
-		condition: { state: JobState; leaseOwner?: string | null },
+		condition: { state: JobState; leaseOwner?: string | null; leaseToken?: string | null; now?: number },
 		opts: {
 			score: number | null;
 			checkRunId?: number;
@@ -485,7 +488,7 @@ export interface ReviewStore {
 	 */
 	requeueAwaitingCi(headSha: string, now: number): number;
 	/** Extends a live lease; false when the job is no longer leased to `owner`. */
-	heartbeatJob(jobId: string, owner: string, leaseMs: number, now: number): boolean;
+	heartbeatJob(jobId: string, owner: string, leaseMs: number, now: number, leaseToken?: string | null): boolean;
 	/**
 	 * Moves a job to `state`, clears its lease, and appends the audit event in one transaction.
 	 * `heldUntil` keeps the job from being claimed again before that time.
@@ -498,7 +501,7 @@ export interface ReviewStore {
 	 */
 	transitionJobIf(
 		jobId: string,
-		condition: { state: JobState; leaseOwner?: string | null },
+		condition: { state: JobState; leaseOwner?: string | null; leaseToken?: string | null; now?: number },
 		state: JobState,
 		opts: TransitionOptions,
 	): boolean;
@@ -670,7 +673,7 @@ function createStore(db: Database): ReviewStore {
 	);
 	const supersedeActive = db.query(
 		`UPDATE review_jobs SET state = 'superseded', terminal_reason = 'superseded_by_new_head',
-			lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
+			lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, updated_at = ?
 		 WHERE repo_id = ? AND pr_number = ?
 			AND state IN (${ACTIVE_JOB_STATES.map((state) => `'${state}'`).join(", ")})`,
 	);
@@ -724,7 +727,7 @@ function createStore(db: Database): ReviewStore {
 	);
 	const completeReviewRow = db.query(
 		`UPDATE review_jobs SET state = ?, score = ?, check_run_id = ?, review_id = ?,
-			lease_owner = NULL, lease_expires_at = NULL, held_until = NULL, updated_at = ?
+			lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, held_until = NULL, updated_at = ?
 		 WHERE id = ?`,
 	);
 	const selectAwaitingCi = db.query<{ id: string }, [string]>(
@@ -735,7 +738,7 @@ function createStore(db: Database): ReviewStore {
 		 WHERE id = ? AND state = 'awaiting_ci'`,
 	);
 	const claimJobRow = db.query(
-		`UPDATE review_jobs SET state = 'leased', lease_owner = ?, lease_expires_at = ?,
+		`UPDATE review_jobs SET state = 'leased', lease_owner = ?, lease_token = ?, lease_expires_at = ?,
 			attempts = CASE WHEN attempt_stage = ? OR attempt_stage IS NULL THEN attempts + 1 ELSE 1 END, attempt_stage = ?,
 			held_until = NULL, updated_at = ?
 		 WHERE id = ?`,
@@ -744,8 +747,12 @@ function createStore(db: Database): ReviewStore {
 		`UPDATE review_jobs SET lease_expires_at = ?, updated_at = ?
 		 WHERE id = ? AND state = 'leased' AND lease_owner = ?`,
 	);
+	const heartbeatJobTokenRow = db.query(
+		`UPDATE review_jobs SET lease_expires_at = ?, updated_at = ?
+		 WHERE id = ? AND state = 'leased' AND lease_owner = ? AND lease_token = ?`,
+	);
 	const transitionJobRow = db.query(
-		`UPDATE review_jobs SET state = ?, terminal_reason = ?, lease_owner = NULL,
+		`UPDATE review_jobs SET state = ?, terminal_reason = ?, lease_owner = NULL, lease_token = NULL,
 			lease_expires_at = NULL, held_until = ?, updated_at = ? WHERE id = ?`,
 	);
 	const selectEvents = db.query<
@@ -785,7 +792,7 @@ function createStore(db: Database): ReviewStore {
 					JSON.stringify(excludeIds),
 				);
 				if (!candidate) return null;
-				claimJobRow.run(owner, now + leaseMs, stage, stage, now, candidate.id);
+				claimJobRow.run(owner, randomUUID(), now + leaseMs, stage, stage, now, candidate.id);
 				appendEvent(candidate.id, "lease.acquired", `owner ${owner}`, now);
 				const claimed = selectJob.get(candidate.id);
 				return claimed ? toJob(claimed) : null;
@@ -1158,6 +1165,10 @@ function createStore(db: Database): ReviewStore {
 					if (condition.leaseOwner !== undefined && row.lease_owner !== condition.leaseOwner) {
 						return false;
 					}
+					if (condition.leaseToken !== undefined) {
+						if (row.lease_token !== condition.leaseToken) return false;
+						if (row.lease_expires_at === null || row.lease_expires_at <= (condition.now ?? opts.now)) return false;
+					}
 					const result = completeReviewRow.run(
 						opts.state ?? "gate_ready",
 						opts.score,
@@ -1186,7 +1197,9 @@ function createStore(db: Database): ReviewStore {
 				})
 				.immediate();
 		},
-		heartbeatJob(jobId, owner, leaseMs, now): boolean {
+		heartbeatJob(jobId, owner, leaseMs, now, leaseToken?): boolean {
+			if (leaseToken !== undefined)
+				return heartbeatJobTokenRow.run(now + leaseMs, now, jobId, owner, leaseToken).changes === 1;
 			return heartbeatJobRow.run(now + leaseMs, now, jobId, owner).changes === 1;
 		},
 		transitionJob(jobId, state, opts): void {
@@ -1202,6 +1215,10 @@ function createStore(db: Database): ReviewStore {
 					if (!row || row.state !== condition.state) return false;
 					if (condition.leaseOwner !== undefined && row.lease_owner !== condition.leaseOwner) {
 						return false;
+					}
+					if (condition.leaseToken !== undefined) {
+						if (row.lease_token !== condition.leaseToken) return false;
+						if (row.lease_expires_at === null || row.lease_expires_at <= (condition.now ?? opts.now)) return false;
 					}
 					const result = writeTransition(jobId, state, opts);
 					if (result.changes !== 1) return false;

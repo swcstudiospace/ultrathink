@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGitRunner, gitAuthEnv, prepareCheckout, type GitRunner } from "./checkout.ts";
@@ -63,11 +63,35 @@ describe("prepareCheckout", () => {
 	});
 
 	test("a hung git command is stopped together with its child processes", async () => {
-		const result = await createGitRunner(200)(["-c", "alias.hang=!sleep 30", "hang"], {
-			env: { ...process.env },
-		});
-		expect(result.exitCode).toBeNull();
-		expect(result.stderr).toContain("timed out");
+		const dir = mkdtempSync(join(tmpdir(), "review-checkout-hang-"));
+		const pidFile = join(dir, "child.pid");
+		try {
+			const result = await createGitRunner(200)(
+				["-c", `alias.hang=!sh -c 'echo $$ > ${pidFile}; exec sleep 30'`, "hang"],
+				{ env: { ...process.env } },
+			);
+			expect(result.exitCode).toBeNull();
+			expect(result.stderr).toContain("timed out");
+			const pid = Number(readFileSync(pidFile, "utf8").trim());
+			expect(Number.isInteger(pid)).toBe(true);
+			let alive = true;
+			for (let i = 0; i < 60 && alive; i += 1) {
+				try {
+					process.kill(pid, 0);
+				} catch {
+					alive = false;
+				}
+				if (alive) await Bun.sleep(50);
+			}
+			if (alive) {
+				try {
+					process.kill(pid, "SIGKILL");
+				} catch {}
+			}
+			expect(alive).toBe(false);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	test("gitAuthEnv carries the credential as a basic extraheader only", () => {

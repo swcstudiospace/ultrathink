@@ -324,6 +324,22 @@ describe("dispatch lease", () => {
 		}
 	});
 
+	test("a stale dispatch fenced by a reclaimed lease cannot publish", async () => {
+		let newToken: string | null | undefined;
+		const { store, service, jobId, calls } = leaseFixture(async (s, id, clock) => {
+			clock.now = 2_000_000;
+			newToken = s.claimReviewingJob("dispatch-main", 20 * 60 * 1000, clock.now)?.leaseToken;
+		});
+		try {
+			await service.runOnce(1);
+			expect(newToken).toBeTruthy();
+			expect(store.getJob(jobId)).toMatchObject({ state: "leased", leaseToken: newToken });
+			expect(calls).not.toContain("scored");
+		} finally {
+			store.close();
+		}
+	});
+
 	test("a job superseded mid-review publishes no score and stays superseded", async () => {
 		const { store, service, jobId, calls } = leaseFixture(async (s) => {
 			s.enqueueJob(
