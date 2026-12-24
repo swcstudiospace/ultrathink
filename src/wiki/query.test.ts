@@ -244,6 +244,15 @@ describe("sanitizeUntrusted variants", () => {
 		expect(out.toLowerCase()).not.toContain("untrusted wiki text");
 		expect(sanitizeField("mod\nFiles: /etc/passwd")).not.toContain("\n");
 	});
+	test("nested tag fragments cannot re-form markup after stripping", () => {
+		const out = sanitizeUntrusted(
+			"<scr<script>ipt>alert(1)</scr</script>ipt> <<!-- --> <!-- a <!-- b --> c -->",
+		);
+		expect(out).not.toContain("<");
+		expect(out).not.toContain(">");
+		expect(out.toLowerCase()).not.toContain("<script");
+		expect(out).not.toContain("<!--");
+	});
 	test("spaced flag values starting with -- are a usage error, duplicate --json too", () => {
 		expect("error" in parseQueryArgs(["--repo-dir", "--json", "index"], {})).toBe(true);
 		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--json", "--json", "index"], {})).toBe(

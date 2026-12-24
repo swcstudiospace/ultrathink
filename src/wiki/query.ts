@@ -558,16 +558,26 @@ export function specificTerms(
 
 /** Neutralise model-generated wiki text before it enters agent context. */
 export function sanitizeUntrusted(text: string): string {
+	const prepped = text
+		// Every C0/C1 control except tab and newline (incl. ESC and CR).
+		.replace(/[\0-\x08\x0b\x0c\x0d-\x1f\x7f-\x9f]/g, "")
+		// Wiki text must never carry the fence markers used to present it,
+		// in any dash-count/spacing/case variant.
+		.replace(/-{2,}\s*(?:begin|end)\s+untrusted wiki text\s*-{2,}/gi, "")
+		.replace(/[- ]*(?:begin|end) untrusted wiki text[- ]*/gi, "");
+	// Removing one comment or tag can assemble another from the text
+	// around it (`<scr<script>ipt>` -> `<script>`), so strip comments
+	// and tags until the text is stable, then drop any angle bracket
+	// left unpaired: no markup marker can survive without one.
+	let stripped = prepped;
+	for (;;) {
+		const next = stripped.replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]*>/g, "");
+		if (next === stripped) break;
+		stripped = next;
+	}
 	return (
-		text
-			// Every C0/C1 control except tab and newline (incl. ESC and CR).
-			.replace(/[\0-\x08\x0b\x0c\x0d-\x1f\x7f-\x9f]/g, "")
-			// Wiki text must never carry the fence markers used to present it,
-			// in any dash-count/spacing/case variant.
-			.replace(/-{2,}\s*(?:begin|end)\s+untrusted wiki text\s*-{2,}/gi, "")
-			.replace(/[- ]*(?:begin|end) untrusted wiki text[- ]*/gi, "")
-			.replace(/<!--[\s\S]*?-->/g, "")
-			.replace(/<[^>]*>/g, "")
+		stripped
+			.replace(/[<>]/g, "")
 			// HTML entities can smuggle URLs/brackets past the rules below.
 			.replace(/&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/g, " ")
 			// Images, inline and reference links: keep the label, drop the target.
