@@ -68,7 +68,7 @@ export function resolveQwenReviewModel(
 /** Env prefixes whose values a Qwen child may inherit as its credentials. */
 const QWEN_AUTH_ENV_PREFIXES = ["QWEN_", "OPENAI_"] as const;
 /** Additional single auth variable a Qwen child may inherit (OpenAI-compatible route). */
-const QWEN_AUTH_ENV_NAMES = ["OPENROUTER_API_KEY"] as const;
+export const QWEN_AUTH_ENV_NAMES = ["OPENROUTER_API_KEY"] as const;
 
 export interface QwenCompleterOptions {
 	/** qwen binary; defaults to `"qwen"`. */

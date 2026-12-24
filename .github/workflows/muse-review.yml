@@ -298,10 +298,13 @@ jobs:
           MUSE_PANEL_SECRET: ${{ secrets.MUSE_PANEL_SECRET }}
         run: |
           set -euo pipefail
-          # cwd is the PR tree. Without these flags Bun loads that tree's bunfig.toml and .env
-          # files into this step: a `preload` entry would run with every secret above.
+          # cwd is the PR tree. Without these flags Bun takes that tree's config into this step:
+          # bunfig.toml (a `preload` entry would run with every secret above), .env files and
+          # tsconfig.json (whose `paths` could redirect the driver's imports).
           : > "$RUNNER_TEMP/bunfig.toml"
-          bun --config="$RUNNER_TEMP/bunfig.toml" --env-file=/dev/null "$GITHUB_WORKSPACE/.trusted-driver/src/ship/muse-ci.ts"
+          bun --config="$RUNNER_TEMP/bunfig.toml" --env-file=/dev/null --no-install \
+            --tsconfig-override="$GITHUB_WORKSPACE/.trusted-driver/tsconfig.json" \
+            "$GITHUB_WORKSPACE/.trusted-driver/src/ship/muse-ci.ts"
 
   # SPK-42-01 bounded shadow experiment (EVALUATION.md §6). Default OFF: this
   # job only exists for `workflow_dispatch` runs with hosted_swarm=on — a PR
