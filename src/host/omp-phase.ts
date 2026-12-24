@@ -238,9 +238,10 @@ export function verificationEntryId(directoryName: string): string {
 /**
  * Opens an HTIL entry for every `human_needed` phase directory on disk under `cwd` (LIFE-05). The disk is read at each
  * call, so a verification written after the phase's settle-time record is opened before a merge checks the entries. An
- * entry that already exists, open or resolved, is refused by `open` without a write: the disk is re-read on every prompt,
- * so recording those refusals would evict the accepted transitions from the bounded history. `options.afterShip` is passed only by the
- * merge gate's reconcile, so a Ship-closed loop accepts the entry there and nowhere else.
+ * entry that already exists, open or resolved, is refused by `open`, without a write unless `opts.recordRefusals` is set.
+ * A caller that runs this repeatedly leaves it unset: recording the duplicates would evict the accepted transitions from
+ * the bounded history. `options.afterShip` is passed only by the merge gate's reconcile, so a Ship-closed loop accepts
+ * the entry there and nowhere else.
  */
 export function openHtilEntries(
 	cwd: string,
@@ -256,7 +257,7 @@ export function openHtilEntries(
 			{ id: verificationEntryId(directory), owner: "human" },
 			store,
 			options,
-			{ ...opts, recordRefusals: false, strict: strict || opts?.strict === true },
+			{ ...opts, strict: strict || opts?.strict === true },
 		);
 }
 
@@ -310,7 +311,6 @@ export function recordGsdPhase(options: {
 				at,
 				source: "omp",
 				traceId: `${options.sessionId}:open(HTIL)`,
-				recordRefusals: true,
 				...(correlationId ? { correlationId } : {}),
 			},
 			options.strict ?? false,

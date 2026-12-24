@@ -570,7 +570,7 @@ describe("omp phase strict opt-in (E6)", () => {
 		expect(readRecord(root).humanItems).toEqual([]);
 	});
 
-	test("reopening an existing HTIL entry leaves the record and its history untouched", () => {
+	test("repeated GSD prompts record no refused HTIL opens; a caller that asks for them gets them", () => {
 		const root = newRoot();
 		const project = newRoot();
 		openLoop(root);
@@ -580,13 +580,31 @@ describe("omp phase strict opt-in (E6)", () => {
 			join(phases, "01-core", "VERIFICATION.md"),
 			"---\nstatus: human_needed\n---\nCheck.\n",
 		);
-		const store = fileStore(join(root, "phase-loop"));
-		const record = () => readFileSync(recordPath(root), "utf8");
-		openHtilEntries(project, SESSION, store, {}, { at: KILL_AT, recordRefusals: true });
+		const prompt = () =>
+			recordGsdPhase({
+				stateDir: root,
+				cwd: project,
+				sessionId: SESSION,
+				prompt: DISCUSS,
+				plan: { context: "plan", view: llmView() },
+				now: KILL_AT,
+			});
+		const refusedOpens = () =>
+			(readRecord(root).transitions ?? []).filter(
+				(entry) => entry.traceId === `${SESSION}:open(HTIL)` && !entry.accepted,
+			);
+		prompt();
+		prompt();
 		expect(readRecord(root).humanItems).toHaveLength(1);
-		const before = record();
-		openHtilEntries(project, SESSION, store, {}, { at: KILL_AT, recordRefusals: true });
-		expect(record()).toBe(before);
+		expect(refusedOpens()).toEqual([]);
+		openHtilEntries(
+			project,
+			SESSION,
+			fileStore(join(root, "phase-loop")),
+			{},
+			{ at: KILL_AT, traceId: `${SESSION}:open(HTIL)`, recordRefusals: true },
+		);
+		expect(refusedOpens()).toHaveLength(1);
 	});
 
 	test("shutdown after a shipped loop reports nothing and writes nothing", () => {

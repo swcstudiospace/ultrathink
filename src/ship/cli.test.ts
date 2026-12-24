@@ -2779,6 +2779,13 @@ describe("merge phase gate", () => {
 			},
 		]);
 		expect(phaseRecord()?.closedBy).toBeUndefined();
+		// The next merge finds the entry already open, which adds no refusal to the bounded history.
+		await ship("merge", deps());
+		expect(
+			phaseRecord()?.transitions?.filter(
+				(entry) => entry.traceId?.endsWith(":open(HTIL)") && !entry.accepted,
+			),
+		).toEqual([]);
 	});
 
 	test("a verification that turns human_needed after a confirmed head opens its HTIL entry on the same-head retry and refuses the merge", async () => {

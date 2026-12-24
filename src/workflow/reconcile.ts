@@ -412,7 +412,7 @@ export function createGatewayLiveViewsDeps(cwd: string = process.cwd()): LiveVie
 	};
 }
 
-/** File holding the latest reconcile result, next to the loop records. */
+/** File holding the latest reconcile result, at the root of the state directory. */
 export const RECONCILE_RESULTS_FILE = "reconcile-latest.json";
 
 export function reconcileResultsPath(stateDir: string): string {
@@ -428,7 +428,7 @@ export interface PersistedReconcileResults {
 
 /**
  * Registers the report in-process (so `phaseLoopStatus` sees it now) and
- * persists it next to the loop records (so a restarted process can
+ * persists it in `stateDir` (so a restarted process can
  * re-register it via {@link loadPersistedReconcileResults}). Clean loops
  * are persisted with empty findings, which reads back as a clean signal.
  * Returns the file written.
@@ -527,7 +527,7 @@ export function loadPersistedReconcileResults(stateDir: string): number {
  * whose provider has no usable credential is skipped with a named reason on
  * stderr (absent view = no drift, never fabricated). The report is
  * registered via `setReconcileResult` and persisted to
- * `reconcile-latest.json` next to the records, so `phaseLoopStatus` reads
+ * `reconcile-latest.json` in `<dir>`, so `phaseLoopStatus` reads
  * it after a restart via `loadPersistedReconcileResults`. Exit 0 when clean
  * (silent unless `--verbose`), exit 1 printing `formatDriftReport` when
  * drift is non-empty, exit 2 on usage errors.
@@ -608,7 +608,7 @@ if (import.meta.main) {
 	}));
 	const report = reconcileAll(entries);
 	persistReconcileReport(
-		recordsDir,
+		stateDir,
 		report,
 		records.map((record) => record.runtimeId),
 	);
