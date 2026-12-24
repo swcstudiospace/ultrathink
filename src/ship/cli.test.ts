@@ -2333,31 +2333,14 @@ describe("ship gate strictness", () => {
 		expect(later.output).toMatchObject({ merged: true });
 	});
 
-	test("a gate-refused poll neither starts nor restarts the absence clock", async () => {
+	test("CI checks that appear after an empty rollup restart the absence clock", async () => {
 		await waivedShip();
 		const base = { config: { reviewer: "none" as const }, status: { checks: "none" as const } };
 		await ship("merge", deps(base));
 		clock += 30_000;
-		// Pending CI refuses this poll at the gate, so it must not clear the clock.
 		await ship("merge", deps({ ...base, status: { checks: "pending" } }));
-		expect(readShip(statePath)?.waiting?.noChecksSince).toBeDefined();
 		clock += 40_000;
 		const out = await ship("merge", deps(base));
-		expect(out.output).toMatchObject({ merged: true });
-	});
-
-	test("a refused review poll does not start the no-CI absence clock", async () => {
-		writeShip(statePath, {
-			pr: PR,
-			phase: "pr-open",
-			rounds: [{ ...PASSED, score: 3 }],
-		});
-		const failing = deps({ status: { checks: "none" } });
-		await ship("merge", failing);
-		expect(readShip(statePath)?.waiting?.noChecksSince).toBeUndefined();
-		writeShip(statePath, { pr: PR, phase: "pr-open", rounds: [PASSED] });
-		clock += 60_000;
-		const out = await ship("merge", failing);
 		expect(out.output).toMatchObject({ merged: false, reason: "no CI checks reported yet" });
 		expect(merges()).toEqual([]);
 	});

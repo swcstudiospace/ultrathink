@@ -45,26 +45,33 @@ describe("diff headers", () => {
 		`diff --git ${header}`,
 		"--- /dev/null",
 		`+++ ${path}`,
-		"@@ -0,0 +1 @@",
+		`@@ -0,0 +1,${body.length} @@`,
 		...body,
 	];
 
-	test("a non-git multi-file diff resets at the next file's ---/+++ header", () => {
+	test("`--- ` / `+++ ` lines are content inside a hunk and headers after it, without `diff --git`", () => {
 		const diff = [
-			"--- a/one.ts",
-			"+++ b/one.ts",
-			"@@ -1,1 +1,2 @@",
-			" const a = 1;",
-			"+++ b/not-a-header.ts",
+			"--- a/one.sql",
+			"+++ b/one.sql",
+			"@@ -1,2 +1,3 @@",
+			" select 1;",
+			"--- old comment",
+			"+++ counter;",
+			"+eval(x)",
+			"\\ No newline at end of file",
 			"--- a/two.ts",
 			"+++ b/two.ts ",
-			"@@ -1,1 +1,2 @@",
+			"@@ -1 +1,2 @@",
 			" const b = 2;",
-			"+const b = 3;",
+			"+const c = 3;",
 		].join("\n");
-		expect(parseDiffChangedFiles(diff)).toEqual(["one.ts", "two.ts"]);
-		expect(parseDiffAddedLines(diff).get("one.ts")).toEqual(new Set([2]));
-		expect(parseDiffAddedLines(diff).get("two.ts")).toEqual(new Set([2]));
+		expect(parseDiffChangedFiles(diff)).toEqual(["one.sql", "two.ts"]);
+		expect(parseDiffAddedLines(diff)).toEqual(
+			new Map([
+				["one.sql", new Set([2, 3])],
+				["two.ts", new Set([2])],
+			]),
+		);
 	});
 
 	test("reads paths with spaces and quoted paths, and treats `++ ` in a hunk as content", () => {
@@ -75,7 +82,9 @@ describe("diff headers", () => {
 		].join("\n");
 		expect(parseDiffChangedFiles(diff)).toEqual(["my pkg/package.json", "café.js", "app.js"]);
 		// CRLF endings and a tab-terminated spaced path survive.
-		const crlf = [...file("a/my pkg/package.json b/my pkg/package.json", "b/my pkg/package.json\t\r", "+{}")].join("\n");
+		const crlf = [
+			...file("a/my pkg/package.json b/my pkg/package.json", "b/my pkg/package.json\t\r", "+{}"),
+		].join("\n");
 		expect(parseDiffChangedFiles(crlf)).toEqual(["my pkg/package.json"]);
 		expect(parseDiffAddedLines(diff)).toEqual(
 			new Map([

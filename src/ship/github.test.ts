@@ -742,7 +742,10 @@ describe("createGithub", () => {
 		expect(reviewed([status("failure", "Review failed")], "")).toMatchObject({ ok: false });
 		// The newest entry governs: a re-run supersedes an older completion.
 		expect(
-			reviewed([status("pending", "Review in progress"), status("success", "Review completed")], ""),
+			reviewed(
+				[status("pending", "Review in progress"), status("success", "Review completed")],
+				"",
+			),
 		).toEqual(no);
 	});
 

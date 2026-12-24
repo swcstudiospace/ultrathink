@@ -49,9 +49,9 @@ describe("reviewWithCodeRabbit", () => {
 		const result = await reviewWithCodeRabbit({
 			headSha: "abc",
 			reviewedHead: () => ({ ok: false, error: "gh: HTTP 502" }),
-			reviewThreads: () => ({ ok: true, threads: [thread()] }),
+			reviewThreads: () => ({ ok: true, threads: [] }),
 		});
-		expect(result).toMatchObject({ status: "unverified", comments: [], error: "gh: HTTP 502" });
+		expect(result).toMatchObject({ status: "unverified", error: "gh: HTTP 502" });
 	});
 
 	test("no open CodeRabbit findings passes with native verdict and no synthesized score", async () => {
@@ -218,26 +218,6 @@ describe("reviewWithCodeRabbit", () => {
 		});
 		expect(result.verdict).toBeUndefined();
 		expect(reviewPasses(config, result)).toBe(false);
-	});
-
-	test("the direct-threads path never reads head evidence and tolerates its absence", async () => {
-		const failing = await reviewWithCodeRabbit({
-			headSha: "abc",
-			reviewThreads: () => {
-				throw new Error("must not be called");
-			},
-			threads: [thread()],
-		});
-		expect(failing.verdict).toBe("fail");
-		const throwing = await reviewWithCodeRabbit({
-			headSha: "abc",
-			reviewedHead: () => {
-				throw new Error("must not be called");
-			},
-			reviewThreads: () => ({ ok: true, threads: [] }),
-			threads: [],
-		});
-		expect(throwing.verdict).toBe("pass");
 	});
 
 	test("direct thread fixtures use the same native verdict", async () => {

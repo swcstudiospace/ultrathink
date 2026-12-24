@@ -35,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Ship's local Muse fix loop runs only when the working tree is clean when the loop starts, protecting (but, as a check-then-act guard, not absolutely guaranteeing the safety of) uncommitted and untracked files.
+- Ship's local Muse fix loop runs only when the working tree is clean at its start, so files already uncommitted or untracked then are not deleted or committed.
 - Branch cleanup after a merge deletes the remote branch only while it still points at the merged head.
 - `ultrathink-ship` stops with an error naming the file when a config file is not valid JSON, instead of ignoring that layer's settings.
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.

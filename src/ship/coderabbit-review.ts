@@ -80,27 +80,15 @@ export async function reviewWithCodeRabbit(input: {
 	headSha: string;
 	/** The PR's CodeRabbit review threads on GitHub (github.reviewThreads with provider "coderabbit"). */
 	reviewThreads: () => ReviewThreads | Promise<ReviewThreads>;
-	/** Whether CodeRabbit finished `headSha` (github.coderabbitReviewed). Optional: the direct-`threads` path never calls it, and its absence fails closed on the fetched path. */
-	reviewedHead?: () => HeadReview | Promise<HeadReview>;
+	/** Whether CodeRabbit finished `headSha` (github.coderabbitReviewed). */
+	reviewedHead: () => HeadReview | Promise<HeadReview>;
 	now?: () => number;
 	threads?: ReviewThread[];
 }): Promise<ReviewResult> {
 	const now = input.now ?? Date.now;
 	const base = { source: "pr" as const, headSha: input.headSha, score: null };
-	// The direct-threads path (fixtures/callers supplying threads) never
-	// reads head evidence, as before; a missing or throwing lookup on the
-	// fetched path fails closed instead of aborting the review.
 	// Read before the threads: a review that finishes in between must not pass on the older, empty thread list.
-	let head: HeadReview | undefined;
-	if (input.threads === undefined) {
-		try {
-			head = input.reviewedHead
-				? await input.reviewedHead()
-				: { ok: false, error: "cannot verify that CodeRabbit reviewed this head" };
-		} catch (error) {
-			head = { ok: false, error: error instanceof Error ? error.message : String(error) };
-		}
-	}
+	const head = await input.reviewedHead();
 	const threads: ReviewThreads =
 		input.threads !== undefined
 			? { ok: true, threads: input.threads }
@@ -108,8 +96,8 @@ export async function reviewWithCodeRabbit(input: {
 	if (!threads.ok)
 		return { ...base, status: "unverified", comments: [], error: threads.error, at: now() };
 	const comments = openCodeRabbitThreadComments(threads.threads);
-	if (head !== undefined) {
-		if (!head.ok) return { ...base, status: "unverified", comments: [], error: head.error, at: now() };
+	if (comments.length === 0) {
+		if (!head.ok) return { ...base, status: "unverified", comments, error: head.error, at: now() };
 		if (!head.reviewed) {
 			const error = "CodeRabbit has not finished reviewing this head";
 			return { ...base, status: "pending", comments, error, at: now() };

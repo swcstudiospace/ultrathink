@@ -786,20 +786,9 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 				timeoutMs: LONG_TIMEOUT_MS,
 			});
 			if (remote.exitCode === 2) return { ok: true };
-			if (remote.exitCode !== 0)
-				return {
-					ok: false,
-					error: `could not verify the remote branch after the delete failed (${errorOf(remote)}); delete error: ${errorOf(r)}`,
-				};
-			// ls-remote prints `<sha>\t<ref>`; compare the whole sha field, never a prefix.
-			const remoteSha = remote.stdout.split("\n")[0]?.split("\t")[0]?.trim();
-			if (remoteSha !== headSha)
+			if (remote.exitCode === 0 && !remote.stdout.startsWith(headSha))
 				return { ok: false, error: "remote branch kept: it moved past the merged head" };
-			// Still at the merged head: the first push failed transiently (e.g. network), so retry the lease delete once.
-			const retry = exec(["git", "push", `--force-with-lease=${ref}:${headSha}`, "origin", `:${ref}`], {
-				timeoutMs: LONG_TIMEOUT_MS,
-			});
-			return retry.exitCode === 0 ? { ok: true } : { ok: false, error: errorOf(retry) };
+			return { ok: false, error: errorOf(r) };
 		},
 		comment(number, body) {
 			const r = exec(["gh", "pr", "comment", String(number), "--body-file", "-"], { stdin: body });
@@ -986,7 +975,10 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					(o) =>
 						o !== undefined &&
 						/^coderabbit/i.test(str(o.context) ?? "") &&
-						Object.hasOwn(CODERABBIT_BOT_LOGINS, (str(asObj(o.creator)?.login) ?? "").toLowerCase()),
+						Object.hasOwn(
+							CODERABBIT_BOT_LOGINS,
+							(str(asObj(o.creator)?.login) ?? "").toLowerCase(),
+						),
 				);
 			const failedState = str(status?.state)?.toLowerCase();
 			if (failedState === "error" || failedState === "failure")
