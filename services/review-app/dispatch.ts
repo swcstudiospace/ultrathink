@@ -10,8 +10,9 @@
  * invocations stay within budget; the next head re-enters through the webhook as a fresh job,
  * and bot rounds, patch hashes, and cumulative churn are accounted across jobs from
  * `fix.committed` audit events, with every model/transport call recorded as `model.invocation`.
- * A publish or transport failure requeues the job to a bounded attempt count - check adoption
- * and review markers make the retry idempotent - and a pipeline failure completes the check as
+ * A publish or transport failure requeues the job, held for a backoff, to a bounded attempt
+ * count - check adoption and review markers make the retry idempotent. A running job heartbeats
+ * its lease and stops before publishing or pushing once it no longer holds it, and a pipeline failure completes the check as
  * `action_required` instead of inventing a score. Any breached budget ends the loop in a
  * terminal `fix.handoff` naming the remaining blockers; a breach never merges.
  */
@@ -29,6 +30,7 @@ import type { GitHubClient, GitHubPullRequest } from "./github-client.ts";
 import { artifactHashOf, type Publisher } from "./publish.ts";
 import { evaluatePatch } from "./patch-policy.ts";
 import type { FixPipelineOutcome } from "./fix-pipeline.ts";
+import { retryHoldMs } from "./scheduler.ts";
 import type { ReviewStore } from "./store.ts";
 import type { ReviewPipelineOutcome } from "./review-pipeline.ts";
 import {
@@ -44,10 +46,15 @@ import type { ReviewJob, ReviewMode, JobState } from "./types.ts";
 import { dispatchFixJob, dispatchReviewJob, type WorkerModelSelection } from "./worker-protocol.ts";
 
 const DISPATCH_LEASE_MS = 20 * 60 * 1000;
+/** A job outlives one lease (review plus fix call), so the holder renews it while working. */
+const DISPATCH_HEARTBEAT_MS = DISPATCH_LEASE_MS / 4;
 const MAX_DISPATCH_ATTEMPTS = 5;
 const WORKER_TIMEOUT_MS = 15 * 60 * 1000;
 
 type LoopBudgets = ServerBudgets;
+
+/** The job was superseded or reclaimed while this dispatch was working on it. */
+class LeaseLostError extends Error {}
 
 const MAX_ROUNDS_ENV = "ULTRATHINK_REVIEW_MAX_ROUNDS";
 const MAX_INVOCATIONS_PER_PR_ENV = "ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_PR";
@@ -244,6 +251,8 @@ export interface DispatchDeps {
 	publisher: Publisher;
 	now?: () => number;
 	owner?: string;
+	/** Lease renewal interval while a job is processing. */
+	heartbeatMs?: number;
 	/** Test seams for checkout preparation and worker dispatch. */
 	prepareCheckout?: typeof prepareCheckout;
 	dispatch?: typeof dispatchReviewJob;
@@ -280,7 +289,7 @@ function modelSelectionOf(repoConfig: RepoReviewConfig): WorkerModelSelection | 
 }
 
 export function createDispatchService(deps: DispatchDeps): {
-	runOnce(limit?: number): Promise<DispatchSummary>;
+	runOnce(limit?: number, signal?: AbortSignal): Promise<DispatchSummary>;
 } {
 	const now = deps.now ?? Date.now;
 	const owner = deps.owner ?? "dispatch-main";
@@ -439,6 +448,7 @@ export function createDispatchService(deps: DispatchDeps): {
 		repoConfig: RepoReviewConfig;
 		serverBudgets: ServerBudgets;
 		at: number;
+		requireLease: () => void;
 	}): Promise<"none" | "handled" | "terminal"> {
 		const { job, pr, outcome, at } = args;
 		const { result } = outcome;
@@ -458,6 +468,8 @@ export function createDispatchService(deps: DispatchDeps): {
 			eventKind: string,
 			eventDetail: string,
 		): void => {
+			// An active state written without the lease would revive a superseded job.
+			if (state === "gate_ready" || state === "awaiting_ci") args.requireLease();
 			deps.store.completeReviewJob(job.id, {
 				score: result.score,
 				checkRunId: args.published.checkRunId,
@@ -555,6 +567,7 @@ export function createDispatchService(deps: DispatchDeps): {
 						role: "fixer",
 					})
 				).token;
+				args.requireLease();
 				const revert = await deps.github.createCommitOnBranch(
 					job.repoFullName,
 					{
@@ -625,6 +638,7 @@ export function createDispatchService(deps: DispatchDeps): {
 		const proven = result.deducting.filter((finding) => finding.proof === "supported");
 		if (proven.length === 0) return "none";
 
+		args.requireLease();
 		let fix: FixPipelineOutcome;
 		try {
 			fix = await dispatchFix({
@@ -731,6 +745,7 @@ export function createDispatchService(deps: DispatchDeps): {
 				role: "fixer",
 			})
 		).token;
+		args.requireLease();
 		const round = history.rounds + 1;
 		const commit = await deps.github.createCommitOnBranch(
 			job.repoFullName,
@@ -763,12 +778,50 @@ export function createDispatchService(deps: DispatchDeps): {
 		return "handled";
 	}
 
+	function holdsLease(jobId: string): boolean {
+		return deps.store.heartbeatJob(jobId, owner, DISPATCH_LEASE_MS, now());
+	}
+
+	function requireLease(jobId: string): void {
+		if (!holdsLease(jobId)) throw new LeaseLostError();
+	}
+
+	/**
+	 * Leaves a job this dispatch no longer holds to whoever does, writing no state. A superseded
+	 * head still gets its unfinished check run closed.
+	 */
+	async function abandon(
+		job: ReviewJob,
+		openCheckRunId: number | undefined,
+	): Promise<"terminal" | "requeued"> {
+		const superseded = deps.store.getJob(job.id)?.state === "superseded";
+		deps.store.appendJobEvent(job.id, "dispatch.lease_lost", "stopped without publishing", now());
+		if (superseded && openCheckRunId !== undefined) {
+			try {
+				await deps.publisher.failCheck(job, {
+					checkRunId: openCheckRunId,
+					title: "Review superseded",
+					summary: "The pull request head moved while the review was running.",
+					conclusion: "action_required",
+				});
+			} catch (error) {
+				deps.store.appendJobEvent(job.id, "dispatch.lease_lost", failureDetail(error), now());
+			}
+		}
+		return superseded ? "terminal" : "requeued";
+	}
+
 	async function processJob(
 		job: ReviewJob,
 		at: number,
 	): Promise<"published" | "terminal" | "requeued"> {
 		let checkRunId: number | undefined;
 		let checkout: Awaited<ReturnType<typeof prepareCheckout>> | undefined;
+		let scorePublished = false;
+		const heartbeat = setInterval(
+			() => holdsLease(job.id),
+			deps.heartbeatMs ?? DISPATCH_HEARTBEAT_MS,
+		);
 		try {
 			checkRunId = await deps.publisher.startCheck(job);
 			const readToken = (
@@ -910,6 +963,7 @@ export function createDispatchService(deps: DispatchDeps): {
 					conclusion: isEmpty ? "success" : "action_required",
 				});
 				if (isEmpty) {
+					requireLease(job.id);
 					deps.store.completeReviewJob(job.id, {
 						score: null,
 						checkRunId: failedCheckRunId,
@@ -928,6 +982,7 @@ export function createDispatchService(deps: DispatchDeps): {
 			}
 			recordModelInvocation(deps.store, job.id, "review", true, at);
 			writeArtifact(join(deps.config.stateDir, "reviews"), outcome.artifact);
+			requireLease(job.id);
 			const published = await deps.publisher.publishScored({
 				job,
 				outcome,
@@ -935,6 +990,7 @@ export function createDispatchService(deps: DispatchDeps): {
 				checkRunId,
 				fork: pr.fork,
 			});
+			scorePublished = true;
 			const fixOutcome = await maybeFix({
 				job,
 				pr,
@@ -949,9 +1005,11 @@ export function createDispatchService(deps: DispatchDeps): {
 				repoConfig,
 				serverBudgets,
 				at,
+				requireLease: () => requireLease(job.id),
 			});
 			if (fixOutcome === "terminal") return "terminal";
 			if (fixOutcome === "handled") return "published";
+			requireLease(job.id);
 			deps.store.completeReviewJob(job.id, {
 				score: outcome.result.score,
 				checkRunId: published.checkRunId,
@@ -961,9 +1019,14 @@ export function createDispatchService(deps: DispatchDeps): {
 			});
 			return "published";
 		} catch (error) {
+			if (error instanceof LeaseLostError || !holdsLease(job.id)) {
+				return abandon(job, scorePublished ? undefined : checkRunId);
+			}
 			if (job.attempts < MAX_DISPATCH_ATTEMPTS) {
+				const failedAt = now();
 				deps.store.transitionJob(job.id, "reviewing", {
-					now: at,
+					now: failedAt,
+					heldUntil: failedAt + retryHoldMs(job.attempts, error),
 					eventKind: "dispatch.retryable",
 					eventDetail: failureDetail(error),
 				});
@@ -977,16 +1040,17 @@ export function createDispatchService(deps: DispatchDeps): {
 			});
 			return "terminal";
 		} finally {
+			clearInterval(heartbeat);
 			checkout?.cleanup();
 		}
 	}
 
 	return {
-		async runOnce(limit = 5): Promise<DispatchSummary> {
+		async runOnce(limit = 5, signal?: AbortSignal): Promise<DispatchSummary> {
 			const summary: DispatchSummary = { claimed: 0, published: 0, terminal: 0, requeued: 0 };
 			if (!modeAllowsDispatch(deps.config.mode)) return summary;
 			const processed = new Set<string>();
-			for (let i = 0; i < limit; i += 1) {
+			for (let i = 0; i < limit && !signal?.aborted; i += 1) {
 				const at = now();
 				const job = deps.store.claimReviewingJob(owner, DISPATCH_LEASE_MS, at, [...processed]);
 				if (!job) break;
