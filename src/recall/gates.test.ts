@@ -445,3 +445,11 @@ describe("failure occurrences", () => {
 		expect(pruneFailures(state, T0 + cooldownMs.failure, cooldownMs.failure).size).toBe(0);
 	});
 });
+
+describe("error signatures over long separator-free output", () => {
+	test("a 200k-char run is normalized in linear time", () => {
+		const blob = "x".repeat(200_000);
+		const first = recordFailure(createFailureState(), `${blob} at line 1`, 0, 1000);
+		expect(recordFailure(first.state, `${blob} at line 2`, 1, 1000).occurrence).toBe(2);
+	}, 5000);
+});

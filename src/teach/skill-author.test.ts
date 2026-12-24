@@ -7,6 +7,7 @@ import {
 	authorSkill,
 	contentHashOf,
 	evaluateAutoPromotion,
+	normalizeSignature,
 	planSkill,
 	qualifySkillCandidate,
 	type SkillCandidate,
@@ -452,4 +453,11 @@ describe("evaluateAutoPromotion", () => {
 		expect(verdictOf({ now: "not a time", resolutions }).promote).toBe(false);
 		expect(verdictOf({ generatedAt: "not a time", resolutions }).promote).toBe(false);
 	});
+});
+
+describe("normalizeSignature over long separator-free output", () => {
+	test("a 200k-char run is normalized in linear time", () => {
+		const blob = "x".repeat(200_000);
+		expect(normalizeSignature(`${blob} in src/a.ts`)).toBe(`${blob} in path`);
+	}, 5000);
 });

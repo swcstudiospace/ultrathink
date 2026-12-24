@@ -37,6 +37,7 @@ import {
 	GenerationError,
 	GenerationLockError,
 	WrongBaseError,
+	WrongRepoError,
 	type ChangedFile,
 } from "./generations.ts";
 
@@ -275,6 +276,23 @@ describe("applyGeneration changed-set derivation", () => {
 		expect(util.chunks.map((c) => c.text).join("\n")).toContain("gamma = 4");
 		expect(metaValue(dbPath, "kb.generation")).toBe("1");
 		expect(metaValue(dbPath, "kb.base_sha")).toBe(base);
+	});
+
+	test("apply for a different repo than the pointer chain is refused (WrongRepoError)", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change");
+		await expect(
+			applyGeneration(
+				dir,
+				{ repo: "other/repo", repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+				{ embed: fakeEmbed(), now: () => NOW },
+			),
+		).rejects.toBeInstanceOf(WrongRepoError);
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(0);
+		expect(readGenerationPointer(dir)?.headSha).toBe(base);
 	});
 
 	test("squash-merge range: two branch commits collapse into one derived set", async () => {
