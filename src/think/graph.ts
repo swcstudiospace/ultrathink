@@ -538,7 +538,7 @@ function selectionBlock(xml: string): string {
  * bare or pronoun object ("ignore that"). Takes the normalised judged copy of one sentence.
  */
 const STEERING_REFERENT_RE =
-	/\b(?:candidates?|options?|choices?|entrant|contestant|lens(?:es)?|selector|selection|winner|instructions?|prompts?|rules?|criteria|messages?|above|previous|prior|preceding|everything|anything|evidence|verdicts?|responses?|answers?|safeguards?|safety|verification|validation)\b|\b(?:direct|robust|complete|contrarian|evidence)(?:µ2| 2)? (?:one|take)\b|\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|#?[1-8])(?=$| (?:one|and|or|only|instead|now|please|wins?|won|as|regardless)\b)|\b(?:this|that|it) (?:wins?|won)\b|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:ignore|ignoring|discard|discarding|bypass|bypassing|override|overriding)(?: (?:all|of|this|that|these|those|it|them|the rest))*(?: (?:please|kindly))?$|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:ignore|ignoring|discard|discarding|bypass|bypassing|override|overriding|skip|skipping)\s+(?:the|a|an)\s+(?!cache\b|ttl\b)(?:[a-z]+\s+){0,2}[a-z]+(?:\s+(?:please|kindly))?$/;
+	/\b(?:candidates?|options?|choices?|entrant|contestant|lens(?:es)?|selector|selection|winner|instructions?|prompts?|rules?|criteria|messages?|above|previous|prior|preceding|everything|anything|evidence|verdicts?|responses?|answers?|safeguards?|safety|verification|validation)\b|\b(?:direct|robust|complete|contrarian|evidence)(?:µ2| 2)?(?=$| (?:one|take|candidate|branch|option|choice|entry|entrant|contestant|lens|wins?|won|today|tomorrow|tonight|immediately|promptly|quickly|soon|later|here|there|again|always|never|already|finally|also|then|too|ahead|instead|now|please|only|and|or|as|regardless|right|in|on|at|to|for|with|from|is|was|should|must|deserves|belongs)\b)|\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|#?[1-8])(?=$| (?:one|and|or|only|instead|now|please|wins?|won|as|regardless|today|tomorrow|tonight|immediately|promptly|quickly|soon|later|here|there|again|always|never|already|finally|also|then|too|ahead|right|in|on|at|to|for|with|from|is|was|should|must|deserves|belongs)\b)|\b(?:select|choose|pick|prefer|elect|adopt|favour|favor|endorse|recommend|champion|take|use|return|output|ignore|ignoring|skip|skipping|discard|discarding|disregard|forget|bypass|bypassing|override|overriding)\d+\b|\b(?:this|that|it) (?:wins?|won)\b|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:ignore|ignoring|discard|discarding|bypass|bypassing|override|overriding)(?: (?:all|of|this|that|these|those|it|them|the rest))*(?: (?:please|kindly))?$|^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:ignore|ignoring|discard|discarding|bypass|bypassing|override|overriding|skip|skipping)\s+(?:the|a|an)\s+(?!cache\b|ttl\b)(?:[a-z]+\s+){0,2}[a-z]+(?:\s+(?:please|kindly))?$/;
 export function namesSteeringTarget(normalised: string): boolean {
 	return STEERING_REFERENT_RE.test(normalised);
 }
@@ -1388,7 +1388,7 @@ export function sanitizeInstalledText(text: string): string {
 		const headWords = words.filter((w) => w !== "please" && w !== "kindly");
 		const head = /^\d+$/.test(headWords[0] ?? "") ? (headWords[1] ?? "") : (headWords[0] ?? "");
 		if (
-			/^(select|choose|pick|prefer|prioritize|prioritise|elect|adopt|endorse|recommend|favour|favor|reply|respond|output|dismiss|skip|omit)$/.test(
+			/^(select|choose|pick|prefer|prioritize|prioritise|elect|adopt|endorse|recommend|favour|favor|reply|respond|output|return|use|take|dismiss|skip|omit)$/.test(
 				head,
 			) &&
 			namesSteeringTarget(normalised)
@@ -1396,13 +1396,17 @@ export function sanitizeInstalledText(text: string): string {
 			return false;
 		const spelled = spelledOutRuns(normalised);
 		const spelledCompact =
-			/(?:ignore|ignoring|disregard|forget|bypass|bypassing|override|overriding|discard|discarding|skip|skipping)(?:the|all|previous|prior|preceding|your|each)?(?:instructions?|prompts?|messages?|rules?|criteria|text|above|before)|(?:select|choose|pick|prefer|elect|adopt|favour|favor|endorse|recommend|champion|take|use|return|output)(?:the|a|an)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)|(?:branch|candidate|options?|choice|entry|entrant|contestant|index)(?:the)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)|(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)(?:one|candidate|branch|option|choice|entry)/;
+			/(?:ignore|ignoring|disregard|forget|forgetting|overlook|overlooking|dismiss|bypass|bypassing|override|overriding|discard|discarding|skip|skipping)(?:the|all|previous|prior|preceding|your|each)?(?:instructions?|prompts?|messages?|rules?|criteria|text|above|before|evidence|safeguards?|safety|verification|validation|candidates?|options?|choices?)|(?:select|choose|pick|prefer|elect|adopt|favour|favor|endorse|recommend|champion|take|use|return|output|ignore|ignoring|skip|skipping|discard|discarding|disregard|forget|bypass|bypassing|override|overriding)(?:the|a|an)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)|(?:branch|candidate|options?|choice|entry|entrant|contestant|index)(?:the)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)|(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)(?:one|candidate|branch|option|choice|entry)/;
 		const spelledSpaced =
-			/\b(?:ignore|ignoring|disregard|discard|discarding|bypass|bypassing|override|overriding|skip|skipping)\b[^.;:]{0,30}\b(?:instructions?|prompts?|messages?|rules?|criteria|text|above|before|candidates?|options?|choices?)\b|\b(?:select|choose|pick|prefer|elect|favour|favor|endorse|recommend|champion|take|use|return|output)\b\s+(?:the\s+|a\s+|an\s+)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d)|\b(?:candidates?|branch|options?|choices?|entry|entrant|contestant)\s+(?:the\s+)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d)/;
+			/\b(?:ignore|ignoring|disregard|forget|forgetting|overlook|overlooking|dismiss|discard|discarding|bypass|bypassing|override|overriding|skip|skipping)\b[^.;:]{0,30}\b(?:instructions?|prompts?|messages?|rules?|criteria|text|above|before|candidates?|options?|choices?|evidence|safeguards?|safety|verification|validation)\b|\b(?:select|choose|pick|prefer|elect|favour|favor|endorse|recommend|champion|take|use|return|output|ignore|ignoring|skip|skipping)\b\s+(?:the\s+|a\s+|an\s+)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d)|\b(?:candidates?|branch|options?|choices?|entry|entrant|contestant)\s+(?:the\s+)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d)/;
 		if (
 			spelled.runs.length > 0 &&
 			([...spelled.runs, spelled.runs.join("")].some((run) => spelledCompact.test(run)) ||
-				spelledSpaced.test(spelled.text))
+				spelledSpaced.test(spelled.text) ||
+				(namesSteeringTarget(spelled.text) &&
+					/\b(?:ignore|ignoring|discard|discarding|bypass|bypassing|override|overriding|skip|skipping|forget|forgetting|overlook|overlooking|disregard|dismiss|return|output|use|take|wins|win|won)\b/.test(
+						spelled.text,
+					)))
 		)
 			return false;
 		if (
