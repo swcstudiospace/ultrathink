@@ -12,6 +12,7 @@ using OpenDeepWiki.EFCore;
 using OpenDeepWiki.Entities;
 using OpenDeepWiki.Services.AI;
 using OpenDeepWiki.Services.Repositories;
+using OpenDeepWiki.Services.Wiki;
 
 namespace OpenDeepWiki.MCP;
 
@@ -69,12 +70,16 @@ public class McpRepositoryTools
         // Language-fallback retry (mirrors McpGlobalTools.ReadDoc): legacy
         // repositories only have an "en" (etc.) variant, so the default exact
         // "en-au" filter must not return an empty result when any variant
-        // exists; prefer the default variant, then report the actual code.
+        // exists. Order is deterministic: the flagged default first, then the
+        // pinned en-AU variant, then oldest, then code (PR #606 F-2).
         if (branchLanguage == null && !string.IsNullOrWhiteSpace(language))
         {
             branchLanguage = await context.BranchLanguages
                 .Where(bl => bl.RepositoryBranchId == branch.Id && !bl.IsDeleted)
                 .OrderByDescending(bl => bl.IsDefault)
+                .ThenByDescending(bl => bl.LanguageCode == WikiLanguageNames.DefaultLanguageCode)
+                .ThenBy(bl => bl.CreatedAt)
+                .ThenBy(bl => bl.LanguageCode)
                 .FirstOrDefaultAsync(cancellationToken);
         }
 
