@@ -13,11 +13,12 @@ User=root
 ExecStart=/opt/ultrathink/current/deploy/ultrathink-cert-renew.sh
 
 # The hook writes only the leaf files under /etc/ultrathink/tls. The rest of the filesystem is read-only.
-# /var/log/nginx is writable so that `nginx -t` can open its default error log under ProtectSystem=strict (the
-# leading "-" skips the path when it is absent).
+# /var/log/nginx and /run/nginx.pid are writable because `nginx -t` opens the error log and the pid file before a
+# reload; under ProtectSystem=strict either one fails the test and no renewal ever reaches nginx. The leading "-" skips
+# a path that is absent.
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/etc/ultrathink/tls -/var/log/nginx
+ReadWritePaths=/etc/ultrathink/tls -/var/log/nginx -/run/nginx.pid
 
 StandardOutput=journal
 StandardError=journal
