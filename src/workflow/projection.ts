@@ -261,9 +261,10 @@ export function staleFragments(root: string, record: PhaseLoopState): string[] {
 		}
 	}
 	// A deleted fragment is stale too: a check over no fragments proves nothing.
-	for (const kind of ["state", "roadmap"] as const) {
-		if (found.has(kind)) continue;
-		const rendered = projectPhaseLoop(record);
+	const missing = (["state", "roadmap"] as const).filter((kind) => !found.has(kind));
+	if (missing.length === 0) return lines;
+	const rendered = projectPhaseLoop(record);
+	for (const kind of missing) {
 		const bytes = kind === "state" ? rendered.stateFragment : rendered.roadmapFragment;
 		lines.push(
 			`${join(root, kind.toUpperCase())}: expected ${sha256Hex(bytes)} actual missing-fragment`,
