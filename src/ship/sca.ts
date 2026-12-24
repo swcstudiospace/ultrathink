@@ -401,8 +401,8 @@ interface AuditTree {
 /**
  * Runs one audit tool in a scratch directory holding one ref's manifest
  * and lockfile. Exit 0 (clean) and 1 (findings) are both successes - the
- * JSON is the result; anything else is a stage failure with the tool's
- * own words.
+ * JSON is the result; anything else, or exit 1 with no output, is a stage
+ * failure with the tool's own words.
  */
 function runAudit(input: {
 	run: Run;
@@ -421,14 +421,24 @@ function runAudit(input: {
 			input.tree.ecosystem === "bun"
 				? input.run(["bun", "audit", "--json"], { cwd: dir, timeoutMs: input.timeoutMs })
 				: input.run(["npm", "audit", "--json"], { cwd: dir, timeoutMs: input.timeoutMs });
-		if (reply.exitCode !== 0 && reply.exitCode !== 1) {
+		// `bun audit` also exits 1 when it cannot reach the registry; then there is no report on stdout.
+		const noReport = reply.exitCode === 1 && !reply.stdout.trim();
+		if ((reply.exitCode !== 0 && reply.exitCode !== 1) || noReport) {
 			throw new Error(
 				`${input.tree.ecosystem} audit at ${input.ref} exited ${reply.exitCode}: ${(reply.stderr || reply.stdout).replace(/\s+/g, " ").trim().slice(0, 160)}`,
 			);
 		}
-		return input.tree.ecosystem === "bun"
-			? parseBunAudit(reply.stdout)
-			: parseNpmAudit(reply.stdout);
+		const advisories =
+			input.tree.ecosystem === "bun" ? parseBunAudit(reply.stdout) : parseNpmAudit(reply.stdout);
+		// Exit 1 means findings or failure; a parseable report with zero
+		// advisories (an error-shaped or empty-object document from an
+		// unreachable registry) is the latter, never a clean tree.
+		if (reply.exitCode === 1 && advisories.length === 0) {
+			throw new Error(
+				`${input.tree.ecosystem} audit at ${input.ref} exited 1 with no advisories in its report: ${(reply.stderr || reply.stdout).replace(/\s+/g, " ").trim().slice(0, 160)}`,
+			);
+		}
+		return advisories;
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
