@@ -195,6 +195,23 @@ function holdWave(
 	});
 }
 
+/**
+ * Switching waves off is the owner taking the PR back. The open wave ends at the newest
+ * comment seen, so what was posted while the surface held it stays held, and the
+ * surface is not used up.
+ */
+export function withdrawWave(continuum: ReviewContinuum, at: string): void {
+	const wave = openWave(continuum);
+	if (!wave) return;
+	holdWave(continuum, wave, {
+		at,
+		actor: DRIVER,
+		note: "waves turned off",
+		ref: continuum.seen ?? 0,
+		cancelled: true,
+	});
+}
+
 /** Lands the open wave: the gate passed, so the PR is merging. */
 export function landWave(continuum: ReviewContinuum, head: string, at: string): boolean {
 	let wave = openWave(continuum);

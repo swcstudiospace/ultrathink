@@ -37,6 +37,7 @@ import {
 	type WaveAccess,
 	type WaveComment,
 	type WaveProposal,
+	withdrawWave,
 } from "./waves.ts";
 
 export const WAVE_LABEL_PREFIX = "wave:";
@@ -139,11 +140,11 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 		...fork,
 	});
 	// Waves off means nobody holds the PR, including through a wave opened earlier.
-	const holding = () => (order.length === 0 ? undefined : openWave(continuum));
+	if (order.length === 0) withdrawWave(continuum, at());
 	let latest: ReviewRecord | undefined;
 	return {
 		continuum,
-		wave: holding,
+		wave: () => openWave(continuum),
 		review(record) {
 			latest = record;
 			recordRound(continuum, {
@@ -180,8 +181,7 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 			return foldContinuum(continuum).some(({ assignee, entries }) => {
 				if (!isSurfaceId(assignee)) return false;
 				const from = entries[0]?.ref ?? 0;
-				const open = order.length === 0 ? from : Number.POSITIVE_INFINITY;
-				const end = entries.find(endsWave)?.ref ?? open;
+				const end = entries.find(endsWave)?.ref ?? Number.POSITIVE_INFINITY;
 				// The marker that ends a wave was itself written while the surface held it.
 				return commentId > from && commentId <= end;
 			});
@@ -190,7 +190,7 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 			landWave(continuum, head, at());
 		},
 		labels() {
-			const current = holding()?.assignee;
+			const current = openWave(continuum)?.assignee;
 			const used = new Set<WaveAssignee>([
 				...(continuum.tried ?? []),
 				...continuum.entries.flatMap((entry) => (entry.assignee ? [entry.assignee] : [])),

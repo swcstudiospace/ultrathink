@@ -25,7 +25,8 @@ wave-1 proposed (Muse) - recurrence: F-1 is still raised 3 reviews after it firs
 ## Working a wave (Muse or Duet)
 
 Run from an Ultrathink checkout of the default branch, with `gh` signed in, and work the
-PR in a separate worktree or clone. Never run `bin/ultrathink-wave` from the PR's own
+PR in a separate worktree or clone. Run `bun install --frozen-lockfile` in that checkout
+first: the review continuum needs `xstate`. Never run `bin/ultrathink-wave` from the PR's own
 tree: a PR can change the script, and it would run with your credentials.
 
 ```bash
@@ -82,7 +83,7 @@ the owner. When the driver cannot tell, it opens no wave.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `ULTRATHINK_WAVE_SURFACES` | `muse,duet` | surface order; `off` disables waves and frees a PR that is already waved |
+| `ULTRATHINK_WAVE_SURFACES` | `muse,duet` | surface order; `off` disables waves and ends an open one; waivers posted while it was held stay ignored |
 | `ULTRATHINK_WAVE_STALL_ROUNDS` | `3` | reviews without a new best before waving |
 | `ULTRATHINK_REVIEW_CONTINUUM` | on | `off` disables the trace and waves |
 

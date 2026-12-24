@@ -23,10 +23,75 @@ export const CALL_ANYWHERE = new RegExp(
 		String.raw`[\w$]+${CALL_PATH_STEP}*\s*(?:\?\.\s*)?(?:\(|${"`"} )`,
 		String.raw`\[[^\]]+\]${SPACED_CALL_PATH_STEP}*\s*(?:\?\.\s*)?(?:\(|${"`"})`,
 		String.raw`\)+\s*(?:\[[^\]]+\]|\.[\w$]+)*\s*(?:\(|${"`"})`,
-		// A value taken from a tagged template: `= tag` or `await a.tag` right before the backtick.
-		String.raw`(?:^|=|\bawait\s)\s*[A-Za-z_$][\w$]*(?:\.[\w$]+)*${"`"}`,
 	].join("|"),
 );
+
+/** Words that may stand before a template literal without calling it. */
+const NOT_A_TAG = new Set(
+	"await case delete do else in instanceof new of return throw typeof void yield".split(" "),
+);
+
+/**
+ * Whether `text` calls something through a tagged template: a name, `]` or `)` before an
+ * opening backtick. A pattern cannot tell an opening backtick from a closing one, so this
+ * reads the text once, stepping over quoted strings, comments and template text.
+ */
+function hasTaggedTemplate(text: string): boolean {
+	// Braces left open inside each `${` being read, innermost last.
+	const holes: number[] = [];
+	let inTemplate = false;
+	// The name just read, empty after a bracket, and whether a backtick here would call it.
+	let word = "";
+	let callable = false;
+	for (let at = 0; at < text.length; at += 1) {
+		const char = text[at] as string;
+		if (inTemplate) {
+			if (char === "\\") at += 1;
+			else if (char === "`") inTemplate = false;
+			else if (char === "$" && text[at + 1] === "{") {
+				holes.push(0);
+				inTemplate = false;
+				at += 1;
+			}
+		} else if (char === "`") {
+			if (callable && !NOT_A_TAG.has(word)) return true;
+			inTemplate = true;
+			callable = false;
+		} else if (char === "'" || char === '"') {
+			for (at += 1; at < text.length && text[at] !== char; at += 1) {
+				if (text[at] === "\\") at += 1;
+			}
+			callable = false;
+		} else if (char === "/" && (text[at + 1] === "/" || text[at + 1] === "*")) {
+			const close = text[at + 1] === "/" ? "\n" : "*/";
+			const end = text.indexOf(close, at + 2);
+			if (end < 0) return false;
+			at = end + close.length - 1;
+		} else if (/[\w$]/.test(char)) {
+			if (!/[\w$]/.test(text[at - 1] ?? "")) word = "";
+			word += char;
+			callable = true;
+		} else if (char === "]" || char === ")") {
+			word = "";
+			callable = true;
+		} else if (!/\s/.test(char)) {
+			const depth = holes.at(-1);
+			if (depth !== undefined && char === "{") holes[holes.length - 1] = depth + 1;
+			else if (depth !== undefined && char === "}") {
+				if (depth === 0) {
+					holes.pop();
+					inTemplate = true;
+				} else holes[holes.length - 1] = depth - 1;
+			}
+			callable = false;
+		}
+	}
+	return false;
+}
+
+/** Whether an expression calls something anywhere, tagged templates included. */
+export const callsAnywhere = (text: string): boolean =>
+	CALL_ANYWHERE.test(text) || hasTaggedTemplate(text);
 
 /** An expression that starts with a call through a name. */
 export const LEADING_CALL = new RegExp(
