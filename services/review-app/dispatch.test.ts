@@ -253,7 +253,12 @@ describe("dispatch service", () => {
 
 describe("dispatch lease", () => {
 	function leaseFixture(
-		during: (store: ReviewStore, jobId: string, clock: { now: number }) => Promise<void>,
+		during: (
+			store: ReviewStore,
+			jobId: string,
+			clock: { now: number },
+			signal: AbortSignal,
+		) => Promise<void>,
 	) {
 		const base = fixture();
 		const clock = { now: 1000 };
@@ -301,8 +306,8 @@ describe("dispatch lease", () => {
 					// The fake checkout owns nothing to remove.
 				},
 			}),
-			dispatch: async () => {
-				await during(base.store, base.jobId, clock);
+			dispatch: async ({ signal }) => {
+				await during(base.store, base.jobId, clock, signal as AbortSignal);
 				return scoredOutcome();
 			},
 		});
@@ -345,6 +350,65 @@ describe("dispatch lease", () => {
 		} finally {
 			store.close();
 		}
+	});
+
+	describe("dispatch interruption", () => {
+		/** A worker call that never answers: it ends only when the caller aborts it. */
+		function unanswered(signal: AbortSignal): Promise<never> {
+			const { promise, reject } = Promise.withResolvers<never>();
+			signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+			return promise;
+		}
+
+		test("a supersede aborts the running worker call", async () => {
+			const { store, service, jobId, calls } = leaseFixture(async (s, _id, _clock, signal) => {
+				const aborted = unanswered(signal);
+				s.enqueueJob(
+					{
+						installationId: 7,
+						repoId: 42,
+						repoFullName: "swcstudiospace/ultrathink",
+						prNumber: 9,
+						headSha: "9999999",
+					},
+					1100,
+					"test",
+				);
+				await aborted;
+			});
+			try {
+				expect(await service.runOnce(1)).toMatchObject({ claimed: 1, published: 0, terminal: 1 });
+				expect(calls).toEqual(["fail:Review superseded"]);
+				expect(store.getJob(jobId)?.state).toBe("superseded");
+			} finally {
+				store.close();
+			}
+		});
+
+		test("a shutdown releases the job without publishing or using up an attempt", async () => {
+			const stopping = new AbortController();
+			const { store, service, jobId, calls } = leaseFixture(async (_s, _id, _clock, signal) => {
+				const aborted = unanswered(signal);
+				stopping.abort();
+				await aborted;
+			});
+			try {
+				expect(await service.runOnce(5, stopping.signal)).toMatchObject({
+					claimed: 1,
+					published: 0,
+					requeued: 1,
+				});
+				expect(calls).toEqual([]);
+				expect(store.getJob(jobId)).toMatchObject({
+					state: "reviewing",
+					attempts: 0,
+					leaseOwner: null,
+					heldUntil: null,
+				});
+			} finally {
+				store.close();
+			}
+		});
 	});
 });
 

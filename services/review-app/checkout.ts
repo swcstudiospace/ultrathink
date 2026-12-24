@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { redactSecrets } from "../../src/redact.ts";
 
-/** Upper bound on one git command; a stalled transfer is also cut by the low-speed limits. */
+/** Upper bound on one git command, and on all of a checkout's commands together. */
 const GIT_TIMEOUT_MS = 10 * 60 * 1000;
 /** Time git gets after SIGTERM to remove its lock files before it is killed. */
 const GIT_KILL_GRACE_MS = 5000;
@@ -32,21 +32,21 @@ interface GitRunResult {
 /** Git child seam: production spawns git; tests record argv/env without a network. */
 export type GitRunner = (
 	argv: readonly string[],
-	opts: { env: Record<string, string | undefined> },
+	opts: { env: Record<string, string | undefined>; signal?: AbortSignal },
 ) => Promise<GitRunResult>;
 
-/** Spawns git in its own process group so a timeout also stops its transport helpers. */
+/** Spawns git in its own process group so a timeout or abort also stops its transport helpers. */
 export function createGitRunner(timeoutMs: number = GIT_TIMEOUT_MS): GitRunner {
 	return (argv, opts) => {
 		const { promise, resolve } = Promise.withResolvers<GitRunResult>();
 		const child = spawn("git", [...argv], {
-			env: { GIT_HTTP_LOW_SPEED_LIMIT: "1000", GIT_HTTP_LOW_SPEED_TIME: "60", ...opts.env },
+			env: opts.env,
 			stdio: ["ignore", "pipe", "pipe"],
 			detached: true,
 		});
 		let stdout = "";
 		let stderr = "";
-		let timedOut = false;
+		let stopped: string | undefined;
 		let killTimer: ReturnType<typeof setTimeout> | undefined;
 		const signalGroup = (signal: NodeJS.Signals): void => {
 			if (child.pid === undefined) return;
@@ -56,14 +56,20 @@ export function createGitRunner(timeoutMs: number = GIT_TIMEOUT_MS): GitRunner {
 				// reason: the group already exited.
 			}
 		};
-		const timer = setTimeout(() => {
-			timedOut = true;
+		const terminate = (why: string): void => {
+			if (stopped !== undefined) return;
+			stopped = why;
 			signalGroup("SIGTERM");
 			killTimer = setTimeout(() => signalGroup("SIGKILL"), GIT_KILL_GRACE_MS);
-		}, timeoutMs);
+		};
+		const timer = setTimeout(() => terminate(`timed out after ${timeoutMs}ms`), timeoutMs);
+		const abort = (): void => terminate("aborted");
+		opts.signal?.addEventListener("abort", abort, { once: true });
+		if (opts.signal?.aborted) abort();
 		const settle = (result: GitRunResult): void => {
 			clearTimeout(timer);
 			clearTimeout(killTimer);
+			opts.signal?.removeEventListener("abort", abort);
 			resolve(result);
 		};
 		child.stdout.on("data", (chunk: Buffer) => {
@@ -78,10 +84,10 @@ export function createGitRunner(timeoutMs: number = GIT_TIMEOUT_MS): GitRunner {
 		child.on("close", (code) => {
 			// A group member that ignores SIGTERM and holds no pipe outlives git: kill it now,
 			// before settle() drops the pending SIGKILL.
-			if (timedOut) signalGroup("SIGKILL");
+			if (stopped !== undefined) signalGroup("SIGKILL");
 			settle(
-				timedOut
-					? { exitCode: null, stdout, stderr: `timed out after ${timeoutMs}ms ${stderr}` }
+				stopped !== undefined
+					? { exitCode: null, stdout, stderr: `${stopped} ${stderr}` }
 					: { exitCode: code, stdout, stderr },
 			);
 		});
@@ -109,6 +115,10 @@ export interface PreparedCheckout {
 export interface CheckoutDeps {
 	stateDir: string;
 	runGit?: GitRunner;
+	/** Stops the running git command and fails the checkout. */
+	signal?: AbortSignal;
+	/** Deadline for the whole checkout, so one slow repository cannot hold the queue for longer. */
+	timeoutMs?: number;
 }
 
 /**
@@ -120,6 +130,8 @@ export async function prepareCheckout(
 	deps: CheckoutDeps,
 ): Promise<PreparedCheckout> {
 	const runGit = deps.runGit ?? createGitRunner();
+	const deadline = AbortSignal.timeout(deps.timeoutMs ?? GIT_TIMEOUT_MS);
+	const signal = deps.signal ? AbortSignal.any([deps.signal, deadline]) : deadline;
 	const authEnv = gitAuthEnv(input.token);
 	const plainEnv: Record<string, string | undefined> = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
 	const mirrorDir = join(deps.stateDir, "repos", `${input.repoId}.git`);
@@ -132,7 +144,7 @@ export async function prepareCheckout(
 		argv: readonly string[],
 		env: Record<string, string | undefined>,
 	): Promise<string> {
-		const result = await runGit(argv, { env });
+		const result = await runGit(argv, { env, signal });
 		if (result.exitCode !== 0) {
 			const detail = redactSecrets(result.stderr || result.stdout)
 				.replace(/\s+/g, " ")

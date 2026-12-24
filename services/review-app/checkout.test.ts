@@ -85,6 +85,44 @@ describe("prepareCheckout", () => {
 		expect(alive()).toBe(false);
 	});
 
+	test("one deadline covers the whole checkout", async () => {
+		const stateDir = mkdtempSync(join(tmpdir(), "review-checkout-"));
+		const runGit: GitRunner = async (_argv, { signal }) => {
+			const { promise, resolve } = Promise.withResolvers<void>();
+			signal?.addEventListener("abort", () => resolve(), { once: true });
+			// AbortSignal.timeout does not hold the process open on its own.
+			const keepAlive = setInterval(() => undefined, 5);
+			await promise;
+			clearInterval(keepAlive);
+			return { exitCode: null, stdout: "", stderr: "aborted" };
+		};
+		await expect(
+			prepareCheckout(
+				{
+					repoId: 42,
+					repoFullName: "swcstudiospace/ultrathink",
+					headSha: "abc1234",
+					jobId: "job-3",
+					token: "tok",
+				},
+				{ stateDir, runGit, timeoutMs: 20 },
+			),
+		).rejects.toThrow("aborted");
+	});
+
+	test("an abort stops a running git command", async () => {
+		const controller = new AbortController();
+		const running = createGitRunner()(["-c", "alias.hang=!exec sleep 30", "hang"], {
+			env: { ...process.env },
+			signal: controller.signal,
+		});
+		controller.abort();
+		expect(await running).toMatchObject({
+			exitCode: null,
+			stderr: expect.stringContaining("aborted"),
+		});
+	});
+
 	test("gitAuthEnv carries the credential as a basic extraheader only", () => {
 		const env = gitAuthEnv("tok123");
 		expect(env.GIT_CONFIG_COUNT).toBe("1");

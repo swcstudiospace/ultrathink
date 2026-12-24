@@ -318,3 +318,37 @@ describe("review store", () => {
 		}
 	});
 });
+
+describe("lease fencing", () => {
+	test("a holder whose job was reclaimed under the same owner name can no longer act", () => {
+		const s = store();
+		try {
+			const { jobId } = s.enqueueJob(
+				{
+					installationId: 7,
+					repoId: 42,
+					repoFullName: "swcstudiospace/ultrathink",
+					prNumber: 9,
+					headSha: "abc1234",
+				},
+				100,
+				"test",
+			);
+			s.transitionJob(jobId, "reviewing", { now: 110, eventKind: "t", eventDetail: "t" });
+			const stale = s.claimReviewingJob("dispatch-main", 10, 200);
+			const fresh = s.claimReviewingJob("dispatch-main", 10, 300);
+			expect(s.heartbeatJob(jobId, "dispatch-main", 10, 301, stale?.attempts)).toBe(false);
+			expect(
+				s.transitionJobIf(
+					jobId,
+					{ state: "leased", leaseOwner: "dispatch-main", attempts: stale?.attempts },
+					"reviewing",
+					{ now: 302, eventKind: "t", eventDetail: "t" },
+				),
+			).toBe(false);
+			expect(s.heartbeatJob(jobId, "dispatch-main", 10, 303, fresh?.attempts)).toBe(true);
+		} finally {
+			s.close();
+		}
+	});
+});

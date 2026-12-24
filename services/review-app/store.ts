@@ -295,6 +295,8 @@ export interface RecordDeliveryInput {
 interface TransitionOptions {
 	terminalReason?: string;
 	heldUntil?: number;
+	/** Gives back the claim's attempt: the holder is releasing the job, not failing it. */
+	refundAttempt?: boolean;
 	now: number;
 	eventKind: string;
 	eventDetail: string;
@@ -465,8 +467,17 @@ export interface ReviewStore {
 	 * returns how many moved.
 	 */
 	requeueAwaitingCi(headSha: string, now: number): number;
-	/** Extends a live lease; false when the job is no longer leased to `owner`. */
-	heartbeatJob(jobId: string, owner: string, leaseMs: number, now: number): boolean;
+	/**
+	 * Extends a live lease; false when the job is no longer leased to `owner`. `attempts`, as
+	 * returned by the claim, also rejects a holder whose job was reclaimed under the same name.
+	 */
+	heartbeatJob(
+		jobId: string,
+		owner: string,
+		leaseMs: number,
+		now: number,
+		attempts?: number,
+	): boolean;
 	/**
 	 * Moves a job to `state`, clears its lease, and appends the audit event in one transaction.
 	 * `heldUntil` keeps the job from being claimed again before that time.
@@ -479,7 +490,7 @@ export interface ReviewStore {
 	 */
 	transitionJobIf(
 		jobId: string,
-		condition: { state: JobState; leaseOwner?: string | null },
+		condition: { state: JobState; leaseOwner?: string | null; attempts?: number },
 		state: JobState,
 		opts: TransitionOptions,
 	): boolean;
@@ -723,11 +734,12 @@ function createStore(db: Database): ReviewStore {
 	);
 	const heartbeatJobRow = db.query(
 		`UPDATE review_jobs SET lease_expires_at = ?, updated_at = ?
-		 WHERE id = ? AND state = 'leased' AND lease_owner = ?`,
+		 WHERE id = ? AND state = 'leased' AND lease_owner = ? AND attempts = COALESCE(?, attempts)`,
 	);
 	const transitionJobRow = db.query(
 		`UPDATE review_jobs SET state = ?, terminal_reason = ?, lease_owner = NULL,
-			lease_expires_at = NULL, held_until = ?, updated_at = ? WHERE id = ?`,
+			lease_expires_at = NULL, held_until = ?, attempts = attempts - ?, updated_at = ?
+		 WHERE id = ?`,
 	);
 	const selectEvents = db.query<
 		{ seq: number; kind: string; detail_redacted: string; created_at: number },
@@ -744,6 +756,7 @@ function createStore(db: Database): ReviewStore {
 			state,
 			opts.terminalReason ?? null,
 			opts.heldUntil ?? null,
+			opts.refundAttempt ? 1 : 0,
 			opts.now,
 			jobId,
 		);
@@ -1139,8 +1152,8 @@ function createStore(db: Database): ReviewStore {
 				})
 				.immediate();
 		},
-		heartbeatJob(jobId, owner, leaseMs, now): boolean {
-			return heartbeatJobRow.run(now + leaseMs, now, jobId, owner).changes === 1;
+		heartbeatJob(jobId, owner, leaseMs, now, attempts): boolean {
+			return heartbeatJobRow.run(now + leaseMs, now, jobId, owner, attempts ?? null).changes === 1;
 		},
 		transitionJob(jobId, state, opts): void {
 			db.transaction(() => {
@@ -1154,6 +1167,9 @@ function createStore(db: Database): ReviewStore {
 					const row = selectJob.get(jobId);
 					if (!row || row.state !== condition.state) return false;
 					if (condition.leaseOwner !== undefined && row.lease_owner !== condition.leaseOwner) {
+						return false;
+					}
+					if (condition.attempts !== undefined && row.attempts !== condition.attempts) {
 						return false;
 					}
 					const result = writeTransition(jobId, state, opts);

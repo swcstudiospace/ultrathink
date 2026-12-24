@@ -12,7 +12,8 @@
  * `fix.committed` audit events, with every model/transport call recorded as `model.invocation`.
  * A publish or transport failure requeues the job, held for a backoff, to a bounded attempt
  * count - check adoption and review markers make the retry idempotent. A running job heartbeats
- * its lease and stops before publishing or pushing once it no longer holds it, and a pipeline failure completes the check as
+ * its lease; losing it, or a shutdown, aborts the running git or worker call and stops the job
+ * before it publishes or pushes. A shutdown releases the job for the next process, and a pipeline failure completes the check as
  * `action_required` instead of inventing a score. Any breached budget ends the loop in a
  * terminal `fix.handoff` naming the remaining blockers; a breach never merges.
  */
@@ -55,6 +56,9 @@ type LoopBudgets = ServerBudgets;
 
 /** The job was superseded or reclaimed while this dispatch was working on it. */
 class LeaseLostError extends Error {}
+
+/** The service is stopping, so no further model call or remote write is started. */
+class ShutdownError extends Error {}
 
 const MAX_ROUNDS_ENV = "ULTRATHINK_REVIEW_MAX_ROUNDS";
 const MAX_INVOCATIONS_PER_PR_ENV = "ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_PR";
@@ -448,7 +452,11 @@ export function createDispatchService(deps: DispatchDeps): {
 		repoConfig: RepoReviewConfig;
 		serverBudgets: ServerBudgets;
 		at: number;
+		/** Aborted once the lease is lost or the service is stopping. */
+		signal: AbortSignal;
 		requireLease: () => void;
+		/** `requireLease`, and also refuses to start new work during a shutdown. */
+		requireLive: () => void;
 	}): Promise<"none" | "handled" | "terminal"> {
 		const { job, pr, outcome, at } = args;
 		const { result } = outcome;
@@ -567,7 +575,7 @@ export function createDispatchService(deps: DispatchDeps): {
 						role: "fixer",
 					})
 				).token;
-				args.requireLease();
+				args.requireLive();
 				const revert = await deps.github.createCommitOnBranch(
 					job.repoFullName,
 					{
@@ -638,12 +646,13 @@ export function createDispatchService(deps: DispatchDeps): {
 		const proven = result.deducting.filter((finding) => finding.proof === "supported");
 		if (proven.length === 0) return "none";
 
-		args.requireLease();
+		args.requireLive();
 		let fix: FixPipelineOutcome;
 		try {
 			fix = await dispatchFix({
 				socketPath: deps.config.workerSocketPath,
 				timeoutMs: WORKER_TIMEOUT_MS,
+				signal: args.signal,
 				request: {
 					version: 1,
 					id: randomUUID(),
@@ -682,6 +691,8 @@ export function createDispatchService(deps: DispatchDeps): {
 		} catch (error) {
 			// Transport/model failures decrement the invocation budget too.
 			noteInvocation("fix", false, failureDetail(error));
+			// An aborted call is not a model failure and must never end in a handoff.
+			if (args.signal.aborted) throw error;
 			const breach = budgetBreach({
 				budgets,
 				roundsUsed: history.rounds,
@@ -745,7 +756,7 @@ export function createDispatchService(deps: DispatchDeps): {
 				role: "fixer",
 			})
 		).token;
-		args.requireLease();
+		args.requireLive();
 		const round = history.rounds + 1;
 		const commit = await deps.github.createCommitOnBranch(
 			job.repoFullName,
@@ -778,12 +789,12 @@ export function createDispatchService(deps: DispatchDeps): {
 		return "handled";
 	}
 
-	function holdsLease(jobId: string): boolean {
-		return deps.store.heartbeatJob(jobId, owner, DISPATCH_LEASE_MS, now());
+	function holdsLease(job: ReviewJob): boolean {
+		return deps.store.heartbeatJob(job.id, owner, DISPATCH_LEASE_MS, now(), job.attempts);
 	}
 
-	function requireLease(jobId: string): void {
-		if (!holdsLease(jobId)) throw new LeaseLostError();
+	function requireLease(job: ReviewJob): void {
+		if (!holdsLease(job)) throw new LeaseLostError();
 	}
 
 	/**
@@ -793,7 +804,7 @@ export function createDispatchService(deps: DispatchDeps): {
 	async function abandon(
 		job: ReviewJob,
 		openCheckRunId: number | undefined,
-	): Promise<"terminal" | "requeued"> {
+	): Promise<"terminal" | "abandoned"> {
 		const superseded = deps.store.getJob(job.id)?.state === "superseded";
 		deps.store.appendJobEvent(job.id, "dispatch.lease_lost", "stopped without publishing", now());
 		if (superseded && openCheckRunId !== undefined) {
@@ -808,20 +819,31 @@ export function createDispatchService(deps: DispatchDeps): {
 				deps.store.appendJobEvent(job.id, "dispatch.lease_lost", failureDetail(error), now());
 			}
 		}
-		return superseded ? "terminal" : "requeued";
+		return superseded ? "terminal" : "abandoned";
 	}
 
 	async function processJob(
 		job: ReviewJob,
 		at: number,
-	): Promise<"published" | "terminal" | "requeued"> {
+		shutdown: AbortSignal | undefined,
+	): Promise<"published" | "terminal" | "requeued" | "abandoned"> {
 		let checkRunId: number | undefined;
 		let checkout: Awaited<ReturnType<typeof prepareCheckout>> | undefined;
 		let scorePublished = false;
-		const heartbeat = setInterval(
-			() => holdsLease(job.id),
-			deps.heartbeatMs ?? DISPATCH_HEARTBEAT_MS,
-		);
+		const lost = new AbortController();
+		const signal = shutdown ? AbortSignal.any([lost.signal, shutdown]) : lost.signal;
+		const requireLive = (): void => {
+			if (shutdown?.aborted) throw new ShutdownError();
+			requireLease(job);
+		};
+		const heartbeat = setInterval(() => {
+			try {
+				if (!holdsLease(job)) lost.abort();
+			} catch (error) {
+				// A busy store is retried on the next beat; thrown from a timer it would end the process.
+				process.stderr.write(`ultrathink-review heartbeat failed: ${failureDetail(error)}\n`);
+			}
+		}, deps.heartbeatMs ?? DISPATCH_HEARTBEAT_MS);
 		try {
 			checkRunId = await deps.publisher.startCheck(job);
 			const readToken = (
@@ -907,16 +929,18 @@ export function createDispatchService(deps: DispatchDeps): {
 					jobId: job.id,
 					token: readToken,
 				},
-				{ stateDir: deps.config.stateDir, ...(deps.runGit ? { runGit: deps.runGit } : {}) },
+				{ stateDir: deps.config.stateDir, signal, ...(deps.runGit ? { runGit: deps.runGit } : {}) },
 			);
 			const { ledger, warning } = readLedgerRecords();
 			// Every review call decrements the invocation budget, success or failure; the
 			// empty-diff neutral skip ran no model call, so it consumes no budget.
 			let outcome: ReviewPipelineOutcome;
+			requireLive();
 			try {
 				outcome = await dispatch({
 					socketPath: deps.config.workerSocketPath,
 					timeoutMs: WORKER_TIMEOUT_MS,
+					signal,
 					request: {
 						version: 1,
 						id: randomUUID(),
@@ -963,7 +987,7 @@ export function createDispatchService(deps: DispatchDeps): {
 					conclusion: isEmpty ? "success" : "action_required",
 				});
 				if (isEmpty) {
-					requireLease(job.id);
+					requireLease(job);
 					deps.store.completeReviewJob(job.id, {
 						score: null,
 						checkRunId: failedCheckRunId,
@@ -982,13 +1006,14 @@ export function createDispatchService(deps: DispatchDeps): {
 			}
 			recordModelInvocation(deps.store, job.id, "review", true, at);
 			writeArtifact(join(deps.config.stateDir, "reviews"), outcome.artifact);
-			requireLease(job.id);
+			requireLive();
 			const published = await deps.publisher.publishScored({
 				job,
 				outcome,
 				diff,
 				checkRunId,
 				fork: pr.fork,
+				requireLive,
 			});
 			scorePublished = true;
 			const fixOutcome = await maybeFix({
@@ -1005,11 +1030,13 @@ export function createDispatchService(deps: DispatchDeps): {
 				repoConfig,
 				serverBudgets,
 				at,
-				requireLease: () => requireLease(job.id),
+				signal,
+				requireLease: () => requireLease(job),
+				requireLive,
 			});
 			if (fixOutcome === "terminal") return "terminal";
 			if (fixOutcome === "handled") return "published";
-			requireLease(job.id);
+			requireLease(job);
 			deps.store.completeReviewJob(job.id, {
 				score: outcome.result.score,
 				checkRunId: published.checkRunId,
@@ -1019,26 +1046,42 @@ export function createDispatchService(deps: DispatchDeps): {
 			});
 			return "published";
 		} catch (error) {
-			if (error instanceof LeaseLostError || !holdsLease(job.id)) {
-				return abandon(job, scorePublished ? undefined : checkRunId);
+			const abandonJob = () => abandon(job, scorePublished ? undefined : checkRunId);
+			if (error instanceof LeaseLostError) return abandonJob();
+			// One conditional write both checks the lease and releases the job.
+			const release = (state: JobState, opts: Parameters<ReviewStore["transitionJob"]>[2]) =>
+				deps.store.transitionJobIf(
+					job.id,
+					{ state: "leased", leaseOwner: owner, attempts: job.attempts },
+					state,
+					opts,
+				);
+			const failedAt = now();
+			if (shutdown?.aborted) {
+				const released = release("reviewing", {
+					now: failedAt,
+					refundAttempt: true,
+					eventKind: "dispatch.released",
+					eventDetail: "service stopping",
+				});
+				return released ? "requeued" : abandonJob();
 			}
 			if (job.attempts < MAX_DISPATCH_ATTEMPTS) {
-				const failedAt = now();
-				deps.store.transitionJob(job.id, "reviewing", {
+				const requeued = release("reviewing", {
 					now: failedAt,
 					heldUntil: failedAt + retryHoldMs(job.attempts, error),
 					eventKind: "dispatch.retryable",
 					eventDetail: failureDetail(error),
 				});
-				return "requeued";
+				return requeued ? "requeued" : abandonJob();
 			}
-			deps.store.transitionJob(job.id, "needs_human", {
+			const failed = release("needs_human", {
 				terminalReason: "dispatch_failed",
 				now: at,
 				eventKind: "dispatch.terminal",
 				eventDetail: failureDetail(error),
 			});
-			return "terminal";
+			return failed ? "terminal" : abandonJob();
 		} finally {
 			clearInterval(heartbeat);
 			checkout?.cleanup();
@@ -1056,10 +1099,10 @@ export function createDispatchService(deps: DispatchDeps): {
 				if (!job) break;
 				processed.add(job.id);
 				summary.claimed += 1;
-				const outcome = await processJob(job, at);
+				const outcome = await processJob(job, at, signal);
 				if (outcome === "published") summary.published += 1;
 				else if (outcome === "terminal") summary.terminal += 1;
-				else summary.requeued += 1;
+				else if (outcome === "requeued") summary.requeued += 1;
 			}
 			return summary;
 		},
