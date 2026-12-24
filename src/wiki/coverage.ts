@@ -14,7 +14,7 @@
  * FRESHNESS_BUDGET_DAYS older than main's head.
  */
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -49,6 +49,8 @@ export interface CoverageTable {
 	rows: CoverageRow[];
 }
 
+const DAY_MS = 24 * 60 * 60_000;
+
 export function verdictFor(
 	wikiHead: { at: string } | null,
 	mainHead: { at: string } | null,
@@ -56,7 +58,11 @@ export function verdictFor(
 	if (wikiHead === null) return "no-wiki";
 	if (mainHead === null) return "unknown";
 	const behindMs = new Date(mainHead.at).getTime() - new Date(wikiHead.at).getTime();
-	return behindMs <= FRESHNESS_BUDGET_DAYS * 24 * 60 * 60_000 ? "citable" : "stale";
+	if (!Number.isFinite(behindMs)) return "unknown";
+	// A wiki well ahead of its default branch is not citable: the ordering
+	// is untrustworthy (rewritten/re-based branch or clock skew), not fresh.
+	if (behindMs < -DAY_MS) return "unknown";
+	return behindMs <= FRESHNESS_BUDGET_DAYS * DAY_MS ? "citable" : "stale";
 }
 
 export function checkoutDirFor(repo: string, reposRoot: string): string | null {
@@ -73,6 +79,7 @@ query($login: String!, $cursor: String) {
         name
         visibility
         isArchived
+        isFork
         pushedAt
         wiki: ref(qualifiedName: "refs/heads/openwiki") {
           target { ... on Commit { oid committedDate } }
@@ -89,6 +96,7 @@ interface GhNode {
 	name: string;
 	visibility: string;
 	isArchived: boolean;
+	isFork?: boolean;
 	pushedAt: string;
 	wiki: { target: { oid: string; committedDate: string } | null } | null;
 	main: { target: { oid: string; committedDate: string } | null } | null;
@@ -110,18 +118,24 @@ export async function fetchCoverageRows(reposRoot: string): Promise<CoverageRow[
 		const args = ["api", "graphql", "-f", `query=${QUERY}`, "-f", `login=${ORG}`];
 		if (cursor !== null) args.push("-f", `cursor=${cursor}`);
 		const parsed = JSON.parse(await gh(args)) as {
-			data: {
+			data?: {
 				organization: {
 					repositories: {
-						pageInfo: { hasNextPage: boolean; endCursor: string };
-						nodes: GhNode[];
+						pageInfo: { hasNextPage: boolean; endCursor: string | null };
+						nodes: (GhNode | null)[];
 					};
-				};
-			};
+				} | null;
+			} | null;
+			errors?: unknown;
 		};
-		const page = parsed.data.organization.repositories;
+		const page = parsed.data?.organization?.repositories;
+		if (!page || !Array.isArray(page.nodes) || !page.pageInfo) {
+			throw new Error("openwiki coverage: malformed GraphQL response");
+		}
 		for (const node of page.nodes) {
-			if (node.isArchived) continue;
+			if (node === null || typeof node.name !== "string" || node.isArchived || node.isFork) {
+				continue;
+			}
 			const wikiHead =
 				node.wiki?.target != null
 					? { oid: node.wiki.target.oid, at: node.wiki.target.committedDate }
@@ -142,7 +156,12 @@ export async function fetchCoverageRows(reposRoot: string): Promise<CoverageRow[
 			});
 		}
 		if (!page.pageInfo.hasNextPage) break;
-		cursor = page.pageInfo.endCursor;
+		const next = page.pageInfo.endCursor;
+		// A repeated/null cursor with hasNextPage would loop forever.
+		if (!next || next === cursor) {
+			throw new Error("openwiki coverage: GraphQL pagination cursor did not advance");
+		}
+		cursor = next;
 	}
 	return rows.sort((a, b) => a.repo.localeCompare(b.repo));
 }
@@ -153,6 +172,43 @@ export function defaultCacheDir(): string {
 
 export function defaultReposRoot(): string {
 	return join(homedir(), "src", "repos");
+}
+
+function isValidRow(value: unknown): value is CoverageRow {
+	if (typeof value !== "object" || value === null) return false;
+	const row = value as Record<string, unknown>;
+	const head = (h: unknown): boolean =>
+		h === null ||
+		(typeof h === "object" &&
+			typeof (h as { oid?: unknown }).oid === "string" &&
+			typeof (h as { at?: unknown }).at === "string" &&
+			Number.isFinite(new Date((h as { at: string }).at).getTime()));
+	return (
+		typeof row.repo === "string" &&
+		typeof row.visibility === "string" &&
+		typeof row.archived === "boolean" &&
+		typeof row.pushedAt === "string" &&
+		head(row.wikiHead) &&
+		head(row.mainHead) &&
+		(row.checkout === null || typeof row.checkout === "string") &&
+		(row.verdict === "citable" ||
+			row.verdict === "stale" ||
+			row.verdict === "no-wiki" ||
+			row.verdict === "unknown")
+	);
+}
+
+function parseCache(text: string, now: Date): CoverageTable | null {
+	const value: unknown = JSON.parse(text);
+	if (typeof value !== "object" || value === null) return null;
+	const table = value as Partial<CoverageTable>;
+	if (table.org !== ORG || typeof table.derivedAt !== "string" || !Array.isArray(table.rows)) {
+		return null;
+	}
+	const age = now.getTime() - new Date(table.derivedAt).getTime();
+	if (!Number.isFinite(age) || age < 0 || age >= CACHE_TTL_MS) return null;
+	if (!table.rows.every(isValidRow)) return null;
+	return table as CoverageTable;
 }
 
 /** Live coverage, served from the one-hour cache when it is still fresh. */
@@ -168,10 +224,8 @@ export async function deriveCoverage(options?: {
 	const cachePath = join(cacheDir, "coverage.json");
 	if (options?.refresh !== true && existsSync(cachePath)) {
 		try {
-			const cached = JSON.parse(readFileSync(cachePath, "utf8")) as CoverageTable;
-			if (now.getTime() - new Date(cached.derivedAt).getTime() < CACHE_TTL_MS) {
-				return cached;
-			}
+			const cached = parseCache(readFileSync(cachePath, "utf8"), now);
+			if (cached !== null) return cached;
 		} catch {
 			// A corrupt cache is a cache miss, not an error.
 		}
@@ -182,8 +236,11 @@ export async function deriveCoverage(options?: {
 		rows: await fetchCoverageRows(reposRoot),
 	};
 	try {
-		mkdirSync(cacheDir, { recursive: true });
-		writeFileSync(cachePath, `${JSON.stringify(table, null, 2)}\n`);
+		mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+		// Atomic rename: concurrent readers never see a partial file.
+		const tmpPath = join(cacheDir, `.coverage.json.${process.pid}.tmp`);
+		writeFileSync(tmpPath, `${JSON.stringify(table, null, 2)}\n`, { mode: 0o600 });
+		renameSync(tmpPath, cachePath);
 	} catch {
 		// The cache is an optimisation; failing to write it changes nothing.
 	}

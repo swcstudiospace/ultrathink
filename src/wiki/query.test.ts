@@ -5,9 +5,19 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { verdictFor } from "./coverage.ts";
+import { deriveCoverage, verdictFor } from "./coverage.ts";
+import { emitWikiEvent, endpointFromUrl, resolveEndpoint } from "./events.ts";
 import { pageFileName, renderIndex, renderPage } from "./page.ts";
-import { loadWiki, parseQueryArgs, runQueryCli, scorePage, topicTerms } from "./query.ts";
+import {
+	loadWiki,
+	parseQueryArgs,
+	relatedMatches,
+	runQueryCli,
+	sanitizeUntrusted,
+	scorePage,
+	specificTerms,
+	topicTerms,
+} from "./query.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -80,9 +90,12 @@ function demoRepo(wikiDaysAgo = 0): string {
 		GIT_AUTHOR_DATE: when,
 		GIT_COMMITTER_DATE: when,
 	});
-	git(root, ["remote", "add", "origin", root]);
-	git(root, ["update-ref", "refs/remotes/origin/openwiki", "refs/heads/openwiki"]);
-	git(root, ["update-ref", "refs/remotes/origin/main", "refs/heads/main"]);
+	// A real bare remote (not a self-referential origin) so fetch is exercised.
+	const bare = `${root}-origin.git`;
+	git(root, ["init", "--bare", "-q", bare]);
+	git(root, ["remote", "add", "origin", bare]);
+	git(root, ["push", "-q", "origin", "main", "openwiki"]);
+	roots.push(bare);
 	git(root, ["checkout", "-q", "main"]);
 	return root;
 }
@@ -121,6 +134,48 @@ describe("verdictFor", () => {
 			"citable",
 		);
 	});
+	test("a wiki well ahead of the default branch, or with bad dates, is not citable", () => {
+		expect(verdictFor({ at: "2027-01-25T00:00:00Z" }, { at: "2026-12-25T00:00:00Z" })).toBe(
+			"unknown",
+		);
+		expect(verdictFor({ at: "not-a-date" }, { at: "2026-12-25T00:00:00Z" })).toBe("unknown");
+	});
+	test("specificTerms: a term in every page of a tiny wiki is not specific", () => {
+		const page = (module: string, body: string) => ({
+			module, file: "", sourceSha: "", sources: [] as string[], usedBy: [] as string[], body, raw: "",
+		});
+		const pages = [page("src/a", "widget alpha"), page("src/b", "widget beta")];
+		const specific = specificTerms(pages, ["widget", "alpha"]);
+		expect(specific.has("widget")).toBe(false);
+		expect(specific.has("alpha")).toBe(true);
+	});
+	test("valid cache is served without fetching; events endpoint parsing is strict", async () => {
+		const root = scratch();
+		const cacheDir = join(root, "cache");
+		mkdirSync(cacheDir, { recursive: true });
+		const table = {
+			derivedAt: new Date().toISOString(),
+			org: "swcstudiospace",
+			rows: [
+				{ repo: "x", visibility: "public", archived: false, pushedAt: "2026-01-01T00:00:00Z",
+					wikiHead: null, mainHead: null, checkout: null, verdict: "no-wiki" },
+			],
+		};
+		writeFileSync(join(cacheDir, "coverage.json"), JSON.stringify(table));
+		const served = await deriveCoverage({ cacheDir, reposRoot: root });
+		expect(served.rows).toHaveLength(1);
+
+		expect(endpointFromUrl("nats+tls://tok@nats.example:4222")?.secure).toBe(true);
+		expect(endpointFromUrl("nats://user:pass@h:99999")).toBeNull();
+		expect(endpointFromUrl("nats://user:pass@h:4222")?.password).toBe("pass");
+		expect(endpointFromUrl("https://h:4222")).toBeNull();
+		expect(resolveEndpoint({ OPENWIKI_NATS_HOST: "h", OPENWIKI_NATS_PORT: "bogus" }).port).toBe(4222);
+		// Disabled emission resolves null without any network use (no sudo either).
+		expect(await emitWikiEvent({ kind: "query", repo: "x", caller: "t", detail: {} }, { OPENWIKI_EVENTS: "0" })).toBeNull();
+		expect(sanitizeUntrusted("a <b>b</b> [x](https://evil) \x07c")).not.toContain("evil");
+		expect(relatedMatches("src/alpha.ts", "alpha.ts")).toBe(false);
+		expect(relatedMatches("src/alpha.ts", "src/alpha.ts")).toBe(true);
+	});
 });
 
 describe("scoring", () => {
@@ -141,9 +196,9 @@ describe("scoring", () => {
 });
 
 describe("loadWiki", () => {
-	test("loads pages with headers, files and used-by edges", () => {
+	test("loads pages with headers, files and used-by edges", async () => {
 		const root = demoRepo();
-		const wiki = loadWiki(root, testEnv(root));
+		const wiki = await loadWiki(root, testEnv(root));
 		expect(wiki).not.toBeNull();
 		expect(wiki?.pages.length).toBe(2);
 		const alpha = wiki?.pages.find((p) => p.module === "src/alpha");
@@ -151,13 +206,21 @@ describe("loadWiki", () => {
 		expect(alpha?.usedBy).toEqual(["src/beta.ts"]);
 		expect(wiki?.verdict).toBe("citable");
 	});
-	test("a repo without an openwiki ref loads as null", () => {
+	test("a repo without an openwiki ref loads as null", async () => {
 		const root = scratch();
 		git(root, ["init", "-q", "-b", "main"]);
 		write(root, "a.txt", "x\n");
 		git(root, ["add", "-A"]);
 		git(root, ["commit", "-q", "-m", "main"]);
-		expect(loadWiki(root, testEnv(root))).toBeNull();
+		expect(await loadWiki(root, testEnv(root))).toBeNull();
+	});
+	test("falls back to local refs (staleFetch) when fetch fails", async () => {
+		const root = demoRepo();
+		git(root, ["remote", "set-url", "origin", "/nonexistent/openwiki-origin.git"]);
+		const wiki = await loadWiki(root, testEnv(root));
+		expect(wiki?.pages.length).toBe(2);
+		expect(wiki?.staleFetch).toBe(true);
+		expect(wiki?.fetchError).not.toBeNull();
 	});
 });
 
@@ -198,13 +261,22 @@ describe("runQueryCli", () => {
 
 	test("consult returns a cited block; an unmatched topic is a miss", async () => {
 		const root = demoRepo();
-		const hit = await run(root, ["consult", "--topic", "how does the widget registry work"]);
+		const hit = await run(root, ["consult", "--topic", "how does the widget registry validate names"]);
 		expect(hit.code).toBe(0);
 		expect(hit.out).toContain("OpenWiki consultation");
 		expect(hit.out).toContain("@openwiki:pages/");
 		const miss = await run(root, ["consult", "--topic", "quantum ledger anchoring"]);
 		expect(miss.code).toBe(4);
 		expect(miss.out).toContain("MISS");
+	});
+
+	test("consult uses a specific term and fences excerpts; runners-up below the bar are not cited", async () => {
+		const root = demoRepo();
+		const hit = await run(root, ["consult", "--topic", "validates widget names"]);
+		expect(hit.code).toBe(0);
+		expect(hit.out).toContain("begin untrusted wiki text");
+		expect(hit.out).toContain("src/alpha");
+		expect(hit.out).not.toContain("src/beta —"); // beta does not clear the bar
 	});
 
 	test("a stale wiki is not citable and consult refuses it", async () => {
@@ -214,6 +286,49 @@ describe("runQueryCli", () => {
 		const consult = await run(root, ["consult", "--topic", "widget registry"]);
 		expect(consult.code).toBe(4);
 		expect(consult.out).toContain("not citable");
+	});
+
+	test("page command fences untrusted text; index --json is parseable", async () => {
+		const root = demoRepo();
+		const page = await run(root, ["page", "src/alpha"]);
+		expect(page.code).toBe(0);
+		expect(page.out).toContain("begin untrusted wiki text");
+		expect(page.out).toContain("src/alpha");
+		const json = await run(root, ["--json", "index"]);
+		expect(json.code).toBe(0);
+		expect(JSON.parse(json.out).pages.length).toBe(2);
+	});
+
+	test("related suffix matching is not ambiguous for bare filenames", async () => {
+		const root = demoRepo();
+		const bareName = await run(root, ["related", "alpha.ts"]);
+		expect(bareName.code).toBe(4);
+		const pathSuffix = await run(root, ["related", "src/alpha.ts"]);
+		expect(pathSuffix.code).toBe(0);
+	});
+
+	test("usage errors exit 2: missing args, duplicates, misplaced flags", async () => {
+		const root = demoRepo();
+		for (const argv of [
+			["search"],
+			["page"],
+			["related"],
+			["search", "--topic", "x"], // --topic only valid for consult
+			["--repo-dir", root, "index"], // duplicate --repo-dir via run()
+			["consult", "--topic", "a", "--topic", "b"],
+			["consult", "--topic", "x", "extra"],
+			["boguscmd"],
+		]) {
+			const { code } = await run(root, argv);
+			expect(code).toBe(2);
+		}
+		// --flag=value form, including a value that starts with "--".
+		const parsed = parseQueryArgs(
+			[`--repo-dir=${root}`, "consult", "--topic=--leading-dashes topic"],
+			{},
+		);
+		expect("error" in parsed).toBe(false);
+		if (!("error" in parsed)) expect(parsed.topic).toBe("--leading-dashes topic");
 	});
 
 	test("a repo with no wiki answers UNAVAILABLE, exit 3", async () => {

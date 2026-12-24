@@ -3,26 +3,25 @@
 /**
  * Best-effort kb-family event emission for the OpenWiki query path.
  *
- * Wiki usage (queries, hits, misses, observed re-indexes, outages) is
- * published to the estate JetStream plane on the KANBANOS_BRIDGE stream,
- * which captures `kb.>`, as `kb.event.wiki.<kind>` — the same stream the
- * Space forwarder already consumes. Emission is fire-and-forget: a plane
- * outage, a missing token or a slow ack must never stall or fail a query,
- * so every failure path here resolves to null and nothing throws.
+ * Wiki usage is published to the estate JetStream plane on the
+ * KANBANOS_BRIDGE stream as `kb.event.wiki.<kind>`. Emission is
+ * fire-and-forget: callers in query.ts do not await it, the socket is
+ * unref'd, and every failure resolves to null. No `sudo` is ever used:
+ * the substrate env file is read directly only, and only in-process.
  *
  * Endpoint resolution, first hit wins:
- *   OPENWIKI_NATS_URL            nats://[token@]host[:port]
+ *   OPENWIKI_NATS_URL            nats://[user[:pass]|token@]host[:port]
  *   OPENWIKI_NATS_HOST/PORT/TOKEN
  *   SUBSTRATE_NATS_URL           read from /etc/substrate/substrate.env
- *                                (the estate's own service env; root-owned,
- *                                so a direct read falls back to `sudo -n cat`;
- *                                the value is used in-process, never printed)
+ *                                (direct read only; silently skipped if
+ *                                unreadable)
  *   127.0.0.1:4222, no token     (will fail auth on the estate plane)
  * OPENWIKI_EVENTS=0 disables emission entirely.
  */
-import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
+import { connect as tlsConnect } from "node:tls";
 
 export interface WikiEvent {
 	kind: "query" | "hit" | "miss" | "reindex" | "outage";
@@ -35,46 +34,51 @@ interface Endpoint {
 	host: string;
 	port: number;
 	token?: string;
+	user?: string;
+	password?: string;
+	secure: boolean;
 }
 
 const ACK_TIMEOUT_MS = 1_500;
 const CONNECT_TIMEOUT_MS = 2_000;
 
-function endpointFromUrl(raw: string): Endpoint | null {
+function validPort(raw: string | undefined): number | null {
+	if (raw === undefined || raw === "") return 4222;
+	if (!/^\d+$/.test(raw)) return null;
+	const port = Number(raw);
+	return port >= 1 && port <= 65535 ? port : null;
+}
+
+export function endpointFromUrl(raw: string): Endpoint | null {
 	try {
 		const url = new URL(raw);
-		if (url.protocol !== "nats:") return null;
+		if (url.protocol !== "nats:" && url.protocol !== "nats+tls:") return null;
+		const port = validPort(url.port || undefined);
+		if (port === null || !url.hostname) return null;
 		const endpoint: Endpoint = {
-			host: url.hostname || "127.0.0.1",
-			port: url.port ? Number(url.port) : 4222,
+			host: url.hostname,
+			port,
+			secure: url.protocol === "nats+tls:",
 		};
-		if (url.username) endpoint.token = decodeURIComponent(url.username);
+		if (url.password) {
+			endpoint.user = decodeURIComponent(url.username);
+			endpoint.password = decodeURIComponent(url.password);
+		} else if (url.username) {
+			endpoint.token = decodeURIComponent(url.username);
+		}
 		return endpoint;
 	} catch {
 		return null;
 	}
 }
 
-function substrateEnvText(): string | null {
-	try {
-		return readFileSync("/etc/substrate/substrate.env", "utf8");
-	} catch {
-		// Root-owned file: estate tooling on this host has passwordless sudo.
-		try {
-			return execFileSync("sudo", ["-n", "cat", "/etc/substrate/substrate.env"], {
-				encoding: "utf8",
-				timeout: 3_000,
-				stdio: ["ignore", "pipe", "ignore"],
-			});
-		} catch {
-			return null;
-		}
-	}
-}
-
 function substrateEnvUrl(): string | null {
-	const text = substrateEnvText();
-	if (text === null) return null;
+	let text: string;
+	try {
+		text = readFileSync("/etc/substrate/substrate.env", "utf8");
+	} catch {
+		return null;
+	}
 	for (const line of text.split("\n")) {
 		const match = /^SUBSTRATE_NATS_URL=(.+)$/.exec(line.trim());
 		const value = match?.[1];
@@ -87,9 +91,11 @@ export function resolveEndpoint(env: Record<string, string | undefined>): Endpoi
 	const fromUrl = env.OPENWIKI_NATS_URL ? endpointFromUrl(env.OPENWIKI_NATS_URL) : null;
 	if (fromUrl) return fromUrl;
 	if (env.OPENWIKI_NATS_HOST || env.OPENWIKI_NATS_TOKEN) {
+		const port = validPort(env.OPENWIKI_NATS_PORT);
 		const endpoint: Endpoint = {
 			host: env.OPENWIKI_NATS_HOST ?? "127.0.0.1",
-			port: env.OPENWIKI_NATS_PORT ? Number(env.OPENWIKI_NATS_PORT) : 4222,
+			port: port ?? 4222,
+			secure: env.OPENWIKI_NATS_TLS === "1",
 		};
 		if (env.OPENWIKI_NATS_TOKEN) endpoint.token = env.OPENWIKI_NATS_TOKEN;
 		return endpoint;
@@ -99,7 +105,11 @@ export function resolveEndpoint(env: Record<string, string | undefined>): Endpoi
 		const parsed = endpointFromUrl(substrate);
 		if (parsed) return parsed;
 	}
-	return { host: "127.0.0.1", port: 4222 };
+	return { host: "127.0.0.1", port: 4222, secure: false };
+}
+
+function sanitizeDetail(value: string): string {
+	return value.replace(/[\0-\b\v\f\x1f\x7f]/g, "").slice(0, 200);
 }
 
 /** Publish one wiki event; resolves to the JetStream ack or null. Never throws. */
@@ -110,27 +120,33 @@ export async function emitWikiEvent(
 	if (env.OPENWIKI_EVENTS === "0") return null;
 	const endpoint = resolveEndpoint(env);
 	const subject = `kb.event.wiki.${event.kind}`;
+	const detail: Record<string, string | number | boolean | null> = {};
+	for (const [key, value] of Object.entries(event.detail)) {
+		detail[key] = typeof value === "string" ? sanitizeDetail(value) : value;
+	}
 	const payload = JSON.stringify({
 		ts: new Date().toISOString(),
 		type: `wiki.${event.kind}`,
 		surface: "openwiki-query",
-		agent: event.caller,
-		repo: event.repo,
-		...event.detail,
+		agent: sanitizeDetail(event.caller),
+		repo: sanitizeDetail(event.repo),
+		...detail,
 	});
 	return await publish(subject, payload, endpoint);
 }
 
-function publish(
+export function publish(
 	subject: string,
 	payload: string,
 	endpoint: Endpoint,
 ): Promise<{ stream: string; seq: number } | null> {
 	return new Promise((resolve) => {
 		let settled = false;
+		let ackTimer: ReturnType<typeof setTimeout> | undefined;
 		const done = (value: { stream: string; seq: number } | null) => {
 			if (settled) return;
 			settled = true;
+			if (ackTimer) clearTimeout(ackTimer);
 			try {
 				socket.destroy();
 			} catch {
@@ -138,24 +154,61 @@ function publish(
 			}
 			resolve(value);
 		};
-		const socket: Socket = connect({ host: endpoint.host, port: endpoint.port });
+		const socket: Socket = endpoint.secure
+			? tlsConnect({ host: endpoint.host, port: endpoint.port, servername: endpoint.host })
+			: connect({ host: endpoint.host, port: endpoint.port });
+		// Fire-and-forget: never keep a query process alive for an ack.
+		socket.unref();
 		socket.setTimeout(CONNECT_TIMEOUT_MS, () => done(null));
-		let buffer = "";
+		let buffer: Buffer = Buffer.alloc(0);
 		let phase: "info" | "pong" | "ack" = "info";
-		const inbox = `_INBOX.wiki.${Math.random().toString(36).slice(2)}`;
+		const inbox = `_INBOX.wiki.${randomUUID()}`;
 		socket.on("error", () => done(null));
 		socket.on("close", () => done(null));
-		socket.on("data", (chunk) => {
-			buffer += chunk.toString("utf8");
+		socket.on("data", (chunk: Buffer) => {
+			buffer = Buffer.concat([buffer, chunk]);
 			for (;;) {
 				const end = buffer.indexOf("\r\n");
 				if (end < 0) return;
-				const line = buffer.slice(0, end);
-				buffer = buffer.slice(end + 2);
+				const line = buffer.subarray(0, end).toString("utf8");
+				if (line.startsWith("MSG")) {
+					// MSG <subj> <sid> [reply] <#bytes>: last token is the
+					// BYTE length. Wait for the whole payload (plus CRLF)
+					// before consuming anything — payloads may contain
+					// CRLF and need not be single-line.
+					const size = Number(line.split(" ").pop());
+					if (!Number.isInteger(size) || size < 0) {
+						done(null);
+						return;
+					}
+					const payloadStart = end + 2;
+					const total = payloadStart + size + 2;
+					if (buffer.length < total) return;
+					const body = buffer.subarray(payloadStart, payloadStart + size).toString("utf8");
+					buffer = buffer.subarray(total);
+					try {
+						const ack = JSON.parse(body) as { stream?: string; seq?: number };
+						done(
+							typeof ack.stream === "string" && typeof ack.seq === "number"
+								? { stream: ack.stream, seq: ack.seq }
+								: null,
+						);
+					} catch {
+						done(null);
+					}
+					return;
+				}
+				buffer = buffer.subarray(end + 2);
 				if (line.startsWith("INFO")) {
 					if (phase !== "info") continue;
 					phase = "pong";
-					const auth = endpoint.token ? `, "auth_token": ${JSON.stringify(endpoint.token)}` : "";
+					const authParts: string[] = [];
+					if (endpoint.token) authParts.push(`"auth_token": ${JSON.stringify(endpoint.token)}`);
+					if (endpoint.user)
+						authParts.push(`"user": ${JSON.stringify(endpoint.user)}`);
+					if (endpoint.password)
+						authParts.push(`"pass": ${JSON.stringify(endpoint.password)}`);
+					const auth = authParts.length > 0 ? `, ${authParts.join(", ")}` : "";
 					socket.write(
 						`CONNECT {"verbose": false, "pedantic": false, "name": "openwiki-query"${auth}}\r\nPING\r\n`,
 					);
@@ -164,25 +217,10 @@ function publish(
 					phase = "ack";
 					socket.write(`SUB ${inbox} 1\r\n`);
 					socket.write(`PUB ${subject} ${inbox} ${Buffer.byteLength(payload)}\r\n${payload}\r\n`);
-					setTimeout(() => done(null), ACK_TIMEOUT_MS);
+					ackTimer = setTimeout(() => done(null), ACK_TIMEOUT_MS);
+					ackTimer.unref?.();
 				} else if (line === "PING") {
 					socket.write("PONG\r\n");
-				} else if (line.startsWith("MSG")) {
-					const size = Number(line.split(" ").pop());
-					if (!Number.isFinite(size) || buffer.length < size + 2) return;
-					const body = buffer.slice(0, size);
-					buffer = buffer.slice(size + 2);
-					try {
-						const ack = JSON.parse(body) as { stream?: string; seq?: number };
-						if (typeof ack.stream === "string" && typeof ack.seq === "number") {
-							done({ stream: ack.stream, seq: ack.seq });
-						} else {
-							done(null);
-						}
-					} catch {
-						done(null);
-					}
-					return;
 				} else if (line.startsWith("-ERR")) {
 					done(null);
 					return;
