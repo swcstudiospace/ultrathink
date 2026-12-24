@@ -165,23 +165,12 @@ export function createIngestionService(deps: IngestionDeps): {
 				return "terminal";
 			}
 			if (isRetryable(error) && job.attempts < MAX_INGEST_ATTEMPTS) {
-				const moved = deps.store.transitionJobIf(
-					job.id,
-					{
-						state: "leased",
-						leaseOwner: owner,
-						...(job.leaseToken != null ? { leaseToken: job.leaseToken } : {}),
-						now: at,
-					},
-					"queued",
-					{
-						now: at,
-						heldUntil: at + retryHoldMs(job.attempts, error),
-						eventKind: "ingestion.retryable",
-						eventDetail: failureDetail(error),
-					},
-				);
-				if (!moved) return "terminal";
+				deps.store.transitionJob(job.id, "queued", {
+					now: at,
+					heldUntil: at + retryHoldMs(job.attempts, error),
+					eventKind: "ingestion.retryable",
+					eventDetail: failureDetail(error),
+				});
 				return "requeued";
 			}
 			finish(job, "needs_human", `ingestion_failed: ${failureDetail(error)}`, at);

@@ -50,8 +50,6 @@ export interface ReviewJob {
 	round: number;
 	state: JobState;
 	leaseOwner: string | null;
-	/** Unique per-claim fencing token; a reclaimed lease gets a new one, fencing the stale holder. */
-	leaseToken: string | null;
 	leaseExpiresAt: number | null;
 	attempts: number;
 	score: number | null;

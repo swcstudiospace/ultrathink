@@ -248,39 +248,6 @@ describe("review store", () => {
 		}
 	});
 
-	test("a reclaimed lease gets a new fencing token and fences the stale holder", () => {
-		const s = store();
-		try {
-			const { jobId } = s.recordDelivery(delivery());
-			const id = jobId as string;
-			const first = s.claimNextJob("worker-a", 1000, 2000);
-			expect(first?.leaseToken).toBeTruthy();
-			const reclaimed = s.claimNextJob("worker-a", 1000, 3001);
-			expect(reclaimed?.leaseToken).toBeTruthy();
-			expect(reclaimed?.leaseToken).not.toBe(first?.leaseToken);
-			expect(s.heartbeatJob(id, "worker-a", 1000, 3100, first?.leaseToken)).toBe(false);
-			expect(
-				s.transitionJobIf(
-					id,
-					{ state: "leased", leaseOwner: "worker-a", leaseToken: first?.leaseToken, now: 3100 },
-					"reviewing",
-					{ now: 3100, eventKind: "t", eventDetail: "t" },
-				),
-			).toBe(false);
-			expect(
-				s.transitionJobIf(
-					id,
-					{ state: "leased", leaseOwner: "worker-a", leaseToken: reclaimed?.leaseToken, now: 99999 },
-					"reviewing",
-					{ now: 99999, eventKind: "t", eventDetail: "t" },
-				),
-			).toBe(false);
-			expect(s.heartbeatJob(id, "worker-a", 1000, 3100, reclaimed?.leaseToken)).toBe(true);
-		} finally {
-			s.close();
-		}
-	});
-
 	test("gate-ready claims fence merger transitions by lease owner", () => {
 		const s = store();
 		try {

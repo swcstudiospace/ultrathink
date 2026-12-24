@@ -40,11 +40,7 @@ export function scheduleTick(
 		try {
 			await tick(controller.signal);
 		} catch (error) {
-			try {
-				onError(error);
-			} catch {
-				// reason: a faulty error handler must not kill the schedule.
-			}
+			onError(error);
 		}
 		if (!controller.signal.aborted) arm();
 	};

@@ -52,7 +52,6 @@ function fixture() {
 		openPrs: GitHubPullRequest[];
 		installationRepos: { id: number; fullName: string }[];
 		prError?: Error;
-		onPr?: () => void;
 	} = {
 		pr: PR,
 		files: ["src/x.ts"],
@@ -62,7 +61,6 @@ function fixture() {
 	};
 	const github: GitHubClient = {
 		async getPullRequest() {
-			state.onPr?.();
 			if (state.prError) throw state.prError;
 			return state.pr;
 		},
@@ -216,24 +214,6 @@ describe("ingestion", () => {
 			});
 		} finally {
 			invalid.store.close();
-		}
-	});
-
-	test("a retryable failure does not resurrect a job superseded in flight", async () => {
-		const { store, service, state } = fixture();
-		try {
-			const jobId = enqueue(store);
-			state.prError = new GitHubApiError("github api request failed (503)", 503);
-			state.onPr = () =>
-				store.enqueueJob(
-					{ installationId: 7, repoId: 42, repoFullName: "swcstudiospace/ultrathink", prNumber: 9, headSha: "9999999" },
-					2000,
-					"test",
-				);
-			await service.runOnce();
-			expect(store.getJob(jobId)?.state).toBe("superseded");
-		} finally {
-			store.close();
 		}
 	});
 

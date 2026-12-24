@@ -472,12 +472,7 @@ export function createDispatchService(deps: DispatchDeps): {
 			if (state === "gate_ready" || state === "awaiting_ci") args.requireLease();
 			const written = deps.store.completeReviewJobIf(
 				job.id,
-				{
-					state: "leased",
-					leaseOwner: owner,
-					...(job.leaseToken != null ? { leaseToken: job.leaseToken } : {}),
-					now: now(),
-				},
+				{ state: "leased", leaseOwner: owner },
 				{
 					score: result.score,
 					checkRunId: args.published.checkRunId,
@@ -508,27 +503,15 @@ export function createDispatchService(deps: DispatchDeps): {
 				summary: `${summary}${blockerLine}`,
 				conclusion: "action_required",
 			});
-			if (
-				!deps.store.completeReviewJobIf(
-					job.id,
-					{
-						state: "leased",
-						leaseOwner: owner,
-						...(job.leaseToken != null ? { leaseToken: job.leaseToken } : {}),
-						now: now(),
-					},
-					{
-						score: result.score,
-						checkRunId,
-						...(args.published.reviewId !== undefined ? { reviewId: args.published.reviewId } : {}),
-						now: at,
-						state: "needs_human",
-						eventKind: "fix.handoff",
-						eventDetail: reason,
-					},
-				)
-			)
-				throw new LeaseLostError();
+			deps.store.completeReviewJob(job.id, {
+				score: result.score,
+				checkRunId,
+				...(args.published.reviewId !== undefined ? { reviewId: args.published.reviewId } : {}),
+				now: at,
+				state: "needs_human",
+				eventKind: "fix.handoff",
+				eventDetail: reason,
+			});
 			return "terminal";
 		};
 
@@ -806,12 +789,8 @@ export function createDispatchService(deps: DispatchDeps): {
 		return "handled";
 	}
 
-	const leaseTokens = new Map<string, string | null>();
 	function holdsLease(jobId: string): boolean {
-		const token = leaseTokens.get(jobId);
-		return token != null
-			? deps.store.heartbeatJob(jobId, owner, DISPATCH_LEASE_MS, now(), token)
-			: deps.store.heartbeatJob(jobId, owner, DISPATCH_LEASE_MS, now());
+		return deps.store.heartbeatJob(jobId, owner, DISPATCH_LEASE_MS, now());
 	}
 
 	function requireLease(jobId: string): void {
@@ -850,7 +829,6 @@ export function createDispatchService(deps: DispatchDeps): {
 		let checkRunId: number | undefined;
 		let checkout: Awaited<ReturnType<typeof prepareCheckout>> | undefined;
 		let scorePublished = false;
-		leaseTokens.set(job.id, job.leaseToken ?? null);
 		const heartbeat = setInterval(
 			() => holdsLease(job.id),
 			deps.heartbeatMs ?? DISPATCH_HEARTBEAT_MS,
@@ -1046,12 +1024,7 @@ export function createDispatchService(deps: DispatchDeps): {
 			if (
 				!deps.store.completeReviewJobIf(
 					job.id,
-					{
-						state: "leased",
-						leaseOwner: owner,
-						...(job.leaseToken != null ? { leaseToken: job.leaseToken } : {}),
-						now: now(),
-					},
+					{ state: "leased", leaseOwner: owner },
 					{
 						score: outcome.result.score,
 						checkRunId: published.checkRunId,
@@ -1070,7 +1043,6 @@ export function createDispatchService(deps: DispatchDeps): {
 				current !== null &&
 				current.state === "leased" &&
 				current.leaseOwner === owner &&
-				(job.leaseToken == null || current.leaseToken === job.leaseToken) &&
 				(current.leaseExpiresAt ?? 0) > now();
 			if (error instanceof LeaseLostError || !stillHolds) {
 				return abandon(job, scorePublished ? undefined : checkRunId);
@@ -1079,12 +1051,7 @@ export function createDispatchService(deps: DispatchDeps): {
 				const failedAt = now();
 				const moved = deps.store.transitionJobIf(
 					job.id,
-					{
-						state: "leased",
-						leaseOwner: owner,
-						...(job.leaseToken != null ? { leaseToken: job.leaseToken } : {}),
-						now: failedAt,
-					},
+					{ state: "leased", leaseOwner: owner },
 					"reviewing",
 					{
 						now: failedAt,
@@ -1098,12 +1065,7 @@ export function createDispatchService(deps: DispatchDeps): {
 			}
 			const moved = deps.store.transitionJobIf(
 				job.id,
-				{
-					state: "leased",
-					leaseOwner: owner,
-					...(job.leaseToken != null ? { leaseToken: job.leaseToken } : {}),
-					now: now(),
-				},
+				{ state: "leased", leaseOwner: owner },
 				"needs_human",
 				{
 					terminalReason: "dispatch_failed",
