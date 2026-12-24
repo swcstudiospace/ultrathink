@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * A sliding-window request limiter shared by every ultrathink process on this machine that uses the same Plane key.
- * Plane counts requests per key, and several hosts and hooks run at once, so a limiter that lives in one process would
- * let them exceed the limit together. The window is a small JSON file (request times only, never the key) updated under
- * the repo's cross-process file lock. When the file cannot be used the limiter keeps its own window in memory: it never
+ * A sliding-window request limiter shared by every ultrathink process on this machine that talks to the same Plane
+ * server. Plane counts requests per key, and several hosts and hooks run at once, so a limiter that lives in one
+ * process would let them exceed the limit together. The window is a small JSON file (request times only) updated
+ * under the repo's cross-process file lock. When the file cannot be used the limiter keeps its own window in memory: it never
  * blocks a request because of a disk problem.
  */
 import { createHash } from "node:crypto";
@@ -46,9 +46,12 @@ export function planeStateDir(env: Record<string, string | undefined> = process.
 	return join(base, "ultrathink", "plane");
 }
 
-/** File name of the window for one key on one server. A one-way digest: the key cannot be read back from it. */
-export function rateWindowFile(dir: string, baseUrl: string, apiKey: string): string {
-	const digest = createHash("sha256").update(`plane-rate\0${baseUrl}\0${apiKey}`).digest("hex");
+/**
+ * File name of the window for one server. The key takes no part in the name, so two keys on one server share a budget,
+ * which errs on the side of fewer requests.
+ */
+export function rateWindowFile(dir: string, baseUrl: string): string {
+	const digest = createHash("sha256").update(`plane-rate\0${baseUrl}`).digest("hex");
 	return join(dir, `rate-${digest.slice(0, 16)}.json`);
 }
 
