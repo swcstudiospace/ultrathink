@@ -69,3 +69,50 @@ bun src/wiki/cli.ts --out /tmp/wiki --max-pages 3  # write three pages
 
 Test files, fixtures, vendored and generated code are left out. Secrets are
 redacted from source before it is sent.
+
+## Querying the wiki
+
+`src/wiki/query.ts` is the query path agents call. There is no daemon: the
+estate census measured the on-demand git path at 9 ms for the index and
+53 ms for a full search on the estate server, so each call reads the
+checkout's `origin/openwiki` ref directly (a time-boxed fetch first;
+local refs are used if the fetch fails). The pages' machine-readable
+headers and their computed "Used by" / "Files" lists are the relationship
+index — nothing else is stored.
+
+```sh
+bun src/wiki/query.ts --repo-dir <checkout> index
+bun src/wiki/query.ts --repo-dir <checkout> search <terms…>
+bun src/wiki/query.ts --repo-dir <checkout> page <module>
+bun src/wiki/query.ts --repo-dir <checkout> related <path|module>
+bun src/wiki/query.ts --repo-dir <checkout> freshness
+bun src/wiki/query.ts --repo-dir <checkout> consult --topic "<the work being planned>"
+bun src/wiki/query.ts coverage            # estate-wide, derived live (see below)
+```
+
+Exit codes: 0 ok, 2 usage, 3 wiki unavailable, 4 miss. A miss is a real
+answer — the wiki has nothing on the topic — and is recorded as one.
+
+**Freshness.** A repo's wiki is *citable* iff the `openwiki` branch exists
+and its head is no more than 7 days older than `main`'s head. `consult`
+refuses a stale wiki rather than dressing guesses up as citations.
+
+**Coverage.** `src/wiki/coverage.ts` derives the estate coverage table
+live from the GitHub org (every non-archived repo, all visibilities) —
+the old `kb/repos.json` list was PUBLIC-only and dated 2026-12-10 and is
+not a coverage source. Results cache for an hour under
+`~/.local/share/openwiki/`.
+
+**Entry consultation.** The Ultrathink planning flow consults the wiki
+when a session starts: `consult` returns a bounded block of the top
+matching pages with citations (`<repo>@openwiki:<page>`, the commit each
+page was written from, its Files and Used by), which the run's plan
+record carries. A miss or an unavailable wiki is recorded in the record
+and the run proceeds without the context — a consultation can never
+stall a planning run.
+
+**Events.** Queries, hits, misses and observed re-indexes (a wiki head
+that moved since the last look) are published as `kb.event.wiki.*` to
+the estate JetStream plane (KANBANOS_BRIDGE stream) by
+`src/wiki/events.ts`. Emission is best-effort: it never delays or fails
+a query, and `OPENWIKI_EVENTS=0` turns it off.
