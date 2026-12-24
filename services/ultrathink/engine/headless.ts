@@ -774,6 +774,13 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 						},
 					});
 				});
+				// An answer without admission means a model was reached past the breaker: refuse it and keep the reservation
+				// counted. Checked here, not on the backend's promise: an extra tick there would let a queued call pass the
+				// breaker before this failure or success is recorded.
+				if (!dispatched) {
+					dispatched = true;
+					throw new Error("plan backend answered without running beforeSend");
+				}
 				const { usage } = reported;
 				job.report = undefined;
 				emit("ok", usage);

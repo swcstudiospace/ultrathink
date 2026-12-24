@@ -4,7 +4,8 @@
  * Pure install planning for the data-driven runtime installer. From one runtime descriptor and the names of the
  * Ultrathink skills and commands in the clone it resolves the runtime's config root and lists every file an install
  * writes: where it comes from, which form it is converted to and where it lands. Nothing here touches the file
- * system; the caller injects the one fact planning needs, whether a default config root already exists.
+ * system; the caller injects the two facts planning needs, whether a default config root already exists and whether
+ * it already holds an install.
  *
  * How a layout maps the sources:
  * - `skills`: each skill becomes `<skillsDir>/<name>/SKILL.md` (only its SKILL.md is installed).
@@ -51,6 +52,8 @@ export interface PlanContext {
 	readonly sources: SourceInventory;
 	/** Whether an absolute path is an existing directory; picks the first default config root that is. */
 	readonly exists: (absolutePath: string) => boolean;
+	/** Whether `manifestDir` holds a valid install manifest the installer wrote for `runtime`. */
+	readonly installed: (manifestDir: string, runtime: string) => boolean;
 }
 
 /** How a source file is rewritten: kept as a skill, rewritten as a Markdown command, or wrapped in a TOML command. */
@@ -201,7 +204,7 @@ function resolveConfigRoot(
 		.map((candidate) => resolve(expandHome(candidate, ctx.home)));
 	// An install stays where it was written even after an earlier default appears.
 	const root =
-		globals.find((candidate) => ctx.exists(join(candidate, MANIFEST_DIR))) ??
+		globals.find((candidate) => ctx.installed(join(candidate, MANIFEST_DIR), id)) ??
 		globals.find((candidate) => ctx.exists(candidate)) ??
 		globals[0];
 	return root === undefined ? fail(`${id} declares no global config root`) : { ok: true, root };

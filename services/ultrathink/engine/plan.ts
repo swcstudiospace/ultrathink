@@ -62,8 +62,8 @@ export class PlanCompleterError extends Error {
 
 export interface PlanCallHooks {
 	/**
-	 * Runs once the call has its concurrency slot, right before anything reaches a model; every backend must run it.
-	 * What it throws is rethrown unchanged and nothing is sent.
+	 * Runs once the call has its concurrency slot, right before anything reaches a model; every backend must run it,
+	 * and the planner refuses an answer from a call that did not. What it throws is rethrown unchanged and nothing is sent.
 	 */
 	beforeSend?: () => void;
 	/** Output-token cap for this call, passed to every completer that supports one. */

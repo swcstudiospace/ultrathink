@@ -2381,6 +2381,8 @@ describe("headless planner: calls queued for a plan slot", () => {
 			concurrency: 1,
 			timeoutMs: 0,
 			env: {},
+			// The scripted claude needs no binary: readiness must not depend on what the machine has on PATH.
+			which: (command) => command,
 			claude: () => claude,
 		});
 	}
@@ -2430,6 +2432,32 @@ describe("headless planner: calls queued for a plan slot", () => {
 		await h.planner.result({ sessionId, waitSeconds: 30 });
 		expect(sent).toBe(3);
 		expect(charged(h.store)).toBe(3);
+	});
+});
+
+describe("headless planner: a backend that skips admission", () => {
+	test("an answer given without beforeSend is refused and stays charged", async () => {
+		const script = scriptedModel();
+		const calls: PlannerCall[] = [];
+		let sent = 0;
+		const planBackend: PlanBackend = {
+			label: "plan:claude-haiku-5-5",
+			ready: () => ({ ok: true }),
+			complete: async (system, user) => {
+				sent += 1;
+				return script(system, user);
+			},
+		};
+		const h = setup({}, { completer: undefined, planBackend, onCall: (call) => calls.push(call) });
+		const sessionId = randomUUID();
+		expect(await h.planner.start({ prompt: PROMPT, sessionId })).toEqual({
+			ok: true,
+			data: { sessionId, status: "failed", error: "engine_error" },
+		});
+		expect(calls.map((call) => call.outcome)).toEqual(calls.map(() => "engine_error"));
+		const ledger = createLedger(h.store, { runTokenCeiling: 1, dailyTokenCeiling: 1 });
+		expect(sent).toBeGreaterThan(0);
+		expect(ledger.spentForRun(String(jobFile(h.stateDir, sessionId).runId))).toBeGreaterThan(0);
 	});
 });
 

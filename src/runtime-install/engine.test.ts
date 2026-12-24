@@ -337,6 +337,22 @@ describe("a config root that moves after install", () => {
 	});
 });
 
+describe("a stray manifest directory", () => {
+	test("an earlier root without a manifest the installer wrote does not win over an existing install", async () => {
+		const [base] = REGISTRY;
+		const runtimes = [{ ...base!, configRoot: { env: [], defaults: ["~/.first", "~/.second"] } }];
+		mkdirSync(join(home, ".second"));
+		await install({ runtimes });
+		mkdirSync(join(home, ".first/ultrathink-runtime"), { recursive: true });
+
+		for (const text of [undefined, "{not json"]) {
+			if (text !== undefined) put(join(home, ".first/ultrathink-runtime/manifest.json"), text);
+			const [again] = await install({ runtimes });
+			expect(again?.configRoot).toBe(join(home, ".second"));
+		}
+	});
+});
+
 describe("selection", () => {
 	test("an unknown runtime is an error for every command", async () => {
 		for (const run of [installRuntime, uninstallRuntime, listRuntimes]) {
