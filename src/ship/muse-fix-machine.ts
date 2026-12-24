@@ -13,8 +13,13 @@
  * and rejects the returned promise with that same error.
  */
 import { assign, createActor, fromPromise, setup, toPromise } from "xstate";
-import type { FixLoop, FixLoopDriver, FixRequest } from "./fix-loop-rules.ts";
-import type { MuseFixLoopOutcome, MuseFixResult } from "./muse-fix-loop.ts";
+import type {
+	FixLoop,
+	FixLoopDriver,
+	FixRequest,
+	MuseFixLoopOutcome,
+	MuseFixResult,
+} from "./fix-loop-types.ts";
 
 interface Context {
 	loop: FixLoop;

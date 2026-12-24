@@ -24,12 +24,26 @@ import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
 import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
 import { normaliseFindingPath } from "./findings.ts";
-import type { CollapseMode, CollapseRecord } from "./fix-collapse.ts";
-import { createFixLoop, type FixLoopDriver, runLoop } from "./fix-loop-rules.ts";
+import { createFixLoop, runLoop } from "./fix-loop-rules.ts";
+import type {
+	MuseFix,
+	MuseFixAuthor,
+	MuseFixer,
+	MuseFixLoopInput,
+	MuseFixLoopOutcome,
+	MuseFixResult,
+} from "./fix-loop-types.ts";
 import { SAFE_DIFF_FLAGS } from "./git-safe-diff.ts";
 import { MUSE_REVIEW_MODEL } from "./muse-review.ts";
 import { defaultRun } from "./run.ts";
-import type { ReviewComment, ReviewResult, Run, ShipAttempt } from "./types.ts";
+import type { ReviewComment, Run } from "./types.ts";
+
+export type {
+	MuseFixAuthor,
+	MuseFixLoopInput,
+	MuseFixLoopOutcome,
+	MuseFixResult,
+} from "./fix-loop-types.ts";
 
 /** Bound on each fixer child process (muse exec, git), as for the review call. */
 const MUSE_FIX_TIMEOUT_MS = 600_000;
@@ -42,30 +56,6 @@ export const MUSE_FIX_BOT_AUTHOR = {
 	name: "github-actions[bot]",
 	email: "github-actions[bot]@users.noreply.github.com",
 } as const;
-
-/** Who a fix commit is authored as. */
-export interface MuseFixAuthor {
-	name: string;
-	email: string;
-}
-
-/** Which fixer transport applied (or attempted) the round's fixes. */
-type MuseFixer = "muse" | "omp" | "qwen";
-
-export type MuseFixResult =
-	| {
-			ok: true;
-			headSha: string;
-			committed: boolean;
-			fixer?: MuseFixer;
-			/**
-			 * Paths the fixer changed outside the round's findings that the
-			 * verified-code freeze reverted before commit (fix-loop-overtake
-			 * DESIGN §2.2); present only when non-empty.
-			 */
-			revertedPaths?: string[];
-	  }
-	| { ok: false; error: string };
 
 /** Directory the review driver writes its own artifacts to; never part of a fix round's edit surface. */
 const REVIEW_ARTIFACT_DIR = ".muse-review-artifacts";
@@ -140,13 +130,6 @@ function porcelainZPaths(stdout: string): string[] {
 	}
 	return paths;
 }
-
-/** Applies findings and commits; the loop's default is the headless `muse exec` fixer. */
-type MuseFix = (
-	findings: ReviewComment[],
-	headSha: string,
-	round: number,
-) => Promise<MuseFixResult>;
 
 /** One line of a failure message, secrets redacted, at most 200 chars. */
 function shortError(text: string): string {
@@ -438,51 +421,6 @@ function formatStagedFiles(run: Run, cwd: string, timeoutMs: number): string | u
 	);
 	const add = run(["git", "add", "-A"], { cwd, timeoutMs });
 	return add.exitCode === 0 ? undefined : `git add failed: ${add.stderr}`;
-}
-
-export interface MuseFixLoopInput {
-	run?: Run;
-	cwd: string;
-	/** First review, already run by the review step: round 1, never re-run. */
-	initial: ReviewResult;
-	/** Head `initial` reviewed. */
-	headSha: string;
-	/** Commit identity; defaults to the CI bot. */
-	author?: MuseFixAuthor;
-	/** Bound on each child process (muse exec, git). */
-	timeoutMs?: number;
-	now?: () => number;
-	/** Reviews one head (round 2+): the same reviewer the first round used. */
-	review: (headSha: string) => Promise<ReviewResult>;
-	/** Applies findings and commits; defaults to the headless `muse exec` fixer. */
-	fix?: MuseFix;
-	/** The merge gate's review side: true when the review passes. */
-	passes: (result: ReviewResult) => boolean;
-	/** One-line audit detail per round; defaults to the review's error. */
-	detail?: (result: ReviewResult) => string | undefined;
-	/**
-	 * Asked before each fix: a reason why another automated round would not be a
-	 * meaningful attempt stops the loop (the caller hands the PR to a surface).
-	 * This is a convergence bound like the cycle checks, never a round cap.
-	 */
-	stop?: () => string | undefined;
-	/** Drives the steps; defaults to the dependency-free loop. The CI driver passes the statechart. */
-	drive?: FixLoopDriver;
-	/** The progress collapse asked before each fix, after `stop`. Off unless given. */
-	collapse?: { mode: CollapseMode; onCollapse?: (record: CollapseRecord) => void };
-}
-
-export interface MuseFixLoopOutcome {
-	/** Every review round in order, starting with `initial`. */
-	rounds: ReviewResult[];
-	/** One audit attempt per round, aligned with `rounds`. */
-	attempts: ShipAttempt[];
-	/** Head the last round reviewed. */
-	headSha: string;
-	/** "passed": a round passed; "blocked": the review itself blocked; "needs-fixes": the loop converged without passing. */
-	status: "passed" | "blocked" | "needs-fixes";
-	/** Why a non-passing loop stopped. */
-	reason?: string;
 }
 
 /**

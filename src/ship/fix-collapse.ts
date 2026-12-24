@@ -67,7 +67,11 @@ function staleRounds(history: readonly RoundSignal[]): number {
 	return stale;
 }
 
-/** The deterministic evidence: what the latest round did against the one before, and how long it has stalled. */
+/**
+ * The deterministic evidence: what the latest round did against the one before, and how long it has
+ * stalled. The signals are independent, so their factors multiply: a round that is both worse and long
+ * stalled weighs far more towards a hand-off than either alone.
+ */
 function roundEvidence(history: readonly RoundSignal[]): Evidence<FixBranch>[] {
 	const latest = history.at(-1);
 	const previous = history.at(-2);
@@ -111,9 +115,9 @@ export function decideNextRound(input: {
 
 /** One audit line: the chosen branch, both weights as whole percentages, and what moved them. */
 export function describeCollapse(record: CollapseRecord): string {
-	const shares = record.weights
-		.map((branch) => `${branch.id} ${Math.round((branch.weight * 100) / SCALE)}%`)
-		.join(", ");
+	const fixWeight = record.weights.find((branch) => branch.id === "fix")?.weight ?? 0;
+	// The second share is the rest of 100, so two halves never print as 101%.
+	const fix = Math.round((fixWeight * 100) / SCALE);
 	const sources = record.evidence.map((item) => item.source).join(", ") || "no evidence yet";
-	return `round ${record.round} collapsed to ${record.chosen} (${shares}; ${sources}; ${record.mode})`;
+	return `round ${record.round} collapsed to ${record.chosen} (fix ${fix}%, hand_off ${100 - fix}%; ${sources}; ${record.mode})`;
 }

@@ -104,13 +104,27 @@ export function superpose<Id extends string>(seeds: readonly Seed<Id>[]): Weight
 	);
 }
 
+/** Weights as `superpose` or `accrue` produce them: unique ids, whole shares, not all zero. */
+function checked<Id extends string>(weights: readonly Weighted<Id>[]): readonly Weighted<Id>[] {
+	if (new Set(weights.map((branch) => branch.id)).size !== weights.length) {
+		throw new RangeError("branch ids must be unique");
+	}
+	if (weights.some((branch) => !Number.isSafeInteger(branch.weight) || branch.weight < 0)) {
+		throw new RangeError("a weight must be a whole number of shares");
+	}
+	if (!weights.some((branch) => branch.weight > 0)) {
+		throw new RangeError("every branch has zero weight");
+	}
+	return weights;
+}
+
 /** Applies one batch of evidence and renormalises. Evidence for an unknown branch is refused. */
 export function accrue<Id extends string>(
 	weights: readonly Weighted<Id>[],
 	evidence: readonly Evidence<Id>[],
 ): Weighted<Id>[] {
 	const scores = new Map<Id, { num: bigint; den: bigint }>(
-		weights.map((branch) => [branch.id, { num: BigInt(branch.weight), den: 1n }]),
+		checked(weights).map((branch) => [branch.id, { num: BigInt(branch.weight), den: 1n }]),
 	);
 	for (const item of evidence) {
 		const score = scores.get(item.branch);

@@ -7,7 +7,8 @@ import {
 	decideNextRound,
 	describeCollapse,
 } from "./fix-collapse.ts";
-import { type FixLoopDriver, runLoop } from "./fix-loop-rules.ts";
+import { runLoop } from "./fix-loop-rules.ts";
+import type { FixLoopDriver } from "./fix-loop-types.ts";
 import { type MuseFixLoopInput, type MuseFixLoopOutcome, runMuseFixLoop } from "./muse-fix-loop.ts";
 import { runFixMachine } from "./muse-fix-machine.ts";
 import type { ReviewResult, Run } from "./types.ts";
@@ -188,6 +189,30 @@ describe("both drivers", () => {
 });
 
 describe("the progress collapse", () => {
+	test("independent signals multiply: a worse round after a long stall weighs heavily", () => {
+		const stalled = { score: 3, open: 4 };
+		const history = [stalled, stalled, stalled, stalled, { score: 2, open: 6 }];
+		const decision = decideNextRound({ history, mode: "shadow" });
+		expect(decision.evidence.map((item) => [item.source, item.factor.num])).toEqual([
+			["more-findings", 2],
+			["score-fell", 2],
+			["stalled", 4],
+		]);
+		expect(describeCollapse(decision)).toStartWith(
+			"round 5 collapsed to hand_off (fix 16%, hand_off 84%;",
+		);
+	});
+
+	test("a review with no score never counts as a new best, nor resets the one seen", () => {
+		const history = [
+			{ score: 3, open: 4 },
+			{ score: null, open: 4 },
+			{ score: 3, open: 4 },
+		];
+		const decision = decideNextRound({ history, mode: "shadow" });
+		expect(decision.evidence.map((item) => item.source)).toContain("stalled");
+	});
+
 	test("a new best score or a new low finding count resets the stall", () => {
 		const history = [
 			{ score: 2, open: 6 },

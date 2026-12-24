@@ -7,32 +7,18 @@
  * in muse-fix-machine.ts drives the same steps with actors.
  */
 import { decideNextRound, describeCollapse, type RoundSignal } from "./fix-collapse.ts";
-import type { MuseFixLoopInput, MuseFixLoopOutcome, MuseFixResult } from "./muse-fix-loop.ts";
+import type {
+	FixLoop,
+	FixLoopDriver,
+	MuseFixLoopInput,
+	MuseFixLoopOutcome,
+	MuseFixResult,
+	Settled,
+} from "./fix-loop-types.ts";
 import type { ReviewComment, ReviewResult, Run, ShipAttempt } from "./types.ts";
 
 /** Deadline for the two cheap git reads that fingerprint a head. */
 const FINGERPRINT_TIMEOUT_MS = 30_000;
-
-export interface FixRequest {
-	findings: ReviewComment[];
-	headSha: string;
-	/** 1-based round, named in the fix commit. */
-	round: number;
-}
-
-type Settled = { done: MuseFixLoopOutcome };
-
-export interface FixLoop {
-	/** What follows the latest review. */
-	next(): Settled | { fix: FixRequest };
-	fix(request: FixRequest): Promise<MuseFixResult>;
-	/** Whether the fixer's result is a new head worth reviewing. */
-	accept(fixed: MuseFixResult): Settled | { review: string };
-	/** Reviews a head and records the round. */
-	review(headSha: string): Promise<void>;
-}
-
-export type FixLoopDriver = (loop: FixLoop) => Promise<MuseFixLoopOutcome>;
 
 export const runLoop: FixLoopDriver = async (loop) => {
 	for (;;) {
@@ -89,6 +75,22 @@ export function createFixLoop(
 	const signals: RoundSignal[] = [];
 	let head = input.headSha;
 	let current = input.initial;
+	/** The collapse's reason to stop, set by the latest review and only when enforced. */
+	let handOff: string | undefined;
+
+	/** Weighs another fix round against a hand-off, for a review that leaves something to fix. */
+	const collapseOn = (result: ReviewResult): string | undefined => {
+		const mode = input.collapse?.mode ?? "off";
+		const fixable =
+			result.status === "completed" && !input.passes(result) && result.comments.length > 0;
+		if (mode === "off" || !fixable) return undefined;
+		const decision = decideNextRound({ history: signals, mode });
+		input.collapse?.onCollapse?.(decision);
+		return mode === "enforce" && decision.chosen === "hand_off"
+			? `no meaningful progress: ${describeCollapse(decision)}`
+			: undefined;
+	};
+
 	const record = (result: ReviewResult): void => {
 		current = result;
 		rounds.push(result);
@@ -107,6 +109,7 @@ export function createFixLoop(
 			score: result.score,
 			...(detail === undefined ? {} : { detail }),
 		});
+		handOff = collapseOn(result);
 	};
 	record(input.initial);
 	const seenHeads = new Set<string>([head]);
@@ -129,17 +132,6 @@ export function createFixLoop(
 		},
 	});
 
-	/** The progress collapse: a reason to stop only when it is enforced and picks the hand-off. */
-	const handOff = (): string | undefined => {
-		const mode = input.collapse?.mode ?? "off";
-		if (mode === "off") return undefined;
-		const decision = decideNextRound({ history: signals, mode });
-		input.collapse?.onCollapse?.(decision);
-		return mode === "enforce" && decision.chosen === "hand_off"
-			? `no meaningful progress: ${describeCollapse(decision)}`
-			: undefined;
-	};
-
 	return {
 		next() {
 			if (current.status === "completed" && input.passes(current)) return settle("passed");
@@ -152,7 +144,7 @@ export function createFixLoop(
 			if (current.comments.length === 0) {
 				return settle("needs-fixes", "review did not list a finding to fix");
 			}
-			const stopped = input.stop?.() ?? handOff();
+			const stopped = input.stop?.() ?? handOff;
 			if (stopped !== undefined) return settle("needs-fixes", stopped);
 			return { fix: { findings: current.comments, headSha: head, round: rounds.length } };
 		},
