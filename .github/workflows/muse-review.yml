@@ -316,15 +316,15 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           MUSE_PANEL_SECRET: ${{ secrets.MUSE_PANEL_SECRET }}
+        # Bun reads .env files, bunfig.toml (whose `preload` runs code) and tsconfig.json
+        # `paths` from the directory it starts in, so it starts in the trusted driver and
+        # only then enters the PR tree, where the driver's git and gh calls belong.
+        working-directory: ${{ runner.temp }}/trusted-driver
         run: |
           set -euo pipefail
-          # cwd is the PR tree. Without these flags Bun takes that tree's config into this step:
-          # bunfig.toml (a `preload` entry would run with every secret above), .env files and
-          # tsconfig.json (whose `paths` could redirect the driver's imports).
-          : > "$RUNNER_TEMP/bunfig.toml"
-          bun --config="$RUNNER_TEMP/bunfig.toml" --env-file=/dev/null --no-install \
-            --tsconfig-override="$RUNNER_TEMP/trusted-driver/tsconfig.json" \
-            "$RUNNER_TEMP/trusted-driver/src/ship/muse-ci.ts"
+          bun --no-install -e 'const { main } = await import("./src/ship/muse-ci.ts");
+          process.chdir(process.env.GITHUB_WORKSPACE);
+          process.exit(await main(process.env));'
 
   # SPK-42-01 bounded shadow experiment (EVALUATION.md §6). Default OFF: this
   # job only exists for `workflow_dispatch` runs with hosted_swarm=on — a PR
