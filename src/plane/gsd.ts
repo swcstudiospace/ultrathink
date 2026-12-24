@@ -203,9 +203,11 @@ function parseState(markdown: string): { milestone?: string; phase?: string } {
 function readPlanning(root: string, name: string): string | undefined {
 	let path: string;
 	try {
-		const home = realpathSync(root);
-		path = realpathSync(join(home, ".planning", name));
-		if (!path.startsWith(`${home}${sep}`)) return undefined;
+		// Neither the folder nor the file may lead elsewhere through a link: only what is under .planning is published.
+		const folder = join(realpathSync(root), ".planning");
+		if (realpathSync(folder) !== folder) return undefined;
+		path = realpathSync(join(folder, name));
+		if (!path.startsWith(`${folder}${sep}`)) return undefined;
 		const info = statSync(path);
 		if (!info.isFile() || info.size > MAX_FILE_BYTES) return undefined;
 	} catch {

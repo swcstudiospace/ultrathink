@@ -111,6 +111,14 @@ describe("GSD milestone", () => {
 		expect(() => readGsdMilestone(root, "../../etc")).toThrow("must be a version");
 	});
 
+	test("never follows a linked .planning folder, even to elsewhere in the repository", () => {
+		mkdirSync(join(root, "private"));
+		writeFileSync(join(root, "private", "ROADMAP.md"), "## v1.1 X\n\n### Phase 1: Leaked\n");
+		rmSync(join(root, ".planning"), { recursive: true });
+		symlinkSync(join(root, "private"), join(root, ".planning"));
+		expect(() => readGsdMilestone(root)).toThrow("no readable .planning/ROADMAP.md");
+	});
+
 	test("never reads outside the repository, even through a link", () => {
 		const outside = mkdtempSync(join(tmpdir(), "ut-gsd-out-"));
 		try {

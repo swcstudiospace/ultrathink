@@ -188,7 +188,9 @@ function marker(identity: string): string {
 }
 
 function owns(project: PlaneProject, identity: string): boolean {
-	if (project.externalSource === PLANE_SOURCE) return project.externalId === identity;
+	if (project.externalSource !== undefined)
+		return project.externalSource === PLANE_SOURCE && project.externalId === identity;
+	// Only a server that does not serialize the external fields is read by the description marker.
 	return project.description.split("\n").some((line) => line.trim() === marker(identity));
 }
 
@@ -393,7 +395,8 @@ export function createPlaneService(options: PlaneServiceOptions): PlaneService {
 				if (now) return now;
 				const onIdentifier = /identifier/i.test(error.message);
 				const onName = /\bname\b/i.test(error.message);
-				// A project this key cannot list (a private one) holds the name or identifier: try the next.
+				// A project this key cannot list (a private one) holds the name or identifier: try the next. A refusal that
+				// names neither field may mean either, so both move on; only a taken name or identifier is retried at all.
 				if (onIdentifier || !onName) takenIdentifiers.add(code);
 				if (onName || !onIdentifier) takenNames.add(name.toLowerCase());
 			}
@@ -640,7 +643,10 @@ export function createPlaneService(options: PlaneServiceOptions): PlaneService {
 				);
 				await pool(children, async ({ parent, sub }) => {
 					const parentId = result.items[parent]?.id;
-					if (parentId === undefined) return;
+					if (parentId === undefined) {
+						if (!stopped) fail(`plane ${sub.key}: not written, because its issue was not`);
+						return;
+					}
 					await write(known, { ...sub, parentId });
 				});
 			} catch (error) {

@@ -81,12 +81,26 @@ function readWindow(path: string): Window {
 	}
 }
 
+/** Both windows as one: a request both hold counts once, one that only either holds still counts. */
+function joined(stored: Window, held: Window): Window {
+	const unseen = [...stored.hits];
+	const hits = [...stored.hits];
+	for (const at of held.hits) {
+		const found = unseen.indexOf(at);
+		if (found === -1) hits.push(at);
+		else unseen.splice(found, 1);
+	}
+	return { hits, blockedUntil: Math.max(stored.blockedUntil, held.blockedUntil) };
+}
+
 export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
 	const { path } = options;
 	const perMinute = Math.max(1, Math.floor(options.perMinute));
 	const now = options.now ?? Date.now;
 	const sleep = options.sleep ?? abortableSleep;
 	let memory: Window = { hits: [], blockedUntil: 0 };
+	/** True while the file lags this process's copy because the last write failed. */
+	let unwritten = false;
 
 	/** Runs one read-modify-write of the window: on the shared file, else on this process's copy. */
 	const update = <T>(change: (window: Window, at: number) => T): T => {
@@ -96,9 +110,18 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
 					path,
 					() => {
 						const at = now();
-						const window = current(readWindow(path), at);
+						const stored = current(readWindow(path), at);
+						const window = unwritten ? joined(stored, current(memory, at)) : stored;
 						const result = change(window, at);
-						writeFileAtomic(path, JSON.stringify(window));
+						// The change is made once: a failed write keeps it in this process's copy and is not redone.
+						memory = window;
+						try {
+							writeFileAtomic(path, JSON.stringify(window));
+							unwritten = false;
+						} catch {
+							// reason: an unwritable state directory must not stop tracking
+							unwritten = true;
+						}
 						return result;
 					},
 					{ createParent: true, timeoutMs: 5_000 },

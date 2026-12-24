@@ -58,7 +58,7 @@ This adds a server named `ultrathink-plane` to each host's user config, with the
 | `plane_list_issues` | Lists issues by column, parent or key prefix. |
 | `plane_board` | Shows the board: issues by column, with sub-issue progress. |
 | `plane_sync_plan` | Writes a whole breakdown of issues and sub-issues. |
-| `plane_sync_gsd_milestone` | Reads one milestone from `.planning/` and writes it: phases are issues, plans and requirements are sub-issues. `dryRun` shows the result without contacting Plane. |
+| `plane_sync_gsd_milestone` | Reads one milestone from `.planning/` and writes it: phases are issues, plans and requirements are sub-issues. `dryRun` shows the result without contacting Plane. It reads only the repository the server runs in. |
 
 ## 5. Track every plan automatically
 
