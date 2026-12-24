@@ -80,12 +80,14 @@ export function chainIdentity(path: string): string {
  */
 export function verifyObserved(request: VerifyRequest): ScanReply {
 	const before = identityOf(request.path);
-	if ("failure" in before) return { ok: false, records: 0, brokenAt: 0, reason: before.failure };
+	if ("failure" in before)
+		return { ok: false, records: 0, brokenAt: 0, reason: before.failure, io: true };
 	if (before.identity !== request.identity) return "raced";
 	if (!request.identity.startsWith(`${request.activeIno}\n`)) return "raced";
 	const outcome = verifyAuditFile(request.path, { activeBytes: request.activeBytes });
 	const after = identityOf(request.path);
-	if ("failure" in after) return { ok: false, records: 0, brokenAt: 0, reason: after.failure };
+	if ("failure" in after)
+		return { ok: false, records: 0, brokenAt: 0, reason: after.failure, io: true };
 	return after.identity === request.identity ? outcome : "raced";
 }
 
