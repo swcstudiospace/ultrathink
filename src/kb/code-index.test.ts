@@ -6,7 +6,6 @@ import {
 	existsSync,
 	mkdtempSync,
 	mkdirSync,
-	readdirSync,
 	readFileSync,
 	realpathSync,
 	rmSync,
@@ -609,23 +608,9 @@ describe("buildUnifiedIndex", () => {
 });
 
 describe("buildUnifiedIndex lock recovery", () => {
-	/** A pid verified dead (signal 0 answers ESRCH), retrying past instant reuse. */
+	/** A pid that has exited and been reaped. */
 	function deadPid(): number {
-		for (let attempt = 0; attempt < 5; attempt++) {
-			const pid = Bun.spawnSync(["true"]).pid;
-			try {
-				process.kill(pid, 0);
-			} catch (error) {
-				if (error instanceof Error && "code" in error && error.code === "ESRCH") return pid;
-				throw error;
-			}
-			// Reused before we could check it; spawn another candidate.
-		}
-		throw new Error("could not obtain a provably dead pid");
-	}
-
-	function assertAlive(pid: number): void {
-		expect(() => process.kill(pid, 0)).not.toThrow();
+		return Bun.spawnSync(["true"]).pid;
 	}
 
 	function lockedIndex(content: string): { root: string; dbPath: string; lockPath: string } {
@@ -638,33 +623,25 @@ describe("buildUnifiedIndex lock recovery", () => {
 	}
 
 	async function build(root: string, dbPath: string): Promise<number> {
-		const result = await buildUnifiedIndex({
-			repoRoot: root,
-			dbPath,
-			embed: fakeEmbed(),
-		});
+		const result = await buildUnifiedIndex({ repoRoot: root, dbPath, embed: fakeEmbed() });
 		return result.chunkCount;
 	}
 
-	test("reclaims a lock whose holder process is gone", async () => {
+	test("clears a legacy lock whose process is gone", async () => {
 		const { root, dbPath, lockPath } = lockedIndex(
 			`pid=${deadPid()} startedAt=2026-12-06T17:17:55.493Z\n`,
 		);
-		// A claim orphaned by a crashed reclaimer is swept once aged out.
-		const orphan = `${lockPath}.reclaim-${deadPid()}-deadbeef`;
-		writeFileSync(orphan, "pid=999\n");
-		const aged = new Date(Date.now() - 5 * 60_000);
-		utimesSync(orphan, aged, aged);
 		expect(await build(root, dbPath)).toBeGreaterThan(0);
 		expect(existsSync(lockPath)).toBe(false);
-		expect(readdirSync(dirname(lockPath)).filter((name) => name.includes(".reclaim-"))).toEqual([]);
 	});
 
-	test("refuses a lock held by a live process", async () => {
+	test("refuses a legacy lock held by a live process, however old", async () => {
 		const holder = Bun.spawn(["sleep", "30"]);
 		try {
-			const content = `pid=${holder.pid} startedAt=2026-12-06T17:17:55.493Z\n`;
+			const content = `pid=${holder.pid} startedAt=2000-01-01T00:00:00.000Z\n`;
 			const { root, dbPath, lockPath } = lockedIndex(content);
+			const old = new Date("2000-01-01T00:00:00.000Z");
+			utimesSync(lockPath, old, old);
 			await expect(build(root, dbPath)).rejects.toThrow("already in progress");
 			expect(readFileSync(lockPath, "utf8")).toBe(content);
 		} finally {
@@ -673,41 +650,26 @@ describe("buildUnifiedIndex lock recovery", () => {
 		}
 	});
 
-	test("reclaims a lock written before the last boot even if its pid is in use", async () => {
-		// Pid 1 is always alive, so only boot evidence (a foreign boot id) can free it.
-		const { root, dbPath, lockPath } = lockedIndex(
-			"pid=1 startedAt=2000-01-01T00:00:00.000Z bootId=00000000-0000-4000-8000-000000000000 uptimeMs=315360000000\n",
-		);
-		const beforeBoot = new Date("2000-01-01T00:00:00.000Z");
-		utimesSync(lockPath, beforeBoot, beforeBoot);
+	test("clears a guarded lock even when its pid is in use again", async () => {
+		// Pid 1 is always alive: only holding the guard proves the writer is gone.
+		const { root, dbPath } = lockedIndex("pid=1 startedAt=2026-12-06T00:00:00.000Z guard=1\n");
 		expect(await build(root, dbPath)).toBeGreaterThan(0);
 	});
 
-	test("does not reclaim a live holder whose lock merely looks old after a clock step", async () => {
-		const holder = Bun.spawn(["sleep", "30"]);
-		try {
-			// Same-boot monotonic evidence (uptimeMs=0) with an ancient wall mtime:
-			// a forward clock jump must not free a live holder.
-			const content = `pid=${holder.pid} startedAt=2000-01-01T00:00:00.000Z uptimeMs=0\n`;
-			const { root, dbPath, lockPath } = lockedIndex(content);
-			const before = new Date("2000-01-01T00:00:00.000Z");
-			utimesSync(lockPath, before, before);
-			await expect(build(root, dbPath)).rejects.toThrow("already in progress");
-			expect(readFileSync(lockPath, "utf8")).toBe(content);
-		} finally {
-			holder.kill();
-			await holder.exited;
-		}
-	});
-
-	test("reclaims a lock naming this process when this process holds none", async () => {
-		const { root, dbPath } = lockedIndex(
-			`pid=${process.pid} startedAt=2026-12-06T17:17:55.493Z\n`,
-		);
+	test("clears a legacy lock naming this process", async () => {
+		const { root, dbPath } = lockedIndex(`pid=${process.pid} startedAt=2026-12-06T00:00:00.000Z\n`);
 		expect(await build(root, dbPath)).toBeGreaterThan(0);
 	});
 
-	test("refuses a second build in the same process while the first holds the lock", async () => {
+	test("refuses a fresh lock with no pid and clears it once it has aged", async () => {
+		const { root, dbPath, lockPath } = lockedIndex("");
+		await expect(build(root, dbPath)).rejects.toThrow("already in progress");
+		const old = new Date(Date.now() - 5 * 60_000);
+		utimesSync(lockPath, old, old);
+		expect(await build(root, dbPath)).toBeGreaterThan(0);
+	});
+
+	test("refuses a second build in this process while the first is running", async () => {
 		const root = fixtureRoot();
 		const dbPath = join(root, ".ultrathink", "kb", "index.db");
 		const gate = Promise.withResolvers<void>();
@@ -728,50 +690,28 @@ describe("buildUnifiedIndex lock recovery", () => {
 		expect((await first).chunkCount).toBeGreaterThan(0);
 	});
 
-	test("refuses a fresh lock with no pid and reclaims it once it has aged out", async () => {
+	test("blocks while another process holds the guard and recovers once it is killed", async () => {
 		const { root, dbPath, lockPath } = lockedIndex("");
-		await expect(build(root, dbPath)).rejects.toThrow("already in progress");
-		const old = new Date(Date.now() - 5 * 60_000);
-		utimesSync(lockPath, old, old);
-		expect(await build(root, dbPath)).toBeGreaterThan(0);
-	});
-
-	test("does not reclaim a live holder from a crafted huge uptimeMs", async () => {
-		const holder = Bun.spawn(["sleep", "30"]);
+		rmSync(lockPath);
+		const script = `
+			const { Database } = require("bun:sqlite");
+			const fs = require("node:fs");
+			const guard = new Database(process.argv[1] + ".guard");
+			guard.exec("BEGIN EXCLUSIVE");
+			fs.writeFileSync(process.argv[1] + ".lock", "pid=" + process.pid + " guard=1");
+			process.stdout.write("held");
+			setInterval(() => {}, 1000);
+		`;
+		const holder = Bun.spawn([process.execPath, "-e", script, dbPath], { stdout: "pipe" });
 		try {
-			assertAlive(holder.pid);
-			const content = `pid=${holder.pid} startedAt=2000-01-01T00:00:00.000Z uptimeMs=999999999999999999999\n`;
-			const { root, dbPath, lockPath } = lockedIndex(content);
+			await holder.stdout.getReader().read();
 			await expect(build(root, dbPath)).rejects.toThrow("already in progress");
-			expect(readFileSync(lockPath, "utf8")).toBe(content);
 		} finally {
-			holder.kill();
+			holder.kill("SIGKILL");
 			await holder.exited;
 		}
-	});
-
-	test("does not age-reclaim a no-pid lock carrying monotonic uptime evidence", async () => {
-		const { root, dbPath, lockPath } = lockedIndex("uptimeMs=0\n");
-		const old = new Date(Date.now() - 5 * 60_000);
-		utimesSync(lockPath, old, old);
-		await expect(build(root, dbPath)).rejects.toThrow("already in progress");
-	});
-
-	test("reclaims an aged legacy lock with a live-looking pid but no boot evidence", async () => {
-		const { root, dbPath, lockPath } = lockedIndex(
-			"pid=1 startedAt=2000-01-01T00:00:00.000Z\n",
-		);
-		const old = new Date(Date.now() - 5 * 60_000);
-		utimesSync(lockPath, old, old);
+		expect(existsSync(lockPath)).toBe(true);
 		expect(await build(root, dbPath)).toBeGreaterThan(0);
-	});
-
-	test("reclaims an aged lock with an oversized pid that cannot exist", async () => {
-		const { root, dbPath, lockPath } = lockedIndex(
-			"pid=9999999999 startedAt=2000-01-01T00:00:00.000Z\n",
-		);
-		const old = new Date(Date.now() - 5 * 60_000);
-		utimesSync(lockPath, old, old);
-		expect(await build(root, dbPath)).toBeGreaterThan(0);
+		expect(existsSync(lockPath)).toBe(false);
 	});
 });
