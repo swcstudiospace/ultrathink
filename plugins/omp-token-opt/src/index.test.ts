@@ -318,7 +318,7 @@ describe("tokenOpt", () => {
 			?.execute("1", { path: "src/huge.ts", start: 2, end: 2 });
 		const text = span?.content[0]?.text ?? "";
 		expect(text).toContain("diff --git");
-		expect(text.length).toBeLessThanOrEqual(6000 + 64);
+		expect(text.length).toBeLessThanOrEqual(6000);
 	});
 });
 

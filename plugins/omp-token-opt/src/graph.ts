@@ -324,8 +324,9 @@ export async function runGraphify(
 		]);
 		const exited = await proc.exited;
 		const capStopped = capped || stderrCapped;
-		// Stopping a child that filled the output cap is not a failed query.
-		const exitCode = capStopped && proc.signalCode !== null && !signal?.aborted ? 0 : exited;
+		// Stopping a child that filled the stdout cap is not a failed query. A stderr-cap
+		// abort must not mask a killed/failed child as a truncated success.
+		const exitCode = capped && proc.signalCode !== null && !signal?.aborted ? 0 : exited;
 		const combined =
 			stderr.length > 0 ? `${stdout}${stdout.length > 0 ? "\n" : ""}${stderr}` : stdout;
 		const truncated = capStopped || combined.length > CAP;

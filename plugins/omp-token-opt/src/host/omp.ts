@@ -184,6 +184,7 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 		askOnToolInputRewrite: false,
 		...capabilities,
 	};
+	let compactHandler: (() => void) | undefined;
 	const on: { [K in keyof HostEventMap]: (handler: HostEventMap[K]) => void } = {
 		sessionStart(handler) {
 			const listener = (event: unknown, ctx: unknown) =>
@@ -192,13 +193,17 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 			pi.on("session_switch", listener);
 			// /branch moves to a new session without a session_switch, but only a branch carrying a
 			// parseable session id is a full new-session start: sessionStart also clears the skim
-			// archive and resets the budget, so an unparseable branch event must leave both intact.
+			// archive and resets the budget, so an unparseable branch must leave both intact.
+			// Dedupe is different: a branch drops earlier results from context just like
+			// compaction, so clear it on every branch via the sessionCompact path.
 			pi.on("session_branch", (event: unknown, ctx: unknown) => {
 				const sessionId = sessionIdFrom(event, ctx);
 				if (sessionId !== undefined) handler({ sessionId });
+				else compactHandler?.();
 			});
 		},
 		sessionCompact(handler) {
+			compactHandler = handler;
 			pi.on("session_compact", () => handler());
 			// /tree rewinds the conversation, so earlier results may be gone just as after compaction.
 			pi.on("session_tree", () => handler());

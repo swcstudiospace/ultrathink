@@ -1923,7 +1923,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					cappedLines.length > spanCap ? shrinkToolText(cappedLines, spanCap).text : cappedLines;
 				// shrinkToolText can return its input unchanged (e.g. editable-source/diff/hashline spans) and the finalize pass is a no-op when normalizeOutput is off, so enforce the cap directly: a long-line span must never bypass the tool-result cap just because it skips the tool_result pipeline.
 				const hardCapped = shrunkSpan.length > spanCap ? headTail(shrunkSpan, spanCap) : shrunkSpan;
-				const capped = finalizeAlreadyNormalized(hardCapped, spanCap);
+				const finalized = finalizeAlreadyNormalized(hardCapped, spanCap);
+				const capped = finalized.length > spanCap ? headTail(finalized, spanCap) : finalized;
 				// Book exactly once (F-2): repeated spans charge the emitted tokens through the same
 				// telescoping contract as tool results, so capNow() tiers actually tighten.
 				try {
