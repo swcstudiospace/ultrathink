@@ -1283,5 +1283,8 @@ describe("model reply shapes", () => {
 		const rewired = normalizeGraph({ nodes: chain(4) }, "goal", 2, 3);
 		expect(rewired.nodes.map((node) => node.id)).toEqual(["n1", "n2", "n4"]);
 		expect(rewired.nodes.at(-1)?.dependsOn).toEqual(["n2"]);
+		// NaN cap never truncated before (length >= NaN is false); it must not drop every node.
+		const uncapped = normalizeGraph({ nodes: chain(3) }, "goal", 1, Number.NaN);
+		expect(uncapped.nodes.map((node) => node.id)).toEqual(["n1", "n2", "n3"]);
 	});
 });

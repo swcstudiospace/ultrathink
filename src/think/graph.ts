@@ -137,7 +137,7 @@ export function normalizeGraph(
 	// Truncate from the middle: the reply's last node is its synthesis and must not be traded for another relabelled. Guard the cap first (maxNodes 0/1 made splice count from the end/ahead of the kept set), and rewire dependencies through removed middle nodes so the last node's chain stays attached to retained ancestors instead of dangling.
 	const cap = Number.isFinite(maxNodes)
 		? Math.max(0, Math.floor(maxNodes))
-		: maxNodes > 0
+		: maxNodes > 0 || Number.isNaN(maxNodes)
 			? Number.POSITIVE_INFINITY
 			: 0;
 	if (nodes.length > cap) {
