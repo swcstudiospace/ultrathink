@@ -281,6 +281,36 @@ describe("review store", () => {
 		}
 	});
 
+	test("an explicit null lease token and an expired owner-only lease are fenced", () => {
+		const s = store();
+		try {
+			const { jobId } = s.recordDelivery(delivery());
+			const id = jobId as string;
+			const claimed = s.claimNextJob("worker-a", 1000, 2000);
+			expect(s.heartbeatJob(id, "worker-a", 1000, 2100, null)).toBe(false);
+			expect(
+				s.transitionJobIf(
+					id,
+					{ state: "leased", leaseOwner: "worker-a", leaseToken: null, now: 2100 },
+					"reviewing",
+					{ now: 2100, eventKind: "t", eventDetail: "t" },
+				),
+			).toBe(false);
+			expect(
+				s.transitionJobIf(
+					id,
+					{ state: "leased", leaseOwner: "worker-a", now: 3001 },
+					"reviewing",
+					{ now: 3001, eventKind: "t", eventDetail: "t" },
+				),
+			).toBe(false);
+			expect(s.getJob(id)?.leaseToken).toBe(claimed?.leaseToken);
+			expect(s.getJob(id)?.state).toBe("leased");
+		} finally {
+			s.close();
+		}
+	});
+
 	test("gate-ready claims fence merger transitions by lease owner", () => {
 		const s = store();
 		try {

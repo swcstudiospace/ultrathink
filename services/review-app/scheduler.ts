@@ -11,11 +11,14 @@ const RETRY_HOLD_MAX_MS = 15 * 60 * 1000;
 
 /**
  * How long a job is held after its `attempts`-th failed claim: exponential from one minute,
- * capped at fifteen, and never shorter than what GitHub asked for in a retry hint.
+ * capped at fifteen, and never shorter than what GitHub asked for in a retry hint - with the
+ * hint itself capped at fifteen minutes, so an arbitrarily large hint cannot park the job
+ * indefinitely.
  */
 export function retryHoldMs(attempts: number, error: unknown): number {
 	const backoff = Math.min(RETRY_HOLD_BASE_MS * 2 ** Math.max(0, attempts - 1), RETRY_HOLD_MAX_MS);
-	const hint = error instanceof GitHubApiError ? (error.retryAfterMs ?? 0) : 0;
+	const rawHint = error instanceof GitHubApiError ? (error.retryAfterMs ?? 0) : 0;
+	const hint = Number.isFinite(rawHint) ? Math.min(Math.max(rawHint, 0), RETRY_HOLD_MAX_MS) : 0;
 	return Math.max(backoff, hint);
 }
 
