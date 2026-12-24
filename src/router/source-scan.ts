@@ -23,6 +23,8 @@ export const CALL_ANYWHERE = new RegExp(
 		String.raw`[\w$]+${CALL_PATH_STEP}*\s*(?:\?\.\s*)?(?:\(|${"`"} )`,
 		String.raw`\[[^\]]+\]${SPACED_CALL_PATH_STEP}*\s*(?:\?\.\s*)?(?:\(|${"`"})`,
 		String.raw`\)+\s*(?:\[[^\]]+\]|\.[\w$]+)*\s*(?:\(|${"`"})`,
+		// A value taken from a tagged template: `= tag` or `await a.tag` right before the backtick.
+		String.raw`(?:^|=|\bawait\s)\s*[A-Za-z_$][\w$]*(?:\.[\w$]+)*${"`"}`,
 	].join("|"),
 );
 

@@ -26,12 +26,10 @@ import { CALL_ANYWHERE, LEADING_CALL, leadingComputedCall, MEMBER_STEP } from ".
  * Returning a freshly constructed outcome (a literal `status:` field)
  * is independent construction, not delegation.
  */
-const isPureDelegatingFunction = (fn: object): boolean => {
+/** Whether a function with this source text only hands its input on. Unreadable counts as yes. */
+export const isPureDelegatingSource = (source: string): boolean => {
 	try {
-		// Own `toString` is attacker-controlled: read the real source via
-		// Function.prototype.toString so a benign-looking literal returned
-		// by an own toString cannot disguise a delegating wrapper (F-1).
-		const src = Function.prototype.toString.call(fn).trim();
+		const src = source.trim();
 		if (src.includes("[native code]")) return true;
 		const arrow = src.indexOf("=>");
 		let body = "";
@@ -1091,6 +1089,17 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 			if (CALL_ANYWHERE.test(expr)) return true;
 		}
 		return false;
+	} catch {
+		return true;
+	}
+};
+
+const isPureDelegatingFunction = (fn: object): boolean => {
+	try {
+		// Own `toString` is attacker-controlled: read the real source via
+		// Function.prototype.toString so a benign-looking literal returned
+		// by an own toString cannot disguise a delegating wrapper (F-1).
+		return isPureDelegatingSource(Function.prototype.toString.call(fn));
 	} catch {
 		return true;
 	}

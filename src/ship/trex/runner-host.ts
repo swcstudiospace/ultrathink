@@ -1509,7 +1509,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		 * might is returned whole: quoted code then counts as code.
 		 */
 		const executablePart = (text: string): string => {
-			if (/<\/|\/>|<>|<!--|-->/.test(text) || /^#!.*(?:['"`]|\/\*)/.test(text)) return text;
+			if (/<\/|\/>|<>|<!--|--!?>/.test(text) || /^#!.*(?:['"`]|\/\*)/.test(text)) return text;
 			const code = stripCodeForScan(text);
 			const delimiter = text.includes("${") ? /['"`{}]|\/[/*]/ : /['"`]|\/[/*]/;
 			// A slash left in the code divides or opens a regular expression, which ends on its own line.

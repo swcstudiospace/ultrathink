@@ -16,8 +16,9 @@ type Refusal = () => never;
 const NATIVE_CALLS = ["dlopen", "linkSymbols", "CFunction", "cc"] as const;
 const SWITCH = Symbol.for("ultrathink.trex.ffi-gate");
 
+/** Arms a refusal and returns the only way to take it back. Nothing else can clear it. */
 interface FfiGate {
-	refusal: Refusal | undefined;
+	readonly arm: (refusal: Refusal) => () => void;
 }
 
 type FfiExports = Record<string, unknown> & { [SWITCH]?: FfiGate };
@@ -31,21 +32,34 @@ function install(): FfiGate | null | undefined {
 		return null;
 	}
 	if (ffi[SWITCH] !== undefined) return ffi[SWITCH];
-	const gate: FfiGate = { refusal: undefined };
+	// The gate sits on the shared exports, where the code it refuses can read it, so it
+	// only hands out arming: the list of refusals stays in this closure.
+	const armed: { refusal: Refusal }[] = [];
+	const gate: FfiGate = Object.freeze({
+		arm(refusal: Refusal) {
+			const entry = { refusal };
+			armed.push(entry);
+			return () => {
+				const at = armed.indexOf(entry);
+				if (at >= 0) armed.splice(at, 1);
+			};
+		},
+	});
 	try {
-		wrap(ffi, gate);
+		wrap(ffi, gate, () => armed.at(-1)?.refusal);
 	} catch {
 		return undefined;
 	}
 	return gate;
 }
 
-function wrap(ffi: FfiExports, gate: FfiGate): void {
+function wrap(ffi: FfiExports, gate: FfiGate, current: () => Refusal | undefined): void {
 	for (const name of NATIVE_CALLS) {
 		const native = ffi[name];
 		if (typeof native !== "function") continue;
 		ffi[name] = function (this: unknown, ...args: unknown[]): unknown {
-			if (gate.refusal !== undefined) return gate.refusal();
+			const refusal = current();
+			if (refusal !== undefined) return refusal();
 			return new.target === undefined
 				? Reflect.apply(native as Native, this, args)
 				: Reflect.construct(native, args);
@@ -65,12 +79,10 @@ export async function refuseFfi(
 	refusal: Refusal,
 ): Promise<{ armed: boolean; restore: () => void }> {
 	if (!gate) return { armed: gate === null, restore: () => undefined };
-	gate.refusal = refusal;
+	const restore = gate.arm(refusal);
 	const imported = (await import("bun:ffi")) as unknown as FfiExports & { default: FfiExports };
 	return {
 		armed: NATIVE_CALLS.every((name) => imported[name] === imported.default[name]),
-		restore: () => {
-			gate.refusal = undefined;
-		},
+		restore,
 	};
 }

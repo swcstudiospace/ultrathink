@@ -136,6 +136,53 @@ describe("F-45/F-46 fixer audit", () => {
 			rmSync(cwd, { recursive: true, force: true });
 		}
 	};
+	test("the finish digest of an honest fix matches a later digest of the same tree", () => {
+		const cwd = mkdtempSync(join(tmpdir(), "trex-finish-"));
+		try {
+			writeFileSync(join(cwd, "pay.ts"), "export const total = 1;");
+			expect(Bun.spawnSync(["git", "init", "-q"], { cwd }).exitCode).toBe(0);
+			// Its own process, as the driver is: the finish only mints a digest when no thread or
+			// timer has appeared since the loop first ran, which other suites in this one break.
+			const script = `
+				const here = ${JSON.stringify(import.meta.dir)};
+				await import(here + "/ffi-gate.ts");
+				const { writeFileSync } = await import("node:fs");
+				const loop = await import(here + "/loop.ts");
+				const cwd = ${JSON.stringify(cwd)};
+				const results = ${JSON.stringify([errorRun(), cleanRun()])};
+				let calls = 0;
+				let tick = Date.parse("2026-12-11T00:00:00.000Z");
+				const artefact = await loop.runTrexLoop({
+					config: ${JSON.stringify(config)},
+					repo: "acme/widgets",
+					cwd,
+					hostSecretValues: () => [],
+					now: () => (tick += 1_000),
+					runner: async () => results[Math.min(calls++, results.length - 1)],
+					fixer: async () => {
+						writeFileSync(cwd + "/pay.ts", "export const total = 2;");
+						return { patched: true, summary: "x" };
+					},
+				});
+				console.log(JSON.stringify({
+					why: JSON.stringify({ transitions: artefact.transitions, errors: artefact.errors }),
+					finish: loop.trexFinishTreeDigestFor(cwd),
+					later: await loop.trexTreeDigest(cwd),
+				}));
+				process.exit(0);
+			`;
+			const child = Bun.spawnSync([process.execPath, "-e", script]);
+			const out = child.stdout.toString().trim().split("\n").at(-1) ?? "";
+			expect(out, child.stderr.toString()).toStartWith("{");
+			const report = JSON.parse(out) as { why: string; finish?: string; later: string };
+			// The driver's own atime reset on .git/config once read as a fixer edit here.
+			expect(report.why).not.toContain(".git/config");
+			expect(report.finish, report.why).toBeDefined();
+			expect(report.finish).toBe(report.later);
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
+	}, 60_000);
 	test("F-45: build wiring edit is forbidden even with a clean recheck", async () => {
 		const artefact = await runFixerFile("build.sbt", "lazy val x = 1");
 		expect(artefact.outcome).toBe("UNRESOLVED");

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import { isPureDelegatingClassify } from "./provenance.ts";
+import { isPureDelegatingSource } from "./provenance.ts";
 import { CALL_ANYWHERE, LEADING_CALL, leadingComputedCall, MEMBER_STEP } from "./source-scan.ts";
 
 /** Generous for a loaded machine, and still far below what one backtracking pattern would take. */
@@ -15,8 +15,8 @@ function promptly<T>(scan: () => T): T {
 	return result;
 }
 
-/** A function whose own source is `body`; its text is all that the scan looks at. */
-const withBody = (body: string): unknown => new Function("input", body);
+/** The source text of a function of `input` with this body, which is all that the scan looks at. */
+const withBody = (body: string): string => `function anonymous(input\n) {\n${body}\n}`;
 
 describe("call shapes", () => {
 	test("calls through every path spelling are seen", () => {
@@ -42,10 +42,20 @@ describe("call shapes", () => {
 			expect(CALL_ANYWHERE.test(plain), plain).toBe(false);
 	});
 
+	test("a value taken from a tagged template is a call, a plain template is not", () => {
+		for (const body of [
+			"const r = await backend`x`; return r;",
+			"const r = input.tag`x`; return r;",
+		])
+			expect(isPureDelegatingSource(withBody(body)), body).toBe(true);
+		const plain = "const s = `ready`; return { status: s };";
+		expect(isPureDelegatingSource(withBody(plain))).toBe(false);
+	});
+
 	test("a member path is read whole", () => {
 		const path = new RegExp(`^root(${MEMBER_STEP}*)$`);
 		for (const steps of ["", ".a", " .a [b]", "?.[a] ?. [b]", "\t?.\t.a"])
-			expect(path.exec(`root${steps}`)?.[1], steps).toBe(steps);
+			expect(`root${steps}`.match(path)?.[1], steps).toBe(steps);
 		for (const steps of ["a", "?.a", "?.", ".", "[]", ".a("])
 			expect(path.test(`root${steps}`), steps).toBe(false);
 	});
@@ -107,9 +117,9 @@ describe("text made to backtrack", () => {
 			`Object.assign(input${"\t.$".repeat(400)});`,
 		])
 			expect(
-				promptly(() => isPureDelegatingClassify(withBody(`${statement} ${independent}`))),
+				promptly(() => isPureDelegatingSource(withBody(`${statement} ${independent}`))),
 				statement.slice(0, 40),
 			).toBe(false);
-		expect(isPureDelegatingClassify(withBody("return input['cl' + 'assify'](input);"))).toBe(true);
+		expect(isPureDelegatingSource(withBody("return input['cl' + 'assify'](input);"))).toBe(true);
 	});
 });
