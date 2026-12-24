@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gitAuthEnv, prepareCheckout, type GitRunner } from "./checkout.ts";
+import { createGitRunner, gitAuthEnv, prepareCheckout, type GitRunner } from "./checkout.ts";
 
 describe("prepareCheckout", () => {
 	test("the token rides the child env, never argv, and HEAD is verified", async () => {
@@ -60,6 +60,29 @@ describe("prepareCheckout", () => {
 			),
 		).rejects.toThrow("is not the reviewed head");
 		expect(existsSync(join(stateDir, "jobs", "job-2"))).toBe(false);
+	});
+
+	test("a hung git command is stopped together with its child processes", async () => {
+		// The grandchild ignores SIGTERM and holds no pipe, so only a group SIGKILL reaches it.
+		const alias = `alias.hang=!(trap "" TERM; exec sleep 30) >/dev/null 2>&1 & echo $!; wait`;
+		const result = await createGitRunner(1000)(["-c", alias, "hang"], {
+			env: { ...process.env },
+		});
+		expect(result.exitCode).toBeNull();
+		expect(result.stderr).toContain("timed out");
+		const pid = Number(result.stdout.trim());
+		expect(pid).toBeGreaterThan(0);
+		const alive = (): boolean => {
+			try {
+				process.kill(pid, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		// The killed orphan stays signalable until init reaps it; only the real clock sees that.
+		for (let i = 0; i < 100 && alive(); i += 1) await Bun.sleep(10);
+		expect(alive()).toBe(false);
 	});
 
 	test("gitAuthEnv carries the credential as a basic extraheader only", () => {

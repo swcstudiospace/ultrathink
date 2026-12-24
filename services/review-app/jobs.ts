@@ -5,7 +5,7 @@
  * the PR from the GitHub API (webhook payloads are hints, never truth), verifies identity and repo
  * config from the base branch, and moves the job to `reviewing` for the Phase 170 worker. Anything
  * that cannot be verified ends in a named terminal state - a job is never left leased by a crash
- * path, and a retryable API failure requeues instead of inventing progress.
+ * path, and a retryable API failure requeues the job, held until its backoff is due.
  *
  * The reconciler closes the missed-delivery gap (GitHub does not durably retry webhooks): it lists
  * open PRs per installed repository and enqueues heads the queue has never seen.
@@ -20,6 +20,7 @@ import {
 	parseRepoConfig,
 	type RepoReviewConfig,
 } from "./repo-config.ts";
+import { retryHoldMs } from "./scheduler.ts";
 import type { ReviewStore } from "./store.ts";
 import type { ReviewJob } from "./types.ts";
 
@@ -166,6 +167,7 @@ export function createIngestionService(deps: IngestionDeps): {
 			if (isRetryable(error) && job.attempts < MAX_INGEST_ATTEMPTS) {
 				deps.store.transitionJob(job.id, "queued", {
 					now: at,
+					heldUntil: at + retryHoldMs(job.attempts, error),
 					eventKind: "ingestion.retryable",
 					eventDetail: failureDetail(error),
 				});
