@@ -163,6 +163,7 @@ Read only by the hosted service (`services/ultrathink`) at start. A bad value st
 | `MUSE_KB_FEED` | — | no | string | — | Set to on to feed KB pack chunks to the ember review adapter in CI. |
 | `REALM_SOCKET` | — | no | string | — | Realm daemon socket path enabling live TREX sandbox execution in CI; absent records trex skipped. |
 | `ULTRATHINK_CI_UPLIFT` | — | no | string | — | Set to on to prepend the Ultrathink CI uplift prefix to review/fix prompts (no tracker writes from CI). |
+| `ULTRATHINK_WIKI_CONTEXT` | — | no | string | — | Set to on to give the CI reviewer the openwiki pages covering the pull request's files. |
 
 ## Stack variables
 
