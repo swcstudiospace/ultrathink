@@ -317,13 +317,16 @@ function consentPage(
 	message: string,
 	status: number,
 ): Response {
-	const redirectOrigin = new URL(redirectUri).origin;
+	const redirect = new URL(redirectUri);
+	const redirectOrigin = redirect.origin;
+	// A CSP source cannot name an IPv6 literal: a browser ignores it and blocks the redirect, so allow the scheme.
+	const redirectSource = redirect.hostname === "[::1]" ? "http:" : redirectOrigin;
 	const alert = message === "" ? "" : `<p class="err">${encodeHtml(message)}</p>`;
 	const content =
 		`<p data-approval-state="PENDING_APPROVAL">Allow <strong>${encodeHtml(clientName)}</strong> to use the ultrathink planning tools on this server? Enter the owner password to approve.</p>` +
 		`<p data-client-unverified="true">The client name was supplied by the client and is not verified. If you approve, you are sent back to <strong data-redirect-origin="${encodeHtmlAttribute(redirectOrigin)}">${encodeHtml(redirectOrigin)}</strong>. Only approve if you recognize that address.</p>` +
 		`${alert}<form method="post" action="/oauth/authorize"><input type="hidden" name="req" value="${encodeHtmlAttribute(requestId)}"><input type="hidden" name="nonce" value="${encodeHtmlAttribute(nonce)}"><label>Owner password<input type="password" name="password" autocomplete="current-password" required></label><button type="submit">Approve</button></form>`;
-	return htmlPage(status, page("Authorize ultrathink", content), `'self' ${redirectOrigin}`);
+	return htmlPage(status, page("Authorize ultrathink", content), `'self' ${redirectSource}`);
 }
 
 function redirectWith(
@@ -674,6 +677,8 @@ interface OAuthStore {
 	prune(): boolean;
 	/** Writes the store, pending table included, durably. */
 	flush(): void;
+	/** True while the last write failed, so the file may lag the state in memory. */
+	unsaved(): boolean;
 	/** Prunes, then flushes. */
 	persist(): void;
 }
@@ -735,10 +740,18 @@ function createOAuthStore(
 		return changed;
 	}
 
+	let dirty = false;
+
 	function flush(): void {
 		data.pending = {};
 		for (const [key, request] of pending) data.pending[key] = { ...request };
-		writeFileDurably(stateDir, path, JSON.stringify(data));
+		try {
+			writeFileDurably(stateDir, path, JSON.stringify(data));
+		} catch (error) {
+			dirty = true;
+			throw error;
+		}
+		dirty = false;
 	}
 
 	function persist(): void {
@@ -746,7 +759,7 @@ function createOAuthStore(
 		flush();
 	}
 
-	return { data, pending, prune, flush, persist };
+	return { data, pending, prune, flush, persist, unsaved: () => dirty };
 }
 
 export function createOAuth(options: OAuthOptions): OAuth {
@@ -762,7 +775,7 @@ export function createOAuth(options: OAuthOptions): OAuth {
 	const maxClients = options.maxClients ?? MAX_CLIENTS;
 	// A fake clock means a test. Wall-clock polling would race that clock, so only production arms it.
 	const schedule = options.schedule ?? (options.now === undefined ? realSchedule : undefined);
-	const { data, pending, prune, flush, persist } = createOAuthStore(
+	const { data, pending, prune, flush, persist, unsaved } = createOAuthStore(
 		options.stateDir,
 		path,
 		now,
@@ -907,7 +920,8 @@ export function createOAuth(options: OAuthOptions): OAuth {
 	): { body: Record<string, unknown>; undo: () => void } {
 		const t = now();
 		const access = secret("ut_at_");
-		const refresh = secret("ut_rt_");
+		// The grant id in the token lets a spent token be traced to its grant after its record is pruned.
+		const refresh = secret(`ut_rt_${grantId}.`);
 		const accessKey = digest(access);
 		const refreshKey = digest(refresh);
 		data.tokens[accessKey] = {
@@ -1219,8 +1233,27 @@ export function createOAuth(options: OAuthOptions): OAuth {
 		return jsonResponse(200, issued.body);
 	}
 
+	/** Refresh rotation: presenting a spent refresh token revokes the whole grant. */
+	function revokeReusedGrant(grantId: string, clientId: string): Response {
+		revokeGrant(grantId);
+		try {
+			persist();
+		} catch (error) {
+			logger.error("refreshGrant: revocation save failed", { error: failureLabel(error) });
+		}
+		audit("refresh_reuse_detected", { clientId });
+		return invalidGrant("The refresh token was already used.");
+	}
+
 	function refreshGrant(form: URLSearchParams, clientId: string): Response {
-		const record = own(data.tokens, digest(form.get("refresh_token") ?? ""));
+		const presentedToken = form.get("refresh_token") ?? "";
+		const record = own(data.tokens, digest(presentedToken));
+		if (!record) {
+			// No record but a live grant of this client: the token was rotated out and its record pruned.
+			const grantId = /^ut_rt_([A-Za-z0-9_-]+)\./.exec(presentedToken)?.[1] ?? "";
+			if (own(data.grants, grantId)?.clientId === clientId)
+				return revokeReusedGrant(grantId, clientId);
+		}
 		if (!record || record.kind !== "refresh") return invalidGrant("The refresh token is unknown.");
 		if (record.clientId !== clientId)
 			return invalidGrant("The refresh token belongs to another client.");
@@ -1228,17 +1261,7 @@ export function createOAuth(options: OAuthOptions): OAuth {
 		if (!grant || grant.clientId !== clientId || grant.resource !== record.resource) {
 			return invalidGrant("The grant is invalid or revoked.");
 		}
-		if (record.used) {
-			// Refresh rotation: presenting a spent refresh token revokes the whole grant.
-			revokeGrant(record.grantId);
-			try {
-				persist();
-			} catch (error) {
-				logger.error("refreshGrant: revocation save failed", { error: failureLabel(error) });
-			}
-			audit("refresh_reuse_detected", { clientId });
-			return invalidGrant("The refresh token was already used.");
-		}
+		if (record.used) return revokeReusedGrant(record.grantId, clientId);
 		if (record.expiresAt <= now()) return invalidGrant("The refresh token expired.");
 		const presented = form.get("resource");
 		if (presented !== null && presented !== "" && !sameResource(presented)) {
@@ -1482,15 +1505,16 @@ export function createOAuth(options: OAuthOptions): OAuth {
 		const presented = form.get("token") ?? "";
 		if (presented === "") return oauthError(400, "invalid_request", "token is required.");
 		const record = own(data.tokens, digest(presented));
-		if (record !== undefined) {
-			const clientId = form.get("client_id") ?? "";
-			// Possession is enough, but a client that names itself must be the token's client.
-			if (clientId === "" || clientId === record.clientId) {
-				revokeGrant(record.grantId);
-				persist();
-				audit("token_revoked", { clientId: record.clientId });
-			}
-		}
+		const clientId = form.get("client_id") ?? "";
+		// Possession is enough, but a client that names itself must be the token's client.
+		const owned =
+			record !== undefined && (clientId === "" || clientId === record.clientId)
+				? record
+				: undefined;
+		if (owned !== undefined) revokeGrant(owned.grantId);
+		// After a failed write an unknown token may be one revoked only in memory, so it is saved before the 200.
+		if (owned !== undefined || unsaved()) persist();
+		if (owned !== undefined) audit("token_revoked", { clientId: owned.clientId });
 		// RFC 7009: the answer never reveals whether the token existed.
 		return new Response(null, { status: 200, headers: API_HEADERS });
 	}

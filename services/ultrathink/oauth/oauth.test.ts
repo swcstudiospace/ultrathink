@@ -2659,3 +2659,59 @@ describe("OAuth consent under load and in request bodies", () => {
 		expect(pulled).toBeLessThan(64);
 	});
 });
+
+describe("token lifecycle regressions", () => {
+	test("a spent refresh token revokes the grant after its record was pruned", async () => {
+		const events: string[] = [];
+		const h = await makeHarness({ audit: (event) => events.push(event) });
+		const clientId = await registered(h);
+		const tokens = await grant(h, clientId);
+		const rotated = await tokenCall(h, {
+			grant_type: "refresh_token",
+			refresh_token: tokens.refresh,
+			client_id: clientId,
+		});
+		expect(rotated.status).toBe(200);
+		const access = (await bodyOf(rotated)).access_token;
+		if (typeof access !== "string") throw new Error("token response has no access token");
+		h.clock.now += 6 * 60 * 1000;
+		// Any save prunes the spent record.
+		await registered(h);
+		const replayed = await tokenCall(h, {
+			grant_type: "refresh_token",
+			refresh_token: tokens.refresh,
+			client_id: clientId,
+		});
+		expect(replayed.status).toBe(400);
+		expect(h.oauth.verifyAccessToken(access)).toBe(false);
+		expect(events).toContain("refresh_reuse_detected");
+	});
+
+	test("a retried revocation succeeds only once the revocation is on disk", async () => {
+		const h = await makeHarness();
+		const clientId = await registered(h);
+		const tokens = await grant(h, clientId);
+		chmodSync(h.dir, 0o500);
+		try {
+			await expect(revokeCall(h, { token: tokens.refresh })).rejects.toThrow();
+			// The grant is gone from memory, but the retry must not report success while the file still holds it.
+			await expect(revokeCall(h, { token: tokens.refresh })).rejects.toThrow();
+		} finally {
+			chmodSync(h.dir, 0o700);
+		}
+		expect((await revokeCall(h, { token: tokens.refresh })).status).toBe(200);
+		const reopened = await makeHarness({}, h);
+		expect(reopened.oauth.verifyAccessToken(tokens.access)).toBe(false);
+	});
+
+	test("the consent page for an IPv6 loopback client allows the redirect by scheme", async () => {
+		const redirect = "http://[::1]:8080/cb";
+		const h = await makeHarness();
+		const clientId = await registered(h, { redirect_uris: [redirect] });
+		const consent = await authorizeCall(h, clientId, pkcePair().challenge, {
+			redirect_uri: redirect,
+		});
+		expect(consent.status).toBe(200);
+		expect(formAction(consent)).toBe("'self' http:");
+	});
+});
