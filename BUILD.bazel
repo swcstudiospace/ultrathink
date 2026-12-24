@@ -1,0 +1,133 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("@rules_python//python:defs.bzl", "py_test")
+
+exports_files([
+    "MODULE.bazel",
+    "bazel/copy_runfiles.py",
+    "bazel/python_smoke_test.py",
+    "bazel/run_bridge_test.sh",
+    "bazel/run_bun_suite.sh",
+    "bazel/smoke_test.sh",
+])
+
+# Bazel smoke tests for the baseline. Real targets live next to their sources.
+sh_test(
+    name = "bazel_smoke",
+    srcs = ["bazel/smoke_test.sh"],
+    size = "small",
+)
+
+py_test(
+    name = "python_smoke",
+    srcs = ["bazel/python_smoke_test.py"],
+    main = "bazel/python_smoke_test.py",
+    python_version = "3.13",
+)
+
+# What the wrapper tests copy before they run.
+py_test(
+    name = "copy_runfiles_test",
+    srcs = [
+        "bazel/copy_runfiles.py",
+        "bazel/copy_runfiles_test.py",
+    ],
+    main = "bazel/copy_runfiles_test.py",
+    python_version = "3.13",
+    size = "small",
+)
+
+# The tree the wrapper-first Bun targets run: the whole repository minus the
+# vendored .NET subtree (kb/, excluded in .bazelignore) and build output.
+# A glob stops at package boundaries, so every other package adds its own tree.
+# Bazel has no Bun ruleset and rules_js does not consume bun.lock, so the
+# Bun suites are wrapped, not re-platformed — see docs/bazel.md.
+# The excludes mirror the local secrets and state that .gitignore lists: Bazel
+# does not read it, and test code must not receive them.
+filegroup(
+    name = "bun_tree",
+    srcs = glob(
+        ["**"],
+        exclude = [
+            "**/node_modules/**",
+            "**/dist/**",
+            # Bazel convenience symlinks into the output tree.
+            "bazel-bin/**",
+            "bazel-out/**",
+            "bazel-testlogs/**",
+            "bazel-ultrathink/**",
+            ".git/**",
+            "user.bazelrc",
+            "**/.env",
+            "**/.env.*",
+            "**/*.env",
+            "**/*.pem",
+            "**/*.key",
+            "deploy/docker/compose.yml",
+            ".claude/**",
+            ".hermes/**",
+            ".muse/**",
+            ".omp/**",
+            ".ultrathink/**",
+            ".wt/**",
+        ],
+    ) + [
+        ".env.example",
+        "//hosts/prime-agent:tree",
+    ],
+)
+
+# Files hosts/prime-agent/bridge_test.py copies out of the repository root
+# (it resolves the root from its own path): the launcher, its runner, the
+# hooks manifest and the adapter tree.
+filegroup(
+    name = "prime_agent_bridge_data",
+    srcs = glob(["adapters/**"]) + [
+        "bin/run-bun",
+        "bin/ultrathink-adapter",
+        "hooks/hooks.json",
+    ],
+    visibility = ["//hosts/prime-agent:__pkg__"],
+)
+
+# The wrappers run the Bun release pinned in MODULE.bazel, which is linux
+# x86_64 only; Bazel skips them on other hosts (use `bun run test` there).
+BUN_PLATFORM = [
+    "@platforms//cpu:x86_64",
+    "@platforms//os:linux",
+]
+
+BUN_DATA = ["@bun_linux_x64//:bun"]
+
+BUN_ENV = {"BUN_BIN": "$(rootpath @bun_linux_x64//:bun)"}
+
+# The services/ Bun suite, run by the repository's own runner
+# (scripts/run-tests.sh) inside a writable copy of the tree.
+# Baseline at introduction (Texas, bun 1.5.0): 2993 pass, 0 fail, 2 skip.
+sh_test(
+    name = "bun_test_services",
+    srcs = ["bazel/run_bun_suite.sh"],
+    args = ["services"],
+    data = [":bun_tree"] + BUN_DATA,
+    env = BUN_ENV,
+    target_compatible_with = BUN_PLATFORM,
+    size = "large",
+    timeout = "long",
+)
+
+# The src/ Bun suite, same wrapper. Tagged manual at introduction: on hosts
+# without Landlock the trex sandbox suites refuse to run (their runner host
+# requires it), and the suite is baseline-red there — Texas, bun 1.5.0:
+# 10247 pass, 170 fail, 2 errors across 446 files, identical from the
+# estate's own checkout, i.e. pre-existing and unrelated to Bazel. The
+# legacy CI keeps covering it; drop the tag when the baseline is green.
+sh_test(
+    name = "bun_test_src",
+    srcs = ["bazel/run_bun_suite.sh"],
+    args = ["src"],
+    data = [":bun_tree"] + BUN_DATA,
+    env = BUN_ENV,
+    target_compatible_with = BUN_PLATFORM,
+    size = "large",
+    timeout = "long",
+    tags = ["manual"],
+)

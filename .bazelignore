@@ -1,0 +1,10 @@
+# Directories Bazel never loads. See docs/bazel.md.
+node_modules
+.git
+dist
+.venv
+__pycache__
+# kb/ is a vendored .NET tree (OpenDeepWiki) with its own toolchain; it stays
+# outside Bazel. A rules_dotnet decision is a recorded follow-up, not part of
+# the Bazel introduction.
+kb
