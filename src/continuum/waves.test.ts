@@ -112,10 +112,10 @@ describe("waves", () => {
 		const log = createContinuum("o/r", 7);
 		propose(log);
 		fold(log, [
-			comment(1, buildWaveMarker({ verb: "release", wave: "wave-1", text: "stuck" }), "owner"),
+			comment(1, buildWaveMarker({ verb: "release", wave: "wave-1", surface: "muse", text: "stuck" }), "owner"),
 		]);
 		expect(openWave(log)?.assignee).toBe("duet");
-		fold(log, [comment(2, buildWaveMarker({ verb: "release", wave: "wave-2" }), "owner")]);
+		fold(log, [comment(2, buildWaveMarker({ verb: "release", wave: "wave-2", surface: "duet" }), "owner")]);
 		expect(openWave(log)?.assignee).toBe("owner");
 		expect(openWave(log)?.state).toBe("gated");
 		expect(continuumSection(log).join("\n")).toContain("Your call");
@@ -244,11 +244,28 @@ describe("waves: what a comment can and cannot do", () => {
 		expect(next.heldByWave(6)).toBe(false);
 	});
 
+	test("only the claiming account or a maintainer releases the surface named", () => {
+		const log = createContinuum("o/r", 7);
+		propose(log);
+		const release = (surface?: "muse" | "duet") =>
+			buildWaveMarker({ verb: "release", wave: "wave-1", ...(surface ? { surface } : {}) });
+		const claimed = buildWaveMarker({ verb: "claim", wave: "wave-1", surface: "muse" });
+		fold(log, [
+			comment(1, release(), "teammate"),
+			comment(2, release("duet"), "teammate"),
+			comment(3, claimed, "owner"),
+			comment(4, release("muse"), "teammate"),
+		]);
+		expect(states(log)).toEqual(["wave-1 active"]);
+		fold(log, [comment(5, release("muse"), "owner")]);
+		expect(openWave(log)?.assignee).toBe("duet");
+	});
+
 	test("releasing the owner's wave opens no other", () => {
 		const log = createContinuum("o/r", 7);
 		propose(log);
-		fold(log, [comment(1, buildWaveMarker({ verb: "release", wave: "wave-1" }))]);
-		fold(log, [comment(2, buildWaveMarker({ verb: "release", wave: "wave-2" }))]);
+		fold(log, [comment(1, buildWaveMarker({ verb: "release", wave: "wave-1", surface: "muse" }))]);
+		fold(log, [comment(2, buildWaveMarker({ verb: "release", wave: "wave-2", surface: "duet" }))]);
 		fold(log, [comment(3, buildWaveMarker({ verb: "release", wave: "wave-3" }))]);
 		expect(states(log)).toEqual(["wave-1 held", "wave-2 held", "wave-3 gated"]);
 	});
@@ -280,7 +297,7 @@ describe("waves: what a comment can and cannot do", () => {
 	test("a release note cannot pass for the owner's cancel", () => {
 		const log = createContinuum("o/r", 7);
 		propose(log);
-		const release = buildWaveMarker({ verb: "release", wave: "wave-1", text: "cancelled: no" });
+		const release = buildWaveMarker({ verb: "release", wave: "wave-1", surface: "muse", text: "cancelled: no" });
 		fold(log, [comment(1, release, "teammate")]);
 		expect(openWave(log)?.assignee).toBe("duet");
 	});
@@ -318,7 +335,7 @@ describe("continuum session", () => {
 		};
 		const first = createContinuumSession(shared);
 		first.waveOut("stalled", "x", "h");
-		const release = buildWaveMarker({ verb: "release", wave: "wave-1", text: "no" });
+		const release = buildWaveMarker({ verb: "release", wave: "wave-1", surface: "muse", text: "no" });
 		const next = createContinuumSession({
 			...shared,
 			priorBody: first.render().join("\n"),
@@ -332,7 +349,7 @@ describe("continuum session", () => {
 		propose(log);
 		const release = comment(
 			1,
-			buildWaveMarker({ verb: "release", wave: "wave-1", text: "no" }),
+			buildWaveMarker({ verb: "release", wave: "wave-1", surface: "muse", text: "no" }),
 			"teammate",
 		);
 		const options = { order: ORDER, access: (): WaveAccess => "writer", head: "h", at: AT };
@@ -469,7 +486,7 @@ describe("continuum session", () => {
 			env: { ULTRATHINK_WAVE_SURFACES: "muse" },
 			priorBody: session.render().join("\n"),
 			comments: [
-				{ id: 5, author: "owner", body: buildWaveMarker({ verb: "release", wave: "wave-1" }) },
+				{ id: 5, author: "owner", body: buildWaveMarker({ verb: "release", wave: "wave-1", surface: "muse" }) },
 			],
 		});
 		expect(released.wave()?.assignee).toBe("owner");

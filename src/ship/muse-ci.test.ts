@@ -855,6 +855,10 @@ describe("runMuseCiReview review continuum and waves", () => {
 			"wave-1 proposed",
 		]);
 		expect(first.body).toContain("**Waved to Muse** (`wave-1`)");
+		// The wave names the head the loop ended on, not the one the run started on.
+		const opened = first.log?.entries.find((e) => e.node === "wave-1" && e.type === "OPEN");
+		expect(opened?.head).toBe(first.out.rounds.at(-1)?.headSha);
+		expect(opened?.head).not.toBe(first.out.rounds[0]?.headSha);
 		expect(first.labels).toEqual([{ add: ["wave:muse"], remove: ["wave:duet", "wave:owner"] }]);
 	});
 
@@ -887,21 +891,6 @@ describe("runMuseCiReview review continuum and waves", () => {
 		const out = await runWaves({ ...h, postCheck }, { env: { ULTRATHINK_WAVE_SURFACES: "duet" } });
 		expect(out.labels).toEqual([{ add: ["wave:duet"], remove: ["wave:muse", "wave:owner"] }]);
 		expect(texts).toEqual([undefined]);
-	});
-
-	test("a push lost to another writer is not waved", async () => {
-		const inner = fixRun();
-		const run: Run = (argv, opts) =>
-			argv[0] === "git" && argv.includes("push")
-				? { exitCode: 1, stdout: "", stderr: "! [rejected] feat/x (stale info)" }
-				: inner.run(argv, opts);
-		const out = await runWaves(harness({ reviews: [failing] }), {
-			run,
-			inFlightReviewRuns: () => [],
-			prHeadOid: () => SHA_A,
-		});
-		expect(out.labels).toEqual([]);
-		expect(nodes(out.log)).not.toContain("wave-1 proposed");
 	});
 
 	test("red CI on a passing review waves out", async () => {
@@ -964,6 +953,28 @@ describe("runMuseCiReview review continuum and waves", () => {
 		const out = await runWaves(h, { run });
 		expect(out.body).not.toContain("wave-1");
 		expect(out.labels).toEqual([]);
+	});
+
+	test("a muse:no-fix PR gets no work order in place of a wave", async () => {
+		const { run: inner } = fixRun();
+		const run: Run = (argv, opts) =>
+			argv[1] === "pr" && argv.includes("labels")
+				? { exitCode: 0, stdout: "muse:no-fix\n", stderr: "" }
+				: inner(argv, opts);
+		const h = harness({ reviews: [(headSha) => result({ score: 3, comments: [], headSha })] });
+		const texts: (string | undefined)[] = [];
+		const postCheck = ((input: { workOrderText?: string }) => {
+			texts.push(input.workOrderText);
+			return { ok: true as const };
+		}) as unknown as typeof postMuseCheck;
+		const securityStages = () => ({
+			stageRuns: [{ stage: "ai-security" as const, status: "failed" as const }],
+			raws: [],
+			waivers: [],
+		});
+		const out = await runWaves({ ...h, postCheck }, { run, securityStages });
+		expect(texts).toEqual([undefined]);
+		expect(out.body).toContain("Not queued for a surface");
 	});
 
 	test("the continuum can be switched off", async () => {
@@ -2543,6 +2554,10 @@ describe("runMuseCiReview review-in-flight guard (fix-loop-overtake DESIGN ยง1/ย
 		expect(pushAttempts).toHaveLength(1);
 		expect(pushAttempts[0]?.join(" ")).toContain(`--force-with-lease=refs/heads/feat/x:${SHA_A}`);
 		expect(h.verdicts[0]?.body).toContain("git push of fix round 1 failed");
+		// Another push won the race: no surface is waved in for that.
+		const log = parseContinuum(h.verdicts[0]?.body ?? "");
+		expect(log).toBeDefined();
+		expect(log?.entries.some((e) => e.node.startsWith("wave-"))).toBe(false);
 	});
 });
 

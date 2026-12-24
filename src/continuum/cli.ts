@@ -39,6 +39,7 @@ import {
 	buildWaveMarker,
 	foldWaveComments,
 	type MarkerVerb,
+	mayRelease,
 	openWave,
 	parseWaveMarker,
 	type WaveAccess,
@@ -227,10 +228,12 @@ function moveLabel(deps: CliDeps, at: Target, from?: WaveAssignee, to?: WaveAssi
 	if (to) gh(deps, ["api", "-X", "POST", labels, "-f", `labels[]=${WAVE_LABEL_PREFIX}${to}`]);
 	if (from && from !== to) {
 		const label = encodeURIComponent(`${WAVE_LABEL_PREFIX}${from}`);
-		const removed = deps.run(["gh", "api", "-X", "DELETE", `${labels}/${label}`], {});
+		const done = deps.run(["gh", "api", "-X", "DELETE", `${labels}/${label}`], {});
 		// Already gone is fine.
-		if (removed.exitCode !== 0 && !/HTTP 404/.test(removed.stderr)) {
-			throw new WaveError(`could not remove the old label: ${plain(removed.stderr.trim())}`);
+		if (done.exitCode !== 0 && !done.stderr.includes("HTTP 404")) {
+			throw new WaveError(
+				`could not remove ${WAVE_LABEL_PREFIX}${from}: ${plain(done.stderr.trim())}`,
+			);
 		}
 	}
 }
@@ -337,7 +340,13 @@ function release(deps: CliDeps, at: Target, flags: Map<string, string>): void {
 		throw new WaveError(`${wave.id} is for ${assigneeName(wave.assignee ?? "owner")}.`);
 	}
 	const self = actor(deps, at.repo, "writer");
-	post(deps, at, { verb: "release", wave: wave.id, text: reason });
+	if (!mayRelease(wave, holder, self.login, self.access)) {
+		throw new WaveError(
+			`${wave.id} was claimed by another account: it or a maintainer releases it.`,
+		);
+	}
+	const marker = { verb: "release", wave: wave.id, surface: holder, text: reason } as const;
+	post(deps, at, marker);
 	// Fold our own release to learn where the PR goes next.
 	foldWaveComments(
 		loaded.continuum,
@@ -345,7 +354,7 @@ function release(deps: CliDeps, at: Target, flags: Map<string, string>): void {
 			{
 				id: Number.MAX_SAFE_INTEGER,
 				author: self.login,
-				body: buildWaveMarker({ verb: "release", wave: wave.id, text: reason }),
+				body: buildWaveMarker(marker),
 			},
 		],
 		{

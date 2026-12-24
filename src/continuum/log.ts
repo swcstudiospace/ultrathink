@@ -266,8 +266,9 @@ function dropOldestNodes(continuum: ReviewContinuum): ReviewContinuum {
 		if (wave.assignee && !end?.cancelled) {
 			kept.tried = [...new Set([...(kept.tried ?? []), wave.assignee])];
 		}
-		if (isSurfaceId(wave.assignee) && end?.ref !== undefined) {
-			kept.heldUpTo = Math.max(kept.heldUpTo ?? 0, end.ref);
+		if (isSurfaceId(wave.assignee)) {
+			// No closing comment id: the window never closed, so it stays closed to waivers.
+			kept.heldUpTo = Math.max(kept.heldUpTo ?? 0, end?.ref ?? Number.MAX_SAFE_INTEGER);
 		}
 	}
 	return kept;
@@ -307,7 +308,7 @@ const ENTRY_TYPES: ReadonlySet<string> = new Set([
 	"REPROPOSE",
 ]);
 
-const NODE_PATTERN = /^(?:round|fix|wave)-\d{1,6}$/;
+const NODE_PATTERN = /^(?:round|fix|wave)-\d{1,15}$/;
 
 function optional<T>(value: unknown, test: (v: unknown) => v is T): T | undefined {
 	return test(value) ? value : undefined;

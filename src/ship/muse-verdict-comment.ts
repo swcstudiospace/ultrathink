@@ -481,19 +481,22 @@ export function buildVerdictComment(input: {
 		}
 	}
 	if (input.stopNote) lines.push("", `**Fix loop:** ${safeVerdictText(input.stopNote)}`);
-	// Only the driver's own block may carry the continuum marker: the next run restores
-	// its state from it. Everything rendered so far, PR-influenced text included, is
-	// neutralised here in one place, whether or not a block follows.
-	for (const [index, line] of lines.entries()) {
-		lines[index] = line.replaceAll("review-continuum:", "review-continuum_");
-	}
-	if (input.continuum && input.continuum.length > 0) lines.push("", ...input.continuum);
+	const logAt = lines.length;
 	lines.push(
 		"",
 		`**Outcome:** ${outcomeLine(input.outcome)}`,
 		"",
 		"<sub>One living comment, updated in place after every review by Muse Code Review. The gating artifact is the `Ultrathink Muse Review` check run.</sub>",
 	);
+	// Only the driver's own block may carry the continuum marker: the next run restores
+	// its state from it. Every other line, PR-influenced text included, is neutralised
+	// here in one place before the block goes in.
+	for (const [index, line] of lines.entries()) {
+		lines[index] = line.replaceAll("review-continuum:", "review-continuum_");
+	}
+	if (input.continuum && input.continuum.length > 0) {
+		lines.splice(logAt, 0, "", ...input.continuum);
+	}
 	if (ledger) lines.push("", ledgerCommentBlock(ledger));
 	return lines.join("\n");
 }

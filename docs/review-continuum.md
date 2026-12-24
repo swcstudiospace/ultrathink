@@ -50,7 +50,8 @@ answer before a question, a claim before its wave) does nothing later: post it a
 
 Surfaces work through people's accounts, so a login never says which surface is
 speaking: the claim marker does. An account with write access can claim, ask and
-release. Answering a question and cancelling a wave need admin or maintain.
+release. A release names the surface the wave is for and, once the wave is claimed,
+comes from the account that claimed it or a maintainer. Answering a question and cancelling a wave need admin or maintain.
 
 For the strongest separation, give a surface an account with write access only. It then
 cannot answer its own question, cancel a wave or waive a finding. A surface that works

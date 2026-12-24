@@ -11,7 +11,7 @@
  *   <!-- review-continuum:claim wave-1 duet -->
  *   <!-- review-continuum:ask wave-1 -->      (question on the following lines)
  *   <!-- review-continuum:answer wave-1 -->   (answer on the following lines)
- *   <!-- review-continuum:release wave-1 -->  (reason on the following lines)
+ *   <!-- review-continuum:release wave-1 duet -->  (reason on the following lines)
  *   <!-- review-continuum:cancel wave-1 -->   (reason on the following lines)
  */
 import {
@@ -301,6 +301,22 @@ export interface FoldOptions {
 }
 
 /**
+ * Whether a release counts: it names the surface the wave is for and, once that wave
+ * is claimed, comes from the account that claimed it or from a maintainer. The
+ * owner's wave is never released, it ends by cancel: releasing it would open another.
+ */
+export function mayRelease(
+	wave: NodeView,
+	surface: SurfaceId | undefined,
+	author: string,
+	access: WaveAccess,
+): boolean {
+	if (!surface || surface !== wave.assignee) return false;
+	const claim = wave.entries.find((entry) => entry.type === "ACTIVATE");
+	return access === "maintainer" || !claim || claim.actor === author;
+}
+
+/**
  * Applies one marker against the state as of its place in the comment stream. False
  * only when the author's access could not be looked up, so it is worth another try;
  * a marker that does not fit that state is spent and never applies later.
@@ -338,8 +354,7 @@ function applyMarker(
 			appendEntry(continuum, { ...base, type: "GATE_APPROVE", note: marker.text });
 			return true;
 		case "release": {
-			// The owner's wave ends by cancel: releasing it would only open another.
-			if (wave.assignee === "owner") return true;
+			if (!mayRelease(wave, marker.surface, comment.author, access)) return true;
 			// Who is next depends on where the branch lives: wait until that is known.
 			if (options.order.length > 0 && options.ownerOnly && options.ownerOnly() === undefined) {
 				return false;

@@ -33,7 +33,7 @@ import {
 	type WaveAccess,
 	waveAccess,
 } from "../continuum/waves.ts";
-import { assigneeName } from "../continuum/log.ts";
+import { assigneeName, CONTINUUM_MARKER } from "../continuum/log.ts";
 import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
 import {
 	base32Decode,
@@ -1889,7 +1889,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					...(readjudicatedThisRun.length > 0 ? { readjudicated: readjudicatedThisRun } : {}),
 					...(ignoredMarkers.length > 0 ? { ignoredMarkers } : {}),
 					...(cp02 ? { cp02 } : {}),
-					continuum: advisory((session) => session.render()) ?? [],
+					// A record that could not be built or rendered is left unreadable,
+					// so the next run keeps refusing what this one refused.
+					continuum: continuumEnabled(env)
+						? (advisory((session) => session.render()) ?? [`<!-- ${CONTINUUM_MARKER} -->`])
+						: [],
 					...(lastWiki ? { wiki: lastWiki } : {}),
 					kb: {
 						requestedParts: kbRequestedParts,
@@ -1929,9 +1933,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 		// A work order hands the branch to a surface, so with waves on it needs the
 		// same answer a wave does: only a branch known not to be in a fork is queued.
-		if (continuumEnabled(env) && waveSurfaces(env).length > 0 && forkedBranch() !== false) {
-			stopNote = `${input2.reason} Not queued for a surface: the branch is in a fork, or GitHub did not say.`;
-			return;
+		if (continuumEnabled(env) && waveSurfaces(env).length > 0) {
+			// The label that stops a new wave stops its work order too.
+			if (
+				input2.wave &&
+				!wave &&
+				fixLoopSuspended(run, input.cwd, input.repo, input.prNumber, timeoutMs)
+			) {
+				stopNote = `${input2.reason} Not queued for a surface: the PR is labelled ${FIX_LOOP_SUSPEND_LABEL}.`;
+				return;
+			}
+			if (forkedBranch() !== false) {
+				stopNote = `${input2.reason} Not queued for a surface: the branch is in a fork, or GitHub did not say.`;
+				return;
+			}
 		}
 		workOrder = {
 			engine: "wonder",
@@ -3366,7 +3381,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				},
 			);
 			if (push.exitCode !== 0) {
-				// Another writer moved the branch first: that is not the fixer stopping.
+				// Another push got there first: the next run reviews it, so no wave.
 				if (/stale info|non-fast-forward|fetch first/.test(push.stderr)) transientStop = true;
 				return {
 					ok: false,
