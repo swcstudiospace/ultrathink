@@ -197,6 +197,9 @@ async function readPingBodyBounded(request: Request): Promise<string | null> {
 	return Buffer.concat(chunks, total).toString("utf8");
 }
 
+/** Bodies read at once; with `maxRequestBodySize` this bounds what concurrent senders can make us hold. */
+export const KB_PING_MAX_CONCURRENT_BODIES = 8;
+
 /** The single request router for the receiver server (§2). */
 function createPingFetchHandler(
 	opts: PingReceiverOptions,
@@ -205,6 +208,7 @@ function createPingFetchHandler(
 	const nonceLedger = new NonceLedger(opts.dir);
 	const log = opts.log ?? (() => undefined);
 	const kick = opts.kick ?? defaultKick;
+	let reading = 0;
 	return async (request: Request): Promise<Response> => {
 		const path = new URL(request.url).pathname;
 		if (request.method === "GET" && path === "/kb/ping/health") {
@@ -220,7 +224,14 @@ function createPingFetchHandler(
 			log({ event: "ping-reject", repo: "", code: "body-too-large" });
 			return json(413, { error: "body-too-large" });
 		}
-		const rawBody = await readPingBodyBounded(request);
+		if (reading >= KB_PING_MAX_CONCURRENT_BODIES) return json(503, { error: "busy" });
+		reading += 1;
+		let rawBody: string | null;
+		try {
+			rawBody = await readPingBodyBounded(request);
+		} finally {
+			reading -= 1;
+		}
 		if (rawBody === null) {
 			log({ event: "ping-reject", repo: "", code: "body-too-large" });
 			return json(413, { error: "body-too-large" });
@@ -248,21 +259,11 @@ function createPingFetchHandler(
 /** Boot the receiver: 127.0.0.1 only, single route family (§2). */
 export function startPingReceiver(opts: PingReceiverOptions): PingReceiverHandle {
 	mkdirSync(dirname(pingQueuePaths(opts.dir).queueFile), { recursive: true });
-	const log = opts.log ?? (() => undefined);
 	const server = Bun.serve({
 		hostname: opts.hostname ?? "127.0.0.1",
 		port: opts.port ?? Number(process.env.ULTRATHINK_KB_PING_PORT ?? KB_PING_DEFAULT_PORT),
-		// Admit bodies well past the app cap so the handler's bounded reader
-		// (cancels at the cap) owns the 413 JSON + ping-reject log; the
-		// `error` handler below covers anything past even this ceiling.
-		maxRequestBodySize: KB_PING_MAX_BODY_BYTES + 1024 * 1024,
-		error: (error) => {
-			if (/413|body|too large|exceed|maximum|max.*size/i.test(error.message ?? "")) {
-				log({ event: "ping-reject", repo: "", code: "body-too-large" });
-				return json(413, { error: "body-too-large" });
-			}
-			return undefined;
-		},
+		// Above the app cap so near-cap bodies reach the bounded reader and get the JSON 413.
+		maxRequestBodySize: 2 * KB_PING_MAX_BODY_BYTES,
 		fetch: createPingFetchHandler(opts),
 	});
 	return { port: server.port ?? 0, stop: () => server.stop(true) };

@@ -159,7 +159,8 @@ const PATH_PATTERN = /(^|[^\w.@~+\\/-])((?:[a-z]:)?[\w.@~+-]*[\\/][\w.@~+\\/-]*)
  * The consuming `(^|[^\w-])` prefix replaces a negative lookbehind (the PATH_PATTERN note): lookbehind support
  * varies across engines and would throw at load where unsupported; the replacer below re-emits the prefix.
  */
-const FILE_PATTERN = /(^|[^\w-])([\w-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|sh|json|ya?ml|toml|md)\b)/g;
+const FILE_PATTERN =
+	/(^|[^\w-])([\w-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|sh|json|ya?ml|toml|md)\b)/g;
 /** A hexadecimal address with its `0x` prefix. */
 const PREFIXED_ADDRESS_PATTERN = /\b0x[0-9a-f]+\b/g;
 /** A bare hexadecimal address: eight or more hex digits holding at least one letter and one digit. */

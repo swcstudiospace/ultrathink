@@ -488,6 +488,7 @@ export type DaemonLogEvent =
 	/** KB ping failures (Phase 191 §5): apply failure, incident surfaced, or a receiver reject (separate process, same shape). */
 	| { event: "ping-apply-fail"; repo: string; error: string }
 	| { event: "ping-incident"; repo: string; error: string }
+	| { event: "ping-unwired"; repo: string; error: string }
 	| { event: "ping-reject"; repo: string; code: string }
 	| { event: "skip-locked"; dir: string; holder: string; nextRunAt: string }
 	| { event: "parked"; dir: string; reason: string; resume: string }
@@ -624,6 +625,8 @@ export class Daemon {
 	private pollTimer: NodeJS.Timeout | null = null;
 	private inFlight = false;
 	private pending = false;
+	/** A kick or ping (not a mere due interval) arrived mid-run. */
+	private retriggered = false;
 	private lastNotifySeenMs: number | null = null;
 	private deferred: NodeJS.Timeout[] = [];
 
@@ -748,6 +751,7 @@ export class Daemon {
 		}
 		if (this.inFlight) {
 			this.pending = true;
+			this.retriggered = true;
 			return;
 		}
 		this.defer();
@@ -769,7 +773,11 @@ export class Daemon {
 			this.kick("notify");
 			return this.runOnce();
 		}
-		if (notifyFresh) return this.runOnce();
+		if (notifyFresh) {
+			// The notify mtime is consumed here, so a mid-run ping must be remembered.
+			if (this.inFlight) this.kick("notify");
+			return this.runOnce();
+		}
 		if (state.nextRunAt === null) return null;
 		if (Date.parse(state.nextRunAt) > this.now().getTime()) return null;
 		return this.runOnce();
@@ -914,11 +922,15 @@ export class Daemon {
 			this.inFlight = false;
 		}
 		// Only after `inFlight` is cleared, or the follow-up would coalesce into itself.
+		const retriggered = this.retriggered;
+		this.retriggered = false;
 		if (this.pending) {
 			this.pending = false;
 			const parked = outcome.outcome === "failed" && (readDaemonState(this.dir)?.parked ?? false);
 			// Run the coalesced follow-up, but this call's caller observes THIS run's outcome.
 			if (!parked) await this.runOnce();
+			// A kick or ping unparks, the same as one arriving just after the park.
+			else if (retriggered) this.kick("coalesced");
 		}
 		return outcome;
 	}

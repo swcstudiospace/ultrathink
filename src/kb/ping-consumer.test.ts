@@ -413,8 +413,7 @@ describe("failure semantics (§5, offline equivalents)", () => {
 		const pointerBefore = readFileSync(join(dir, "generations", "pointer.json"));
 		const logs: { event: string; repo: string; error: string }[] = [];
 		const deps = {
-			log: (event: { event: "ping-apply-fail" | "ping-incident"; repo: string; error: string }) =>
-				logs.push(event),
+			log: (event: { event: string; repo: string; error: string }) => logs.push(event),
 			env: {},
 			repoRootFor: () => join(dir, ".kb-pings", "mirrors", "acme--widget"),
 			repoUrlFor: () => fixture.root,
@@ -614,7 +613,41 @@ describe("failure semantics (§5, offline equivalents)", () => {
 	});
 });
 
+describe("defaultGitRunner transports", () => {
+	test("an ext:: clone URL runs no command even when git config allows it", () => {
+		const dir = mkdtempSync(join(tmpdir(), "kb-ping-ext-"));
+		const marker = join(dir, "ran");
+		const overrides: Record<string, string> = {
+			GIT_CONFIG_COUNT: "1",
+			GIT_CONFIG_KEY_0: "protocol.ext.allow",
+			GIT_CONFIG_VALUE_0: "always",
+		};
+		const saved = Object.keys(overrides).map((key) => [key, process.env[key]] as const);
+		Object.assign(process.env, overrides);
+		try {
+			expect(() =>
+				defaultGitRunner.run(dir, ["clone", "--", `ext::touch ${marker}`, join(dir, "out")]),
+			).toThrow("not allowed");
+		} finally {
+			for (const [key, value] of saved) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		}
+		expect(existsSync(marker)).toBe(false);
+	});
+});
+
 describe("drainPingsIfWired with the real generation stack", () => {
+	test("an unconfigured embed endpoint is reported and leaves the ping queued", async () => {
+		const dir = freshKbDir();
+		enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "t0");
+		const logs: { event: string }[] = [];
+		const outcome = await drainPingsIfWired(dir, { log: (event) => logs.push(event), env: {} });
+		expect(outcome).toEqual({ status: "failed" });
+		expect(logs.map((event) => event.event)).toEqual(["ping-unwired"]);
+		expect(loadQueue(dir).find("acme/widget", fixture.shas.merge as string)?.status).toBe("queued");
+	});
 	const embed: EmbedClient = {
 		config: { url: "http://mini:5265", model: "mini-1" },
 		embedBatch: async (texts: string[]) => ({
