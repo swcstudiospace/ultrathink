@@ -729,6 +729,8 @@ describe("createGithub", () => {
 		const yes = { ok: true, reviewed: true } as const;
 		const no = { ok: true, reviewed: false } as const;
 		expect(reviewed([status("success", "Review completed")], "")).toEqual(yes);
+		expect(reviewed([status("success", "Review completed", "CodeRabbitAI[bot]")], "")).toEqual(yes);
+		expect(reviewed([], "abc\tCodeRabbitAI\tCOMMENTED\t5\n")).toEqual(yes);
 		expect(reviewed([status("success", "Review skipped")], "")).toEqual(no);
 		expect(reviewed([status("success", "Review completed", "mallory")], "")).toEqual(no);
 		expect(reviewed([], "abc\tcoderabbitai[bot]\tCOMMENTED\t120\n")).toEqual(yes);

@@ -74,6 +74,9 @@ describe("diff headers", () => {
 			...file("a/app.js b/app.js", "b/app.js", "+// one", "+++ b/elsewhere", "+eval(x)"),
 		].join("\n");
 		expect(parseDiffChangedFiles(diff)).toEqual(["my pkg/package.json", "café.js", "app.js"]);
+		// CRLF endings and a tab-terminated spaced path survive.
+		const crlf = [...file("a/my pkg/package.json b/my pkg/package.json", "b/my pkg/package.json\t\r", "+{}")].join("\n");
+		expect(parseDiffChangedFiles(crlf)).toEqual(["my pkg/package.json"]);
 		expect(parseDiffAddedLines(diff)).toEqual(
 			new Map([
 				["my pkg/package.json", new Set([1])],

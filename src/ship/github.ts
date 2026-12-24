@@ -795,7 +795,11 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 			const remoteSha = remote.stdout.split("\n")[0]?.split("\t")[0]?.trim();
 			if (remoteSha !== headSha)
 				return { ok: false, error: "remote branch kept: it moved past the merged head" };
-			return { ok: false, error: errorOf(r) };
+			// Still at the merged head: the first push failed transiently (e.g. network), so retry the lease delete once.
+			const retry = exec(["git", "push", `--force-with-lease=${ref}:${headSha}`, "origin", `:${ref}`], {
+				timeoutMs: LONG_TIMEOUT_MS,
+			});
+			return retry.exitCode === 0 ? { ok: true } : { ok: false, error: errorOf(retry) };
 		},
 		comment(number, body) {
 			const r = exec(["gh", "pr", "comment", String(number), "--body-file", "-"], { stdin: body });
@@ -982,7 +986,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					(o) =>
 						o !== undefined &&
 						/^coderabbit/i.test(str(o.context) ?? "") &&
-						Object.hasOwn(CODERABBIT_BOT_LOGINS, str(asObj(o.creator)?.login) ?? ""),
+						Object.hasOwn(CODERABBIT_BOT_LOGINS, (str(asObj(o.creator)?.login) ?? "").toLowerCase()),
 				);
 			const failedState = str(status?.state)?.toLowerCase();
 			if (failedState === "error" || failedState === "failure")
@@ -1007,7 +1011,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 				const [commit, login = "", state, bodyLength] = line.split("\t");
 				return (
 					commit === headSha &&
-					Object.hasOwn(CODERABBIT_BOT_LOGINS, login) &&
+					Object.hasOwn(CODERABBIT_BOT_LOGINS, login.toLowerCase()) &&
 					(state === "APPROVED" ||
 						((state === "COMMENTED" || state === "CHANGES_REQUESTED") && Number(bodyLength) > 0))
 				);

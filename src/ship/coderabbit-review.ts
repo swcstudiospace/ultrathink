@@ -109,7 +109,7 @@ export async function reviewWithCodeRabbit(input: {
 		return { ...base, status: "unverified", comments: [], error: threads.error, at: now() };
 	const comments = openCodeRabbitThreadComments(threads.threads);
 	if (head !== undefined) {
-		if (!head.ok) return { ...base, status: "unverified", comments, error: head.error, at: now() };
+		if (!head.ok) return { ...base, status: "unverified", comments: [], error: head.error, at: now() };
 		if (!head.reviewed) {
 			const error = "CodeRabbit has not finished reviewing this head";
 			return { ...base, status: "pending", comments, error, at: now() };

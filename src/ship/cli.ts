@@ -1830,6 +1830,9 @@ async function stepMerge(
 		});
 	let waiting = ship.waiting;
 	let delay = config.pollMs;
+	// Set when the no-CI clock could not be persisted this poll: stepMerge
+	// then fails visibly instead of waiting on a clock that was never recorded.
+	let ciClockWriteFailed = false;
 	// True while "no checks" may only mean GitHub has not registered them yet, or when that cannot be recorded.
 	const ciUnregistered = (headSha: string, checks: PrStatus["checks"]): boolean => {
 		const now = deps.now();
@@ -1842,12 +1845,14 @@ async function stepMerge(
 			// record back so persisted and in-memory state cannot diverge.
 			if (!writeShip(statePath, { waiting }, now)) {
 				waiting = previous;
+				ciClockWriteFailed = true;
 				return true;
 			}
 		}
 		return since !== undefined && now - since < NO_CHECKS_MIN_MS;
 	};
 	for (let polls = 1; ; polls++) {
+		ciClockWriteFailed = false;
 		const step = mergeOnce(
 			config,
 			github,
@@ -1859,6 +1864,7 @@ async function stepMerge(
 			ctx.approve,
 		);
 		const now = deps.now();
+		if (ciClockWriteFailed) return { ...stateWriteFailed(), merged: false };
 		if (step.kind === "merged") return finishMerge(ctx, github, ship, pr, step, now);
 		if (step.kind === "blocked") return blockMerge(ctx, github, ship, pr, step, now);
 		if (step.kind === "needs-approval")
@@ -4974,17 +4980,15 @@ async function main(): Promise<number> {
 	const stateDir = stateFile ? dirname(dirname(resolve(stateFile))) : defaultStateDir();
 	const configPaths = claudeConfigPaths(cwd);
 	// The loader skips a layer it cannot parse, which would drop that layer's opt-outs (autoMerge, deleteBranch).
-	// Only the winning (highest-precedence existing) layer is validated: an
-	// invalid layer a higher-precedence file shadows was previously ignored.
-	const winning = configPaths
+	// Every existing layer is validated: a shadowed invalid layer would
+	// otherwise be silently dropped by the loader while a higher layer wins.
+	for (const path of configPaths
 		.map((source) => (typeof source === "string" ? source : source.path))
-		.filter((path) => existsSync(path))
-		.at(-1);
-	if (winning !== undefined) {
+		.filter((path) => existsSync(path))) {
 		try {
-			JSON.parse(readFileSync(winning, "utf8"));
+			JSON.parse(readFileSync(path, "utf8"));
 		} catch (error) {
-			const message = `invalid config ${winning}: ${error instanceof Error ? error.message : String(error)}`;
+			const message = `invalid config ${path}: ${error instanceof Error ? error.message : String(error)}`;
 			process.stdout.write(`${JSON.stringify({ ok: false, error: message })}\n`);
 			return 1;
 		}

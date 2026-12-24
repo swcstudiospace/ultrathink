@@ -49,9 +49,9 @@ describe("reviewWithCodeRabbit", () => {
 		const result = await reviewWithCodeRabbit({
 			headSha: "abc",
 			reviewedHead: () => ({ ok: false, error: "gh: HTTP 502" }),
-			reviewThreads: () => ({ ok: true, threads: [] }),
+			reviewThreads: () => ({ ok: true, threads: [thread()] }),
 		});
-		expect(result).toMatchObject({ status: "unverified", error: "gh: HTTP 502" });
+		expect(result).toMatchObject({ status: "unverified", comments: [], error: "gh: HTTP 502" });
 	});
 
 	test("no open CodeRabbit findings passes with native verdict and no synthesized score", async () => {

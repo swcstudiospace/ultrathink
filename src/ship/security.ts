@@ -64,8 +64,9 @@ const C_ESCAPES: Record<string, string> = {
 	v: "\v",
 };
 
-/** Decodes a path git C-quoted (`"a\303\251\".js"`); octal escapes are raw UTF-8 bytes. */
+/** Decodes a path git C-quoted (`"a\303\251\".js"`); octal escapes are raw UTF-8 bytes. A value not ending in `"` is not a whole quoted path, so it is kept verbatim rather than dropping its last character. */
 function unquoteGitPath(quoted: string): string {
+	if (!quoted.endsWith('"')) return quoted;
 	const parts: Buffer[] = [];
 	for (const [, code, literal] of quoted.slice(1, -1).matchAll(/\\([0-7]{1,3}|.)|([^\\]+)/g)) {
 		if (literal !== undefined) parts.push(Buffer.from(literal));
@@ -82,8 +83,9 @@ function headerPath(line: string): string | undefined {
 	// part of the name). Without that terminator (older git, CRLF or a piped
 	// non-git diff) trailing whitespace is not part of a usable path, so it
 	// is trimmed or `package.json `-style names miss downstream matching.
-	const afterTab = line.slice(4).replace(/\t+$/, "");
-	const raw = /\t$/.test(line.slice(4)) ? afterTab : afterTab.replace(/[\s]+$/, "");
+	const body = line.slice(4).replace(/\r$/, "");
+	const afterTab = body.replace(/\t+$/, "");
+	const raw = /\t$/.test(body) ? afterTab : afterTab.replace(/[\s]+$/, "");
 	const path = raw.startsWith('"') ? unquoteGitPath(raw) : raw;
 	return path.startsWith("b/") ? path.slice(2) : undefined;
 }
