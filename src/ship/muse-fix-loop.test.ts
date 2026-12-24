@@ -418,6 +418,27 @@ describe("fixMuseFindings", () => {
 		expect(omp?.join(" ")).toContain("src/x.ts: unchecked input");
 	});
 
+	test("passes the OpenRouter key to a fallback fixer only, since no child inherits it", async () => {
+		const seen: [string, Record<string, string> | undefined][] = [];
+		const { run } = fixRun({ statusOut: " M src/x.ts\0", museExit: 1 });
+		const recording: Run = (argv, opts) => {
+			if (argv[0] === "env") seen.push([argv.includes("omp") ? "omp" : "muse", opts?.env]);
+			return run(argv, opts);
+		};
+		const saved = process.env.OPENROUTER_API_KEY;
+		process.env.OPENROUTER_API_KEY = "fallback-key";
+		try {
+			await fixMuseFindings({ ...input, run: recording });
+		} finally {
+			if (saved === undefined) delete process.env.OPENROUTER_API_KEY;
+			else process.env.OPENROUTER_API_KEY = saved;
+		}
+		expect(seen).toEqual([
+			["muse", undefined],
+			["omp", { OPENROUTER_API_KEY: "fallback-key" }],
+		]);
+	});
+
 	test("falls back to qwen when muse and omp both fail", async () => {
 		const { run, calls } = fixRun({ statusOut: " M src/x.ts\n", museExit: 1, ompExit: 1 });
 		const result = await fixMuseFindings({ ...input, run });
