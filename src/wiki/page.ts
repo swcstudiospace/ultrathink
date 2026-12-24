@@ -68,13 +68,20 @@ export function parsePageHeader(page: string): WikiPageHeader | null {
 	}
 }
 
-/** A rendered page split back into its header and the model's text. */
-export function parsePage(page: string): { header: WikiPageHeader; body: string } | null {
+/** A rendered page split back into its header, the model's text and its importers. */
+export function parsePage(
+	page: string,
+): { header: WikiPageHeader; body: string; usedBy: string[] } | null {
 	const header = parsePageHeader(page);
 	const start = page.indexOf(PROVENANCE);
 	const end = page.lastIndexOf(`\n\n${GENERATED}`);
 	if (header === null || start < 0 || end < start) return null;
-	return { header, body: page.slice(start + PROVENANCE.length, end).trim() };
+	const tail = page.slice(end + GENERATED.length + 2);
+	const files = tail.lastIndexOf("\n\n## Files\n");
+	const usedBy = [...tail.slice(0, Math.max(files, 0)).matchAll(/^- `([^`\n]+)`$/gm)].map(
+		(match) => match[1] as string,
+	);
+	return { header, body: page.slice(start + PROVENANCE.length, end).trim(), usedBy };
 }
 
 /** First prose line of a page body, for the index. */
