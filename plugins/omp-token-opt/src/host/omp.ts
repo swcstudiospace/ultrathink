@@ -100,10 +100,12 @@ export interface PiLike {
 function sessionIdFrom(event: unknown, ctx: unknown): string | undefined {
 	try {
 		const candidates: unknown[] = [];
-		const pushFields = (obj: unknown) => {
+		// F-7: only explicit session-id spellings count. A bare `id` is accepted solely directly
+		// under an explicit session object (session/newSession) - never under result/target/branch,
+		// whose ids are tool/entry ids and must not trigger a spurious sessionStart wipe.
+		const pushFields = (obj: unknown, allowBareId = false) => {
 			if (!obj || typeof obj !== "object") return;
 			const rec = obj as Record<string, unknown>;
-			// F-8: check every plausible omp spelling/nesting for a branch's new id, not only sessionId/session_id.
 			for (const key of [
 				"sessionId",
 				"session_id",
@@ -112,18 +114,18 @@ function sessionIdFrom(event: unknown, ctx: unknown): string | undefined {
 				"branchedSessionId",
 				"targetSessionId",
 				"target_session_id",
-				"id",
+				...(allowBareId ? ["id"] : []),
 			]) {
 				if (key in rec) candidates.push(rec[key]);
 			}
-			for (const key of ["session", "newSession", "branch", "result", "target"]) {
-				if (key in rec) pushFields(rec[key]);
+			for (const key of ["session", "newSession"]) {
+				if (key in rec) pushFields(rec[key], true);
 			}
 		};
 		pushFields(event);
 		if (ctx && typeof ctx === "object") {
 			const rec = ctx as Record<string, unknown>;
-			pushFields(rec.session);
+			pushFields(rec.session, true);
 			pushFields(rec.sessionManager);
 			for (const key of ["sessionId", "session_id"]) {
 				if (key in rec) candidates.push(rec[key]);
@@ -209,6 +211,22 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 		} else if (compactHandler) compactHandler();
 		else pendingBranch = {};
 	};
+	// F-8: replay whichever half of a queued branch the newly registered handler can take,
+	// in either registration order. An id-branch clears dedupe via compactHandler when only
+	// it is registered, and is kept for the later sessionStart replay.
+	const flushPendingBranch = () => {
+		if (pendingBranch === null) return;
+		if (pendingBranch.sessionId !== undefined) {
+			if (startHandler) {
+				const { sessionId } = pendingBranch;
+				pendingBranch = null;
+				startHandler({ sessionId });
+			} else if (compactHandler) compactHandler();
+		} else if (compactHandler) {
+			pendingBranch = null;
+			compactHandler();
+		}
+	};
 	const ensureBranchListener = () => {
 		if (branchRegistered) return;
 		branchRegistered = true;
@@ -229,11 +247,7 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 			pi.on("session_start", listener);
 			pi.on("session_switch", listener);
 			ensureBranchListener();
-			if (pendingBranch?.sessionId !== undefined) {
-				const { sessionId } = pendingBranch;
-				pendingBranch = null;
-				dispatchBranch(sessionId);
-			}
+			flushPendingBranch();
 		},
 		sessionCompact(handler) {
 			compactHandler = handler;
@@ -241,10 +255,7 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 			// /tree rewinds the conversation, so earlier results may be gone just as after compaction.
 			pi.on("session_tree", () => handler());
 			ensureBranchListener();
-			if (pendingBranch !== null && pendingBranch.sessionId === undefined) {
-				pendingBranch = null;
-				handler();
-			}
+			flushPendingBranch();
 		},
 		turnStart(handler) {
 			pi.on("turn_start", () => handler());

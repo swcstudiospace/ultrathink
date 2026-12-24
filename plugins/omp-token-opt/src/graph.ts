@@ -299,10 +299,15 @@ export async function runGraphify(
 		}
 	}
 	const killer = new AbortController();
-	const timer = setTimeout(() => killer.abort(), TIMEOUT_MS);
-	// F-6: latch only the first cap reason; a later cap during teardown must not re-attribute it.
+	// First stop wins (F-5/F-6): a cap latch or the timeout, whichever aborted the killer first.
+	let stopKind: "stdout" | "stderr" | "timeout" | null = null;
+	const timer = setTimeout(() => {
+		if (stopKind === null) stopKind = "timeout";
+		killer.abort();
+	}, TIMEOUT_MS);
 	let capReason: "stdout" | "stderr" | null = null;
 	const latchCap = (reason: "stdout" | "stderr") => {
+		if (stopKind === null) stopKind = reason;
 		if (capReason === null) capReason = reason;
 		killer.abort();
 	};
@@ -321,24 +326,26 @@ export async function runGraphify(
 			readCapped(proc.stderr, CAP, () => latchCap("stderr")),
 		]);
 		const exited = await proc.exited;
-		const capStopped = capReason !== null;
-		// F-5/F-6: only the latched stdout cap, stopped by our own killer (SIGTERM, the abort
-		// signal), is a truncated success. Any other signal death (crash/SIGKILL/timeout) or a
-		// stderr-first cap stays a failure instead of being masked as exit 0.
+		// F-5: only a stdout cap that was the FIRST stop (ahead of timeout/external abort) is a
+		// truncated success. No signalCode check: whether it reads SIGTERM at this instant races
+		// proc.exited, and a natural exit 0 at the cap is already 0 below.
 		const exitCode =
-			capReason === "stdout" &&
-			killer.signal.aborted &&
-			proc.signalCode === "SIGTERM" &&
-			!signal?.aborted
-				? 0
-				: exited;
+			stopKind === "stdout" && !signal?.aborted ? 0 : exited;
 		const combined =
 			stderr.length > 0 ? `${stdout}${stdout.length > 0 ? "\n" : ""}${stderr}` : stdout;
-		const truncated = capStopped || combined.length > CAP;
+		// F-6: truncated only when a per-stream cap actually latched, never from the stdout+stderr sum.
+		const truncated = capReason !== null;
 		const suffix = "\n[graphify: output truncated]";
-		const text = !truncated
-			? combined
-			: `${combined.slice(0, Math.max(0, CAP - suffix.length))}${suffix}`;
+		let text = combined;
+		if (truncated) {
+			// Trim stdout only; keep the stderr segment intact ahead of the suffix where it fits.
+			const tail = stderr.length > 0 ? `${stdout.length > 0 ? "\n" : ""}${stderr}` : "";
+			const room = Math.max(0, CAP - suffix.length - tail.length);
+			text =
+				tail.length <= CAP - suffix.length
+					? `${stdout.slice(0, room)}${tail}${suffix}`
+					: `${combined.slice(0, Math.max(0, CAP - suffix.length))}${suffix}`;
+		}
 		if (exitCode === 0 && useCache && !truncated) {
 			remember(key, text);
 			if (l2) writeL2(l2, key, text);
@@ -356,7 +363,7 @@ export async function runGraphify(
 				ms: elapsed(started),
 			};
 		}
-		if (killer.signal.aborted && !signal?.aborted) {
+		if (stopKind === "timeout" && !signal?.aborted) {
 			return {
 				text: "graphify timed out after 20s",
 				exitCode: 124,

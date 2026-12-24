@@ -154,8 +154,11 @@ export function headTail(text: string, cap: number): string {
 	if (text.length <= safeCap) return text;
 	const markerLen = `\n… omitted ${text.length} chars …\n`.length;
 	if (safeCap < markerLen) return text.slice(0, safeCap);
-	const headLen = Math.floor(safeCap * 0.6);
-	const tailLen = safeCap - headLen;
+	// The marker is part of the cap (F-2): head+tail get only what remains after it.
+	// markerLen is sized with the full text length, an upper bound on the omitted digit count.
+	const payload = safeCap - markerLen;
+	const headLen = Math.floor(payload * 0.6);
+	const tailLen = payload - headLen;
 	let headEnd = headLen;
 	let tailStart = text.length - tailLen;
 	// A slice can split a surrogate pair at the cut; drop the orphan half so neither side carries a lone surrogate.

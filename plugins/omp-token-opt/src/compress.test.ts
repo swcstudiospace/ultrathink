@@ -34,14 +34,13 @@ describe("shrinkToolText", () => {
 		const varied = (lines: number): string =>
 			Array.from({ length: lines }, (_, i) => `row ${i} value ${(i * 7919) % 10007}`).join("\n");
 
-		test("custom cap keeps exactly cap chars split 60/40 around the marker", () => {
+		test("custom cap keeps output within cap including the marker (F-2)", () => {
 			const text = varied(300);
 			expect(text.length).toBeGreaterThan(4000);
 			const out = shrinkToolText(text, 500);
-			const omitted = text.length - 500;
-			expect(out.text).toBe(
-				`${text.slice(0, 300)}\n… omitted ${omitted} chars …\n${text.slice(-200)}`,
-			);
+			expect(out.text.length).toBeLessThanOrEqual(500);
+			expect(out.text).toContain("\n… omitted ");
+			expect(out.text.startsWith(text.slice(0, 10))).toBe(true);
 			expect(out.saved).toBe(out.baseline - out.current);
 			expect(out.saved).toBeGreaterThan(0);
 		});
@@ -95,12 +94,12 @@ describe("shrinkToolText", () => {
 		const text = "\u2069".repeat(300) + "a".repeat(300) + "b".repeat(300);
 		const out = shrinkToolText(text, 500).text;
 		const omitted = Number(out.match(/omitted (\d+) chars/)?.[1] ?? -1);
-		expect(omitted).toBe(400);
+		expect(omitted).toBe(417);
 		// One stray PDI inside the retained head after 299 copied chars is likewise not omitted.
 		const text2 = "a".repeat(299) + "\u2069".repeat(50) + "c".repeat(451);
 		const out2 = shrinkToolText(text2, 500).text;
 		const omitted2 = Number(out2.match(/omitted (\d+) chars/)?.[1] ?? -1);
-		expect(omitted2).toBe(300);
+		expect(omitted2).toBe(317);
 	});
 
 	test("balanceDirectionalIsolates stays within maxLen when a trailing PDI is trimmed (F-5)", () => {
@@ -115,6 +114,14 @@ describe("shrinkToolText", () => {
 		expect(headTail(text, -1)).toBe("");
 		expect(headTail(text, 5)).toBe("xxxxx");
 		expect(headTail(text, 5).length).toBeLessThanOrEqual(5);
+	});
+
+	test("headTail output never exceeds cap for marker-sized caps (F-2)", () => {
+		const text = "x".repeat(10000);
+		for (const cap of [30, 100, 500, 6000]) {
+			expect(headTail(text, cap).length).toBeLessThanOrEqual(cap);
+		}
+		expect(headTail(text, 100)).toContain("… omitted");
 	});
 
 	test("a cap below 4000 applies to results shorter than 4000 chars", () => {

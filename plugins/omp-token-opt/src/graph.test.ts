@@ -78,6 +78,45 @@ describe("runGraphify", () => {
 		}
 	});
 
+	test("a stdout-cap abort converts to exit 0 with capped text (F-5)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "graphify-stdout-cap-"));
+		const binDir = join(root, "bin");
+		mkdirSync(binDir);
+		const script = join(binDir, "graphify");
+		writeFileSync(script, `#!/bin/sh\nhead -c 9000 /dev/zero | tr '\\0' 'a'\nsleep 5\n`);
+		chmodSync(script, 0o755);
+		try {
+			setGraphifyBinForTests(script);
+			const result = await runGraphify(root, ["explain", "big"]);
+			expect(result.exitCode).toBe(0);
+			expect(result.text.length).toBeLessThanOrEqual(8000);
+			expect(result.text).toContain("[graphify: output truncated]");
+		} finally {
+			setGraphifyBinForTests(null);
+		}
+	});
+
+	test("combined stdout+stderr over CAP with neither capped is not truncated (F-6)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "graphify-combined-"));
+		const binDir = join(root, "bin");
+		mkdirSync(binDir);
+		const script = join(binDir, "graphify");
+		writeFileSync(
+			script,
+			`#!/bin/sh\nhead -c 5000 /dev/zero | tr '\\0' 'a'\nhead -c 5000 /dev/zero | tr '\\0' 'e' >&2\nexit 0\n`,
+		);
+		chmodSync(script, 0o755);
+		try {
+			setGraphifyBinForTests(script);
+			const result = await runGraphify(root, ["explain", "both"]);
+			expect(result.exitCode).toBe(0);
+			expect(result.text).not.toContain("[graphify: output truncated]");
+			expect(result.text.length).toBe(10001);
+		} finally {
+			setGraphifyBinForTests(null);
+		}
+	});
+
 	test("missing graph.json with override unset does not spawn; a set override still spawns", async () => {
 		const root = mkdtempSync(join(tmpdir(), "graphify-miss-"));
 		const binDir = join(root, "bin");

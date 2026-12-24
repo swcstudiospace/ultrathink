@@ -1453,6 +1453,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	/** One `rtk gain` at a time; hook-driven calls are rate limited and a skipped one schedules a trailing read, /token-status forces a fresh read. */
 	const refreshRtkDelta = createTrailingRefresh(readRtkDelta, RTK_REFRESH_MIN_MS);
 	const seenResults = new Map<string, BoundedSet>();
+	/** Hashes of text this core's own read_span emitted (F-12 provenance): only these skip the toolResult pass. */
+	const ownSpanEmissions = new BoundedSet(SEEN_MAX_ENTRIES);
+	const spanEmissionHash = (text: string): string =>
+		createHash("sha256").update(text).digest("hex");
 	// Per instance: a subagent session mounts its own core and must not touch this one's archive.
 	const skimArchive = new SkimArchive();
 	let turnStartedAt: number | null = null;
@@ -1471,7 +1475,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	function beginSession(event: SessionStartEvent): void {
 		prefixHash = null;
 		toolsHash = null;
-		seenResults.clear();
+		// Drop only this session's dedupe set (F-9): switching back to an earlier session keeps its own.
+		seenResults.delete(sessionIdOf(event));
 		skimArchive.clear();
 		budget = openBudget();
 		try {
@@ -1600,13 +1605,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		} else trySpendBudget(emittedText);
 	}
 
-	/** Single booking helper for read_span emissions (F-3): first and repeated spans share it, so booking/spend cannot drift or double-charge. */
+	/** Single booking helper for read_span emissions (F-3/F-10): bookTelescoped guards every step and spends exactly once internally, so no fallback spend here (a catch-retry could double-charge). */
 	function bookSpanEmission(baseline: number, normalizedTokens: number, emittedText: string): void {
-		try {
-			bookTelescoped(baseline, normalizedTokens, emittedText);
-		} catch {
-			trySpendBudget(emittedText);
-		}
+		bookTelescoped(baseline, normalizedTokens, emittedText);
 	}
 
 	function capNow(): number {
@@ -1834,7 +1835,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		subject: string,
 		hashText?: string,
 	): string | null {
-		if (text.length <= DEDUPE_MIN_CHARS) return null;
+		// Small results are still recorded (below) so a later identical one is known;
+		// only the pointer is size-gated for generic tools. read_span passes hashText and
+		// always gets loop protection, even for spans at/under the cap (F-3).
 		const sessionId = activeSession();
 		let seen = seenResults.get(sessionId);
 		if (!seen) {
@@ -1852,6 +1855,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			seen.add(hash);
 			return null;
 		}
+		if (text.length <= DEDUPE_MIN_CHARS && hashText === undefined) return null;
 		// Name the call so the model can re-run it after the original result left its context.
 		const named = flags.normalizeOutput ? normalizeBounded(subject, capNow()) : subject;
 		const slice = graphemeSafeSlice(named, 80);
@@ -1961,35 +1965,33 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const checkedSpan = flags.normalizeOutput ? normalizeCheckedBounded(text, spanCap) : null;
 				const normalized = checkedSpan ? checkedSpan.text : text;
 				const cappedLines = normalized.split("\n").slice(0, 200).join("\n");
-				// headTail adds its omitted-chars marker on top of the length it is given, so leave room for it.
-				const cutCap = Math.max(0, spanCap - 64);
+				// headTail/shrinkToolText now budget the marker inside the cap (F-2/F-11): no reserve needed.
 				const capLong = (s: string): string =>
-					s.length <= spanCap ? s : cutCap > 0 ? headTail(s, cutCap) : s.slice(0, spanCap);
+					s.length <= spanCap ? s : headTail(s, spanCap);
 				const shrunkSpan =
-					cappedLines.length > spanCap
-						? cutCap > 0
-							? shrinkToolText(cappedLines, cutCap).text
-							: cappedLines.slice(0, spanCap)
-						: cappedLines;
+					cappedLines.length > spanCap ? shrinkToolText(cappedLines, spanCap).text : cappedLines;
 				// shrinkToolText can return its input unchanged (e.g. editable-source/diff/hashline spans) and the finalize pass is a no-op when normalizeOutput is off, so enforce the cap directly: a long-line span must never bypass the tool-result cap just because it skips the tool_result pipeline.
 				const hardCapped = capLong(shrunkSpan);
 				const finalized = finalizeAlreadyNormalized(hardCapped, spanCap);
 				const capped = capLong(finalized);
 				// A span still in context is not sent again: without this, a loop of identical read_span calls re-emits elided output each time.
-				// F-2: hash path+start+end+uncapped span, not the capped text, so distinct spans that cap to identical output are not false repeats.
+				// F-4: hash the bounded emitted text (plus span identity and uncapped length), never the
+				// uncapped span - changed-beyond-cap content that emits identical capped text is a repeat.
 				const pointer = repeatPointer(
 					"read_span",
 					capped,
 					path,
-					`${path}\0${start}\0${end}\0${text}`,
+					`${path}\0${start}\0${end}\0${capped}\0${text.length}`,
 				);
 				if (pointer !== null) {
 					const gated = flags.normalizeOutput
 						? finalizeNormalized(normalizeBounded(pointer, spanCap), spanCap)
 						: pointer;
 					bookSpanEmission(estimateTokens(capped), estimateTokens(capped), gated);
+					ownSpanEmissions.add(spanEmissionHash(gated));
 					return { content: [{ type: "text", text: gated }] };
 				}
+				ownSpanEmissions.add(spanEmissionHash(capped));
 				// Book exactly once through the shared helper (F-3), so capNow() tiers actually tighten.
 				bookSpanEmission(
 					estimateTokens(text),
@@ -2125,7 +2127,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	});
 	// Compaction drops earlier results from the model's context, so "repeated result omitted" would point at content it no longer has.
 	host.on("sessionCompact", () => {
-		seenResults.clear();
+		// Only the active session lost results from context (F-9); other sessions keep their sets.
+		seenResults.delete(activeSession());
 	});
 
 	host.on("turnStart", () => {
@@ -2214,8 +2217,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		try {
 			if (event.toolName === "bash") void refreshRtkDelta();
 			if (event.isError) return undefined;
-			// read_span has already normalized, capped and booked its own output; a second pass would elide or dedupe the span the model asked back.
-			if (event.toolName === "read_span") return undefined;
+			// Our own read_span already normalized, capped and booked its output; a second pass would
+			// elide/dedupe the span asked back. Provenance (F-12): skip only when the delivered text
+			// hashes to an emission this core recorded - a foreign tool named read_span is processed.
+			if (
+				event.toolName === "read_span" &&
+				ownSpanEmissions.has(spanEmissionHash(event.texts.join("\n")))
+			)
+				return undefined;
 			// A host that cannot apply a replacement gets none, and no saving is booked for one.
 			if (!caps.rewriteToolResult) return undefined;
 			const texts = event.texts;
@@ -2365,16 +2374,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					// F-1: close with the final normalize pass (re-shrinking inside if it expands
 					// past cap) instead of emitting balance-inserted PDIs unscanned.
 					const emitted = finalizeAlreadyNormalized(out, cap);
-					try {
-						bookTelescoped(
-							estimateTokens(raw),
-							checkedNorm.preCapped ? estimateTokens(raw) : estimateTokens(normalized),
-							emitted,
-						);
-					} catch {
-						// Same F-1 contract as read_span: spend only if booking faulted pre-spend.
-						trySpendBudget(emitted);
-					}
+					// bookTelescoped spends exactly once and never throws (F-10): no fallback spend.
+					bookTelescoped(
+						estimateTokens(raw),
+						checkedNorm.preCapped ? estimateTokens(raw) : estimateTokens(normalized),
+						emitted,
+					);
 					return { text: emitted };
 				} catch (err) {
 					// F-10: distinguishable marker plus a warning, never a silent empty result.
