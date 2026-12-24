@@ -2,6 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 import { existsSync } from "node:fs";
 import { ROOT_TAGS, type UpliftDecision, type UpliftState } from "../types.ts";
+import { grokUserQuery } from "./skill.ts";
 
 const ALREADY_TAGS = [...ROOT_TAGS, "uplifted", "ultrathink"] as const;
 const ALREADY_ROOTS: Record<string, true> = Object.fromEntries(
@@ -216,15 +217,18 @@ export function decideUplift(
 		return { action: "skip", reason: "steer" };
 	}
 
-	const { text, force, raw } = stripPrefix(event.text);
-	if (!text) return { action: "skip", reason: "empty" };
+	// Grok wraps what the user typed in <user_query>: the rules read the typed text, the whole prompt is what gets planned.
+	const wrapped = grokUserQuery(event.text);
+	const { text: typed, force, raw } = stripPrefix(wrapped ?? event.text);
+	if (!typed) return { action: "skip", reason: "empty" };
+	const text = wrapped === undefined ? typed : event.text.trim();
 	if (raw) return { action: "passthrough", text };
 
 	// `uplift:` is the user overriding the guards: a command-shaped or already-uplifted prompt is redone on request.
 	if (!force) {
 		if (isCommandPrompt(text)) return { action: "skip", reason: "command" };
-		if (isAlreadyUplifted(text)) return { action: "skip", reason: "already-uplifted" };
-		if (referencesPlannedGraph(text)) return { action: "skip", reason: "graph-reference" };
+		if (isAlreadyUplifted(typed)) return { action: "skip", reason: "already-uplifted" };
+		if (referencesPlannedGraph(typed)) return { action: "skip", reason: "graph-reference" };
 	}
 
 	if (state.skipOnce) {
@@ -236,7 +240,7 @@ export function decideUplift(
 	// uplift.maxChars: an over-long prompt is never sent to a provider, and `uplift:` does not lift the limit.
 	if (state.maxChars && text.length > state.maxChars)
 		return { action: "skip", reason: "over-max-chars" };
-	if (isTrivial(text) && !force && state.skipTrivial !== false) {
+	if (isTrivial(typed) && !force && state.skipTrivial !== false) {
 		return { action: "skip", reason: "trivial" };
 	}
 	return { action: "uplift", text };
