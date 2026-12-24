@@ -10,6 +10,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type LockOptions, withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import {
+	anchorKeyForStateDir,
+	sealForRecordWithKey,
+	stemOfPath,
+	verifyOriginSealWithKey,
+} from "../claude/origin-seal.ts";
+import {
 	CLI_LOCK,
 	type LastLockOptions,
 	lastRefreshMessage,
@@ -78,13 +84,20 @@ export function recordAnswers(
 				now,
 			);
 			const xmlPath = statePath.replace(/\.json$/, ".xml");
-			const currentXml = existsSync(xmlPath) ? readFileSync(xmlPath, "utf8") : record.result.xml;
+			const stem = stemOfPath(statePath);
+			const anchorKey = anchorKeyForStateDir(dirname(dirname(statePath)));
+			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
+			// The seal does not cover the companion file, so a record about to be resealed never takes its content.
+			const currentXml =
+				!verified && existsSync(xmlPath) ? readFileSync(xmlPath, "utf8") : record.result.xml;
 			const xml = injectClarificationsXml(currentXml, list).trimEnd();
 			const next: SessionRecord = {
 				...record,
 				result: { ...record.result, xml },
 				clarifications: list,
 			};
+			// Re-stamp only over a record that verified; anything else stays unverified.
+			if (verified) next.originSeal = sealForRecordWithKey(anchorKey, next, stem);
 			writeFileAtomic(statePath, `${JSON.stringify(next, null, 2)}\n`);
 			writeFileAtomic(xmlPath, `${xml}\n`);
 			const warning = mirrorLast(statePath, next, lastLock);
