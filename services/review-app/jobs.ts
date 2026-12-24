@@ -71,7 +71,7 @@ function isRetryable(error: unknown): boolean {
 }
 
 export function createIngestionService(deps: IngestionDeps): {
-	runOnce(limit?: number): Promise<IngestionSummary>;
+	runOnce(limit?: number, signal?: AbortSignal): Promise<IngestionSummary>;
 	reconcileOnce(): Promise<ReconcileSummary>;
 } {
 	const now = deps.now ?? Date.now;
@@ -102,13 +102,18 @@ export function createIngestionService(deps: IngestionDeps): {
 		state: "cancelled" | "superseded" | "needs_human" | "terminal_failed",
 		reason: string,
 		at: number,
-	): void {
-		deps.store.transitionJob(job.id, state, {
-			terminalReason: reason,
-			now: at,
-			eventKind: "ingestion.terminal",
-			eventDetail: reason,
-		});
+	): boolean {
+		return deps.store.transitionJobIf(
+			job.id,
+			{ state: "leased", leaseOwner: owner, leaseToken: job.leaseToken, now: now() },
+			state,
+			{
+				terminalReason: reason,
+				now: at,
+				eventKind: "ingestion.terminal",
+				eventDetail: reason,
+			},
+		);
 	}
 
 	async function processJob(
@@ -153,12 +158,17 @@ export function createIngestionService(deps: IngestionDeps): {
 				job.prNumber,
 				token.token,
 			);
-			deps.store.transitionJob(job.id, "reviewing", {
-				now: at,
-				eventKind: "ingestion.verified",
-				eventDetail: `files ${files.length} fork=${pr.fork} base ${pr.baseSha}`,
-			});
-			return "verified";
+			const moved = deps.store.transitionJobIf(
+				job.id,
+				{ state: "leased", leaseOwner: owner, leaseToken: job.leaseToken, now: now() },
+				"reviewing",
+				{
+					now: at,
+					eventKind: "ingestion.verified",
+					eventDetail: `files ${files.length} fork=${pr.fork} base ${pr.baseSha}`,
+				},
+			);
+			return moved ? "verified" : "terminal";
 		} catch (error) {
 			if (error instanceof RepoConfigError) {
 				finish(job, "needs_human", "invalid_repo_config", at);
@@ -171,7 +181,7 @@ export function createIngestionService(deps: IngestionDeps): {
 						state: "leased",
 						leaseOwner: owner,
 						leaseToken: job.leaseToken,
-						now: at,
+						now: now(),
 					},
 					"queued",
 					{
@@ -190,10 +200,10 @@ export function createIngestionService(deps: IngestionDeps): {
 	}
 
 	return {
-		async runOnce(limit = 10): Promise<IngestionSummary> {
+		async runOnce(limit = 10, signal?: AbortSignal): Promise<IngestionSummary> {
 			const summary: IngestionSummary = { claimed: 0, verified: 0, terminal: 0, requeued: 0 };
 			const processed = new Set<string>();
-			for (let i = 0; i < limit; i += 1) {
+			for (let i = 0; i < limit && !signal?.aborted; i += 1) {
 				const at = now();
 				const job = deps.store.claimNextJob(owner, INGEST_LEASE_MS, at, [...processed]);
 				if (!job) break;

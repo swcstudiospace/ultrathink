@@ -824,7 +824,11 @@ export function createDispatchService(deps: DispatchDeps): {
 		job: ReviewJob,
 		openCheckRunId: number | undefined,
 	): Promise<"terminal" | "requeued"> {
-		const superseded = deps.store.getJob(job.id)?.state === "superseded";
+		const current = deps.store.getJob(job.id);
+		const superseded = current?.state === "superseded";
+		const leasedToOther =
+			current?.state === "leased" &&
+			(current.leaseOwner !== owner || current.leaseToken !== (job.leaseToken ?? null));
 		deps.store.appendJobEvent(job.id, "dispatch.lease_lost", "stopped without publishing", now());
 		if (superseded && openCheckRunId !== undefined) {
 			try {
@@ -838,7 +842,7 @@ export function createDispatchService(deps: DispatchDeps): {
 				deps.store.appendJobEvent(job.id, "dispatch.lease_lost", failureDetail(error), now());
 			}
 		}
-		return superseded ? "terminal" : "requeued";
+		return superseded || leasedToOther ? "terminal" : "requeued";
 	}
 
 	async function processJob(
@@ -870,12 +874,20 @@ export function createDispatchService(deps: DispatchDeps): {
 					summary: "The pull request head moved or the PR closed before review ran.",
 					conclusion: "action_required",
 				});
-				deps.store.transitionJob(job.id, "superseded", {
-					terminalReason: "head_moved_before_dispatch",
-					now: at,
-					eventKind: "dispatch.terminal",
-					eventDetail: "head_moved_before_dispatch",
-				});
+				if (
+					!deps.store.transitionJobIf(
+						job.id,
+						{ state: "leased", leaseOwner: owner, leaseToken: job.leaseToken, now: now() },
+						"superseded",
+						{
+							terminalReason: "head_moved_before_dispatch",
+							now: at,
+							eventKind: "dispatch.terminal",
+							eventDetail: "head_moved_before_dispatch",
+						},
+					)
+				)
+					throw new LeaseLostError();
 				return "terminal";
 			}
 			// One base-branch config snapshot governs this job: it is loaded once here,
@@ -906,12 +918,20 @@ export function createDispatchService(deps: DispatchDeps): {
 					summary: "The base-branch review config is invalid.",
 					conclusion: "action_required",
 				});
-				deps.store.transitionJob(job.id, "needs_human", {
-					terminalReason: "invalid_repo_config",
-					now: at,
-					eventKind: "dispatch.terminal",
-					eventDetail: "invalid_repo_config",
-				});
+				if (
+					!deps.store.transitionJobIf(
+						job.id,
+						{ state: "leased", leaseOwner: owner, leaseToken: job.leaseToken, now: now() },
+						"needs_human",
+						{
+							terminalReason: "invalid_repo_config",
+							now: at,
+							eventKind: "dispatch.terminal",
+							eventDetail: "invalid_repo_config",
+						},
+					)
+				)
+					throw new LeaseLostError();
 				return "terminal";
 			}
 			const modelSelection = modelSelectionOf(repoConfig);
@@ -995,19 +1015,33 @@ export function createDispatchService(deps: DispatchDeps): {
 				});
 				if (isEmpty) {
 					requireLease(job.id);
-					deps.store.completeReviewJob(job.id, {
-						score: null,
-						checkRunId: failedCheckRunId,
-						now: at,
-						eventDetail: "empty diff; no score claimed",
-					});
-				} else {
-					deps.store.transitionJob(job.id, "needs_human", {
-						terminalReason: outcome.failureClass,
-						now: at,
-						eventKind: "dispatch.terminal",
-						eventDetail: outcome.failureClass,
-					});
+					if (
+						!deps.store.completeReviewJobIf(
+							job.id,
+							{ state: "leased", leaseOwner: owner, leaseToken: job.leaseToken, now: now() },
+							{
+								score: null,
+								checkRunId: failedCheckRunId,
+								now: at,
+								eventDetail: "empty diff; no score claimed",
+							},
+						)
+					)
+						throw new LeaseLostError();
+				} else if (
+					!deps.store.transitionJobIf(
+						job.id,
+						{ state: "leased", leaseOwner: owner, leaseToken: job.leaseToken, now: now() },
+						"needs_human",
+						{
+							terminalReason: outcome.failureClass,
+							now: at,
+							eventKind: "dispatch.terminal",
+							eventDetail: outcome.failureClass,
+						},
+					)
+				) {
+					throw new LeaseLostError();
 				}
 				return "terminal";
 			}
@@ -1069,16 +1103,8 @@ export function createDispatchService(deps: DispatchDeps): {
 				current.state === "leased" &&
 				current.leaseOwner === owner &&
 				current.leaseToken === (job.leaseToken ?? null);
-			let stillHolds = tokenHeld && (current.leaseExpiresAt ?? 0) > now();
-			let revived = false;
-			if (tokenHeld && !stillHolds) {
-				// The lease merely expired and nobody reclaimed it: renew it so the
-				// retry below transitions the job with its backoff hold instead of
-				// leaving it leased-expired and immediately reclaimable.
-				revived = deps.store.heartbeatJob(job.id, owner, DISPATCH_LEASE_MS, now(), job.leaseToken ?? null);
-				stillHolds = revived;
-			}
-			if (!stillHolds || (error instanceof LeaseLostError && !revived)) {
+			const stillHolds = tokenHeld && (current.leaseExpiresAt ?? 0) > now();
+			if (!stillHolds) {
 				return abandon(job, scorePublished ? undefined : checkRunId);
 			}
 			if (job.attempts < MAX_DISPATCH_ATTEMPTS) {

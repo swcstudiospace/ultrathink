@@ -201,6 +201,13 @@ describe("review store", () => {
 			expect(s.claimNextJob("ingestion", 1000, 9000)).toBeNull();
 			expect(s.claimGateReadyJob("merge-main", 1000, 9000)).toBeNull();
 			expect(s.claimReviewingJob("dispatch-main", 1000, 9000)).toMatchObject({ id, attempts: 2 });
+			// Restarted holder with a different owner identity still reclaims the expired
+			// same-stage lease, and an expired lease cannot be revived by heartbeat.
+			expect(s.heartbeatJob(id, "dispatch-main", 1000, 10_001, s.getJob(id)?.leaseToken)).toBe(false);
+			expect(s.claimReviewingJob("dispatch-restarted", 1000, 10_001)).toMatchObject({
+				id,
+				leaseOwner: "dispatch-restarted",
+			});
 			s.transitionJob(id, "gate_ready", { now: 9100, eventKind: "t", eventDetail: "t" });
 			expect(s.claimGateReadyJob("merge-main", 1000, 9200)).toMatchObject({ id, attempts: 1 });
 			expect(s.claimNextJob("ingestion", 1000, 20_000)).toBeNull();
