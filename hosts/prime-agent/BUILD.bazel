@@ -8,7 +8,7 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 py_library(
     name = "prime_agent",
-    srcs = ["src/ultrathink/__init__.py"],
+    srcs = glob(["src/ultrathink/**/*.py"]),
     imports = ["src"],
     visibility = ["//visibility:public"],
 )
@@ -34,6 +34,8 @@ sh_test(
         ":SKILL.md",
         ":bridge_test.py",
         ":prime_agent",
+        "//:MODULE.bazel",
+        "//:bazel/copy_runfiles.py",
         "//:prime_agent_bridge_data",
     ],
 )

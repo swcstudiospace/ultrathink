@@ -5,7 +5,7 @@
 # included, so the runfiles are copied as real files first: it then reads
 # only what the target declares.
 set -euo pipefail
+SRC_ROOT="$TEST_SRCDIR/$TEST_WORKSPACE"
 WORK="$TEST_TMPDIR/bridge"
-mkdir -p "$WORK"
-(cd "$TEST_SRCDIR/$TEST_WORKSPACE" && tar -h -cf - .) | (cd "$WORK" && tar -xf -)
+python3 "$SRC_ROOT/bazel/copy_runfiles.py" "$SRC_ROOT" "$WORK"
 exec python3 "$WORK/hosts/prime-agent/bridge_test.py"

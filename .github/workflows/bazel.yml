@@ -16,6 +16,8 @@ concurrency:
 jobs:
   bazel:
     name: Build and test with Bazel
+    # Like every workflow here, fork PRs do not run: the tests execute PR code
+    # with network access. Their changes get Bazel CI on the push to main.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -31,25 +33,17 @@ jobs:
           bazelisk-cache: true
           repository-cache: true
 
-      - name: Resolve the module lockfile
+      # .bazelrc sets --lockfile_mode=error, so this fails on a missing or stale
+      # MODULE.bazel.lock without rewriting it.
+      - name: Check the module lockfile
         run: |
-          set -euo pipefail
-          bazel mod deps --lockfile_mode=update
-          if [ -n "$(git status --porcelain -- MODULE.bazel.lock)" ]; then
-            echo "::error file=MODULE.bazel.lock::MODULE.bazel.lock is missing or stale. Run 'bazel mod deps --lockfile_mode=update' locally and commit the result."
+          bazel mod deps || {
+            echo "::error file=MODULE.bazel.lock::Run 'bazel mod deps --lockfile_mode=update' locally and commit MODULE.bazel.lock."
             exit 1
-          fi
+          }
 
       - name: Build
         run: bazel build //... --config=ci
 
       - name: Test
         run: bazel test //... --config=ci
-
-      - name: Keep the resolved lockfile
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: MODULE.bazel.lock
-          path: MODULE.bazel.lock
-          if-no-files-found: ignore

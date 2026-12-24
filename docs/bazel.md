@@ -28,9 +28,13 @@ bazel test //...
 Personal flags, such as a remote cache, go in `user.bazelrc` at the repository root. It is read when present
 and must not be committed.
 
-The Bun wrapper targets (`//:bun_test_*`) need network access or a warm Bun cache for `bun install`. On
-linux x86_64 they run the Bun release pinned in `MODULE.bazel`; other hosts need a `bun` binary on the machine
-(found on `PATH`, in `$HOME/.bun/bin`, `/usr/local/bin` or `/data/dev/bun/bin`).
+The Bun wrapper targets (`//:bun_test_*`) need `python3`, and network access or a warm Bun cache for
+`bun install`. They run the Bun release pinned in `MODULE.bazel`, which is linux x86_64 only; Bazel skips
+them on other hosts, where `bun run test` runs the same suites.
+
+`//:bun_tree` leaves out the local secrets and state that `.gitignore` lists. When you add such a file to
+`.gitignore`, add it to the excludes too. A new package must add its own tree to `//:bun_tree`; the wrapper
+fails and names the package until it does.
 
 ## Add a target
 
@@ -43,15 +47,16 @@ linux x86_64 they run the Bun release pinned in `MODULE.bazel`; other hosts need
 
 ## Lockfile policy
 
-`.bazelrc` sets `--lockfile_mode=error`, so a build never rewrites the lockfile. CI runs
-`bazel mod deps --lockfile_mode=update` and fails if `MODULE.bazel.lock` changes, which means the committed
-lockfile is stale.
+`.bazelrc` sets `--lockfile_mode=error`, so no command rewrites the lockfile unless you pass
+`--lockfile_mode=update`, which overrides it. CI runs `bazel mod deps` and fails if `MODULE.bazel.lock` is
+missing or stale.
 
 ## Why the TypeScript suites are wrapped, not native
 
 There is no first-class Bazel ruleset for Bun, and `rules_js` consumes pnpm-lock or package-lock, not
 `bun.lock`. Rather than convert the lockfile, the Bun suites are declared as `sh_test` wrappers
-(`bazel/run_bun_suite.sh`) that copy the tree into a writable directory, run `bun install
+(`bazel/run_bun_suite.sh`) that copy the tree into a writable directory
+(source symlinks are not followed), run `bun install
 --frozen-lockfile`, and execute the repository's own test entry point (`scripts/run-tests.sh`) for one
 scope, unchanged. They are deliberately not hermetic. Suites migrate to native `js_test` targets
 incrementally only where it pays.
@@ -90,5 +95,5 @@ Not migrated yet (these keep their existing tooling):
 ## CI
 
 `.github/workflows/bazel.yml` runs on pull requests from this repository, pushes to `main` and manual
-dispatch: the lockfile check, then `bazel build //...` and `bazel test //...` with `--config=ci`. The
+dispatch (fork pull requests get no Bazel CI until their changes reach `main`): the lockfile check, then `bazel build //...` and `bazel test //...` with `--config=ci`. The
 existing workflows are untouched.
