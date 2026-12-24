@@ -276,7 +276,7 @@ export function gsdToSyncItems(repo: string, breakdown: GsdBreakdown): PlaneSync
 			externalId("gsd", repo, label, `phase-${phase.number}`, ...parts);
 		const footer = `GSD ${label} phase ${phase.number}`;
 		const subIssues: PlaneSyncItem["subIssues"] = [
-			...phase.plans.map((plan) => ({
+			...[...new Map(phase.plans.map((plan) => [plan.id, plan])).values()].map((plan) => ({
 				key: key("plan", plan.id),
 				title: `Plan ${plan.id}: ${plan.title.replace(/^Plan \S+$/, phase.title)}`,
 				description: plan.title,

@@ -56,6 +56,14 @@ describe("plane client", () => {
 		expect(clock.slept).toBeGreaterThan(0);
 	});
 
+	test("does not ask again for an answer it cannot read", async () => {
+		const { plane, client } = bench;
+		plane.fault = () => new Response("<html>sign in</html>", { status: 200 });
+		const error = await failure(client.listProjects());
+		expect(error.message).toContain("response is not JSON");
+		expect(plane.requests).toHaveLength(1);
+	});
+
 	test("does not retry a refusal and reports its field errors", async () => {
 		const { plane, client } = bench;
 		const project = plane.addProject({ name: "core", identifier: "CORE" });

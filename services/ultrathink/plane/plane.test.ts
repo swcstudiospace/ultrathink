@@ -251,6 +251,17 @@ describe("bin/ultrathink-plane", () => {
 		expect(ready.stdout + ready.stderr).not.toContain(TEST_KEY);
 	}, 60_000);
 
+	test("reads the second user config file, as the rest of ultrathink does", async () => {
+		storeKey();
+		writeFileSync(join(home, ".config", "ultrathink", "config.json"), "{}");
+		mkdirSync(join(home, ".claude"), { recursive: true });
+		writeFileSync(
+			join(home, ".claude", "ultrathink.json"),
+			JSON.stringify({ plane: { workspace: "acme", baseUrl: bench.plane.url } }),
+		);
+		expect(await run(["check"])).toMatchObject({ code: 0 });
+	}, 60_000);
+
 	test("serve speaks MCP on stdio with the user's configuration", async () => {
 		storeKey();
 		const lines = [

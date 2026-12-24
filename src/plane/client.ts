@@ -58,12 +58,20 @@ export class PlaneApiError extends Error {
 	readonly retryAfterMs: number | undefined;
 	/** The id Plane names in a 409 body: the row that already holds the external id. */
 	readonly conflictId: string | undefined;
+	/** An answer that asking again cannot change, such as one too large to read. */
+	readonly permanent: boolean;
 
 	constructor(
 		message: string,
-		fields: { status?: number; retryAfterMs?: number; conflictId?: string } = {},
+		fields: {
+			status?: number;
+			retryAfterMs?: number;
+			conflictId?: string;
+			permanent?: boolean;
+		} = {},
 	) {
 		super(message);
+		this.permanent = fields.permanent ?? false;
 		this.status = fields.status;
 		this.retryAfterMs = fields.retryAfterMs;
 		this.conflictId = fields.conflictId;
@@ -258,14 +266,15 @@ export function createPlaneClient(options: PlaneClientOptions): PlaneClient {
 			const reason = error instanceof Error ? error.message : String(error);
 			throw new PlaneApiError(safe(`${label}: no response (${reason})`));
 		}
-		if (!read.complete) throw new PlaneApiError(`${label}: response too large`);
+		if (!read.complete) throw new PlaneApiError(`${label}: response too large`, { permanent: true });
 		const raw = read.text;
 		let body: unknown = raw;
 		try {
 			body = raw === "" ? undefined : JSON.parse(raw);
 		} catch {
 			// reason: an error page is often HTML; a success that is not JSON is refused below
-			if (response.ok) throw new PlaneApiError(`${label}: response is not JSON`);
+			if (response.ok)
+				throw new PlaneApiError(`${label}: response is not JSON`, { permanent: true });
 		}
 		if (response.ok) {
 			// Another machine may share the key: when Plane says the window is used up, every process here waits.
@@ -297,6 +306,8 @@ export function createPlaneClient(options: PlaneClientOptions): PlaneClient {
 				now,
 				// The limiter holds the pause of a 429 for every process, so the retry itself adds none on top.
 				classify: (error, at) => {
+					if (error instanceof PlaneApiError && error.permanent)
+						return { transient: false, reason: "unreadable answer" };
 					const verdict = isTransientFailure(error, at);
 					return verdict.status === 429
 						? { transient: true, status: 429, reason: verdict.reason }
