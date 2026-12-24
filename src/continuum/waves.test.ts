@@ -112,10 +112,16 @@ describe("waves", () => {
 		const log = createContinuum("o/r", 7);
 		propose(log);
 		fold(log, [
-			comment(1, buildWaveMarker({ verb: "release", wave: "wave-1", surface: "muse", text: "stuck" }), "owner"),
+			comment(
+				1,
+				buildWaveMarker({ verb: "release", wave: "wave-1", surface: "muse", text: "stuck" }),
+				"owner",
+			),
 		]);
 		expect(openWave(log)?.assignee).toBe("duet");
-		fold(log, [comment(2, buildWaveMarker({ verb: "release", wave: "wave-2", surface: "duet" }), "owner")]);
+		fold(log, [
+			comment(2, buildWaveMarker({ verb: "release", wave: "wave-2", surface: "duet" }), "owner"),
+		]);
 		expect(openWave(log)?.assignee).toBe("owner");
 		expect(openWave(log)?.state).toBe("gated");
 		expect(continuumSection(log).join("\n")).toContain("Your call");
@@ -297,7 +303,12 @@ describe("waves: what a comment can and cannot do", () => {
 	test("a release note cannot pass for the owner's cancel", () => {
 		const log = createContinuum("o/r", 7);
 		propose(log);
-		const release = buildWaveMarker({ verb: "release", wave: "wave-1", surface: "muse", text: "cancelled: no" });
+		const release = buildWaveMarker({
+			verb: "release",
+			wave: "wave-1",
+			surface: "muse",
+			text: "cancelled: no",
+		});
 		fold(log, [comment(1, release, "teammate")]);
 		expect(openWave(log)?.assignee).toBe("duet");
 	});
@@ -335,7 +346,12 @@ describe("continuum session", () => {
 		};
 		const first = createContinuumSession(shared);
 		first.waveOut("stalled", "x", "h");
-		const release = buildWaveMarker({ verb: "release", wave: "wave-1", surface: "muse", text: "no" });
+		const release = buildWaveMarker({
+			verb: "release",
+			wave: "wave-1",
+			surface: "muse",
+			text: "no",
+		});
 		const next = createContinuumSession({
 			...shared,
 			priorBody: first.render().join("\n"),
@@ -486,7 +502,11 @@ describe("continuum session", () => {
 			env: { ULTRATHINK_WAVE_SURFACES: "muse" },
 			priorBody: session.render().join("\n"),
 			comments: [
-				{ id: 5, author: "owner", body: buildWaveMarker({ verb: "release", wave: "wave-1", surface: "muse" }) },
+				{
+					id: 5,
+					author: "owner",
+					body: buildWaveMarker({ verb: "release", wave: "wave-1", surface: "muse" }),
+				},
 			],
 		});
 		expect(released.wave()?.assignee).toBe("owner");
