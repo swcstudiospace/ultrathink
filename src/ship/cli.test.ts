@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import {
+	existsSync,
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
@@ -16,11 +17,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { defaultStateDir, type SessionRecord } from "../claude/state.ts";
-import {
-	anchorKeyPath,
-	computeOriginSeal,
-	sessionsLexical,
-} from "../claude/origin-seal.ts";
+import { anchorKeyPath, computeOriginSeal, sessionsLexical } from "../claude/origin-seal.ts";
 import { createDecisions } from "../decisions/gate.ts";
 import { DEFAULT_DECISIONS_CONFIG } from "../decisions/types.ts";
 import type { DecisionsConfig, DecisionsErrorKind } from "../decisions/types.ts";
@@ -30,7 +27,13 @@ import { fileStore, type PhaseLoopStore } from "../workflow/phase-loop-store.ts"
 import { attemptPhase, open, recordAudit, type PhaseName } from "../workflow/phase-loop.ts";
 import type { Github, LocalBranchDelete, ReviewThreads, ReviewThreadsOptions } from "./github.ts";
 import { assessDone } from "./assess.ts";
-import { establishMarkerForTest, resetEstablishedMarkerPinForTest, judgeSessionModel, runShip, type PrPreflight } from "./cli.ts";
+import {
+	establishMarkerForTest,
+	resetEstablishedMarkerPinForTest,
+	judgeSessionModel,
+	runShip,
+	type PrPreflight,
+} from "./cli.ts";
 import type { ShipDeps } from "./cli.ts";
 import { runReview } from "./greptile.ts";
 import { appendAttempts, archiveShip, readShip, writeShip } from "./state.ts";
@@ -3615,7 +3618,7 @@ describe("session↔PR binding commands", () => {
 		// so the fake GitHub must name that same merge SHA here.
 		const foundOld = await runShip(
 			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
-			deps({ status: { mergeSha: "d".repeat(40) } }),
+			deps({ status: { state: "MERGED", mergeSha: "d".repeat(40) } }),
 		);
 		expect(foundOld.output).toEqual({
 			ok: true,
@@ -3738,7 +3741,7 @@ describe("session↔PR binding commands", () => {
 		);
 		const found = await runShip(
 			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
-			deps(),
+			deps({ status: { state: "MERGED" } }),
 		);
 		expect(found.output).toEqual({
 			ok: true,
@@ -4493,10 +4496,25 @@ describe("session↔PR binding commands", () => {
 	});
 
 	test("F-59: a fresh process pins the established marker key on first bound read; the genuine anchor key is not rotated", async () => {
-		seedSession();
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			pr: {
+				number: 7,
+				url: "https://github.com/o/r/pull/7",
+				head: "abc1234",
+				base: "main",
+				repo: "o/r",
+			},
+			updatedAt: 1,
+		});
 		const keyBefore = readFileSync(anchorKeyPathForTest(), "utf8");
 		resetEstablishedMarkerPinForTest();
-		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true, done: true, pr: { number: 7 } });
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+			ok: true,
+			done: true,
+			pr: { number: 7 },
+		});
 		expect(readFileSync(anchorKeyPathForTest(), "utf8")).toBe(keyBefore);
 	});
 
@@ -4540,7 +4558,19 @@ describe("session↔PR binding commands", () => {
 				expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({
 					ok: false,
 				});
+				// The refusal above spent the one-shot reset for this process: setting the
+				// bootstrap flag beside it changes nothing until the operator re-arms it by
+				// running once without the reset.
 				process.env.ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP = "1";
+				expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({
+					ok: false,
+				});
+				expect(existsSync(anchorKeyPathForTest())).toBe(false);
+				delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
+				expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({
+					ok: false,
+				});
+				process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
 				// F-1: the reset anchors the dir and creates the key, but this
 				// record was written unsealed - it proves no origins until a host
 				// writer re-stamps it under the new key (V2-2 migration cost).
@@ -4722,14 +4752,13 @@ describe("session↔PR binding commands", () => {
 		});
 		const genuine = readFileSync(bindPath(), "utf8");
 		const oldIno = lstatSync(sessionsDir()).ino;
-		// Recreate until the inode actually differs: an inode-reusing
-		// recreate would make the sidecar name the candidate by accident
-		// and mask the copied-record refusal.
-		for (let attempt = 0; attempt < 20; attempt++) {
-			rmSync(sessionsDir(), { recursive: true, force: true });
-			mkdirSync(sessionsDir(), { recursive: true });
-			if (lstatSync(sessionsDir()).ino !== oldIno) break;
-		}
+		// Create the replacement while the original still exists: a filesystem that reuses the
+		// lowest free inode would otherwise hand the same one back, the sidecar would name the
+		// candidate by accident and the copied-record refusal would be masked.
+		const replacement = `${sessionsDir()}-replacement`;
+		mkdirSync(replacement);
+		rmSync(sessionsDir(), { recursive: true, force: true });
+		renameSync(replacement, sessionsDir());
 		expect(lstatSync(sessionsDir()).ino).not.toBe(oldIno);
 		writeFileSync(bindPath(), genuine);
 		rmSync(join(bindStateDir, ".sessions-anchor.json"));
@@ -4971,8 +5000,10 @@ describe("session↔PR binding commands", () => {
 		const rec = JSON.parse(readFileSync(bindPath(), "utf8")) as {
 			ship: { history: { pr: Record<string, unknown>; mergedAt?: unknown }[] };
 		};
-		delete rec.ship.history[0].pr.author;
-		delete rec.ship.history[0].mergedAt;
+		const [merged] = rec.ship.history;
+		if (!merged) throw new Error("expected the merged ship in history");
+		delete merged.pr.author;
+		delete merged.mergedAt;
 		writeFileSync(bindPath(), JSON.stringify(rec));
 		// Re-stamp origin seal surgery above invalidated it; find must still
 		// refuse the author-less merged history entry.
