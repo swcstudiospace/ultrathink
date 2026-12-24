@@ -244,6 +244,39 @@ describe("waves: what a comment can and cannot do", () => {
 		expect(next.heldByWave(6)).toBe(false);
 	});
 
+	test("releasing the owner's wave opens no other", () => {
+		const log = createContinuum("o/r", 7);
+		propose(log);
+		fold(log, [comment(1, buildWaveMarker({ verb: "release", wave: "wave-1" }))]);
+		fold(log, [comment(2, buildWaveMarker({ verb: "release", wave: "wave-2" }))]);
+		fold(log, [comment(3, buildWaveMarker({ verb: "release", wave: "wave-3" }))]);
+		expect(states(log)).toEqual(["wave-1 held", "wave-2 held", "wave-3 gated"]);
+	});
+
+	test("an unread comment list keeps an unreadable record unreadable", () => {
+		const input = {
+			repo: "o/r",
+			pr: 7,
+			access: (): WaveAccess => "maintainer",
+			env: {},
+			head: "h",
+			now: () => Date.parse(AT),
+		};
+		const blind = createContinuumSession({
+			...input,
+			priorBody: "<!-- review-continuum:v1 bm90IGd6aXA= -->",
+		});
+		const next = createContinuumSession({
+			...input,
+			priorBody: blind.render().join("\n"),
+			comments: [comment(5, "muse-disposition: F-1 waived no", "teammate")],
+		});
+		expect(next.heldByWave(5)).toBe(true);
+		// Nothing traced yet, and the refusal still reaches the run after.
+		const after = createContinuumSession({ ...input, priorBody: next.render().join("\n") });
+		expect(after.heldByWave(5)).toBe(true);
+	});
+
 	test("a release note cannot pass for the owner's cancel", () => {
 		const log = createContinuum("o/r", 7);
 		propose(log);
@@ -393,9 +426,9 @@ describe("continuum session", () => {
 		second.review(review(4, 3, 2));
 		expect(second.stall()?.trigger).toBe("stalled");
 		expect(second.waveOut("stalled", "no progress", "h4")?.assignee).toBe("muse");
-		expect(second.labels()).toEqual({ add: ["wave:muse"], remove: [] });
+		expect(second.labels()).toEqual({ add: ["wave:muse"], remove: ["wave:duet", "wave:owner"] });
 		second.land("h5");
-		expect(second.labels()).toEqual({ add: [], remove: ["wave:muse"] });
+		expect(second.labels()).toEqual({ add: [], remove: ["wave:muse", "wave:duet", "wave:owner"] });
 	});
 
 	test("starts afresh from another PR's log", () => {

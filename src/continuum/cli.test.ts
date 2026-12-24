@@ -139,6 +139,9 @@ describe("ultrathink-wave", () => {
 		);
 		expect(released.text).toContain("Next: Duet");
 		expect(pr.labels).toEqual(["POST labels[]=wave:duet", "DELETE /wave%3Amuse"]);
+		expect(pr.cli("release", "o/r", "7", "--surface", "owner", "--reason", "x").text).toContain(
+			"cancel",
+		);
 		expect(pr.cli("show", "o/r", "7").text).toContain("1 wave comment(s) not yet read");
 	});
 

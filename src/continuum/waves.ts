@@ -338,6 +338,8 @@ function applyMarker(
 			appendEntry(continuum, { ...base, type: "GATE_APPROVE", note: marker.text });
 			return true;
 		case "release": {
+			// The owner's wave ends by cancel: releasing it would only open another.
+			if (wave.assignee === "owner") return true;
 			// Who is next depends on where the branch lives: wait until that is known.
 			if (options.order.length > 0 && options.ownerOnly && options.ownerOnly() === undefined) {
 				return false;

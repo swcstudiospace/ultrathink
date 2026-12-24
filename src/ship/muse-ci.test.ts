@@ -855,7 +855,7 @@ describe("runMuseCiReview review continuum and waves", () => {
 			"wave-1 proposed",
 		]);
 		expect(first.body).toContain("**Waved to Muse** (`wave-1`)");
-		expect(first.labels).toEqual([{ add: ["wave:muse"], remove: [] }]);
+		expect(first.labels).toEqual([{ add: ["wave:muse"], remove: ["wave:duet", "wave:owner"] }]);
 	});
 
 	test("while a wave is open the CI fixer stands down, and a pass lands it", async () => {
@@ -874,7 +874,7 @@ describe("runMuseCiReview review continuum and waves", () => {
 		const passed = await runWaves(pushed);
 		expect(passed.out.status).toBe("armed");
 		expect(nodes(passed.log)).toContain("wave-1 landed");
-		expect(passed.labels).toEqual([{ add: [], remove: ["wave:muse"] }]);
+		expect(passed.labels).toEqual([{ add: [], remove: ["wave:muse", "wave:duet", "wave:owner"] }]);
 	});
 
 	test("a wave for another surface is carried by its label, not the Muse queue", async () => {
@@ -885,8 +885,23 @@ describe("runMuseCiReview review continuum and waves", () => {
 			return { ok: true as const };
 		}) as unknown as typeof postMuseCheck;
 		const out = await runWaves({ ...h, postCheck }, { env: { ULTRATHINK_WAVE_SURFACES: "duet" } });
-		expect(out.labels).toEqual([{ add: ["wave:duet"], remove: [] }]);
+		expect(out.labels).toEqual([{ add: ["wave:duet"], remove: ["wave:muse", "wave:owner"] }]);
 		expect(texts).toEqual([undefined]);
+	});
+
+	test("a push lost to another writer is not waved", async () => {
+		const inner = fixRun();
+		const run: Run = (argv, opts) =>
+			argv[0] === "git" && argv.includes("push")
+				? { exitCode: 1, stdout: "", stderr: "! [rejected] feat/x (stale info)" }
+				: inner.run(argv, opts);
+		const out = await runWaves(harness({ reviews: [failing] }), {
+			run,
+			inFlightReviewRuns: () => [],
+			prHeadOid: () => SHA_A,
+		});
+		expect(out.labels).toEqual([]);
+		expect(nodes(out.log)).not.toContain("wave-1 proposed");
 	});
 
 	test("red CI on a passing review waves out", async () => {
@@ -898,14 +913,14 @@ describe("runMuseCiReview review continuum and waves", () => {
 		const out = await runWaves(h);
 		expect(out.out.status).toBe("blocked");
 		expect(out.body).toContain("checks_failing: CI checks failing: test");
-		expect(out.labels).toEqual([{ add: ["wave:muse"], remove: [] }]);
+		expect(out.labels).toEqual([{ add: ["wave:muse"], remove: ["wave:duet", "wave:owner"] }]);
 	});
 
 	test("an open PR that conflicts waves out and is not armed", async () => {
 		const h = harness({ reviews: [pass], statuses: [status({ mergeable: "CONFLICTING" })] });
 		const out = await runWaves(h);
 		expect(out.out.status).toBe("blocked");
-		expect(out.labels).toEqual([{ add: ["wave:muse"], remove: [] }]);
+		expect(out.labels).toEqual([{ add: ["wave:muse"], remove: ["wave:duet", "wave:owner"] }]);
 		expect(h.armed).toEqual([]);
 	});
 

@@ -193,19 +193,26 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 		},
 		labels() {
 			const current = openWave(continuum)?.assignee;
-			const used = new Set<WaveAssignee>([
-				...(continuum.tried ?? []),
-				...continuum.entries.flatMap((entry) => (entry.assignee ? [entry.assignee] : [])),
-			]);
+			const waved =
+				(continuum.tried?.length ?? 0) > 0 || continuum.entries.some((entry) => entry.assignee);
+			// Once a PR has been waved, clear every other wave label: the CLI moves labels
+			// ahead of the driver, so one can name a wave this log never opened.
+			const others: WaveAssignee[] = waved ? ["muse", "duet", "owner"] : [];
 			return {
 				add: current ? [`${WAVE_LABEL_PREFIX}${current}`] : [],
-				remove: [...used]
+				remove: others
 					.filter((assignee) => assignee !== current)
 					.map((assignee) => `${WAVE_LABEL_PREFIX}${assignee}`),
 			};
 		},
 		render() {
-			if (continuum.entries.length === 0) return [];
+			// With the comments unread there is nothing to bound the refusal with, so
+			// the record stays unreadable and the next run refuses again.
+			if (unreadable && !input.comments) return [`<!-- ${CONTINUUM_MARKER} -->`];
+			if (continuum.entries.length === 0) {
+				// What was refused is remembered even before anything is traced.
+				return continuum.heldUpTo === undefined ? [] : [continuumBlock(continuum)];
+			}
 			const section = continuumSection(continuum, order.length > 0);
 			return [...section, "", continuumBlock(continuum)];
 		},

@@ -75,10 +75,12 @@ function hasTaggedTemplate(text: string, skipRegex: boolean): boolean {
 			if (end < 0) return false;
 			at = end + close.length - 1;
 		} else if (skipRegex && char === "/" && !value) {
-			at = regexEnd(text, at);
+			const end = regexEnd(text, at);
+			// With no end on its line the slash was a division after all.
+			value = end > at;
+			callable = value;
 			word = "";
-			callable = true;
-			value = true;
+			at = end;
 		} else if (/[\w$]/.test(char)) {
 			if (!/[\w$]/.test(text[at - 1] ?? "")) word = "";
 			word += char;

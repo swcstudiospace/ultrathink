@@ -2,7 +2,13 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import { isPureDelegatingSource } from "./provenance.ts";
-import { CALL_ANYWHERE, LEADING_CALL, leadingComputedCall, MEMBER_STEP } from "./source-scan.ts";
+import {
+	CALL_ANYWHERE,
+	callsAnywhere,
+	LEADING_CALL,
+	leadingComputedCall,
+	MEMBER_STEP,
+} from "./source-scan.ts";
 
 /** Generous for a loaded machine, and still far below what one backtracking pattern would take. */
 const LIMIT_MS = 2_000;
@@ -55,6 +61,10 @@ describe("call shapes", () => {
 			expect(isPureDelegatingSource(withBody(body)), body).toBe(true);
 		const plain = "const s = `ready`; return { status: s };";
 		expect(isPureDelegatingSource(withBody(plain))).toBe(false);
+	});
+
+	test("dividing an object by a template is no call", () => {
+		expect(callsAnywhere("{ a: 1 } / `x`")).toBe(false);
 	});
 
 	test("a member path is read whole", () => {
