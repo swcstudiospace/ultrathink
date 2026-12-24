@@ -261,6 +261,12 @@ function ciSuitesLines(info: CiSuitesVerdictInfo): string[] {
 }
 
 /** The KB-feed line: fed to the panel ember lens, or not fed with its reason. */
+function wikiLine(wiki: { pages: readonly string[]; reason?: string }): string {
+	return wiki.pages.length > 0
+		? `**Codebase wiki:** ${wiki.pages.length} page(s) given to the reviewer: ${wiki.pages.map(kbToken).join(", ")}.`
+		: `**Codebase wiki:** not given to the reviewer (${kbToken(wiki.reason ?? "unavailable")}).`;
+}
+
 function kbFeedLine(info: CiSuitesVerdictInfo): string {
 	return info.kbFed
 		? "**KB feed:** fed to the panel ember lens."
@@ -300,6 +306,8 @@ export function buildVerdictComment(input: {
 	 * list): the verdict then carries no KB section at all.
 	 */
 	kb?: KbVerdictInfo;
+	/** Codebase wiki pages the review was given; absent when the feed is off. */
+	wiki?: { pages: readonly string[]; reason?: string };
 	/**
 	 * Security-stage run records for the final round (Greptile-Parity
 	 * Phase 4): rendered as the stage line under the driver score. Absent
@@ -352,6 +360,7 @@ export function buildVerdictComment(input: {
 	if (input.stages && input.stages.length > 0)
 		lines.push("", securityStagesLine(input.stages, ledger));
 	if (input.kb) lines.push("", kbContextLine(input.kb));
+	if (input.wiki) lines.push("", wikiLine(input.wiki));
 	if (input.ciSuites) lines.push("", ...ciSuitesLines(input.ciSuites));
 	if (input.readjudicated && input.readjudicated.length > 0) {
 		lines.push("", "Re-adjudicated this run:");

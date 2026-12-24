@@ -216,6 +216,8 @@ export interface HierarchyReviewInput {
 	now?: () => number;
 	/** CI uplift prefix (trusted, our own text) prepended to every leg's prompt; absent = unchanged. */
 	promptPrefix?: string;
+	/** Untrusted background, already fenced, appended after the diff for every leg. */
+	reference?: string;
 }
 
 type LegOutcome =
@@ -353,7 +355,8 @@ async function runCompleterLeg(
 			? `${input.promptPrefix}\n\n${claudeReviewPrompt(nonce)}`
 			: claudeReviewPrompt(nonce);
 		const system = `${baseSystem}\n\nReply with ONLY a single JSON object and nothing else: no markdown code fences, no commentary before or after it.`;
-		text = await completer(system, fenceDiff(acquired.diff, nonce));
+		const user = fenceDiff(acquired.diff, nonce);
+		text = await completer(system, input.reference ? `${user}\n\n${input.reference}` : user);
 	} catch (error) {
 		return { leg, ok: false, error: error instanceof Error ? error.message : String(error) };
 	}
@@ -408,6 +411,7 @@ async function runMuseLeg(input: HierarchyReviewInput, env: EnvMap): Promise<Leg
 		env,
 		...(input.now ? { now: input.now } : {}),
 		...(input.promptPrefix ? { promptPrefix: input.promptPrefix } : {}),
+		...(input.reference ? { reference: input.reference } : {}),
 	});
 	if (result.status !== "completed" || result.score === null) {
 		return {

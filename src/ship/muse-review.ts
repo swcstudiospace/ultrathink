@@ -83,6 +83,8 @@ export async function reviewWithMuse(input: {
 	now?: () => number;
 	/** CI uplift prefix (trusted, our own text) prepended to the review prompt; absent = unchanged. */
 	promptPrefix?: string;
+	/** Untrusted background, already fenced, appended after the diff; absent = unchanged. */
+	reference?: string;
 }): Promise<ReviewResult> {
 	const run = input.run ?? defaultRun;
 	// Fail closed: CI/headless review has no CLI login to fall back to, so no
@@ -136,7 +138,7 @@ export async function reviewWithMuse(input: {
 	try {
 		writeFileSync(
 			promptFile,
-			`${input.promptPrefix ? `${input.promptPrefix}\n\n` : ""}${claudeReviewPrompt(nonce)}\n\n${fenceDiff(diff.stdout, nonce)}`,
+			`${input.promptPrefix ? `${input.promptPrefix}\n\n` : ""}${claudeReviewPrompt(nonce)}\n\n${fenceDiff(diff.stdout, nonce)}${input.reference ? `\n\n${input.reference}` : ""}`,
 			{
 				encoding: "utf8",
 				mode: 0o600,
