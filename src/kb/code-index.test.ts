@@ -640,6 +640,37 @@ describe("buildUnifiedIndex lock recovery", () => {
 		expect(readFileSync(target, "utf8")).toBe("keep me");
 	});
 
+	test("does not read through a symlinked lock into its errors", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		const target = join(root, "private.txt");
+		writeFileSync(target, "not-for-logs");
+		symlinkSync(target, lockPath);
+		const holder = new Database(join(dirname(dbPath), ".index-build.guard"));
+		try {
+			holder.exec("BEGIN EXCLUSIVE");
+			const failure = await build(root, dbPath).catch((error: unknown) => String(error));
+			expect(failure).toContain("already in progress");
+			expect(failure).not.toContain("not-for-logs");
+		} finally {
+			holder.close();
+		}
+	});
+
+	test("refuses a guard that is a symlink and leaves its target alone", async () => {
+		const { root, dbPath } = indexPaths();
+		const target = join(root, "untouched.txt");
+		writeFileSync(target, "keep me");
+		symlinkSync(target, join(dirname(dbPath), ".index-build.guard"));
+		await expect(build(root, dbPath)).rejects.toThrow("is not a regular file");
+		expect(readFileSync(target, "utf8")).toBe("keep me");
+	});
+
+	test("names the guard when it cannot be locked", async () => {
+		const { root, dbPath } = indexPaths();
+		writeFileSync(join(dirname(dbPath), ".index-build.guard"), "not a database".repeat(100));
+		await expect(build(root, dbPath)).rejects.toThrow(".index-build.guard");
+	});
+
 	test("refuses a second build in this process while the first is running", async () => {
 		const { root, dbPath, lockPath } = indexPaths();
 		const gate = Promise.withResolvers<void>();
@@ -655,7 +686,8 @@ describe("buildUnifiedIndex lock recovery", () => {
 		};
 		const first = buildUnifiedIndex({ repoRoot: root, dbPath, embed: slow });
 		await entered.promise;
-		await expect(build(root, dbPath)).rejects.toThrow("already in progress");
+		// Callers such as the daemon tell a held lock apart by this name.
+		await expect(build(root, dbPath)).rejects.toMatchObject({ name: "CodeIndexLockError" });
 		expect(readFileSync(lockPath, "utf8")).toContain(`pid=${process.pid} `);
 		gate.resolve();
 		expect((await first).chunkCount).toBeGreaterThan(0);

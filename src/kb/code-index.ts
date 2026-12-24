@@ -2008,14 +2008,18 @@ export interface BuildUnifiedIndexResult {
 }
 
 /**
- * One guard per index directory. It is never deleted: unlinking it would let
- * two builders lock two different files.
+ * One guard per index directory, so builds of any index in it take turns: a
+ * guard per index would leave one behind for every scratch index a generation
+ * builds. It is never deleted, as unlinking it would let two builders lock two
+ * different files.
  */
 const GUARD_FILE = ".index-build.guard";
 
-/** Best-effort lock content: who holds it, or "" when gone or unreadable. */
+/** Best-effort lock content: who holds it, or "" when there is no plain file to read. */
 function readLockHolder(lockPath: string): string {
 	try {
+		// A symlink is not our note, and its target must not reach errors or logs.
+		if (!lstatSync(lockPath).isFile()) return "";
 		return readFileSync(lockPath, "utf8").trim().replace(/\s+/g, " ").slice(0, 200);
 	} catch {
 		return "";
@@ -2034,7 +2038,12 @@ function readLockHolder(lockPath: string): string {
  */
 function takeBuildLock(dbPath: string, holder: string): () => void {
 	const lockPath = `${dbPath}.lock`;
-	const guard = new Database(join(dirname(dbPath), GUARD_FILE));
+	const guardPath = join(dirname(dbPath), GUARD_FILE);
+	// SQLite follows symlinks: a planted one would lock some other file.
+	if (lstatSync(guardPath, { throwIfNoEntry: false })?.isFile() === false) {
+		throw new Error(`ultrathink-kb: index guard ${guardPath} is not a regular file; remove it`);
+	}
+	const guard = new Database(guardPath);
 	try {
 		guard.exec("PRAGMA busy_timeout = 0");
 		// A new file is in the rollback journal, where this takes the file lock at
@@ -2042,10 +2051,15 @@ function takeBuildLock(dbPath: string, holder: string): () => void {
 		guard.exec("BEGIN EXCLUSIVE");
 	} catch (error) {
 		guard.close();
-		if (error instanceof Error && "code" in error && error.code === "SQLITE_BUSY") {
+		const code = error instanceof Error && "code" in error ? String(error.code) : "";
+		// Extended codes (SQLITE_BUSY_RECOVERY and so on) are a held lock too.
+		if (code.startsWith("SQLITE_BUSY")) {
 			throw new CodeIndexLockError(lockPath, readLockHolder(lockPath));
 		}
-		throw error;
+		throw new Error(
+			`ultrathink-kb: cannot lock index guard ${guardPath}: ${error instanceof Error ? error.message : String(error)}`,
+			{ cause: error },
+		);
 	}
 	if (existsSync(lockPath)) {
 		process.stderr.write(
@@ -2056,8 +2070,11 @@ function takeBuildLock(dbPath: string, holder: string): () => void {
 		// Remove first, then create exclusively: never write through a symlink.
 		rmSync(lockPath, { force: true });
 		writeFileSync(lockPath, `${holder}\n`, { flag: "wx" });
-	} catch {
+	} catch (error) {
 		// The note is for people; the guard is already held.
+		process.stderr.write(
+			`ultrathink-kb: could not record the index lock holder at ${lockPath}: ${error instanceof Error ? error.message : String(error)}\n`,
+		);
 	}
 	return () => {
 		try {
