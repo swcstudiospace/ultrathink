@@ -279,7 +279,9 @@ jobs:
           persist-credentials: false
 
       - name: Move the trusted driver out of the PR tree
-        run: mv .trusted-driver "$RUNNER_TEMP/trusted-driver"
+        run: |
+          rm -rf "$RUNNER_TEMP/trusted-driver"
+          mv .trusted-driver "$RUNNER_TEMP/trusted-driver"
 
       - name: Install the trusted driver's dependencies
         working-directory: ${{ runner.temp }}/trusted-driver
@@ -323,8 +325,25 @@ jobs:
         # `paths` from the directory it starts in, so it starts in the trusted driver and
         # only then enters the PR tree, where the driver's git and gh calls belong.
         working-directory: ${{ runner.temp }}/trusted-driver
+        # The driver also starts other CLIs in the PR tree, with this step's secrets in their
+        # environment. omp and qwen read that tree's config and run its code, so only their
+        # tool-free review modes run, from an empty directory; their fix modes are refused, which
+        # leaves Muse (no shell, workspace not trusted) as the fixer. Git hooks are off.
         run: |
           set -euo pipefail
+          guard="$RUNNER_TEMP/guard"
+          rm -rf "$guard"
+          mkdir -p "$guard/empty"
+          for cli in omp:--no-tools qwen:plan; do
+            name="${cli%%:*}"
+            real="$(command -v "$name" || true)"
+            if [ -z "$real" ]; then continue; fi
+            printf '#!/usr/bin/env bash\nfor arg in "$@"; do\n  if [ "$arg" = %q ]; then cd %q && exec %q "$@"; fi\ndone\necho "%s: only the tool-free review mode runs in this job" >&2\nexit 1\n' \
+              "${cli#*:}" "$guard/empty" "$real" "$name" > "$guard/$name"
+            chmod +x "$guard/$name"
+          done
+          export PATH="$guard:$PATH"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null
           bun --no-install -e 'const { main } = await import("./src/ship/muse-ci.ts");
           process.chdir(process.env.GITHUB_WORKSPACE);
           process.exit(await main(process.env));'
