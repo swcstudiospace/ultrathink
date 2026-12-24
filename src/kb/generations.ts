@@ -845,6 +845,21 @@ export class WrongBaseError extends Error {
 	}
 }
 
+/** Apply refused: the caller's repo does not match the KB dir's single generation chain. No writes happened. */
+export class WrongRepoError extends Error {
+	readonly expectedRepo: string;
+	readonly actualRepo: string;
+	constructor(expectedRepo: string, actualRepo: string) {
+		super(
+			`kb generation apply refused (wrong repo): this KB dir's generation chain belongs to ${actualRepo}, ` +
+				`but repo ${expectedRepo} was given`,
+		);
+		this.name = "WrongRepoError";
+		this.expectedRepo = expectedRepo;
+		this.actualRepo = actualRepo;
+	}
+}
+
 /** A live process holds the generations lock. */
 export class GenerationLockError extends Error {
 	readonly lockPath: string;
@@ -3163,6 +3178,8 @@ export async function bootstrapGenerations(
 }
 
 export interface ApplyGenerationOptions {
+	/** `org/name` the caller is chaining for; when given it must match the pointer's repo (WrongRepoError). */
+	repo?: string;
 	repoRoot: string;
 	baseSha: string;
 	headSha: string;
@@ -3406,6 +3423,11 @@ export async function applyGeneration(
 		const pointer = readGenerationPointer(dir);
 		if (pointer === null)
 			throw new GenerationError(`no generations in ${resolve(dir)}; run bootstrap first`);
+		// One pointer per KB dir: a caller chaining for a different repo must
+		// refuse here, never chain its SHA onto this repo's generation chain.
+		const expectedRepo = opts.repo ?? deps.repo;
+		if (expectedRepo !== undefined && expectedRepo !== pointer.repo)
+			throw new WrongRepoError(expectedRepo, pointer.repo);
 		const current = pointer.generations.find((e) => e.generation === pointer.currentGeneration);
 		if (current === undefined || !isLiveGenerationEntry(current))
 			throw new GenerationError(

@@ -176,19 +176,36 @@ function buildMoment(
 
 /** `fresh` is a repeat of `old`: count it, refresh it, keep the better text, never lower the status. */
 function mergeMoments(old: TeachableMoment, fresh: TeachableMoment): TeachableMoment {
-	const better = fresh.confidence >= old.confidence;
+	// An unreviewed candidate never rewrites the text of a reviewed lesson.
+	const better =
+		fresh.confidence >= old.confidence &&
+		(fresh.status !== "candidate" || old.status === "candidate");
 	const status =
 		old.status === "superseded" || STATUS_RANK[fresh.status] <= STATUS_RANK[old.status]
 			? old.status
 			: fresh.status;
+	// `!better` also fires for a lower-confidence confirmed sighting, which
+	// is not a candidate - label the trail by what `fresh` actually was.
+	const sightingLabel = fresh.status === "candidate" ? "candidate-sighting" : "sighting";
 	const merged: TeachableMoment = {
 		...old,
 		body: better ? fresh.body : old.body,
 		description: better && fresh.description !== "" ? fresh.description : old.description,
 		sourcePhase: old.sourcePhase || fresh.sourcePhase,
-		sourceArtifacts: unique([...old.sourceArtifacts, ...fresh.sourceArtifacts], {
-			max: MAX_LIST_ITEMS,
-		}),
+		// A sighting that cannot rewrite the kept text keeps a trail of its
+		// discarded wording here, so the text is not lost.
+		// Trail first so `unique({max})` truncation can never drop it when
+		// old+fresh artifacts already fill the cap.
+		sourceArtifacts: unique(
+			[
+				...(!better && fresh.body !== old.body
+					? [`${sightingLabel}: ${collapseWhitespace(fresh.body).slice(0, 300)}`]
+					: []),
+				...old.sourceArtifacts,
+				...fresh.sourceArtifacts,
+			],
+			{ max: MAX_LIST_ITEMS },
+		),
 		tags: unique([...old.tags, ...fresh.tags], { max: MAX_TAGS }),
 		relatedIds: unique([...old.relatedIds, ...fresh.relatedIds], { max: MAX_LIST_ITEMS }),
 		status,
