@@ -225,13 +225,11 @@ jobs:
           # token, so fix pushes keep working.
           persist-credentials: false
 
-      # The PR tree is data here: no lifecycle script of it may run (one could
-      # rewrite GITHUB_PATH or GITHUB_ENV for the steps that hold secrets), and
-      # its bunfig.toml is replaced by an empty one.
-      - name: Install dependencies
-        run: |
-          : > "$RUNNER_TEMP/bunfig.toml"
-          bun install --config="$RUNNER_TEMP/bunfig.toml" --frozen-lockfile --ignore-scripts
+      # The PR tree is data here, and no dependency install runs in it: `bun
+      # install` loads the tree's .env files (on the pinned Bun no flag stops
+      # that), handing PR-chosen variables such as LD_PRELOAD to the processes
+      # it spawns, and such code could rewrite GITHUB_PATH or GITHUB_ENV for
+      # the steps that hold secrets. The driver imports nothing from this tree.
 
       # Fail closed: the reviewer runs headless with subscription OAuth auth only.
       # The token is read from the step env (never echoed) and the job stops here when unset.
