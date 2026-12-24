@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { setGraphifyBinForTests } from "./graph.ts";
+import { ompCoreDeps } from "./host/omp.ts";
 import {
 	cleanups,
 	drainCleanups,
@@ -9,6 +10,7 @@ import {
 	mount,
 	statusOf,
 	tempDir,
+	useEnv,
 	useHome,
 	type TextOut,
 } from "./index-test-helpers.ts";
@@ -583,5 +585,80 @@ describe("tokenOpt failure paths and bounded memory", () => {
 		expect(repeated?.content?.[0]?.text).toBe(
 			"token-opt: repeated grep result omitted (250 chars)",
 		);
+	});
+});
+
+describe("rtk-prefixed commands and the omp rtk extension", () => {
+	const install = (...dir: string[]) => {
+		mkdirSync(join(...dir, "extensions"), { recursive: true });
+		writeFileSync(join(...dir, "extensions", "rtk.ts"), "export {};\n");
+	};
+	const call = (cwd: string, command: string, toolName = "bash") =>
+		mount().handlers.get("tool_call")?.({ toolName, cwd, input: { command } });
+
+	test("blocked without the extension, left to omp's approval once the user installs it", async () => {
+		const home = useHome();
+		const cwd = tempDir("token-opt-proj-");
+		expect(await call(cwd, "rtk git status")).toMatchObject({ block: true });
+		install(home, ".omp", "agent");
+		expect(await call(cwd, "rtk git status")).toBeUndefined();
+		expect(await call(cwd, 'rtk git commit -m "a; b"')).toBeUndefined();
+	});
+
+	test("the extension does not unblock compound, redirected or disguised commands, or other tools", async () => {
+		const home = useHome();
+		install(home, ".omp", "agent");
+		const cwd = tempDir("token-opt-proj-");
+		for (const command of [
+			"rtk git status && rm -rf x",
+			"rtk ls; id",
+			"rtk ls | sh",
+			"rtk ls > out",
+			"rtk ls $(id)",
+			"rtk ls\nid",
+			"rtk FOO=bar git status",
+			"'rtk' git status",
+		])
+			expect(await call(cwd, command)).toMatchObject({ block: true });
+		expect(await call(cwd, "rtk git status", "shell")).toMatchObject({ block: true });
+	});
+
+	test("an extension shipped by the project checkout does not count", async () => {
+		useHome();
+		const cwd = tempDir("token-opt-proj-");
+		install(cwd, ".omp");
+		install(cwd, ".omp", "agent");
+		expect(await call(cwd, "rtk git status")).toMatchObject({ block: true });
+	});
+
+	test("directory overrides count only as omp was started with them", () => {
+		const home = useHome();
+		const custom = tempDir("token-opt-agent-");
+		install(custom);
+		useEnv("PI_CODING_AGENT_DIR", custom);
+		const installed = (launch: Record<string, string>) =>
+			ompCoreDeps(launch).rtkExtensionInstalled?.();
+		// Set only in process.env, as a project `.env` would: refused even beside a real user install.
+		install(home, ".omp", "agent");
+		expect(installed({})).toBe(false);
+		expect(installed({ PI_CODING_AGENT_DIR: custom })).toBe(true);
+
+		useEnv("PI_CODING_AGENT_DIR", undefined);
+		useEnv("PI_CONFIG_DIR", ".other");
+		install(home, ".other", "agent");
+		expect(installed({})).toBe(false);
+		expect(installed({ PI_CONFIG_DIR: ".other" })).toBe(true);
+	});
+
+	test("a named profile reads its own extensions, never the default profile's", () => {
+		const home = useHome();
+		install(home, ".omp", "agent");
+		useEnv("OMP_PROFILE", "work");
+		const installed = () => ompCoreDeps({}).rtkExtensionInstalled?.();
+		expect(installed()).toBe(false);
+		install(home, ".omp", "profiles", "work", "agent");
+		expect(installed()).toBe(true);
+		useEnv("OMP_PROFILE", "../work");
+		expect(installed()).toBe(false);
 	});
 });
