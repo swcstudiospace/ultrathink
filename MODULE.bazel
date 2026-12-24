@@ -12,6 +12,14 @@ bazel_dep(name = "rules_python", version = "2.5.2")
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
 python.toolchain(python_version = "3.13", is_default = True)
 
+# The list of files the wrapper tests may declare (see tracked_files.bzl).
+tracked_files = use_repo_rule("//:tracked_files.bzl", "tracked_files")
+
+tracked_files(
+    name = "tracked_files",
+    anchor = "//:MODULE.bazel",
+)
+
 # The Bun binary the wrapper-first test targets run on linux x86_64 (CI runners
 # ship none). Checksum: the release's SHASUMS256.txt.
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")

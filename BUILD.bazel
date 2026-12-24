@@ -1,9 +1,8 @@
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("@rules_python//python:defs.bzl", "py_test")
+load("@tracked_files//:files.bzl", "TRACKED")
 
 exports_files([
-    "MODULE.bazel",
-    "bazel/copy_runfiles.py",
     "bazel/python_smoke_test.py",
     "bazel/run_bridge_test.sh",
     "bazel/run_bun_suite.sh",
@@ -24,56 +23,37 @@ py_test(
     python_version = "3.13",
 )
 
-# What the wrapper tests copy before they run.
-py_test(
-    name = "copy_runfiles_test",
-    srcs = [
-        "bazel/copy_runfiles.py",
-        "bazel/copy_runfiles_test.py",
-    ],
-    main = "bazel/copy_runfiles_test.py",
-    python_version = "3.13",
-    size = "small",
-)
+# The packages below the root. A glob stops at package boundaries, so each one
+# adds its own :tree to :bun_tree.
+SUBPACKAGES = ["hosts/prime-agent"]
 
-# The tree the wrapper-first Bun targets run: the whole repository minus the
-# vendored .NET subtree (kb/, excluded in .bazelignore) and build output.
-# A glob stops at package boundaries, so every other package adds its own tree.
+# Fails the load for a tracked package :bun_tree would silently leave out.
+# kb/ is in .bazelignore.
+[
+    fail("add //%s:tree to //:bun_tree (SUBPACKAGES in BUILD.bazel)" % package)
+    for package in [f.rpartition("/")[0] for f in TRACKED if f.rpartition("/")[2] in ("BUILD", "BUILD.bazel")]
+    if package and package not in SUBPACKAGES and not (package + "/").startswith("kb/")
+]
+
+# The tree the wrapper-first Bun targets run: the files git tracks, minus kb/.
 # Bazel has no Bun ruleset and rules_js does not consume bun.lock, so the
 # Bun suites are wrapped, not re-platformed — see docs/bazel.md.
-# The excludes mirror the local secrets and state that .gitignore lists: Bazel
-# does not read it, and test code must not receive them.
 filegroup(
     name = "bun_tree",
-    srcs = glob(
-        ["**"],
-        exclude = [
-            "**/node_modules/**",
-            "**/dist/**",
-            # Bazel convenience symlinks into the output tree.
-            "bazel-bin/**",
-            "bazel-out/**",
-            "bazel-testlogs/**",
-            "bazel-ultrathink/**",
-            ".git/**",
-            "user.bazelrc",
-            "**/.env",
-            "**/.env.*",
-            "**/*.env",
-            "**/*.pem",
-            "**/*.key",
-            "deploy/docker/compose.yml",
-            ".claude/**",
-            ".hermes/**",
-            ".muse/**",
-            ".omp/**",
-            ".ultrathink/**",
-            ".wt/**",
-        ],
-    ) + [
-        ".env.example",
-        "//hosts/prime-agent:tree",
-    ],
+    srcs = [
+        f
+        for f in glob(
+            ["**"],
+            # Not tracked, and large or cyclic to walk.
+            exclude = [
+                "**/node_modules/**",
+                "bazel-*/**",
+                ".git/**",
+                ".wt/**",
+            ],
+        )
+        if f in TRACKED
+    ] + ["//%s:tree" % package for package in SUBPACKAGES],
 )
 
 # Files hosts/prime-agent/bridge_test.py copies out of the repository root
@@ -81,7 +61,7 @@ filegroup(
 # hooks manifest and the adapter tree.
 filegroup(
     name = "prime_agent_bridge_data",
-    srcs = glob(["adapters/**"]) + [
+    srcs = [f for f in glob(["adapters/**"]) if f in TRACKED] + [
         "bin/run-bun",
         "bin/ultrathink-adapter",
         "hooks/hooks.json",

@@ -28,13 +28,13 @@ bazel test //...
 Personal flags, such as a remote cache, go in `user.bazelrc` at the repository root. It is read when present
 and must not be committed.
 
-The Bun wrapper targets (`//:bun_test_*`) need `python3`, and network access or a warm Bun cache for
-`bun install`. They run the Bun release pinned in `MODULE.bazel`, which is linux x86_64 only; Bazel skips
+The Bun wrapper targets (`//:bun_test_*`) need network access or a warm Bun cache for `bun install`. They run the Bun release pinned in `MODULE.bazel`, which is linux x86_64 only; Bazel skips
 them on other hosts, where `bun run test` runs the same suites.
 
-`//:bun_tree` leaves out the local secrets and state that `.gitignore` lists. When you add such a file to
-`.gitignore`, add it to the excludes too. A new package must add its own tree to `//:bun_tree`; the wrapper
-fails and names the package until it does.
+`//:bun_tree` holds only the files git tracks (`tracked_files.bzl`), so local secrets, scratch files and
+source symlinks never reach a test; `git add` a new file before you run it through Bazel. Bazel therefore
+needs a git checkout. A new package must add its own `:tree` and be listed in `SUBPACKAGES` in the root
+`BUILD.bazel`; loading fails and names the package until it is.
 
 ## Add a target
 
@@ -55,8 +55,7 @@ missing or stale.
 
 There is no first-class Bazel ruleset for Bun, and `rules_js` consumes pnpm-lock or package-lock, not
 `bun.lock`. Rather than convert the lockfile, the Bun suites are declared as `sh_test` wrappers
-(`bazel/run_bun_suite.sh`) that copy the tree into a writable directory
-(source symlinks are not followed), run `bun install
+(`bazel/run_bun_suite.sh`) that copy the tree into a writable directory, run `bun install
 --frozen-lockfile`, and execute the repository's own test entry point (`scripts/run-tests.sh`) for one
 scope, unchanged. They are deliberately not hermetic. Suites migrate to native `js_test` targets
 incrementally only where it pays.

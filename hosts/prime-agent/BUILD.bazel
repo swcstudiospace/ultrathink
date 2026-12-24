@@ -1,5 +1,6 @@
 load("@rules_python//python:defs.bzl", "py_library", "py_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("@tracked_files//:files.bzl", "TRACKED")
 
 # The Prime Agent host package: src-layout, stdlib only (pyproject.toml
 # declares no dependencies). Native rules_python targets — the native win
@@ -18,10 +19,7 @@ exports_files(["SKILL.md"])
 # This package's share of //:bun_tree.
 filegroup(
     name = "tree",
-    srcs = glob(
-        ["**"],
-        exclude = ["**/__pycache__/**"],
-    ),
+    srcs = [f for f in glob(["**"]) if "hosts/prime-agent/" + f in TRACKED],
     visibility = ["//:__pkg__"],
 )
 
@@ -34,8 +32,6 @@ sh_test(
         ":SKILL.md",
         ":bridge_test.py",
         ":prime_agent",
-        "//:MODULE.bazel",
-        "//:bazel/copy_runfiles.py",
         "//:prime_agent_bridge_data",
     ],
 )

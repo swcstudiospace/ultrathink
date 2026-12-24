@@ -33,11 +33,10 @@ jobs:
           bazelisk-cache: true
           repository-cache: true
 
-      # .bazelrc sets --lockfile_mode=error, so this fails on a missing or stale
-      # MODULE.bazel.lock without rewriting it.
+      # Fails on a missing or stale MODULE.bazel.lock without rewriting it.
       - name: Check the module lockfile
         run: |
-          bazel mod deps || {
+          bazel mod deps --lockfile_mode=error || {
             echo "::error file=MODULE.bazel.lock::Run 'bazel mod deps --lockfile_mode=update' locally and commit MODULE.bazel.lock."
             exit 1
           }
