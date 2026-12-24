@@ -6,6 +6,8 @@ namespace OpenDeepWiki.Tests.Services.Wiki;
 public class WikiLanguageNamesTests
 {
     [Theory]
+    [InlineData("en-au", "English (Australia)")]
+    [InlineData("en-AU", "English (Australia)")]
     [InlineData("zh", "Chinese (Simplified)")]
     [InlineData("zh-CN", "Chinese (Simplified)")]
     [InlineData("zh-tw", "Chinese (Traditional)")]
@@ -34,24 +36,22 @@ public class WikiLanguageNamesTests
     }
 
     [Fact]
-    public void GetTranslationLanguages_ShouldExcludePrimaryAndKeepNewDefaults()
+    public void DefaultLanguage_ShouldBePinnedToEnAu()
     {
+        // Owner ruling 2026-12-25: en-AU for the whole wiki, pinned not derived.
+        Assert.Equal("en-au", WikiLanguageNames.DefaultLanguageCode);
+        Assert.Equal("en-au", WikiLanguageNames.DefaultLanguages);
+    }
+
+    [Fact]
+    public void GetTranslationLanguages_WithDefaultOptions_ShouldCreateNoVariants()
+    {
+        // With the single-language default list, the translation worker has
+        // nothing to auto-create: no zh (or any other) variant is ever minted.
         var options = new WikiGeneratorOptions();
 
-        var languages = options.GetTranslationLanguages("en");
+        var languages = options.GetTranslationLanguages("en-au");
 
-        Assert.DoesNotContain("en", languages);
-        Assert.Contains("zh", languages);
-        Assert.Contains("zh-tw", languages);
-        Assert.Contains("ja", languages);
-        Assert.Contains("ko", languages);
-        Assert.Contains("es", languages);
-        Assert.Contains("fr", languages);
-        Assert.Contains("de", languages);
-        Assert.Contains("pt-br", languages);
-        Assert.Contains("pl", languages);
-        Assert.Contains("ru", languages);
-        Assert.Contains("ar", languages);
-        Assert.Equal(11, languages.Count);
+        Assert.Empty(languages);
     }
 }

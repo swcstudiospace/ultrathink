@@ -7,10 +7,19 @@ namespace OpenDeepWiki.Services.Wiki;
 public static class WikiLanguageNames
 {
     /// <summary>
-    /// Default comma-separated wiki language list.
-    /// Keep in sync with <c>wikiLanguageCodes</c> in <c>web/i18n/config.ts</c>.
+    /// The single pinned wiki language for this deployment (owner ruling
+    /// 2026-12-25: en-AU for the whole wiki). Every creation, serving and
+    /// fallback default resolves to this code; it is pinned, never derived.
     /// </summary>
-    public const string DefaultLanguages = "en,zh,zh-tw,ja,ko,es,fr,de,pt-br,pl,ru,ar";
+    public const string DefaultLanguageCode = "en-au";
+
+    /// <summary>
+    /// Default comma-separated wiki language list. A single entry (the pinned
+    /// en-AU locale) means the translation worker has no other language to
+    /// auto-create variants for. Keep in sync with <c>wikiLanguageCodes</c>
+    /// in <c>web/i18n/config.ts</c>.
+    /// </summary>
+    public const string DefaultLanguages = "en-au";
 
     public static string Normalize(string? languageCode)
     {
@@ -24,6 +33,7 @@ public static class WikiLanguageNames
         return Normalize(languageCode) switch
         {
             "" or "en" or "en-us" or "en-gb" => "English",
+            "en-au" => "English (Australia)",
             "zh" or "zh-cn" or "zh-hans" => "Chinese (Simplified)",
             "zh-tw" or "zh-hant" or "zh-hk" => "Chinese (Traditional)",
             "ja" or "ja-jp" => "Japanese",

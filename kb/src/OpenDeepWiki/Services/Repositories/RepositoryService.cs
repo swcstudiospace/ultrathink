@@ -8,6 +8,7 @@ using OpenDeepWiki.Entities;
 using OpenDeepWiki.Models;
 using OpenDeepWiki.Services.Auth;
 using OpenDeepWiki.Services.Organizations;
+using OpenDeepWiki.Services.Wiki;
 
 namespace OpenDeepWiki.Services.Repositories;
 
@@ -581,6 +582,25 @@ public class RepositoryService(
         return currentUserId;
     }
 
+    // Creation guard (T-06): an absent language choice pins to en-AU; an
+    // explicit non-en-AU choice is an override and is rejected, so no other
+    // language variant can be created as a repository's primary language.
+    private static string GuardLanguageCode(string? languageCode)
+    {
+        if (string.IsNullOrWhiteSpace(languageCode))
+        {
+            return WikiLanguageNames.DefaultLanguageCode;
+        }
+
+        if (!string.Equals(languageCode.Trim(), WikiLanguageNames.DefaultLanguageCode, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"Unsupported wiki language '{languageCode}'. This deployment generates wikis in en-AU only.");
+        }
+
+        return WikiLanguageNames.DefaultLanguageCode;
+    }
+
     private async Task<Repository> CreateRepositoryAsync(
         string currentUserId,
         string storedSource,
@@ -646,7 +666,7 @@ public class RepositoryService(
         {
             Id = Guid.NewGuid().ToString(),
             RepositoryBranchId = branchId,
-            LanguageCode = languageCode,
+            LanguageCode = GuardLanguageCode(languageCode),
             UpdateSummary = string.Empty,
             IsDefault = true
         };
@@ -692,7 +712,7 @@ public class RepositoryService(
         {
             Id = Guid.NewGuid().ToString(),
             RepositoryBranchId = branch.Id,
-            LanguageCode = languageCode,
+            LanguageCode = GuardLanguageCode(languageCode),
             UpdateSummary = string.Empty,
             IsDefault = true
         };

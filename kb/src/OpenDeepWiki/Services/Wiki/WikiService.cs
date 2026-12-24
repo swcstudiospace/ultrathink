@@ -13,7 +13,7 @@ namespace OpenDeepWiki.Services.Wiki;
 [Tags("Wiki")]
 public class WikiService(IContext context)
 {
-    private const string DefaultLanguageCode = "zh";
+    private const string DefaultLanguageCode = WikiLanguageNames.DefaultLanguageCode;
 
     /// <summary>
     /// 获取 Wiki 目录结构
@@ -163,7 +163,8 @@ public class WikiService(IContext context)
             throw new KeyNotFoundException("仓库语言不存在");
         }
 
-        return languages.FirstOrDefault(l => string.Equals(l.LanguageCode, DefaultLanguageCode, StringComparison.OrdinalIgnoreCase))
+        return languages.FirstOrDefault(l => l.IsDefault)
+               ?? languages.FirstOrDefault(l => string.Equals(l.LanguageCode, DefaultLanguageCode, StringComparison.OrdinalIgnoreCase))
                ?? languages.OrderBy(l => l.CreatedAt).First();
     }
 

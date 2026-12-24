@@ -44,23 +44,12 @@ export const uiLocaleNames: Record<UiLocale, string> = {
 // ---------------------------------------------------------------------------
 
 export const wikiLanguageCodes = [
-  "en",
-  "zh",
-  "zh-tw",
-  "ja",
-  "ko",
-  "es",
-  "fr",
-  "de",
-  "pt-br",
-  "pl",
-  "ru",
-  "ar",
+  "en-au",
 ] as const;
 
 export type WikiLanguageCode = (typeof wikiLanguageCodes)[number];
 
-export const defaultWikiLanguage: WikiLanguageCode = "en";
+export const defaultWikiLanguage: WikiLanguageCode = "en-au";
 
 /**
  * Default auto-translation target list. Keep in sync with
