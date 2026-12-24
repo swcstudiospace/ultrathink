@@ -68,7 +68,8 @@ score, finding or merge. A wave that waits on the owner holds off nothing.
 
 A surface runs the branch it picks up, with a person's `gh` sign-in. So a PR whose branch
 is in another repository is never waved to a surface or queued for one; it waves straight to
-the owner. When the driver cannot tell, it opens no wave.
+the owner. When the driver cannot tell, it opens no wave and
+queues nothing.
 
 ## For the owner
 

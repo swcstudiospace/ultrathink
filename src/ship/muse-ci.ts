@@ -21,7 +21,7 @@
 import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { WaveTrigger } from "../continuum/policy.ts";
+import { type WaveTrigger, waveSurfaces } from "../continuum/policy.ts";
 import {
 	continuumEnabled,
 	type ContinuumSession,
@@ -1094,24 +1094,26 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			return undefined;
 		}
 	};
+	// Asked at most once it answers; undefined while GitHub has not said.
+	let forked: boolean | undefined;
+	const forkedBranch = () => {
+		forked ??= forkAnswer(
+			run(["gh", ...crossRepositoryQuery(input.repo, input.prNumber)], {
+				cwd: input.cwd,
+				timeoutMs,
+			}),
+		);
+		return forked;
+	};
 	if (continuumEnabled(env)) {
 		try {
 			const waveRoles = new Map<string, WaveAccess | undefined>();
-			let forked: boolean | undefined;
 			continuum = createContinuumSession({
 				repo: input.repo,
 				pr: input.prNumber,
 				...(priorVerdict ? { priorBody: priorVerdict } : {}),
 				...(prComments ? { comments: prComments } : {}),
-				ownerOnly: () => {
-					forked ??= forkAnswer(
-						run(["gh", ...crossRepositoryQuery(input.repo, input.prNumber)], {
-							cwd: input.cwd,
-							timeoutMs,
-						}),
-					);
-					return forked;
-				},
+				ownerOnly: forkedBranch,
 				access: (author) => {
 					const key = author.trim().toLowerCase();
 					if (!waveRoles.has(key)) {
@@ -1892,6 +1894,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		if (wave?.assignee && wave.assignee !== "muse") {
 			// The Session Lane queue is Muse's: another assignee is reached by label.
 			stopNote = `${input2.reason} Waved to ${assigneeName(wave.assignee)} (${wave.id}).`;
+			return;
+		}
+		// A work order hands the branch to a surface, so with waves on it needs the
+		// same answer a wave does: only a branch known not to be in a fork is queued.
+		if (continuumEnabled(env) && waveSurfaces(env).length > 0 && forkedBranch() !== false) {
+			stopNote = `${input2.reason} Not queued for a surface: the branch is in a fork, or GitHub did not say.`;
 			return;
 		}
 		workOrder = {

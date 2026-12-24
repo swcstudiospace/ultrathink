@@ -390,8 +390,16 @@ export function runWaveCli(argv: readonly string[], deps: CliDeps): number {
 				const at = target(positional);
 				const body = text(flags, verb === "ask" ? "question" : "text");
 				const wave = requireWave(load(deps, at));
-				if (verb === "ask" && wave.state === "gated") {
-					throw new WaveError(`${wave.id} already waits on an answer.`);
+				// The driver drops a marker the wave's state refuses, so say so here.
+				if (verb === "ask" && wave.state !== "active") {
+					throw new WaveError(
+						wave.state === "gated"
+							? `${wave.id} already waits on an answer.`
+							: `Claim ${wave.id} before asking on it.`,
+					);
+				}
+				if (verb === "answer" && wave.state !== "gated") {
+					throw new WaveError(`${wave.id} has no question to answer.`);
 				}
 				actor(deps, at.repo, verb === "answer" ? "maintainer" : "writer");
 				post(deps, at, { verb, wave: wave.id, text: body });

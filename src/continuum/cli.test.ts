@@ -116,6 +116,16 @@ describe("ultrathink-wave", () => {
 		expect(pr.comments).toHaveLength(1);
 	});
 
+	test("refuses a question before the claim and an answer before the question", () => {
+		const pr = pullRequest();
+		expect(pr.cli("ask", "o/r", "7", "--question", "why?").text).toContain("Claim wave-1");
+		expect(pr.cli("answer", "o/r", "7", "--text", "because").text).toContain("no question");
+		expect(pr.comments).toHaveLength(0);
+		expect(pr.cli("claim", "o/r", "7", "--surface", "muse").code).toBe(0);
+		expect(pr.cli("ask", "o/r", "7", "--question", "why?").code).toBe(0);
+		expect(pr.cli("answer", "o/r", "7", "--text", "because").code).toBe(0);
+	});
+
 	test("release moves the label to the next surface", () => {
 		const pr = pullRequest();
 		const released = pr.cli(

@@ -712,6 +712,19 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 		expect(h.checks.at(-1)?.workOrderText).toBeUndefined();
 	});
 
+	test("marks no work order when GitHub does not say whether the branch is a fork", async () => {
+		const clean = cleanTreeRun();
+		const h = escalationHarness({
+			reviews: [failing],
+			run: (argv, options) =>
+				argv.includes("isCrossRepository")
+					? { exitCode: 1, stdout: "", stderr: "HTTP 502" }
+					: clean(argv, options),
+		});
+		await runMuseCiReview({ ...base, ...h });
+		expect(h.checks.at(-1)?.workOrderText).toBeUndefined();
+	});
+
 	test("a passing review marks no work order", async () => {
 		const h = escalationHarness({ reviews: [pass], run: cleanTreeRun() });
 		const out = await runMuseCiReview({ ...base, ...h });
@@ -784,6 +797,10 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 
 	test("a file-listing failure fails open: the loop runs, no workflow order", async () => {
 		const run: Run = (argv) => {
+			// The fork lookup still answers: without it nothing is queued at all.
+			if (argv.includes("isCrossRepository")) {
+				return { exitCode: 0, stdout: "false\n", stderr: "" };
+			}
 			if (argv[0] === "gh") return { exitCode: 1, stdout: "", stderr: "api down" };
 			if (argv[0] === "git" && argv[1] === "status") {
 				return { exitCode: 0, stdout: "", stderr: "" };
