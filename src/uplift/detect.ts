@@ -222,7 +222,8 @@ export function decideUplift(
 	const { text: typed, force, raw } = stripPrefix(wrapped ?? event.text);
 	if (!typed) return { action: "skip", reason: "empty" };
 	const text = wrapped === undefined ? typed : event.text.trim();
-	if (raw) return { action: "passthrough", text };
+	// raw: passes the typed text verbatim (prefix stripped), never the Grok wrapper.
+	if (raw) return { action: "passthrough", text: typed };
 
 	// `uplift:` is the user overriding the guards: a command-shaped or already-uplifted prompt is redone on request.
 	if (!force) {
@@ -237,8 +238,8 @@ export function decideUplift(
 	}
 
 	if (!state.enabled && !force) return { action: "skip", reason: "disabled" };
-	// uplift.maxChars: an over-long prompt is never sent to a provider, and `uplift:` does not lift the limit.
-	if (state.maxChars && text.length > state.maxChars)
+	// uplift.maxChars measures the typed prompt, not Grok wrapper overhead; `uplift:` does not lift the limit.
+	if (state.maxChars && typed.length > state.maxChars)
 		return { action: "skip", reason: "over-max-chars" };
 	if (isTrivial(typed) && !force && state.skipTrivial !== false) {
 		return { action: "skip", reason: "trivial" };

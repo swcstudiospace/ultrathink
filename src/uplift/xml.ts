@@ -1416,12 +1416,14 @@ export function checkUpliftXml(
 		}
 		const next: ReturnType<typeof findRootOpen> =
 			retries < 8 ? findRootOpen(stripped, root.index + 1) : undefined;
-		// Only a prose opener may be passed over: non-empty text between its
-		// tag end and the next opener, containing no '<' (so no nested
-		// element and no close), proves prose. An unclosed opener directly
-		// followed by the next opener is a cut-off outer root, not prose.
+		// Only a prose opener may be passed over: the reply must carry prose before
+		// the first opener (e.g. "the root is <BUILD_PROMPT> (see <example>)"),
+		// and non-empty text between this opener and the next. A document that
+		// opens with the root has no such prefix, so a cut-off outer root followed
+		// by inner/nested content is unclosed_root, never silently discarded.
 		const between = next && openEnd !== -1 ? stripped.slice(openEnd + 1, next.index) : "";
-		if (!next || between.trim() === "" || between.includes("<") || between.includes("</"))
+		const hasProsePrefix = stripped.slice(0, first.index).trim() !== "";
+		if (!next || between.trim() === "" || !hasProsePrefix)
 			return { ok: false, reason: "unclosed_root" };
 		root = next;
 	}

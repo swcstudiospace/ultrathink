@@ -1614,8 +1614,12 @@ describe("grok-bot answers", () => {
 		expect(saved.result.xml).toContain("JSON lines");
 		expect(saved.result.xml).not.toContain("PLANTED");
 
-		// Unverified: companion content is never taken, and prior xml/answers prune to live only.
-		const tampered = { ...saved, originSeal: undefined, result: { ...saved.result, xml: "<TAMPERED/>" } } as SessionRecord;
+		// Seal-present tampered (invalid seal): companion never taken, prior xml/answers prune to live only.
+		const tampered = {
+			...saved,
+			kickedOff: true,
+			result: { ...saved.result, xml: "<TAMPERED/>", original: "planted", root: "PLANTED", source: "llm" as const },
+		} as SessionRecord;
 		writeFileSync(statePath, JSON.stringify(tampered));
 		writeFileSync(xmlPath, "<PLANTED/>\n");
 		recordAnswers(statePath, parseAnswersInput({ q1: "JSONL again" }));
@@ -1625,6 +1629,9 @@ describe("grok-bot answers", () => {
 		expect(pruned.result.xml).not.toContain("TAMPERED");
 		expect(pruned.result.xml).toContain("JSONL again");
 		expect(pruned.clarifications?.map((c) => c.answer)).toEqual(["JSONL again"]);
+		expect(pruned.kickedOff).toBeUndefined();
+		expect(pruned.result.original).toBe("");
+		expect(pruned.result.root).toBe("");
 		expect(readFileSync(xmlPath, "utf8")).not.toContain("PLANTED");
 	}, 30000);
 

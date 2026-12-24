@@ -71,4 +71,9 @@ test("answering prunes an unverified record to only the live answers", async () 
 	expect(saved?.result.xml).not.toContain("tracked scope");
 	expect(saved?.clarifications?.map((c) => c.answer)).toEqual(["Postgres"]);
 	expect(saved?.originSeal).toBeUndefined();
+	// Tampered top-level/result fields do not survive a prune rebuild.
+	expect(saved?.kickedOff).toBeUndefined();
+	expect(saved?.result.original).toBe("");
+	expect(saved?.result.root).toBe("");
+	expect(saved?.result.source).toBe("fallback");
 });

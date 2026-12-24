@@ -74,13 +74,17 @@ export async function evaluateFlowHook(input: HookInput, deps: FlowHookDeps): Pr
 	const command = commandOf(input);
 	if (!isGsdFlowCommand(input.tool_name, command)) return;
 	// A shell tool answers with an object: score what the command printed, not the JSON around it.
+	// Only a Bash-like tool may hijack scoring this way, and only when every present
+	// stdout/stderr field is a string; a non-Bash tool's stray stdout/stderr, or a
+	// shell field coerced to a non-string, falls back to responseText.
 	const shell = input.tool_response as { stdout?: unknown; stderr?: unknown } | null | undefined;
+	const bashLike = /(^|[:/])bash(tool)?$/i.test(input.tool_name ?? "");
+	const shellFields = [shell?.stdout, shell?.stderr];
 	const output =
-		typeof shell?.stdout === "string" || typeof shell?.stderr === "string"
-			? [shell.stdout, shell.stderr]
-					.filter((v): v is string => typeof v === "string")
-					.filter(Boolean)
-					.join("\n")
+		bashLike &&
+		shellFields.some((v) => typeof v === "string") &&
+		shellFields.every((v) => v === undefined || typeof v === "string")
+			? shellFields.filter((v): v is string => typeof v === "string" && v !== "").join("\n")
 			: responseText(input.tool_response);
 	const subject = `${input.session_id ?? "unknown"}:${command}`;
 	const logPath = join(deps.stateDir, "flow-decisions.jsonl");
@@ -100,8 +104,10 @@ export async function evaluateFlowHook(input: HookInput, deps: FlowHookDeps): Pr
 	const note = formatFlowNote(record);
 	if (note === undefined) return;
 	if (!cached) deps.append(logPath, record);
+	// Both shapes: flat additionalContext for hosts expecting it, hookSpecificOutput wrapper for Claude.
 	await deps.log(
 		JSON.stringify({
+			additionalContext: note,
 			hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: note },
 		}),
 	);

@@ -96,9 +96,12 @@ const openRouterAnswer = (): Response =>
 
 /** The additionalContext of the single stdout line the hook printed. */
 function noteOf(lines: string[]): string {
-	const out: { hookSpecificOutput: { hookEventName: string; additionalContext: string } } =
-		JSON.parse(lines[0] ?? "{}");
+	const out: {
+		additionalContext?: string;
+		hookSpecificOutput: { hookEventName: string; additionalContext: string };
+	} = JSON.parse(lines[0] ?? "{}");
 	expect(out.hookSpecificOutput.hookEventName).toBe("PostToolUse");
+	expect(out.additionalContext).toBe(out.hookSpecificOutput.additionalContext);
 	return out.hookSpecificOutput.additionalContext;
 }
 

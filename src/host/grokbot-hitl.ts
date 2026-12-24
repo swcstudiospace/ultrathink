@@ -81,10 +81,11 @@ export function recordAnswers(
 			const stem = stemOfPath(statePath);
 			const anchorKey = anchorKeyForStateDir(dirname(dirname(statePath)));
 			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
-			// Strip-detection (uniform with hooks/answers.ts): in a key-present
-			// dir an unverified record prunes to only the live answers; prior
-			// clarifications and result.xml drop instead of being carried.
-			const prune = anchorKey !== null && anchorKey !== undefined && !verified;
+			// Prune only a seal-present record that fails verification (tampered);
+			// seal-absent legacy/no-key records carry unsealed, as before.
+			const sealPresent = typeof record.originSeal === "string" && record.originSeal !== "";
+			const prune =
+				anchorKey !== null && anchorKey !== undefined && sealPresent && !verified;
 			const { list, matched } = applyAnswers(
 				prune ? [] : existing,
 				undefined,
@@ -96,13 +97,18 @@ export function recordAnswers(
 			// verified and unverified cases (parity with hooks/answers.ts).
 			const currentXml = prune ? "" : record.result.xml;
 			const xml = injectClarificationsXml(currentXml, list).trimEnd();
-			const next: SessionRecord = {
-				...record,
-				result: { ...record.result, xml },
-				clarifications: list,
-			};
+			// Pruned (tampered): rebuild minimally, never spread the tampered record.
+			const next: SessionRecord = prune
+				? {
+						sessionId: record.sessionId,
+						at: record.at,
+						result: { xml, original: "", root: "", source: "fallback" },
+						clarifications: list,
+					}
+				: { ...record, result: { ...record.result, xml }, clarifications: list };
 			// Re-stamp only over a record that verified; anything else stays unverified.
 			if (verified) next.originSeal = sealForRecordWithKey(anchorKey, next, stem);
+			else delete next.originSeal;
 			writeFileAtomic(statePath, `${JSON.stringify(next, null, 2)}\n`);
 			writeFileAtomic(xmlPath, `${xml}\n`);
 			const warning = mirrorLast(statePath, next, lastLock);

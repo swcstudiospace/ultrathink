@@ -58,13 +58,14 @@ async function main(): Promise<void> {
 				? record.clarifications
 				: [];
 			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
-			// Strip-detection (uniform with hook.ts/omp.ts): in a key-present
-			// dir an unverified record is indistinguishable from a
-			// tampered/stripped-seal one, so prune to only the live answers:
-			// prior clarifications and result.xml are dropped, never carried
-			// into the written record or companion file. Only a no-key
-			// unverified record carries, honestly unsealed.
-			const prune = anchorKey !== null && anchorKey !== undefined && !verified;
+			// Prune only a seal-present record that fails verification (tampered):
+			// prior clarifications and result.xml drop. A seal-absent legacy record
+			// (written before seals, or before an anchor key existed) and no-key
+			// records carry unsealed, as before, so upgrading a dir after creating
+			// a key does not wipe saved plans/answers.
+			const sealPresent = typeof record.originSeal === "string" && record.originSeal !== "";
+			const prune =
+				anchorKey !== null && anchorKey !== undefined && sealPresent && !verified;
 			const applied = applyAnswers(
 				prune ? [] : existing,
 				input.tool_input,
@@ -80,6 +81,19 @@ async function main(): Promise<void> {
 				applied.list,
 			).trimEnd();
 			writeFileAtomic(xmlPath, `${xml}\n`);
+			if (prune) {
+				// Rebuild minimally: no spread of the tampered record, so planted
+				// top-level fields and result.original/root/source cannot survive.
+				return {
+					sessionId:
+						typeof record.sessionId === "string" && record.sessionId
+							? record.sessionId
+							: input.session_id,
+					at: typeof record.at === "number" ? record.at : Date.now(),
+					result: { xml, original: "", root: "", source: "fallback" as const },
+					clarifications: applied.list,
+				};
+			}
 			const next = { ...record, result: { ...record.result, xml }, clarifications: applied.list };
 			// Re-stamp only over a verified record; anything else stays unsealed.
 			if (!verified) {
