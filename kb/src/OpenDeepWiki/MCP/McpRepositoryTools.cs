@@ -66,6 +66,18 @@ public class McpRepositoryTools
             .FirstOrDefaultAsync(bl => bl.RepositoryBranchId == branch.Id &&
                                        bl.LanguageCode == language && !bl.IsDeleted, cancellationToken);
 
+        // Language-fallback retry (mirrors McpGlobalTools.ReadDoc): legacy
+        // repositories only have an "en" (etc.) variant, so the default exact
+        // "en-au" filter must not return an empty result when any variant
+        // exists; prefer the default variant, then report the actual code.
+        if (branchLanguage == null && !string.IsNullOrWhiteSpace(language))
+        {
+            branchLanguage = await context.BranchLanguages
+                .Where(bl => bl.RepositoryBranchId == branch.Id && !bl.IsDeleted)
+                .OrderByDescending(bl => bl.IsDefault)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
         if (branchLanguage == null)
             return JsonSerializer.Serialize(new { error = true, message = $"No documentation in language '{language}'" });
 
@@ -154,7 +166,7 @@ public class McpRepositoryTools
         {
             repository = $"{resolvedOwner}/{resolvedName}",
             branch = branch.BranchName,
-            language,
+            language = branchLanguage.LanguageCode,
             query,
             matchCount = matches.Count,
             results,

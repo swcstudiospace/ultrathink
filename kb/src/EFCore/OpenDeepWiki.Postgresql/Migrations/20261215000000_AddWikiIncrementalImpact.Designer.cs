@@ -10,6 +10,7 @@ using OpenDeepWiki.Postgresql;
 namespace OpenDeepWiki.Postgresql.Migrations
 {
     [DbContext(typeof(PostgresqlDbContext))]
+    [Migration("20261215000000_AddWikiIncrementalImpact")]
     partial class AddWikiIncrementalImpact
     {
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
