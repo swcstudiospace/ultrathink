@@ -26,6 +26,7 @@ import {
 	mkdirSync,
 	openSync,
 	readdirSync,
+	linkSync,
 	lstatSync,
 	readFileSync,
 	readSync,
@@ -2034,7 +2035,7 @@ function readLockHolder(lockPath: string): string {
 		// Bounded: whatever was planted here must not be loaded whole.
 		const head = Buffer.alloc(512);
 		const length = readSync(fd, head, 0, head.length, 0);
-		return head.toString("utf8", 0, length).trim().replace(/\s+/g, " ").slice(0, 200);
+		return head.toString("utf8", 0, length).trim().replace(/\s+/g, " ");
 	} catch {
 		return "";
 	} finally {
@@ -2042,22 +2043,32 @@ function readLockHolder(lockPath: string): string {
 	}
 }
 
-/** True when whoever created the lock file can no longer be building. */
-function isAbandonedLock(lockPath: string, mtimeMs: number): boolean {
-	const note = readLockHolder(lockPath);
-	const age = Date.now() - mtimeMs;
+/** A note as shown to people: whatever was planted there must not drive their terminal. */
+function printableHolder(note: string): string {
+	return note.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 200);
+}
+
+/** True when whoever wrote `note` can no longer be building. */
+function isAbandonedLock(note: string, mtimeMs: number): boolean {
+	// Either side of now: a time set in the future must not extend a lock.
+	const age = Math.abs(Date.now() - mtimeMs);
 	const pid = Number(/^pid=(\d+)\b/.exec(note)?.[1] ?? 0);
 	if (pid === 0) return age >= UNNAMED_LOCK_MAX_AGE_MS;
+	let signalable = true;
 	try {
 		process.kill(pid, 0);
 	} catch (error) {
 		// EPERM means the process exists under another user; only ESRCH proves it is gone.
 		if (error instanceof Error && "code" in error && error.code === "ESRCH") return true;
+		signalable = false;
 	}
 	// Pids are reused: a different start identity is a different process.
 	const recorded = / start=(.+)$/.exec(note)?.[1];
 	const current = recorded === undefined ? undefined : processIdentity(pid);
-	return current === undefined ? age >= UNVERIFIED_LOCK_MAX_AGE_MS : current !== recorded;
+	if (current !== undefined) return current !== recorded;
+	// Unverifiable, so pid 1 and other users' processes, which anyone can name, hold nothing.
+	if (recorded === undefined && (pid === 1 || !signalable)) return true;
+	return age >= UNVERIFIED_LOCK_MAX_AGE_MS;
 }
 
 /** Creates the lock file with `note`; false when something is already at the path. */
@@ -2072,14 +2083,41 @@ function createLock(lockPath: string, note: string): boolean {
 }
 
 /**
- * Takes `<dbPath>.lock` and returns its release. The file, created exclusively,
- * is the whole lock: builds from before this one create it the same way, so the
- * two exclude each other. A lock whose builder is gone is replaced, so a killed
- * build never blocks the next one. A live holder throws `CodeIndexLockError`.
+ * Removes the lock only if it still carries `note`. It is renamed out of the way
+ * first, so a lock created meanwhile is judged, and put back, rather than lost.
  */
-function takeBuildLock(dbPath: string, holder: string): () => void {
+function removeLock(lockPath: string, note: string): void {
+	const parked = `${lockPath}.stale-${randomUUID()}`;
+	try {
+		renameSync(lockPath, parked);
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+		throw error;
+	}
+	try {
+		if (readLockHolder(parked) !== note) linkSync(parked, lockPath);
+	} catch (error) {
+		// Someone else holds the path by now: theirs stays.
+		if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+	} finally {
+		rmSync(parked, { force: true });
+	}
+}
+
+/**
+ * Takes `<dbPath>.lock`. The file, created exclusively, is the whole lock:
+ * builds from before this one create it the same way, so the two exclude each
+ * other. A lock whose builder is gone is replaced, so a killed build never
+ * blocks the next one. A live holder throws `CodeIndexLockError`.
+ */
+function takeBuildLock(
+	dbPath: string,
+	startedAt: string,
+): { held: () => boolean; release: () => void } {
 	const lockPath = `${dbPath}.lock`;
+	// The pid and identity are this process's own: it is the one holding the lock.
 	const identity = processIdentity(process.pid);
+	const holder = `pid=${process.pid} startedAt=${startedAt}`;
 	const note = identity === undefined ? holder : `${holder} start=${identity}`;
 	// The mutation guard is a directory; anything else at its name would wedge every build.
 	const guardPath = `${lockPath}.guard`;
@@ -2091,28 +2129,33 @@ function takeBuildLock(dbPath: string, holder: string): () => void {
 		if (createLock(lockPath, note)) return true;
 		const stats = lstatSync(lockPath, { throwIfNoEntry: false });
 		if (stats?.isFile()) {
-			if (!isAbandonedLock(lockPath, stats.mtimeMs)) return false;
+			const found = readLockHolder(lockPath);
+			if (!isAbandonedLock(found, stats.mtimeMs)) return false;
 			process.stderr.write(
-				`ultrathink-kb: replacing abandoned index lock ${lockPath} (${readLockHolder(lockPath) || "no holder recorded"})\n`,
+				`ultrathink-kb: replacing abandoned index lock ${lockPath} (${printableHolder(found) || "no holder recorded"})\n`,
 			);
-			rmSync(lockPath, { force: true });
+			removeLock(lockPath, found);
 		} else if (stats !== undefined) {
 			// Not a lock any build made. Moved aside: it may be a whole directory.
 			renameSync(lockPath, `${lockPath}.rejected-${randomUUID()}`);
 		}
 		return createLock(lockPath, note);
 	});
-	if (taken !== true) throw new CodeIndexLockError(lockPath, readLockHolder(lockPath));
-	return () => {
-		try {
-			// Only our own note: anything else at that path is not ours to remove.
-			if (readLockHolder(lockPath) === note) rmSync(lockPath, { force: true });
-		} catch (error) {
-			// Release runs in a finally: it must not replace the build's outcome.
-			process.stderr.write(
-				`ultrathink-kb: could not remove the index lock ${lockPath}: ${error instanceof Error ? error.message : String(error)}\n`,
-			);
-		}
+	if (taken !== true)
+		throw new CodeIndexLockError(lockPath, printableHolder(readLockHolder(lockPath)));
+	return {
+		held: () => readLockHolder(lockPath) === note,
+		release: () => {
+			try {
+				// Only our own note: anything else at that path is not ours to remove.
+				if (readLockHolder(lockPath) === note) removeLock(lockPath, note);
+			} catch (error) {
+				// Release runs in a finally: it must not replace the build's outcome.
+				process.stderr.write(
+					`ultrathink-kb: could not remove the index lock ${lockPath}: ${error instanceof Error ? error.message : String(error)}\n`,
+				);
+			}
+		},
 	};
 }
 
@@ -2168,7 +2211,7 @@ export async function buildUnifiedIndex(
 	const pid = deps.pid ?? process.pid;
 
 	mkdirSync(dirname(dbPath), { recursive: true });
-	const releaseBuildLock = takeBuildLock(dbPath, `pid=${pid} startedAt=${now().toISOString()}`);
+	const lock = takeBuildLock(dbPath, now().toISOString());
 	try {
 		const tmpDb = `${dbPath}.tmp-${pid}`;
 		const oldDb = `${dbPath}.old`;
@@ -2820,6 +2863,11 @@ export async function buildUnifiedIndex(
 				db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
 				db.close();
 
+				// Two builders would share `oldDb`: one whose lock was taken must not swap.
+				if (!lock.held())
+					throw new Error(
+						`ultrathink-kb: the index lock for ${dbPath} was taken during the build; not replacing the index`,
+					);
 				swapDbIntoPlace(dbPath, tmpDb, oldDb);
 				writeFileSync(
 					`${dbPath}.state.json`,
@@ -2847,7 +2895,7 @@ export async function buildUnifiedIndex(
 			throw error;
 		}
 	} finally {
-		releaseBuildLock();
+		lock.release();
 	}
 }
 

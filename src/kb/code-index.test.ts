@@ -629,7 +629,8 @@ describe("buildUnifiedIndex lock recovery", () => {
 	test.each([
 		["a process that is gone", "pid=999999999 startedAt=2026-12-06T17:17:55.493Z\n", false],
 		["a pid now used by another process", `pid=${process.pid} startedAt=x start=proc:1\n`, false],
-		["a pre-change build whose pid was reused long ago", "pid=1 startedAt=x\n", true],
+		["a pre-change build whose pid was reused long ago", `pid=${process.ppid} startedAt=x\n`, true],
+		["a planted note naming pid 1", "pid=1 startedAt=x\n", false],
 		["a holder that died before naming itself", "", true],
 	])("replaces a lock left by %s", async (_case, content, old) => {
 		const { root, dbPath, lockPath } = indexPaths();
@@ -641,7 +642,7 @@ describe("buildUnifiedIndex lock recovery", () => {
 
 	// A build from before this change holds the index by this file alone.
 	test.each([
-		["names a running process", "pid=1 startedAt=2026-12-06T00:00:00.000Z\n"],
+		["names a running process", `pid=${process.ppid} startedAt=2026-12-06T00:00:00.000Z\n`],
 		["has not named itself yet", ""],
 	])("honours a fresh lock from a pre-change build that %s", async (_case, content) => {
 		const { root, dbPath, lockPath } = indexPaths();
@@ -687,11 +688,46 @@ describe("buildUnifiedIndex lock recovery", () => {
 		}
 	});
 
-	test("leaves a lock that replaced its own during the build", async () => {
+	test("replaces a lock dated far in the future", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		writeFileSync(lockPath, `pid=${process.ppid} startedAt=x\n`);
+		const future = new Date(Date.now() + 24 * 60 * 60 * 1000);
+		utimesSync(lockPath, future, future);
+		expect(await build(root, dbPath)).toBeGreaterThan(0);
+	});
+
+	test("keeps control characters from a planted note out of its error", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		writeFileSync(lockPath, `pid=${process.ppid} \u001b]52;c;eA==\u0007\n`);
+		const failure = await build(root, dbPath).catch((error: unknown) => String(error));
+		expect(failure).toContain(`pid=${process.ppid} ]52`);
+		expect(failure).not.toContain("\u001b");
+		expect(failure).not.toContain("\u0007");
+	});
+
+	test("records its own process, not an injected pid", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		let seen = "";
+		const inner = fakeEmbed();
+		const embed: EmbedClient = {
+			...inner,
+			embedBatch: async (texts) => {
+				seen = readFileSync(lockPath, "utf8");
+				return inner.embedBatch(texts);
+			},
+		};
+		await buildUnifiedIndex({ repoRoot: root, dbPath, embed, pid: 999999999 });
+		expect(seen).toStartWith(`pid=${process.pid} `);
+	});
+
+	test("does not replace the index once its lock was taken over", async () => {
 		const { root } = indexPaths();
 		// Outside the tree being indexed: a walked file must not change mid-build.
 		const dbPath = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
 		const lockPath = `${dbPath}.lock`;
+		await build(root, dbPath);
+		const before = readFileSync(dbPath);
+		writeFileSync(join(root, "src", "util.ts"), "export const gamma = 99;\n");
 		const inner = fakeEmbed();
 		const embed: EmbedClient = {
 			...inner,
@@ -700,7 +736,10 @@ describe("buildUnifiedIndex lock recovery", () => {
 				return inner.embedBatch(texts);
 			},
 		};
-		await buildUnifiedIndex({ repoRoot: root, dbPath, embed });
+		await expect(buildUnifiedIndex({ repoRoot: root, dbPath, embed })).rejects.toThrow(
+			"was taken during the build",
+		);
+		expect(readFileSync(dbPath).equals(before)).toBe(true);
 		expect(readFileSync(lockPath, "utf8")).toBe("someone else\n");
 	});
 
