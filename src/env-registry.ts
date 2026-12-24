@@ -1208,6 +1208,13 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"ULTRATHINK_CI_UPLIFT",
 		"Set to on to prepend the Ultrathink CI uplift prefix to review/fix prompts (no tracker writes from CI).",
 	),
+	row(
+		"service",
+		"review-app",
+		"string",
+		"ULTRATHINK_WIKI_CONTEXT",
+		"Set to on to give the CI reviewer the openwiki pages covering the pull request's files.",
+	),
 ];
 
 type EnvProblem = "bad-kind" | "out-of-range" | "alias-conflict" | "kill-switch";

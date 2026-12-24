@@ -308,6 +308,9 @@ jobs:
           ULTRATHINK_REVIEW_HIERARCHY: "on"
           MUSE_SECURITY_AI_HIERARCHY: "on"
           ULTRATHINK_CI_UPLIFT: "on"
+          # Gives the reviewer the codebase wiki pages covering the PR's
+          # files, read from the openwiki branch.
+          ULTRATHINK_WIKI_CONTEXT: "on"
           ULTRATHINK_CLAUDE_REVIEW_MODEL: ${{ vars.ULTRATHINK_CLAUDE_REVIEW_MODEL || 'claude-haiku-5-5' }}
           ULTRATHINK_DEEPSEEK_REVIEW_MODEL: ${{ vars.ULTRATHINK_DEEPSEEK_REVIEW_MODEL || 'deepseek-v4-flash-vision-exp' }}
           ULTRATHINK_QWEN_REVIEW_MODEL: ${{ vars.ULTRATHINK_QWEN_REVIEW_MODEL || 'qwen4-max' }}
