@@ -131,6 +131,30 @@ describe("tokenOpt", () => {
 		expect(toolResult?.(event)).toBeUndefined();
 	});
 
+	test.each(["session_tree", "session_branch"])(
+		"%s forgets repeated results and keeps the skim archive",
+		async (rewind) => {
+			useHome();
+			const { handlers, tools } = mount();
+			handlers.get("session_start")?.({ sessionId: "sess-rewind" }, {});
+			const toolResult = handlers.get("tool_result");
+			toolResult?.({
+				toolName: "read",
+				input: { path: "src/big.ts" },
+				content: [{ type: "text", text: `export const kept = 1;\n${"n".repeat(13_000)}` }],
+			});
+			const event = { toolName: "grep", content: [{ type: "text", text: "w".repeat(300) }] };
+			expect(toolResult?.(event)).toBeUndefined();
+			expect(toolResult?.(event)).toBeDefined();
+			handlers.get(rewind)?.({});
+			expect(toolResult?.(event)).toBeUndefined();
+			const span = await tools
+				.get("read_span")
+				?.execute("id", { path: "src/big.ts", start: 1, end: 1 });
+			expect(span?.content[0]?.text).toBe("export const kept = 1;");
+		},
+	);
+
 	test("a text rewrite keeps image blocks", () => {
 		useHome();
 		const { handlers } = mount();
