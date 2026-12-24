@@ -12,7 +12,7 @@ import { proposeWave, type WaveComment } from "./waves.ts";
 const AT = Date.parse("2026-12-23T12:00:00.000Z");
 
 /** A PR with one open wave for Muse, held in the bot's verdict comment. */
-function pullRequest(permission = "admin", fork = false) {
+function pullRequest(permission = "admin", fork = false, deleteError = "") {
 	const log = createContinuum("o/r", 7);
 	proposeWave(log, {
 		order: ["muse", "duet"],
@@ -42,6 +42,9 @@ function pullRequest(permission = "admin", fork = false) {
 		if (path.includes("/labels")) {
 			const method = argv[argv.indexOf("-X") + 1];
 			labels.push(`${method} ${path.split("/labels")[1] || argv.at(-1)}`);
+			if (method === "DELETE" && deleteError) {
+				return { exitCode: 1, stdout: "", stderr: deleteError };
+			}
 			return ok();
 		}
 		if (argv[1] === "pr" && argv[2] === "comment") {
@@ -140,6 +143,17 @@ describe("ultrathink-wave", () => {
 		expect(released.text).toContain("Next: Duet");
 		expect(pr.labels).toEqual(["POST labels[]=wave:duet", "DELETE /wave%3Amuse"]);
 		expect(pr.cli("show", "o/r", "7").text).toContain("1 wave comment(s) not yet read");
+	});
+
+	test("a label that cannot be removed is reported, one already gone is not", () => {
+		const cancel = ["cancel", "o/r", "7", "--reason", "mine"] as const;
+		const failed = pullRequest("admin", false, "gh: Server Error (HTTP 500)\u001b[2J");
+		const text = failed.cli(...cancel).text;
+		expect(text).toContain("label could not be removed");
+		expect(text).toContain("HTTP 500");
+		expect(text).not.toContain("\u001b");
+		const gone = pullRequest("admin", false, "gh: Label does not exist (HTTP 404)");
+		expect(gone.cli(...cancel).text).toContain("The CI fixer resumes");
 	});
 
 	test("releasing twice does not release the next surface's wave", () => {

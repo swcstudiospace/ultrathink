@@ -3366,6 +3366,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				},
 			);
 			if (push.exitCode !== 0) {
+				// Another push got there first: the next run reviews it, so no wave.
+				if (/stale info|non-fast-forward|fetch first/.test(push.stderr)) transientStop = true;
 				return {
 					ok: false,
 					error: short(`git push of fix round ${round} failed: ${push.stderr || push.stdout}`),

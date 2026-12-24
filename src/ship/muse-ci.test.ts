@@ -855,6 +855,10 @@ describe("runMuseCiReview review continuum and waves", () => {
 			"wave-1 proposed",
 		]);
 		expect(first.body).toContain("**Waved to Muse** (`wave-1`)");
+		// The wave names the head the loop ended on, not the one the run started on.
+		const opened = first.log?.entries.find((e) => e.node === "wave-1" && e.type === "OPEN");
+		expect(opened?.head).toBe(first.out.rounds.at(-1)?.headSha);
+		expect(opened?.head).not.toBe(first.out.rounds[0]?.headSha);
 		expect(first.labels).toEqual([{ add: ["wave:muse"], remove: [] }]);
 	});
 
@@ -2528,6 +2532,10 @@ describe("runMuseCiReview review-in-flight guard (fix-loop-overtake DESIGN ยง1/ย
 		expect(pushAttempts).toHaveLength(1);
 		expect(pushAttempts[0]?.join(" ")).toContain(`--force-with-lease=refs/heads/feat/x:${SHA_A}`);
 		expect(h.verdicts[0]?.body).toContain("git push of fix round 1 failed");
+		// Another push won the race: no surface is waved in for that.
+		const log = parseContinuum(h.verdicts[0]?.body ?? "");
+		expect(log).toBeDefined();
+		expect(log?.entries.some((e) => e.node.startsWith("wave-"))).toBe(false);
 	});
 });
 

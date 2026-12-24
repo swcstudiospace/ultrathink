@@ -100,7 +100,7 @@ function target(positional: readonly string[]): Target {
 function gh(deps: CliDeps, argv: string[], stdin?: string): string {
 	const done = deps.run(["gh", ...argv], stdin === undefined ? {} : { stdin });
 	if (done.exitCode !== 0) {
-		throw new WaveError(`gh ${argv.slice(0, 2).join(" ")} failed: ${done.stderr.trim()}`);
+		throw new WaveError(`gh ${argv.slice(0, 2).join(" ")} failed: ${plain(done.stderr.trim())}`);
 	}
 	return done.stdout;
 }
@@ -227,8 +227,13 @@ function moveLabel(deps: CliDeps, at: Target, from?: WaveAssignee, to?: WaveAssi
 	if (to) gh(deps, ["api", "-X", "POST", labels, "-f", `labels[]=${WAVE_LABEL_PREFIX}${to}`]);
 	if (from && from !== to) {
 		const label = encodeURIComponent(`${WAVE_LABEL_PREFIX}${from}`);
+		const done = deps.run(["gh", "api", "-X", "DELETE", `${labels}/${label}`], {});
 		// Already gone is fine.
-		deps.run(["gh", "api", "-X", "DELETE", `${labels}/${label}`], {});
+		if (done.exitCode !== 0 && !done.stderr.includes("HTTP 404")) {
+			throw new WaveError(
+				`could not remove ${WAVE_LABEL_PREFIX}${from}: ${plain(done.stderr.trim())}`,
+			);
+		}
 	}
 }
 
