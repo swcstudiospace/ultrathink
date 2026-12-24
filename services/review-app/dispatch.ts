@@ -470,15 +470,26 @@ export function createDispatchService(deps: DispatchDeps): {
 		): void => {
 			// An active state written without the lease would revive a superseded job.
 			if (state === "gate_ready" || state === "awaiting_ci") args.requireLease();
-			deps.store.completeReviewJob(job.id, {
-				score: result.score,
-				checkRunId: args.published.checkRunId,
-				...(args.published.reviewId !== undefined ? { reviewId: args.published.reviewId } : {}),
-				now: at,
-				state,
-				eventKind,
-				eventDetail,
-			});
+			const written = deps.store.completeReviewJobIf(
+				job.id,
+				{ state: "leased", leaseOwner: owner },
+				{
+					score: result.score,
+					checkRunId: args.published.checkRunId,
+					...(args.published.reviewId !== undefined ? { reviewId: args.published.reviewId } : {}),
+					now: at,
+					state,
+					eventKind,
+					eventDetail,
+				},
+			);
+			if (!written) {
+				if (state === "superseded" && deps.store.getJob(job.id)?.state === "superseded") {
+					deps.store.appendJobEvent(job.id, eventKind, eventDetail, at);
+					return;
+				}
+				throw new LeaseLostError();
+			}
 		};
 		const handoff = async (
 			reason: string,
@@ -1010,34 +1021,60 @@ export function createDispatchService(deps: DispatchDeps): {
 			if (fixOutcome === "terminal") return "terminal";
 			if (fixOutcome === "handled") return "published";
 			requireLease(job.id);
-			deps.store.completeReviewJob(job.id, {
-				score: outcome.result.score,
-				checkRunId: published.checkRunId,
-				...(published.reviewId !== undefined ? { reviewId: published.reviewId } : {}),
-				now: at,
-				eventDetail: `score ${outcome.result.score.toFixed(2)} artifact ${artifactHashOf(outcome.artifact)}`,
-			});
+			if (
+				!deps.store.completeReviewJobIf(
+					job.id,
+					{ state: "leased", leaseOwner: owner },
+					{
+						score: outcome.result.score,
+						checkRunId: published.checkRunId,
+						...(published.reviewId !== undefined ? { reviewId: published.reviewId } : {}),
+						now: at,
+						eventDetail: `score ${outcome.result.score.toFixed(2)} artifact ${artifactHashOf(outcome.artifact)}`,
+					},
+				)
+			) {
+				throw new LeaseLostError();
+			}
 			return "published";
 		} catch (error) {
-			if (error instanceof LeaseLostError || !holdsLease(job.id)) {
+			const current = deps.store.getJob(job.id);
+			const stillHolds =
+				current !== null &&
+				current.state === "leased" &&
+				current.leaseOwner === owner &&
+				(current.leaseExpiresAt ?? 0) > now();
+			if (error instanceof LeaseLostError || !stillHolds) {
 				return abandon(job, scorePublished ? undefined : checkRunId);
 			}
 			if (job.attempts < MAX_DISPATCH_ATTEMPTS) {
 				const failedAt = now();
-				deps.store.transitionJob(job.id, "reviewing", {
-					now: failedAt,
-					heldUntil: failedAt + retryHoldMs(job.attempts, error),
-					eventKind: "dispatch.retryable",
-					eventDetail: failureDetail(error),
-				});
+				const moved = deps.store.transitionJobIf(
+					job.id,
+					{ state: "leased", leaseOwner: owner },
+					"reviewing",
+					{
+						now: failedAt,
+						heldUntil: failedAt + retryHoldMs(job.attempts, error),
+						eventKind: "dispatch.retryable",
+						eventDetail: failureDetail(error),
+					},
+				);
+				if (!moved) return abandon(job, scorePublished ? undefined : checkRunId);
 				return "requeued";
 			}
-			deps.store.transitionJob(job.id, "needs_human", {
-				terminalReason: "dispatch_failed",
-				now: at,
-				eventKind: "dispatch.terminal",
-				eventDetail: failureDetail(error),
-			});
+			const moved = deps.store.transitionJobIf(
+				job.id,
+				{ state: "leased", leaseOwner: owner },
+				"needs_human",
+				{
+					terminalReason: "dispatch_failed",
+					now: at,
+					eventKind: "dispatch.terminal",
+					eventDetail: failureDetail(error),
+				},
+			);
+			if (!moved) return abandon(job, scorePublished ? undefined : checkRunId);
 			return "terminal";
 		} finally {
 			clearInterval(heartbeat);
