@@ -55,10 +55,19 @@ test("the reviewer step keeps the pull request tree away from Bun and tool-runni
 	put(join(driver, "node_modules", "@dep", "index.js"), 'export const origin = "driver";\n');
 	put(
 		join(driver, "src", "ship", "muse-ci.ts"),
-		`import { origin } from "@dep";
+		`import { existsSync, writeFileSync } from "node:fs";
+import { origin } from "@dep";
 function start(...argv: string[]) {
 	const child = Bun.spawnSync(argv, { cwd: process.cwd(), env: { ...process.env } });
 	return { code: child.exitCode, cwd: child.stdout.toString().trim() };
+}
+function hookRan() {
+	const git = (...args: string[]) =>
+		Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], { env: { ...process.env } });
+	git("init", "-q");
+	writeFileSync(".git/hooks/pre-commit", "#!/bin/sh\\ntouch hook-ran\\n", { mode: 0o755 });
+	git("commit", "-q", "--allow-empty", "-m", "x");
+	return existsSync("hook-ran");
 }
 export async function main(env: Record<string, string | undefined>): Promise<number> {
 	console.log(JSON.stringify({
@@ -66,11 +75,11 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 		origin,
 		preload: env.FROM_TREE_PRELOAD ?? null,
 		dotenv: env.FROM_TREE_ENV ?? null,
-		hooks: Bun.spawnSync(["git", "config", "core.hooksPath"]).stdout.toString().trim(),
-		ompReview: start("omp", "-p", "x", "--no-tools", "--approval-mode", "yolo"),
-		ompFix: start("omp", "-p", "add --no-tools", "--approval-mode", "yolo"),
-		qwenReview: start("qwen", "--approval-mode", "plan"),
-		qwenFix: start("qwen", "-p", "plan the fix", "--approval-mode", "auto-edit"),
+		hookRan: hookRan(),
+		ompReview: start("omp", "-p", "x", "@f", "--mode", "json", "--no-session", "--no-tools", "--model", "m", "--thinking", "max", "--approval-mode", "yolo"),
+		ompFix: start("omp", "-p", "--no-tools", "--approval-mode", "yolo"),
+		qwenReview: start("qwen", "-m", "m", "-o", "json", "--approval-mode", "plan", "-p", "x"),
+		qwenFix: start("qwen", "-p", "plan", "--approval-mode", "auto-edit", "-m", "plan"),
 	}));
 	return 3;
 }
@@ -93,7 +102,7 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 		origin: "driver",
 		preload: null,
 		dotenv: null,
-		hooks: "/dev/null",
+		hookRan: false,
 		ompReview: { code: 0, cwd: join(runnerTemp, "guard", "empty") },
 		ompFix: { code: 1, cwd: "" },
 		qwenReview: { code: 0, cwd: join(runnerTemp, "guard", "empty") },

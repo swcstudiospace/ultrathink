@@ -127,6 +127,8 @@ jobs:
           MUSE_SHA256: "57732db89e25a58196c923b3790aa3e2a85b8d1ad5094492384792260e65b538"
         run: |
           set -euo pipefail
+          # Downloads stay out of the workspace, which the pull request checkout takes over.
+          cd "$RUNNER_TEMP"
           base="https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=${MUSE_VERSION}&file=manifest.json"
           curl -fsSL "$base" -o manifest.json
           # -I keeps the working directory and PYTHON* variables off Python's import path.
@@ -334,12 +336,14 @@ jobs:
           guard="$RUNNER_TEMP/guard"
           rm -rf "$guard"
           mkdir -p "$guard/empty"
-          for cli in omp:--no-tools qwen:plan; do
-            name="${cli%%:*}"
+          # "name argc position value": the exact shape of the driver's review call. Its fix calls
+          # carry fewer arguments, so no prompt text can make one match.
+          for review in "omp 13 7 --no-tools" "qwen 8 6 plan"; do
+            read -r name argc position value <<< "$review"
             real="$(command -v "$name" || true)"
             if [ -z "$real" ]; then continue; fi
-            printf '#!/usr/bin/env bash\nfor arg in "$@"; do\n  if [ "$arg" = %q ]; then cd %q && exec %q "$@"; fi\ndone\necho "%s: only the tool-free review mode runs in this job" >&2\nexit 1\n' \
-              "${cli#*:}" "$guard/empty" "$real" "$name" > "$guard/$name"
+            printf '#!/usr/bin/env bash\nif [ "$#" = %s ] && [ "${%s}" = %q ]; then cd %q && exec %q "$@"; fi\necho "%s: only the tool-free review mode runs in this job" >&2\nexit 1\n' \
+              "$argc" "$position" "$value" "$guard/empty" "$real" "$name" > "$guard/$name"
             chmod +x "$guard/$name"
           done
           export PATH="$guard:$PATH"
