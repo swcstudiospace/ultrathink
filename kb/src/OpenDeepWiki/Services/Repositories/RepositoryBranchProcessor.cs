@@ -378,7 +378,7 @@ public sealed class RepositoryBranchProcessor(
             .Where(r => !r.IsDeleted && r.Status == WikiPageGenerationRecordStatus.Skipped
                         && (r.MergeCommitSha == currentCommitId || (previousCommitId != null && r.PreviousCommitSha == previousCommitId))
                         && languageIds.Contains(r.BranchLanguageId) && r.ChangedPathsJson != null)
-            .Select(r => new { r.CatalogPath, r.ChangedPathsJson! }).ToListAsync(cancellationToken);
+            .Select(r => new { r.CatalogPath, r.ChangedPathsJson }).ToListAsync(cancellationToken);
         if (skippedRows.Count == 0) return result;
         // F-10: mirror IncrementalUpdateService — do not re-add paths for
         // pages already Written for this baseline/tip. Unioning every
