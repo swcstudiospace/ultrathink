@@ -571,25 +571,35 @@ describe("fixMuseFindings", () => {
 		expect(omp?.join(" ")).toContain("src/x.ts: unchecked input");
 	});
 
-	test("passes the OpenRouter key to a fallback fixer only, since no child inherits it", async () => {
-		const seen: [string, Record<string, string> | undefined][] = [];
+	test("each fixer gets an exact env with only its own credential", async () => {
+		const seen: [string, Record<string, string>, boolean | undefined][] = [];
 		const { run } = fixRun({ statusOut: " M src/x.ts\0", museExit: 1 });
 		const recording: Run = (argv, opts) => {
-			if (argv[0] === "env") seen.push([argv.includes("omp") ? "omp" : "muse", opts?.env]);
+			if (argv[0] === "env") {
+				seen.push([argv.includes("omp") ? "omp" : "muse", opts?.env ?? {}, opts?.exactEnv]);
+			}
 			return run(argv, opts);
 		};
-		const saved = process.env.OPENROUTER_API_KEY;
+		const saved = ["OPENROUTER_API_KEY", "GH_TOKEN"].map(
+			(name) => [name, process.env[name]] as const,
+		);
 		process.env.OPENROUTER_API_KEY = "fallback-key";
+		process.env.GH_TOKEN = "gh-secret";
 		try {
 			await fixMuseFindings({ ...input, run: recording });
 		} finally {
-			if (saved === undefined) delete process.env.OPENROUTER_API_KEY;
-			else process.env.OPENROUTER_API_KEY = saved;
+			for (const [name, value] of saved) {
+				if (value === undefined) delete process.env[name];
+				else process.env[name] = value;
+			}
 		}
-		expect(seen).toEqual([
-			["muse", undefined],
-			["omp", { OPENROUTER_API_KEY: "fallback-key" }],
+		expect(seen.map(([fixer, , exact]) => [fixer, exact])).toEqual([
+			["muse", true],
+			["omp", true],
 		]);
+		expect(seen[0]?.[1]).not.toHaveProperty("OPENROUTER_API_KEY");
+		expect(seen[1]?.[1]).toHaveProperty("OPENROUTER_API_KEY", "fallback-key");
+		for (const [, env] of seen) expect(env).not.toHaveProperty("GH_TOKEN");
 	});
 
 	test("falls back to qwen when muse and omp both fail", async () => {

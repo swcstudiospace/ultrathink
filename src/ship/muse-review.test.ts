@@ -136,10 +136,23 @@ describe("reviewWithMuse", () => {
 			"--prompt-file",
 		]);
 		// The token reaches the child through the env map, never argv (argv is world-visible in the process list).
-		expect(calls[3]?.env).toEqual({
-			ULTRATHINK_CHILD: "1",
-			[MUSE_OAUTH_TOKEN_ENV]: TEST_OAUTH_TOKEN,
-		});
+		// Beyond the token, only allowlisted parent variables reach the child: a reviewer
+		// of an untrusted diff must not inherit this process's secrets.
+		const childEnv: Record<string, string | undefined> = calls[3]?.env ?? {};
+		const { ULTRATHINK_CHILD, [MUSE_OAUTH_TOKEN_ENV]: childToken, ...inherited } = childEnv;
+		expect([ULTRATHINK_CHILD, childToken]).toEqual(["1", TEST_OAUTH_TOKEN]);
+		const allowed = [
+			"HOME",
+			"XDG_CONFIG_HOME",
+			"XDG_CACHE_HOME",
+			"XDG_DATA_HOME",
+			"PATH",
+			"TMPDIR",
+			"LANG",
+			"LC_ALL",
+			"TZ",
+		];
+		expect(Object.keys(inherited).filter((name) => !allowed.includes(name))).toEqual([]);
 		const prompt = calls[3]?.prompt ?? "";
 		const nonce = fencedNonce(prompt);
 		expect(prompt).toBe(

@@ -30,10 +30,18 @@
  * 216,257-byte diff). There is deliberately no argv fallback: if stdin
  * delivery fails, the call throws and the hierarchy replaces this bot.
  */
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { abortError, CHILD_ENV } from "../claude/complete.ts";
+import { abortError } from "../claude/complete.ts";
 import { buildMuseChildEnv, buildMusePrompt, type MuseCompleter } from "../muse/complete.ts";
 import { redactSecrets } from "../redact.ts";
 import { defaultRun } from "../ship/run.ts";
@@ -68,7 +76,20 @@ export function resolveQwenReviewModel(
 /** Env prefixes whose values a Qwen child may inherit as its credentials. */
 const QWEN_AUTH_ENV_PREFIXES = ["QWEN_", "OPENAI_"] as const;
 /** Additional single auth variable a Qwen child may inherit (OpenAI-compatible route). */
-export const QWEN_AUTH_ENV_NAMES = ["OPENROUTER_API_KEY"] as const;
+const QWEN_AUTH_ENV_NAMES = ["OPENROUTER_API_KEY"] as const;
+
+/** The variables of `source` a Qwen child may use as its credentials. */
+export function qwenAuthEnv(source: Record<string, string | undefined>): Record<string, string> {
+	const env: Record<string, string> = {};
+	for (const [name, value] of Object.entries(source)) {
+		if (value === undefined) continue;
+		const auth =
+			QWEN_AUTH_ENV_PREFIXES.some((prefix) => name.startsWith(prefix)) ||
+			(QWEN_AUTH_ENV_NAMES as readonly string[]).includes(name);
+		if (auth) env[name] = value;
+	}
+	return env;
+}
 
 export interface QwenCompleterOptions {
 	/** qwen binary; defaults to `"qwen"`. */
@@ -118,23 +139,9 @@ function buildQwenChildEnv(
 	source: Record<string, string | undefined>,
 	configDir: string,
 ): { env: Record<string, string>; secrets: string[] } {
-	const env: Record<string, string> = {};
-	for (const [name, value] of Object.entries(buildMuseChildEnv(source))) {
-		if (value !== undefined) env[name] = value;
-	}
-	const secrets: string[] = [];
-	for (const [name, value] of Object.entries(source)) {
-		if (value === undefined) continue;
-		const auth =
-			QWEN_AUTH_ENV_PREFIXES.some((prefix) => name.startsWith(prefix)) ||
-			(QWEN_AUTH_ENV_NAMES as readonly string[]).includes(name);
-		if (!auth) continue;
-		env[name] = value;
-		if (value.trim()) secrets.push(value);
-	}
-	env[CHILD_ENV] = "1";
-	env.QWEN_CONFIG_DIR = configDir;
-	return { env, secrets };
+	const auth = qwenAuthEnv(source);
+	const env = { ...buildMuseChildEnv(source), ...auth, QWEN_CONFIG_DIR: configDir };
+	return { env, secrets: Object.values(auth).filter((value) => value.trim()) };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -247,11 +254,14 @@ export function createQwenCompleter(opts: QwenCompleterOptions = {}): MuseComple
 					}
 				}
 			}
+			// An empty workspace, so no project settings, hooks or MCP servers load.
+			const workDir = join(configDir, "workspace");
+			mkdirSync(workDir, { mode: 0o700 });
 			const { env, secrets } = buildQwenChildEnv(source, configDir);
 			let result: RunResult;
 			try {
 				result = await run([bin, ...buildQwenArgs(model)], {
-					cwd: opts.cwd,
+					cwd: opts.cwd ?? workDir,
 					timeoutMs,
 					env,
 					exactEnv: true,

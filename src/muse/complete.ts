@@ -107,10 +107,11 @@ const MUSE_CHILD_ENV_ALLOWLIST: Record<string, true> = {
  */
 export function buildMuseChildEnv(
 	source: Record<string, string | undefined>,
-): Record<string, string | undefined> {
-	const env: Record<string, string | undefined> = {};
+): Record<string, string> {
+	const env: Record<string, string> = {};
 	for (const key of Object.keys(MUSE_CHILD_ENV_ALLOWLIST)) {
-		if (source[key] !== undefined) env[key] = source[key];
+		const value = source[key];
+		if (value !== undefined) env[key] = value;
 	}
 	env[CHILD_ENV] = "1";
 	dropJevKeys(env);

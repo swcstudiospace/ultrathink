@@ -28,7 +28,7 @@
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { abortError, CHILD_ENV } from "../claude/complete.ts";
+import { abortError } from "../claude/complete.ts";
 import { buildMuseChildEnv, buildMusePrompt, type MuseCompleter } from "../muse/complete.ts";
 import { OPENROUTER_REVIEW_MODEL, isOpenRouterModelId } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
@@ -47,7 +47,7 @@ export interface OmpOpenRouterCompleterOptions {
 	thinking?: string;
 	/** Env the key and child env resolve from; defaults to `process.env`. */
 	env?: Record<string, string | undefined>;
-	/** Working directory for the child. */
+	/** Working directory for the child; default: the call's scratch directory. */
 	cwd?: string;
 	/** Kill deadline for one call; defaults to 300s. */
 	timeoutMs?: number;
@@ -223,6 +223,17 @@ function bareModelId(model: string): string {
 	return trimmed.startsWith("openrouter/") ? trimmed.slice("openrouter/".length) : trimmed;
 }
 
+/** The env an omp child runs with: the Muse allowlist plus the key and base URL of `source`. */
+export function buildOmpChildEnv(
+	source: Record<string, string | undefined>,
+): Record<string, string> {
+	const env = buildMuseChildEnv(source);
+	const key = source.OPENROUTER_API_KEY?.trim() || source.ULTRATHINK_OPENROUTER_KEY?.trim();
+	if (key) env.OPENROUTER_API_KEY = key;
+	if (source.OPENROUTER_BASE_URL) env.OPENROUTER_BASE_URL = source.OPENROUTER_BASE_URL;
+	return env;
+}
+
 /**
  * Builds a completer that runs one headless omp call per completion on an
  * OpenRouter model. Any transport failure (missing key, invalid model, spawn
@@ -243,19 +254,12 @@ export function createOmpOpenRouterCompleter(opts: OmpOpenRouterCompleterOptions
 			);
 		}
 		const source = opts.env ?? process.env;
-		const key = source.OPENROUTER_API_KEY?.trim() || source.ULTRATHINK_OPENROUTER_KEY?.trim();
+		const childEnv = buildOmpChildEnv(source);
+		const key = childEnv.OPENROUTER_API_KEY;
 		if (!key) {
 			throw new Error(
 				"omp openrouter review: OPENROUTER_API_KEY is not set (or ULTRATHINK_OPENROUTER_KEY); the OpenRouter bot cannot run",
 			);
-		}
-		const env = buildMuseChildEnv(source);
-		env[CHILD_ENV] = "1";
-		env.OPENROUTER_API_KEY = key;
-		if (source.OPENROUTER_BASE_URL) env.OPENROUTER_BASE_URL = source.OPENROUTER_BASE_URL;
-		const childEnv: Record<string, string> = {};
-		for (const [name, value] of Object.entries(env)) {
-			if (value !== undefined) childEnv[name] = value;
 		}
 		const scratchDir = mkdtempSync(join(tmpdir(), "ultrathink-omp-"));
 		try {
@@ -278,7 +282,7 @@ export function createOmpOpenRouterCompleter(opts: OmpOpenRouterCompleterOptions
 			let result: RunResult;
 			try {
 				result = await run([bin, ...buildOmpArgs(payloadFile, model, thinking)], {
-					cwd: opts.cwd,
+					cwd: opts.cwd ?? scratchDir,
 					timeoutMs,
 					env: childEnv,
 					exactEnv: true,
