@@ -262,6 +262,43 @@ describe("live views (gateway-backed fetch)", () => {
 		]);
 	});
 
+	const linearReturning = (issues: unknown[]): ToolCaller => ({ call: async () => ({ issues }) });
+	const issue = (graphId: string, state: string, step?: number) => ({
+		description: `ultrathink graph ${graphId} · node n1${step === undefined ? "" : ` · step ${step}`}`,
+		state,
+	});
+
+	test("an issue of another graph that only mentions this one leaves the view absent", async () => {
+		const record = baseRecord({ graphId: "graph-live-1" });
+		const other = issue("graph-other", "Done");
+		other.description = `see graph-live-1\n${other.description}`;
+		const live = await fetchLiveViews([record], { linear: linearReturning([other]) });
+		expect(live.views[record.runtimeId]?.linear).toBeUndefined();
+	});
+
+	test("one finished step is not Done while its node issue is in progress", async () => {
+		const record = baseRecord({ graphId: "graph-live-1" });
+		const linear = linearReturning([
+			issue("graph-live-1", "Done", 1),
+			issue("graph-live-1", "In Progress"),
+		]);
+		const live = await fetchLiveViews([record], { linear });
+		expect(live.views[record.runtimeId]?.linear).toEqual({ status: "In Progress" });
+		expect(reconcileAll([{ record, views: live.views[record.runtimeId] ?? {} }]).findings).toEqual(
+			[],
+		);
+	});
+
+	test("every issue done reports Done", async () => {
+		const record = baseRecord({ graphId: "graph-live-1" });
+		const linear = linearReturning([
+			issue("graph-live-1", "Done", 1),
+			issue("graph-live-1", "Done"),
+		]);
+		const live = await fetchLiveViews([record], { linear });
+		expect(live.views[record.runtimeId]?.linear).toEqual({ status: "Done" });
+	});
+
 	test("absent credentials skip live views with a named reason and fabricate no drift", async () => {
 		const record = baseRecord();
 		const live = await fetchLiveViews([record], {});

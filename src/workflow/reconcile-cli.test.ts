@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { PhaseLoopState } from "./phase-loop.ts";
 import { projectPhaseLoop } from "./projection.ts";
+import { readPersistedReconcileResults } from "./reconcile.ts";
 
 const CLI = resolve(import.meta.dir, "reconcile.ts");
 const GENERATED_AT = "2026-11-29T00:00:00.000Z";
@@ -161,6 +162,26 @@ describe("reconcile CLI", () => {
 				ULTRATHINK_STATE_DIR: stateDir,
 			});
 			expect(run.exitCode).toBe(0);
+		});
+	});
+
+	test("a host state directory is read from its phase-loop folder and counted", () => {
+		withTemp((root, stateDir) => {
+			const records = join(stateDir, "phase-loop");
+			mkdirSync(records);
+			writeFileSync(join(records, "loop.json"), JSON.stringify(record("rt-cli-host")));
+			const viewsPath = join(root, "views.json");
+			writeFileSync(viewsPath, JSON.stringify({ "rt-cli-host": { linear: { status: "Done" } } }));
+			const run = runCli(["--all", "--views-json", viewsPath], {
+				ULTRATHINK_STATE_DIR: stateDir,
+			});
+			expect(run.exitCode).toBe(1);
+			expect(run.stdout).toContain("- rt-cli-host [linear.status]: fsm=Open view=Done");
+			expect(run.stderr).toContain("1 loop record(s)");
+			// The results file stays at the state-dir root, where its readers look.
+			expect(Object.keys(readPersistedReconcileResults(stateDir)?.results ?? {})).toEqual([
+				"rt-cli-host",
+			]);
 		});
 	});
 });
