@@ -1,11 +1,9 @@
-import { describe, expect, test } from "bun:test";
-import {
-	clearSkimArchive,
-	readSkimSpan,
-	rememberSkim,
-	skimArchiveSize,
-	skimSource,
-} from "./skim.ts";
+import { afterEach, describe, expect, test } from "bun:test";
+import { createTokenOpt } from "./core.ts";
+import { ALL_FLAGS_OFF } from "./flags.ts";
+import { FakeHost } from "./host/fake-host.ts";
+import { drainCleanups, useHome } from "./index-test-helpers.ts";
+import { SkimArchive, skimSource } from "./skim.ts";
 
 describe("skimSource", () => {
 	test("keeps an export line and drops a long body", () => {
@@ -37,18 +35,17 @@ describe("skimSource", () => {
 	});
 
 	test("keeps at most 8 original bodies and returns a bounded span", () => {
-		clearSkimArchive();
+		const archive = new SkimArchive();
 		for (let i = 0; i < 9; i++)
-			rememberSkim(`src/f${i}.ts`, `export const n${i} = 1;\n${"z".repeat(20)}\n`);
-		expect(skimArchiveSize()).toBe(8);
-		expect(readSkimSpan("src/f0.ts", 1, 1)).toBeNull();
-		expect(readSkimSpan("src/f8.ts", 1, 1)).toBe("export const n8 = 1;");
-		expect(readSkimSpan("src/f8.ts", 1, 400)?.split("\n").length).toBeLessThanOrEqual(200);
-		clearSkimArchive();
+			archive.remember(`src/f${i}.ts`, `export const n${i} = 1;\n${"z".repeat(20)}\n`);
+		expect(archive.size).toBe(8);
+		expect(archive.read("src/f0.ts", 1, 1)).toBeNull();
+		expect(archive.read("src/f8.ts", 1, 1)).toBe("export const n8 = 1;");
+		expect(archive.read("src/f8.ts", 1, 400)?.split("\n").length).toBeLessThanOrEqual(200);
 	});
 });
 
-describe("readSkimSpan matches the split-based reference", () => {
+describe("SkimArchive.read matches the split-based reference", () => {
 	const reference = (body: string, start: number, end: number) =>
 		body
 			.split("\n")
@@ -57,8 +54,8 @@ describe("readSkimSpan matches the split-based reference", () => {
 	const bodies = ["", "a", "a\n", "a\nb", "a\nb\n", "\n\n", `${"x\n".repeat(450)}tail`];
 	test("agrees on empty, trailing-newline and long bodies for in-range, past-end and capped spans", () => {
 		for (const body of bodies) {
-			clearSkimArchive();
-			rememberSkim("src/ref.ts", body);
+			const archive = new SkimArchive();
+			archive.remember("src/ref.ts", body);
 			for (const [start, end] of [
 				[1, 1],
 				[1, 2],
@@ -70,29 +67,29 @@ describe("readSkimSpan matches the split-based reference", () => {
 				[451, 460],
 				[900, 901],
 			] as const) {
-				expect(readSkimSpan("src/ref.ts", start, end)).toBe(reference(body, start, end));
+				expect(archive.read("src/ref.ts", start, end)).toBe(reference(body, start, end));
 			}
 		}
 	});
 });
 
-describe("readSkimSpan bounds", () => {
+describe("SkimArchive.read bounds", () => {
 	test("a valid integer span cannot return more than 200 lines", () => {
-		clearSkimArchive();
-		rememberSkim("src/big.ts", Array.from({ length: 1000 }, (_, i) => `l${i}`).join("\n"));
+		const archive = new SkimArchive();
+		archive.remember("src/big.ts", Array.from({ length: 1000 }, (_, i) => `l${i}`).join("\n"));
 		for (const [start, end] of [
 			[1, 900],
 			[5, 900],
 			[300, 600],
 		] as const) {
-			const out = readSkimSpan("src/big.ts", start, end);
+			const out = archive.read("src/big.ts", start, end);
 			expect((out ?? "").split("\n").length).toBeLessThanOrEqual(200);
 		}
 	});
 
 	test("a negative, fractional or reversed bound returns nothing instead of a whole-body slice", () => {
-		clearSkimArchive();
-		rememberSkim("src/big.ts", Array.from({ length: 250 }, (_, i) => `l${i}`).join("\n"));
+		const archive = new SkimArchive();
+		archive.remember("src/big.ts", Array.from({ length: 250 }, (_, i) => `l${i}`).join("\n"));
 		for (const [start, end] of [
 			[1, -1],
 			[5, -2],
@@ -103,7 +100,35 @@ describe("readSkimSpan bounds", () => {
 			[10, 5],
 			[1, Number.NaN],
 		] as const) {
-			expect(readSkimSpan("src/big.ts", start, end)).toBe("");
+			expect(archive.read("src/big.ts", start, end)).toBe("");
 		}
+	});
+});
+
+describe("skim archive per session", () => {
+	afterEach(drainCleanups);
+
+	test("a second session in the same process neither wipes nor evicts the first one's archive", async () => {
+		useHome();
+		const mountCore = () => {
+			const host = new FakeHost();
+			createTokenOpt(host, {
+				flags: ALL_FLAGS_OFF,
+				rtkBinary: () => null,
+				rtkExtensionPresent: () => false,
+			});
+			return host;
+		};
+		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
+		const read = (host: FakeHost, path: string) =>
+			host.emit("toolResult", { toolName: "read", input: { path }, texts: [body] });
+		const parent = mountCore();
+		await parent.emit("sessionStart", { sessionId: "skim-parent" });
+		await read(parent, "src/parent.ts");
+		const child = mountCore();
+		await child.emit("sessionStart", { sessionId: "skim-child" });
+		for (let i = 0; i < 8; i += 1) await read(child, `src/child${i}.ts`);
+		const span = await parent.callTool("read_span", { path: "src/parent.ts", start: 1, end: 1 });
+		expect(span.content[0]?.text).toBe("export function kept() {");
 	});
 });

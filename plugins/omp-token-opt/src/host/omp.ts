@@ -79,10 +79,10 @@ export interface PiLike {
 		options: { description?: string; handler: (args: string, ctx: NotifyCtx) => Promise<void> },
 	): void;
 	on(
-		event: "session_start" | "session_switch",
+		event: "session_start" | "session_switch" | "session_branch",
 		handler: (event: unknown, ctx: unknown) => unknown,
 	): void;
-	on(event: "session_compact", handler: () => unknown): void;
+	on(event: "session_compact" | "session_tree", handler: () => unknown): void;
 	on(event: "turn_start", handler: (event: unknown, ctx: unknown) => unknown): void;
 	on(event: "tool_call", handler: (event: ToolCallLike, ctx: unknown) => unknown): void;
 	on(event: "tool_result", handler: (event: ToolResultLike) => unknown): void;
@@ -190,9 +190,13 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 				handler({ sessionId: sessionIdFrom(event, ctx) });
 			pi.on("session_start", listener);
 			pi.on("session_switch", listener);
+			// /branch moves to a new session without a session_switch.
+			pi.on("session_branch", listener);
 		},
 		sessionCompact(handler) {
 			pi.on("session_compact", () => handler());
+			// /tree rewinds the conversation, so earlier results may be gone just as after compaction.
+			pi.on("session_tree", () => handler());
 		},
 		turnStart(handler) {
 			pi.on("turn_start", () => handler());

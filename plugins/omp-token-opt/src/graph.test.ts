@@ -603,7 +603,8 @@ describe("runGraphify options", () => {
 		try {
 			setGraphifyBinForTests(bin);
 			const result = await runGraphify(cwd, ["query", "capped"]);
-			expect(result.text).toBe("x".repeat(8000));
+			expect(result.text).toBe(`${"x".repeat(8000)}\n[graphify: output truncated]`);
+			expect(result.exitCode).toBe(0);
 			expect(result.cached).toBe(false);
 			expect(result.ms).toBeLessThan(10_000);
 			const pid = Number(readFileSync(pidFile, "utf8"));

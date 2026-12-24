@@ -29,8 +29,8 @@ type NativeCompactOptions = {
 
 /** omp's event names for each normalised event; the first one is the one the harness delivers. */
 const NATIVE_EVENTS: Record<keyof HostEventMap, string[]> = {
-	sessionStart: ["session_start", "session_switch"],
-	sessionCompact: ["session_compact"],
+	sessionStart: ["session_start", "session_switch", "session_branch"],
+	sessionCompact: ["session_compact", "session_tree"],
 	turnStart: ["turn_start"],
 	toolCall: ["tool_call"],
 	toolResult: ["tool_result"],

@@ -176,6 +176,20 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			expect(lastSnapshot(h)?.points).toEqual([]);
 		});
 
+		test("with omp's rtk extension present, an rtk-prefixed command is left to the host's own approval flow", async () => {
+			const cwd = tempDir("token-opt-contract-cwd-");
+			const h = mount({ askOnToolInputRewrite: false }, { rtkExtensionPresent: () => true });
+			const asking = mount({ askOnToolInputRewrite: true }, { rtkExtensionPresent: () => true });
+			for (const command of ["rtk git status", "rtk recall e60fd9212ef4"]) {
+				const event = { toolName: "bash", cwd, input: { command } };
+				expect(await h.emit("toolCall", event)).toBeUndefined();
+				expect(await asking.emit("toolCall", event)).toEqual({
+					input: { command },
+					requiresApproval: true,
+				});
+			}
+		});
+
 		test("rtk output is capped at 65536 bytes: exactly at the cap is the rewrite, over it never is", async () => {
 			const cwd = tempDir("token-opt-contract-cwd-");
 			const printer = (bytes: number) => {

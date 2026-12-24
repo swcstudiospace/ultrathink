@@ -585,3 +585,26 @@ describe("tokenOpt failure paths and bounded memory", () => {
 		);
 	});
 });
+
+describe("omp session tree navigation", () => {
+	afterEach(drainCleanups);
+
+	test.each(["session_tree", "session_branch"])(
+		"after %s a repeated result is shown again",
+		(name) => {
+			useHome();
+			const { handlers } = mount();
+			handlers.get("session_start")?.({ sessionId: "sess-tree" }, {});
+			const result = () =>
+				handlers.get("tool_result")?.({
+					toolName: "grep",
+					input: {},
+					content: [{ type: "text", text: "alpha ".repeat(60) }],
+				});
+			expect(result()).toBeUndefined();
+			expect(result()).toBeDefined();
+			handlers.get(name)?.({}, {});
+			expect(result()).toBeUndefined();
+		},
+	);
+});

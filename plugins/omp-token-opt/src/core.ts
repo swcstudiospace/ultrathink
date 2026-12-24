@@ -14,13 +14,7 @@ import {
 } from "./normalize.ts";
 import { estimateTokens } from "./estimate.ts";
 import { type Flags, readFlags } from "./flags.ts";
-import {
-	clearSkimArchive,
-	readSkimSpan,
-	rememberSkim,
-	skimArchiveSize,
-	skimSource,
-} from "./skim.ts";
+import { SkimArchive, skimSource } from "./skim.ts";
 import { runGraphify } from "./graph.ts";
 import type {
 	Host,
@@ -1391,7 +1385,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		{ command: string; requiresApproval: boolean } | { failed: true; dangerous?: boolean } | null
 	> {
 		// Already-rtk-prefixed calls fail closed (ask/block on the original), never pass through under an `rtk *` allow rule.
-		if (isRtkCommand(command)) return { failed: true, dangerous: true };
+		// With the host's rtk extension installed the prefix is its own rewrite of this call, so a cannot-ask host leaves it to the host's approval flow.
+		if (isRtkCommand(command))
+			return rtkExtensionPresent(cwd) ? { failed: true } : { failed: true, dangerous: true };
 		// Suppressed/missing rewrites are not dangerous: a host that cannot ask gets no reply and its own approval flow sees the original (never blocked merely because rtk is absent/broken).
 		if (rtkExtensionPresent(cwd)) return { failed: true };
 		const bin = rtkBinary();
@@ -1459,6 +1455,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	/** One `rtk gain` at a time; hook-driven calls are rate limited and a skipped one schedules a trailing read, /token-status forces a fresh read. */
 	const refreshRtkDelta = createTrailingRefresh(readRtkDelta, RTK_REFRESH_MIN_MS);
 	const seenResults = new Map<string, BoundedSet>();
+	// Per instance: a subagent session mounts its own core and must not touch this one's archive.
+	const skimArchive = new SkimArchive();
 	let turnStartedAt: number | null = null;
 	let lastMessageEndAt: number | null = null;
 	let budget: BudgetState | null = null;
@@ -1476,7 +1474,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		prefixHash = null;
 		toolsHash = null;
 		seenResults.clear();
-		clearSkimArchive();
+		skimArchive.clear();
 		budget = openBudget();
 		try {
 			turnStartedAt = null;
@@ -1909,7 +1907,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						isError: true,
 					};
 				}
-				const text = readSkimSpan(path, start, end);
+				const text = skimArchive.read(path, start, end);
 				if (text === null) {
 					return {
 						content: [{ type: "text", text: "token-opt: path not in skim archive" }],
@@ -2009,7 +2007,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			? `\nbudget ${budget.handle.tier()} used ${budget.handle.used()} limit ${budget.limit}`
 			: "";
 		ctx.notify(
-			`${base}\nskim archive ${skimArchiveSize()}\n${graphStatusLine(cwd)}${budgetLine}`,
+			`${base}\nskim archive ${skimArchive.size}\n${graphStatusLine(cwd)}${budgetLine}`,
 			"info",
 		);
 	}
@@ -2156,6 +2154,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		try {
 			if (event.toolName === "bash") void refreshRtkDelta();
 			if (event.isError) return undefined;
+			// read_span has already normalized, capped and booked its own output; a second pass would elide or dedupe the span the model asked back.
+			if (event.toolName === "read_span") return undefined;
 			// A host that cannot apply a replacement gets none, and no saving is booked for one.
 			if (!caps.rewriteToolResult) return undefined;
 			const texts = event.texts;
@@ -2251,7 +2251,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// skimmed result, then shrink to cap so estimates match the emitted text.
 				const skimmedRaw = skimSource(joined, event.input.path);
 				if (skimmedRaw.length < joined.length) {
-					rememberSkim(event.input.path, joined);
+					skimArchive.remember(event.input.path, joined);
 					const skimChecked = flags.normalizeOutput
 						? normalizeCheckedBounded(skimmedRaw, capNow())
 						: null;
@@ -2286,7 +2286,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						})
 					: null;
 			const elided = elision !== null && elision.count > 0;
-			if (elided) rememberSkim(blobKey.value, normalizedText);
+			if (elided) skimArchive.remember(blobKey.value, normalizedText);
 			const text = elision ? elision.text : normalizedText;
 			const cap = capNow();
 			const shrunk = shrinkToolText(text, cap);

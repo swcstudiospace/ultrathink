@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createTokenOpt } from "./core.ts";
 import { ALL_FLAGS_OFF } from "./flags.ts";
 import { FakeHost } from "./host/fake-host.ts";
-import { drainCleanups, useHome } from "./index-test-helpers.ts";
+import { cleanups, drainCleanups, useHome } from "./index-test-helpers.ts";
 
 afterEach(drainCleanups);
 
@@ -47,6 +47,38 @@ describe("blobElision through the core", () => {
 		expect(span.isError).toBeUndefined();
 		expect(span.content[0]?.text).toBe(blob);
 		expect(host.savings().at(-1)?.savedTokens).toBeGreaterThan(800);
+	});
+
+	test("read_span output is not recompressed, repeated or charged twice", async () => {
+		const previous = process.env.TOKEN_OPT_SESSION_TOKEN_BUDGET;
+		process.env.TOKEN_OPT_SESSION_TOKEN_BUDGET = "100000";
+		cleanups.push(() => {
+			if (previous === undefined) delete process.env.TOKEN_OPT_SESSION_TOKEN_BUDGET;
+			else process.env.TOKEN_OPT_SESSION_TOKEN_BUDGET = previous;
+		});
+		useHome();
+		const host = new FakeHost();
+		createTokenOpt(host, {
+			flags: { ...ALL_FLAGS_OFF, blobElision: true, sessionBudget: true },
+			rtkBinary: () => null,
+			rtkExtensionPresent: () => false,
+		});
+		await host.emit("sessionStart", { sessionId: "blob-span" });
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [dump] });
+		const m = /read_span path=(blob:[0-9a-f]{12}) start=(\d+) end=(\d+)\]/.exec(reply?.text ?? "");
+		const used = async () =>
+			/ used (\d+) /.exec((await host.runCommand("token-status", ""))[0]?.message ?? "")?.[1];
+		const span = await host.callTool("read_span", {
+			path: m?.[1],
+			start: Number(m?.[2]),
+			end: Number(m?.[3]),
+		});
+		const afterSpan = await used();
+		expect(afterSpan).toBeDefined();
+		const event = { toolName: "read_span", texts: [span.content[0]?.text ?? ""] };
+		expect(await host.emit("toolResult", event)).toBeUndefined();
+		expect(await host.emit("toolResult", event)).toBeUndefined();
+		expect(await used()).toBe(afterSpan);
 	});
 
 	test("on: when the cap cuts the marker out, the appended recovery key keeps the result within the cap", async () => {

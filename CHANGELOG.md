@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Token-opt no longer refuses the commands omp's own rtk extension rewrites (or `rtk recall`) on a host that cannot ask; without that extension an `rtk` command is still refused.
+- Token-opt: a subagent session no longer wipes or evicts the parent session's `read_span` archive.
+- Token-opt: `read_span` output is no longer elided, omitted as repeated or charged to the session budget a second time.
+- Token-opt: a graph query whose output hits the size cap is returned as a success with a truncation line, not reported as failed.
+- Token-opt: after `/tree` or `/branch`, a repeated tool result is shown again instead of omitted.
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
 - `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.
 - The Muse Review workflow runs a pinned reviewer commit rather than the default branch's driver.
