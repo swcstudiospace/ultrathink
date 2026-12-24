@@ -351,7 +351,7 @@ function refusal(error: unknown): { code: string; message: string } | undefined 
 }
 
 /** A title as one bounded line: it cannot start a line of its own in the text an agent reads. */
-function oneLine(title: string): string {
+export function oneLine(title: string): string {
 	return title.replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ").slice(0, 255);
 }
 

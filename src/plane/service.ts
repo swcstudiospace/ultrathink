@@ -316,18 +316,24 @@ export function createPlaneService(options: PlaneServiceOptions): PlaneService {
 		);
 	};
 
-	/** The repository whose project is meant (after one alias step), or the project the user mapped it to. */
+	/** The repository whose project is meant (following renames), or the project the user mapped it to. */
 	const target = (repo: string | undefined): { repo?: string; mapped?: string } => {
 		const slug = normalizeRepo(repo);
 		if (slug === undefined) return {};
 		const entry = Object.hasOwn(options.projects, slug) ? options.projects[slug] : undefined;
 		if (entry === undefined) return { repo: slug };
-		const alias = normalizeRepo(entry);
+		let alias = normalizeRepo(entry);
 		if (alias === undefined) return { repo: slug, mapped: entry };
-		const second = Object.hasOwn(options.projects, alias) ? options.projects[alias] : undefined;
-		return second !== undefined && normalizeRepo(second) === undefined
-			? { repo: alias, mapped: second }
-			: { repo: alias };
+		// A repository renamed twice has two entries; `seen` stops a map that points back at itself.
+		const seen = new Set([slug]);
+		while (!seen.has(alias) && Object.hasOwn(options.projects, alias)) {
+			seen.add(alias);
+			const next: string = options.projects[alias] as string;
+			const further = normalizeRepo(next);
+			if (further === undefined) return { repo: alias, mapped: next };
+			alias = further;
+		}
+		return { repo: alias };
 	};
 
 	const locate = (
@@ -483,7 +489,8 @@ export function createPlaneService(options: PlaneServiceOptions): PlaneService {
 		if (isUuid(wanted)) return await client.getWorkItem(project.id, wanted, signal);
 		if (wanted.toUpperCase().startsWith(`${project.identifier.toUpperCase()}-`)) {
 			const named = await client.getWorkItemByName(wanted, signal);
-			if (named) return named;
+			// Looked up across the workspace, so a row of another project is not this one.
+			if (named && (named.project === undefined || named.project === project.id)) return named;
 		}
 		return await client.findWorkItem(project.id, PLANE_SOURCE, wanted, signal);
 	};
@@ -557,7 +564,7 @@ export function createPlaneService(options: PlaneServiceOptions): PlaneService {
 			]);
 			const progress = new Map<string, { done: number; total: number }>();
 			const finished = new Set(
-				all.filter((state) => RANK[state.group] === RANK.completed).map((state) => state.id),
+				all.filter((state) => state.group === "completed").map((state) => state.id),
 			);
 			for (const item of items) {
 				if (!item.parent) continue;

@@ -6,12 +6,12 @@
  * the key with one read. Under `serve`, stdout carries JSON-RPC lines and nothing else.
  */
 
-import { loadConfig, userConfigPath } from "../../../src/config.ts";
+import { type ConfigSource, claudeConfigPaths, loadConfig } from "../../../src/config.ts";
 import { type PlaneResolution, resolvePlane } from "../../../src/plane/settings.ts";
 import { assertToolDefinitions } from "../mcp/definitions.ts";
 import { type LogLevel, createLogger } from "../obs/log.ts";
 import { serveStdio } from "../stdio/server.ts";
-import { PLANE_TOOL_DEFINITIONS, createPlaneToolHost } from "./tools.ts";
+import { PLANE_TOOL_DEFINITIONS, createPlaneToolHost, oneLine } from "./tools.ts";
 
 const USAGE = `usage:
   ultrathink-plane serve   the MCP server on stdin and stdout (default)
@@ -20,11 +20,14 @@ const USAGE = `usage:
 type Env = Record<string, string | undefined>;
 
 /**
- * Plane settings from the user's own config file only. The workspace, the server the key is sent to and the project map
+ * Plane settings from the user's own config files only. The workspace, the server the key is sent to and the project map
  * decide where writes go, so nothing in the working directory is read.
  */
 function resolveFromUser(env: Env, log?: (message: string) => void): PlaneResolution {
-	return resolvePlane(loadConfig([userConfigPath(env)]).plane, env, { log });
+	const userLayers = claudeConfigPaths(process.cwd(), env).filter(
+		(source): source is Extract<ConfigSource, string> => typeof source === "string",
+	);
+	return resolvePlane(loadConfig(userLayers).plane, env, { log });
 }
 
 function logLevel(env: Env): LogLevel {
@@ -42,7 +45,7 @@ async function check(env: Env): Promise<number> {
 		const projects = await resolved.service.listProjects();
 		process.stdout.write(
 			`plane: OK ${projects.length} projects (key from ${resolved.keySource})\n${projects
-				.map((project) => `  ${project.identifier}  ${project.name}\n`)
+				.map((project) => `  ${oneLine(project.identifier)}  ${oneLine(project.name)}\n`)
 				.join("")}`,
 		);
 		return 0;

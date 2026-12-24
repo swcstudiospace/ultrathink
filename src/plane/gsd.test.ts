@@ -71,6 +71,17 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe("GSD milestone", () => {
+	test("a plan listed twice under one phase makes one sub-issue", () => {
+		const breakdown = readGsdMilestone(root);
+		const phase = breakdown.milestone.phases.find((entry) => entry.plans.length > 0);
+		if (!phase?.plans[0]) throw new Error("the fixture has no plan");
+		phase.plans.push(phase.plans[0]);
+		const keys = gsdToSyncItems("o/core", breakdown).flatMap((item) =>
+			(item.subIssues ?? []).map((child) => child.key),
+		);
+		expect(new Set(keys).size).toBe(keys.length);
+	});
+
 	test("phases become issues; plans and requirements become sub-issues in the right columns", () => {
 		const items = gsdToSyncItems("o/core", readGsdMilestone(root));
 		expect(items.map((item) => [item.key, item.title, item.column])).toEqual([

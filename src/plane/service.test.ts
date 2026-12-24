@@ -114,6 +114,15 @@ describe("projects", () => {
 		expect(plane.projects).toHaveLength(2);
 	});
 
+	test("a repository renamed twice still finds its project, and a map that loops ends", async () => {
+		const main = await bench.service.ensureProject("o/newest");
+		const mapped = bench.another({
+			projects: { "o/oldest": "o/older", "o/older": "o/newest", "o/a": "o/b", "o/b": "o/a" },
+		}).service;
+		expect((await mapped.ensureProject("o/oldest")).id).toBe(main.id);
+		expect((await mapped.ensureProject("o/a")).id).not.toBe(main.id);
+	});
+
 	test("an archived project is reported, never replaced", async () => {
 		const { plane, service } = bench;
 		await service.ensureProject("o/core");
@@ -374,8 +383,11 @@ describe("columns", () => {
 			identifier: "CORE-1",
 			subIssues: { done: 1, total: 2 },
 		});
+		await service.setColumn(project, "ut-1/n1/2", "cancelled");
+		const later = await service.board(project);
+		expect(later[2]?.items[0]).toMatchObject({ subIssues: { done: 1, total: 2 } });
 		const all = await service.board(project, { includeSubIssues: true, limitPerColumn: 2 });
-		expect(all[1]).toMatchObject({ total: 7 });
+		expect(all[1]).toMatchObject({ total: 6 });
 		expect(all[1]?.items).toHaveLength(2);
 	});
 });
@@ -408,6 +420,11 @@ describe("text rules", () => {
 		expect(revisionOf(`<p>ultrathink rev 000000000000</p>${content.html}`)?.revision).toBe(
 			content.revision,
 		);
+	});
+
+	test("a secret in the footer is masked too", () => {
+		const content = itemContent({ title: "t", description: "d", footer: `join ${TEST_KEY}` });
+		expect(content.html).not.toContain(TEST_KEY);
 	});
 
 	test("works without a lock directory", async () => {

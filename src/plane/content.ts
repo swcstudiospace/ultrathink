@@ -123,10 +123,10 @@ export function itemContent(input: {
 }): ItemContent {
 	const title = redactSecrets(input.title).replace(/\s+/g, " ").trim() || "Untitled";
 	const body = clip(redactSecrets(input.description).trim(), MAX_DESCRIPTION_CHARS).text;
-	const footer = input.footer?.trim() ?? "";
+	const footer = redactSecrets(input.footer ?? "").trim();
 	const name = clip(title, MAX_NAME, "...").text;
 	const revision = digest(`${name}\0${body}\0${footer}`, 12);
-	const priority = input.priority ? ` p:${input.priority}` : "";
+	const priority = input.priority ? ` p:${escapeHtml(input.priority)}` : "";
 	const mark = `ultrathink rev ${revision}${priority}`;
 	const tail = footer === "" ? mark : `${escapeHtml(footer)}<br>${mark}`;
 	return { name, html: `${textToHtml(body)}<p>${tail}</p>`, revision };
