@@ -70,11 +70,17 @@ public class McpRepositoryTools
         // repositories only have an "en" (etc.) variant, so the default exact
         // "en-au" filter must not return an empty result when any variant
         // exists; prefer the default variant, then report the actual code.
-        if (branchLanguage == null && !string.IsNullOrWhiteSpace(language))
+        if (branchLanguage == null)
         {
+            // Empty language means "any language" (mirrors McpGlobalTools):
+            // fall back too. Deterministic order: default, then en-au, then
+            // oldest, then code.
             branchLanguage = await context.BranchLanguages
                 .Where(bl => bl.RepositoryBranchId == branch.Id && !bl.IsDeleted)
                 .OrderByDescending(bl => bl.IsDefault)
+                .ThenByDescending(bl => bl.LanguageCode == OpenDeepWiki.Services.Wiki.WikiLanguageNames.DefaultLanguageCode)
+                .ThenBy(bl => bl.CreatedAt)
+                .ThenBy(bl => bl.LanguageCode)
                 .FirstOrDefaultAsync(cancellationToken);
         }
 

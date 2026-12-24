@@ -27,34 +27,23 @@ public static class WikiLanguageNames
     public const string DefaultLanguages = "en-au";
 
     /// <summary>
-    /// Pins a creation language to en-AU: absent or previously-default English
-    /// codes normalize to the pinned code; any other explicit code is rejected
-    /// so no non-en-AU BranchLanguage variant can be minted here. Callers at
-    /// the API layer must surface the ArgumentException as a 400 (see the
-    /// ArgumentException middleware in Program.cs).
+    /// Pins a creation language to en-AU. This never throws: creation callers
+    /// (HTTP, MCP, GitHub import, background) all pin absent, legacy-English,
+    /// underscore/casing variants (en_AU, EN-US) and previously valid
+    /// non-English codes (zh) to the pinned code, so no surface surfaces an
+    /// unhandled error and no non-en-AU primary variant is minted here.
     /// </summary>
     public static string GuardLanguageCode(string? languageCode)
     {
-        if (string.IsNullOrWhiteSpace(languageCode))
-        {
-            return DefaultLanguageCode;
-        }
-
-        var normalized = languageCode.Trim().ToLowerInvariant();
-        if (normalized is "en" or "en-us" or "en-gb" or "en-au")
-        {
-            return DefaultLanguageCode;
-        }
-
-        throw new UnsupportedWikiLanguageException(
-            "Unsupported wiki language. This deployment generates wikis in en-AU only.");
+        _ = Normalize(languageCode);
+        return DefaultLanguageCode;
     }
 
     public static string Normalize(string? languageCode)
     {
         return string.IsNullOrWhiteSpace(languageCode)
             ? string.Empty
-            : languageCode.Trim().ToLowerInvariant();
+            : languageCode.Trim().ToLowerInvariant().Replace('_', '-');
     }
 
     public static string GetEnglishName(string? languageCode)

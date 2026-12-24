@@ -3501,9 +3501,15 @@ Please start executing the task.";
         string targetLanguageCode,
         CancellationToken cancellationToken = default)
     {
-        // Guard the actual BranchLanguage mint: reject queued/configured
-        // non-en-AU targets instead of creating the variant below.
-        targetLanguageCode = WikiLanguageNames.GuardLanguageCode(targetLanguageCode);
+        // Mint exactly the caller's target (only normalized for
+        // casing/underscore/whitespace): never silently retarget
+        // en/en-us/en-gb to en-au when the caller resolved a BranchLanguage
+        // for the requested code, and never throw for a non-empty target.
+        targetLanguageCode = WikiLanguageNames.Normalize(targetLanguageCode);
+        if (targetLanguageCode.Length == 0)
+        {
+            throw new UnsupportedWikiLanguageException("Target wiki language is required.");
+        }
         var stopwatch = Stopwatch.StartNew();
         _logger.LogInformation(
             "Starting wiki translation. Repository: {Org}/{Repo}, SourceLanguage: {SourceLang}, TargetLanguage: {TargetLang}",

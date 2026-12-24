@@ -308,14 +308,37 @@ public class TranslationWorker : BackgroundService
         }
         catch (UnsupportedWikiLanguageException ex)
         {
-            // Queued legacy target rejected by the guard: logged skip, terminal
-            // failure (no retry) so it cannot poison-loop every poll.
+            // Terminal skip (no retry): route through MarkAsFailedAsync (set
+            // RetryCount to Max-1 so its increment reaches Max and marks
+            // Failed) plus the processing-log audit entry, like generic
+            // failures. Never let a save/log failure escape to the poll loop.
+            stopwatch.Stop();
             _logger.LogWarning(ex, "Skipping translation task {TaskId}: unsupported target language {TargetLang}", task.Id, task.TargetLanguageCode);
-            task.Status = TranslationTaskStatus.Failed;
-            task.ErrorMessage = ex.Message;
-            task.RetryCount = task.MaxRetryCount;
-            task.UpdateTimestamp();
-            await context.SaveChangesAsync(CancellationToken.None);
+            try
+            {
+                task.RetryCount = Math.Max(0, task.MaxRetryCount - 1);
+                await translationService.MarkAsFailedAsync(task.Id, ex.Message, CancellationToken.None);
+            }
+            catch (Exception saveEx)
+            {
+                _logger.LogError(saveEx, "Failed to persist skipped translation task {TaskId}", task.Id);
+            }
+
+            if (processingLogService != null)
+            {
+                try
+                {
+                    await processingLogService.LogAsync(
+                        task.RepositoryId,
+                        ProcessingStep.Translation,
+                        $"翻译失败: {task.TargetLanguageCode} - {ex.Message}",
+                        cancellationToken: CancellationToken.None);
+                }
+                catch (Exception logEx)
+                {
+                    _logger.LogError(logEx, "Failed to write processing log for skipped translation task {TaskId}", task.Id);
+                }
+            }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {

@@ -395,10 +395,20 @@ try
         {
             await next();
         }
-        catch (UnsupportedWikiLanguageException ex) when (!httpContext.Response.HasStarted)
+        catch (UnsupportedWikiLanguageException ex)
         {
-            httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
-            await httpContext.Response.WriteAsJsonAsync(new { error = true, message = ex.Message });
+            if (!httpContext.Response.HasStarted)
+            {
+                httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
+                await httpContext.Response.WriteAsJsonAsync(new { error = true, message = ex.Message });
+            }
+            else
+            {
+                // Response already started: status can no longer be changed.
+                // Log and stop instead of rethrowing as an unhandled 500.
+                var logger = httpContext.RequestServices.GetService<ILogger<Program>>();
+                logger?.LogError(ex, "Unsupported wiki language after response started on {Path}", httpContext.Request.Path);
+            }
         }
     });
 
