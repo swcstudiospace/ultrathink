@@ -12,19 +12,21 @@ const BREAK = "\u200b";
 /**
  * Text with no live link or HTML in it. Each way GitHub Markdown makes one needs
  * particular characters side by side; parting them holds however the text is
- * nested, with no Markdown parser to get wrong.
+ * nested, with no Markdown parser to get wrong. A backslash between them is
+ * covered too, as it may vanish before autolinking. Applying this twice changes
+ * nothing, so text read back from a page can go through again.
  */
 export function inert(text: string): string {
 	return (
 		text
 			// Raw HTML and <autolinks>.
-			.replace(/</g, `<${BREAK}`)
+			.replace(/<(?!\u200b)/g, `<${BREAK}`)
 			// Inline links, images and reference definitions.
 			.replace(/\](?=[(:])/g, `]${BREAK}`)
 			// Bare URL, www and email autolinks, and mentions.
-			.replace(/:\/\//g, `:${BREAK}//`)
-			.replace(/(www)\./gi, `$1${BREAK}.`)
-			.replace(/@/g, `@${BREAK}`)
+			.replace(/:(?=\\?\/\\?\/)/g, `:${BREAK}`)
+			.replace(/(www)(?=\\?\.)/gi, `$1${BREAK}`)
+			.replace(/@(?!\u200b)/g, `@${BREAK}`)
 			// Character references that would decode into any of the above.
 			.replace(/&(?=[#A-Za-z])/g, `&${BREAK}`)
 	);

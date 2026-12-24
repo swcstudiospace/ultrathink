@@ -55,22 +55,23 @@ export async function runWikiCli(
 		print(`openwiki: ${args.error}\n${USAGE}`);
 		return 2;
 	}
-	// A dry run calls no model, so it needs none.
-	const complete: MuseCompleter = args.dryRun
-		? async () => {
-				throw new Error("a dry run calls no model");
-			}
-		: (completer ??
-			createMuseCompleter({
-				preset: "empty",
-				// Away from the checkout: the page is written from the prompt alone, and
-				// no workspace file or absolute path can leak into it.
-				cwd: tmpdir(),
-				timeoutMs: PAGE_TIMEOUT_MS,
-				...(args.model !== undefined ? { model: args.model } : {}),
-			}));
 	let report: Awaited<ReturnType<typeof buildWiki>>;
+	// Inside the try: anything that stops the build must exit 3, which publishes nothing.
 	try {
+		// A dry run calls no model, so it needs none.
+		const complete: MuseCompleter = args.dryRun
+			? async () => {
+					throw new Error("a dry run calls no model");
+				}
+			: (completer ??
+				createMuseCompleter({
+					preset: "empty",
+					// Away from the checkout: the page is written from the prompt alone, and
+					// no workspace file or absolute path can leak into it.
+					cwd: tmpdir(),
+					timeoutMs: PAGE_TIMEOUT_MS,
+					...(args.model !== undefined ? { model: args.model } : {}),
+				}));
 		report = await buildWiki({
 			repoRoot: resolve(args.repo),
 			outDir: resolve(args.out),

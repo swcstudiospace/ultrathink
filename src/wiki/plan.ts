@@ -20,7 +20,7 @@ const MAX_FILE_BYTES = 1_000_000;
 const MAX_IMPORTERS = 20;
 
 const SOURCE_FILE =
-	/\.(?:ts|tsx|js|jsx|mjs|cjs|py|rs|go|cs|java|kt|rb|sh|bash|sql|proto)$|^\.github\/.+\.ya?ml$/;
+	/\.(?:ts|tsx|js|jsx|mts|cts|mjs|cjs|py|rs|go|cs|java|kt|rb|sh|bash|sql|proto)$|^\.github\/.+\.ya?ml$/;
 const EXCLUDED =
 	/(?:^|\/)(?:node_modules|vendor|dist|build|fixtures|test|tests|__tests__|coverage|Migrations)\/|\.(?:test|spec)\.[a-z]+$|_test\.(?:py|go)$|\.min\.[a-z]+$/;
 
@@ -157,7 +157,12 @@ export function sourcesHash(module: WikiModule, salt: string): string {
 
 const RELATIVE_IMPORT =
 	/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'](\.{1,2}\/[^"'\n]+)["']/g;
-const RESOLVE_SUFFIXES = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", "/index.ts", "/index.js"];
+const SCRIPT_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"];
+const RESOLVE_SUFFIXES = [
+	"",
+	...SCRIPT_EXTENSIONS,
+	...SCRIPT_EXTENSIONS.map((extension) => `/index${extension}`),
+];
 
 /**
  * For each area, the files outside it that import one of its files through a
@@ -172,7 +177,7 @@ export function importersByModule(
 	for (const module of modules) for (const file of module.files) owner.set(file.path, module.area);
 	const importers = new Map<string, Set<string>>();
 	for (const path of owner.keys()) {
-		if (!/\.(?:ts|tsx|js|jsx|mjs|cjs)$/.test(path)) continue;
+		if (!SCRIPT_EXTENSIONS.includes(posix.extname(path))) continue;
 		for (const match of read(path).matchAll(RELATIVE_IMPORT)) {
 			const target = posix.join(posix.dirname(path), match[1] ?? "");
 			const found = RESOLVE_SUFFIXES.map((suffix) => `${target}${suffix}`).find((candidate) =>

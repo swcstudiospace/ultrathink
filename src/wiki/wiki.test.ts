@@ -122,6 +122,28 @@ describe("plan", () => {
 		expect(bodies.join("")).toBe(text);
 	});
 
+	test("cuts a file of short slices into pieces that are all non-empty", () => {
+		const text = `${"a".repeat(30)}\n`.repeat(40);
+		const bodies = planModules([file("lib/a.ts", text.length)], 100).map((page) =>
+			buildPagePrompt(page, () => text, "f")
+				.split("<<<SOURCE_f ")[1]
+				?.replace(/^[^\n]*\n/, "")
+				.replace(/\n<<<END_f>>>$/, ""),
+		);
+		expect(bodies.every((body) => (body?.length ?? 0) > 0)).toBe(true);
+		expect(bodies.join("")).toBe(text);
+	});
+
+	test("finds importers through every script extension", () => {
+		const sources: Record<string, string> = {
+			"lib/index.mts": "export const a = 1;",
+			"app/main.cts": 'import { a } from "../lib";',
+		};
+		const pages = planModules(Object.keys(sources).map((path) => file(path, 1)));
+		const importers = importersByModule(pages, (path) => sources[path] ?? "");
+		expect(importers.get("lib")).toEqual(["app/main.cts"]);
+	});
+
 	test("orders numbered pages numerically", () => {
 		const keys = planModules([file("lib/a.ts", 1200)], 100).map((page) => page.key);
 		expect(keys.slice(0, 3)).toEqual(["lib (1/12)", "lib (2/12)", "lib (3/12)"]);
@@ -172,9 +194,9 @@ describe("page", () => {
 	});
 
 	test("names pages without hidden or nested files", () => {
-		expect(pageFileName("(root)")).toMatch(/^_root-[0-9a-f]{8}\.md$/);
-		expect(pageFileName(".github")).toMatch(/^_github-[0-9a-f]{8}\.md$/);
-		expect(pageFileName("src/ship (1/2)")).toMatch(/^src--ship__1--2_-[0-9a-f]{8}\.md$/);
+		expect(pageFileName("(root)")).toMatch(/^_root-[0-9a-f]{16}\.md$/);
+		expect(pageFileName(".github")).toMatch(/^_github-[0-9a-f]{16}\.md$/);
+		expect(pageFileName("src/ship (1/2)")).toMatch(/^src--ship__1--2_-[0-9a-f]{16}\.md$/);
 		expect(pageFileName("a".repeat(400)).length).toBeLessThan(140);
 	});
 
@@ -235,6 +257,16 @@ describe("sanitizeBody", () => {
 		const out = sanitizeBody(hostile);
 		for (const live of [/<(?!\u200b)/, /\](?=[(:])/, /:\/\//, /www\./i, /@(?!\u200b)/, /&[#a-z]/i])
 			expect(out).not.toMatch(live);
+	});
+
+	test("parts links that a backslash would hide, and can run again", () => {
+		const out = sanitizeBody("www\\.evil.example https:/\\/evil.example <b> me@evil.example");
+		expect(out).not.toMatch(/www\\?\./i);
+		expect(out).not.toMatch(/:\\?\/\\?\//);
+		expect(sanitizeBody(out)).toBe(out);
+		expect(inert(inert("<a> x](y) &amp; @me www.a.b://c"))).toBe(
+			inert("<a> x](y) &amp; @me www.a.b://c"),
+		);
 	});
 
 	test("keeps code readable", () => {

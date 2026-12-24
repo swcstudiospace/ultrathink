@@ -30,9 +30,9 @@ export function pageFileName(moduleKey: string): string {
 		.replace(/[^A-Za-z0-9._-]/g, "_")
 		// A leading dot would hide the page from globs and file listings.
 		.replace(/^\./, "_")
-		.slice(0, 120);
+		.slice(0, 100);
 	// The slug is lossy; the digest keeps two modules from sharing a file.
-	const digest = createHash("sha256").update(moduleKey).digest("hex").slice(0, 8);
+	const digest = createHash("sha256").update(moduleKey).digest("hex").slice(0, 16);
 	return `${slug}-${digest}.md`;
 }
 

@@ -55,7 +55,9 @@ function sliceStart(text: string, index: number, count: number): number {
 	const at = index * share;
 	if (at <= 0 || at >= text.length) return Math.min(at, text.length);
 	const newline = text.indexOf("\n", at);
-	return newline >= 0 && newline - at < Math.max(share / 10, 200) ? newline + 1 : at;
+	// Never so far on that this boundary could reach the next one and empty a slice.
+	const reach = Math.min(Math.max(share / 10, 200), share / 2);
+	return newline >= 0 && newline - at < reach ? newline + 1 : at;
 }
 
 /** One slice of a file; the slices together are exactly the file. */
@@ -167,7 +169,9 @@ export async function buildWiki(options: BuildWikiOptions): Promise<BuildWikiRep
 			continue;
 		}
 		// "Used by" follows other modules' sources, so it can change on its own.
-		const current = renderPage(page.header, page.body, importers.get(module.area) ?? []);
+		// What is on the branch goes through the same boundary as fresh model text.
+		const body = sanitizeBody(page.body);
+		const current = renderPage(page.header, body, importers.get(module.area) ?? []);
 		if (current === text) report.unchanged.push(module.key);
 		else refresh.push({ module, text: current });
 	}
@@ -229,7 +233,7 @@ export async function buildWiki(options: BuildWikiOptions): Promise<BuildWikiRep
 	const listed = modules.flatMap((module) => {
 		const page = readIfPresent(join(pagesDir, pageFileName(module.key)));
 		const parsed = page === null ? null : parsePage(page);
-		return parsed === null ? [] : [{ module: module.key, body: parsed.body }];
+		return parsed === null ? [] : [{ module: module.key, body: sanitizeBody(parsed.body) }];
 	});
 	writeAtomic(join(outDir, "index.md"), renderIndex(listed));
 	return report;
