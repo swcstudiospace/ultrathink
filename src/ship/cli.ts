@@ -1602,8 +1602,6 @@ function mergeOnce(
 		}
 		return { kind: "blocked", reason: MERGED_OUTSIDE, headSha, comment: false };
 	}
-	// Asked on every poll, so checks that appear in between restart the absence clock.
-	const awaitingCi = ciUnregistered(headSha, status.checks);
 	const waived = isReviewWaiver(config, waiver, headSha);
 	if (!waived) {
 		if (refusal || !latest) {
@@ -1654,6 +1652,11 @@ function mergeOnce(
 			next: `${gate.reason}; run review again`,
 			headSha,
 		};
+	// Only a poll whose review gate passed (or was waived) may start/restart the
+	// no-CI absence clock, so a refused review or stale head never writes it.
+	// Asked here, before the status gate, so checks appearing (pending/passing)
+	// still restart the clock on polls the status gate then refuses.
+	const awaitingCi = ciUnregistered(headSha, status.checks);
 	if (!gate.ok) return classifyGateReason(gate.reason, headSha);
 	if (awaitingCi) return { kind: "transient", reason: "no CI checks reported yet", headSha };
 	// A passing local-CLI review (Claude or Muse) never merges on its own: the operator approves the merge with --approve.

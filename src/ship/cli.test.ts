@@ -2345,6 +2345,22 @@ describe("ship gate strictness", () => {
 		expect(merges()).toEqual([]);
 	});
 
+	test("a refused review poll does not start the no-CI absence clock", async () => {
+		writeShip(statePath, {
+			pr: PR,
+			phase: "pr-open",
+			rounds: [{ ...PASSED, score: 3 }],
+		});
+		const failing = deps({ status: { checks: "none" } });
+		await ship("merge", failing);
+		expect(readShip(statePath)?.waiting?.noChecksSince).toBeUndefined();
+		writeShip(statePath, { pr: PR, phase: "pr-open", rounds: [PASSED] });
+		clock += 60_000;
+		const out = await ship("merge", failing);
+		expect(out.output).toMatchObject({ merged: false, reason: "no CI checks reported yet" });
+		expect(merges()).toEqual([]);
+	});
+
 	test("an empty CodeRabbit thread list does not merge a head CodeRabbit has not reviewed", async () => {
 		recordPassingAudit();
 		writeShip(statePath, {
