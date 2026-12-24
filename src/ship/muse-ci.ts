@@ -1558,17 +1558,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			...security.stageRuns,
 		]);
 		const scored = result.driverScore;
-		advisory((session) =>
-			session.review({
-				head: reviewedHead,
-				passed: reviewPasses(config, result),
-				round,
-				score: scored.score,
-				open: scored.openBlockers + scored.openMajors + scored.openMinors,
-				raised: raised.map(raisedFinding),
-				history: ledger.findings.map(raisedFinding),
-			}),
-		);
+		// A review that never completed is no evidence that the loop is stalling.
+		if (result.status === "completed") {
+			advisory((session) =>
+				session.review({
+					head: reviewedHead,
+					passed: reviewPasses(config, result),
+					round,
+					score: scored.score,
+					open: scored.openBlockers + scored.openMajors + scored.openMinors,
+					raised: raised.map(raisedFinding),
+					history: ledger.findings.map(raisedFinding),
+				}),
+			);
+		}
 		// Both scores on the run log every round: in gate mode this is the
 		// audit trail for the score that judged the round; in shadow mode it
 		// is the shadow contract itself (log both, gate on self-assessed).
@@ -1689,7 +1692,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const gate = mergeGate({ config, status: fresh, latest });
 		const pushedThisRun = finalHead !== startHead;
 		// A conflict is a surface's to resolve. The gate below still refuses the merge.
-		if (fresh.mergeable === "CONFLICTING" && fresh.state === "OPEN") {
+		// No wave opens on a review that never completed.
+		if (
+			latest.status === "completed" &&
+			fresh.mergeable === "CONFLICTING" &&
+			fresh.state === "OPEN"
+		) {
 			waveUnlessSuspended("merge_conflict", "The branch conflicts with its base.", finalHead);
 		}
 		const armAndReport = (reason: string): MuseCiOutcome => {
