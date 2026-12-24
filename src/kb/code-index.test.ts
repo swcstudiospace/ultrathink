@@ -3,17 +3,20 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
+	existsSync,
 	mkdtempSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
 	realpathSync,
 	rmSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { EmbedNetworkError } from "./embed.ts";
 import type { EmbedClient } from "./embed.ts";
 import {
@@ -602,5 +605,96 @@ describe("buildUnifiedIndex", () => {
 			reusedChunks: 0,
 			embeddedChunks: 7,
 		});
+	});
+});
+
+describe("buildUnifiedIndex lock recovery", () => {
+	/** A pid that has exited and been reaped, so signal 0 answers ESRCH. */
+	function deadPid(): number {
+		const child = Bun.spawnSync(["true"]);
+		return child.pid;
+	}
+
+	function lockedIndex(content: string): { root: string; dbPath: string; lockPath: string } {
+		const root = fixtureRoot();
+		const dbPath = join(root, ".ultrathink", "kb", "index.db");
+		const lockPath = `${dbPath}.lock`;
+		mkdirSync(dirname(lockPath), { recursive: true });
+		writeFileSync(lockPath, content);
+		return { root, dbPath, lockPath };
+	}
+
+	async function build(root: string, dbPath: string, pid?: number): Promise<number> {
+		const result = await buildUnifiedIndex({
+			repoRoot: root,
+			dbPath,
+			embed: fakeEmbed(),
+			...(pid !== undefined ? { pid } : {}),
+		});
+		return result.chunkCount;
+	}
+
+	test("reclaims a lock whose holder process is gone", async () => {
+		const { root, dbPath, lockPath } = lockedIndex(
+			`pid=${deadPid()} startedAt=2026-12-06T17:17:55.493Z\n`,
+		);
+		expect(await build(root, dbPath)).toBeGreaterThan(0);
+		expect(existsSync(lockPath)).toBe(false);
+		expect(readdirSync(dirname(lockPath)).filter((name) => name.includes(".reclaim-"))).toEqual([]);
+	});
+
+	test("refuses a lock held by a live process", async () => {
+		const holder = Bun.spawn(["sleep", "30"]);
+		try {
+			const content = `pid=${holder.pid} startedAt=2026-12-06T17:17:55.493Z\n`;
+			const { root, dbPath, lockPath } = lockedIndex(content);
+			await expect(build(root, dbPath)).rejects.toThrow("already in progress");
+			expect(readFileSync(lockPath, "utf8")).toBe(content);
+		} finally {
+			holder.kill();
+			await holder.exited;
+		}
+	});
+
+	test("reclaims a lock written before the last boot even if its pid is in use", async () => {
+		// Pid 1 is always alive, so only the lock's age can free it.
+		const { root, dbPath, lockPath } = lockedIndex("pid=1 startedAt=2000-01-01T00:00:00.000Z\n");
+		const beforeBoot = new Date("2000-01-01T00:00:00.000Z");
+		utimesSync(lockPath, beforeBoot, beforeBoot);
+		expect(await build(root, dbPath)).toBeGreaterThan(0);
+	});
+
+	test("reclaims a lock naming this process when this process holds none", async () => {
+		const { root, dbPath } = lockedIndex("pid=4242 startedAt=2026-12-06T17:17:55.493Z\n");
+		expect(await build(root, dbPath, 4242)).toBeGreaterThan(0);
+	});
+
+	test("refuses a second build in the same process while the first holds the lock", async () => {
+		const root = fixtureRoot();
+		const dbPath = join(root, ".ultrathink", "kb", "index.db");
+		const gate = Promise.withResolvers<void>();
+		const entered = Promise.withResolvers<void>();
+		const inner = fakeEmbed();
+		const slow: EmbedClient = {
+			...inner,
+			embedBatch: async (texts) => {
+				entered.resolve();
+				await gate.promise;
+				return inner.embedBatch(texts);
+			},
+		};
+		const first = buildUnifiedIndex({ repoRoot: root, dbPath, embed: slow });
+		await entered.promise;
+		await expect(build(root, dbPath)).rejects.toThrow("already in progress");
+		gate.resolve();
+		expect((await first).chunkCount).toBeGreaterThan(0);
+	});
+
+	test("refuses a fresh lock with no pid and reclaims it once it has aged out", async () => {
+		const { root, dbPath, lockPath } = lockedIndex("");
+		await expect(build(root, dbPath)).rejects.toThrow("already in progress");
+		const old = new Date(Date.now() - 5 * 60_000);
+		utimesSync(lockPath, old, old);
+		expect(await build(root, dbPath)).toBeGreaterThan(0);
 	});
 });

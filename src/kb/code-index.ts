@@ -17,12 +17,13 @@
  */
 import { Database, type SQLQueryBindings, type Statement } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
 	closeSync,
 	constants,
 	existsSync,
 	fstatSync,
+	linkSync,
 	mkdirSync,
 	openSync,
 	readdirSync,
@@ -38,6 +39,7 @@ import {
 	writeFileSync,
 	writeSync,
 } from "node:fs";
+import { uptime } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { EmbedClient } from "./embed.ts";
 
@@ -2008,6 +2010,116 @@ export interface BuildUnifiedIndexResult {
 	skipped: string[];
 }
 
+/** Lock files this process holds now: its own pid in one of these is a live concurrent build. */
+const buildLocksHeldHere = new Set<string>();
+/** Age past which a lock that records no pid belongs to a builder that died while taking it. */
+const UNREADABLE_LOCK_STALE_MS = 60_000;
+/** Slack on the boot-time estimate, so clock jitter never ages out a lock taken just after boot. */
+const BOOT_TIME_SLACK_MS = 60_000;
+
+/**
+ * Epoch ms of the last boot, or null when it cannot be read (a hardened unit
+ * may hide `/proc/uptime`). Null disables the boot rule: a zero uptime would
+ * otherwise make every lock look older than the machine.
+ */
+function bootTimeMs(): number | null {
+	try {
+		const seconds = uptime();
+		return seconds > 0 ? Date.now() - seconds * 1000 : null;
+	} catch {
+		return null;
+	}
+}
+
+/** What one look at a lock file saw; the inode tells a later claim it moved that same lock. */
+interface BuildLockSnapshot {
+	raw: string;
+	ino: number;
+	mtimeMs: number;
+}
+
+/** Null when the lock is gone or unreadable. */
+function readBuildLock(path: string): BuildLockSnapshot | null {
+	try {
+		const { ino, mtimeMs } = statSync(path);
+		return { raw: readFileSync(path, "utf8").trim().replace(/\s+/g, " "), ino, mtimeMs };
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * True when the holder cannot still be building: the lock predates the last
+ * boot (which covers a reused pid), its process is gone, it names this process
+ * while this process holds no such lock, or it never recorded a pid and has
+ * aged out. Anything else counts as a live holder.
+ */
+function isAbandonedBuildLock(path: string, lock: BuildLockSnapshot, ownPid: number): boolean {
+	const booted = bootTimeMs();
+	if (booted !== null && lock.mtimeMs < booted - BOOT_TIME_SLACK_MS) return true;
+	const match = /(?:^| )pid=([1-9]\d*)(?: |$)/.exec(lock.raw);
+	if (match === null) return Date.now() - lock.mtimeMs > UNREADABLE_LOCK_STALE_MS;
+	const holder = Number(match[1]);
+	if (holder === ownPid) return !buildLocksHeldHere.has(path);
+	try {
+		process.kill(holder, 0);
+		return false;
+	} catch (error) {
+		// EPERM means the process exists under another user; only ESRCH proves it is gone.
+		return error instanceof Error && "code" in error && error.code === "ESRCH";
+	}
+}
+
+/**
+ * Removes an abandoned lock. The rename claims it atomically, so of two
+ * reclaimers only one moves a given file, and a lock that turns out to be a
+ * newer one is linked back without overwriting anything.
+ */
+function reclaimBuildLock(path: string, seen: BuildLockSnapshot, ownPid: number): void {
+	const claim = `${path}.reclaim-${ownPid}-${randomUUID()}`;
+	try {
+		renameSync(path, claim);
+	} catch {
+		return;
+	}
+	const claimed = readBuildLock(claim);
+	if (claimed === null || claimed.ino !== seen.ino || claimed.raw !== seen.raw) {
+		try {
+			linkSync(claim, path);
+		} catch {
+			// A newer lock already sits at `path`; leave it alone.
+		}
+	} else {
+		process.stderr.write(
+			`ultrathink-kb: reclaimed abandoned index lock ${path} (${seen.raw.slice(0, 200) || "no holder recorded"})\n`,
+		);
+	}
+	rmSync(claim, { force: true });
+}
+
+/**
+ * Takes `<dbPath>.lock` with O_EXCL and returns its descriptor. A lock left
+ * behind by a builder that was killed is reclaimed once; a live holder throws
+ * `CodeIndexLockError`.
+ */
+function takeBuildLock(lockPath: string, ownPid: number): number {
+	for (let attempt = 0; ; attempt++) {
+		try {
+			const fd = openSync(lockPath, "wx");
+			buildLocksHeldHere.add(lockPath);
+			return fd;
+		} catch (error) {
+			if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+		}
+		const lock = readBuildLock(lockPath);
+		if (attempt === 0 && lock !== null && isAbandonedBuildLock(lockPath, lock, ownPid)) {
+			reclaimBuildLock(lockPath, lock, ownPid);
+			continue;
+		}
+		throw new CodeIndexLockError(lockPath, (lock?.raw ?? "").slice(0, 200));
+	}
+}
+
 /**
  * Builds the unified index: walks, chunks, embeds via the 182 client, and
  * swaps one sqlite DB into place. Budget overruns throw `OverBudgetError`
@@ -2061,22 +2173,7 @@ export async function buildUnifiedIndex(
 
 	mkdirSync(dirname(dbPath), { recursive: true });
 	const lockPath = `${dbPath}.lock`;
-	let lockFd: number;
-	try {
-		lockFd = openSync(lockPath, "wx");
-	} catch (error) {
-		const errnoCode = error instanceof Error && "code" in error ? error.code : undefined;
-		if (errnoCode === "EEXIST") {
-			let holder = "";
-			try {
-				holder = readFileSync(lockPath, "utf8").trim().replace(/\s+/g, " ");
-			} catch {
-				holder = "";
-			}
-			throw new CodeIndexLockError(lockPath, holder.slice(0, 200));
-		}
-		throw error;
-	}
+	const lockFd = takeBuildLock(lockPath, pid);
 	try {
 		try {
 			writeSync(lockFd, `pid=${pid} startedAt=${now().toISOString()}\n`);
@@ -2767,6 +2864,7 @@ export async function buildUnifiedIndex(
 			// Already closed; still try to unlink below.
 		}
 		rmSync(lockPath, { force: true });
+		buildLocksHeldHere.delete(lockPath);
 	}
 }
 
