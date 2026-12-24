@@ -1,14 +1,14 @@
 namespace OpenDeepWiki.Services.Wiki;
 
-/// <summary>
-/// Maps wiki / chat language codes to English display names for prompts.
-/// Unknown codes are returned as-is so custom WIKI_LANGUAGES values still work.
-/// </summary>
 /// <summary>Dedicated language-guard exception so HTTP/worker boundaries can
 /// distinguish client language errors from internal ArgumentExceptions.</summary>
 public sealed class UnsupportedWikiLanguageException(string message)
     : ArgumentException(message, "languageCode");
 
+/// <summary>
+/// Maps wiki / chat language codes to English display names for prompts.
+/// Unknown codes are returned as-is so custom WIKI_LANGUAGES values still work.
+/// </summary>
 public static class WikiLanguageNames
 {
     /// <summary>
@@ -55,6 +55,12 @@ public static class WikiLanguageNames
         return string.IsNullOrWhiteSpace(languageCode)
             ? string.Empty
             : languageCode.Trim().ToLowerInvariant();
+    }
+
+    /// <summary>True for language codes equivalent to the pinned en-AU default.</summary>
+    public static bool IsEnAuEquivalent(string? languageCode)
+    {
+        return Normalize(languageCode) is "en" or "en-us" or "en-gb" or "en-au";
     }
 
     public static string GetEnglishName(string? languageCode)

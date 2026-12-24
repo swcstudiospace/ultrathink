@@ -127,4 +127,65 @@ public class WikiServiceDefaultLanguageTests
 
         Assert.Equal(expected, doc.Content);
     }
+
+    [Fact]
+    public async Task GetDocAsync_ShouldServeLegacyDefaultVariant_WhenNoEnAuVariantExists()
+    {
+        using var context = CreateTestContext();
+        var repositoryId = Guid.NewGuid().ToString();
+        var branchId = Guid.NewGuid().ToString();
+        var zhLanguageId = Guid.NewGuid().ToString();
+        var docFileId = Guid.NewGuid().ToString();
+        const string legacyContent = "LEGACY DEFAULT CONTENT";
+
+        context.Repositories.Add(new Repository
+        {
+            Id = repositoryId,
+            OrgName = "testorg",
+            RepoName = "testrepo",
+            GitUrl = "https://github.com/testorg/testrepo.git",
+            OwnerUserId = Guid.NewGuid().ToString(),
+            Status = RepositoryStatus.Completed
+        });
+
+        context.RepositoryBranches.Add(new RepositoryBranch
+        {
+            Id = branchId,
+            RepositoryId = repositoryId,
+            BranchName = "main"
+        });
+
+        // Only a legacy IsDefault variant; no en-AU variant exists.
+        context.BranchLanguages.Add(new BranchLanguage
+        {
+            Id = zhLanguageId,
+            RepositoryBranchId = branchId,
+            LanguageCode = "zh",
+            IsDefault = true,
+            CreatedAt = DateTime.UtcNow.AddDays(-2)
+        });
+
+        context.DocFiles.Add(new DocFile
+        {
+            Id = docFileId,
+            BranchLanguageId = zhLanguageId,
+            Content = legacyContent
+        });
+
+        context.DocCatalogs.Add(new DocCatalog
+        {
+            Id = Guid.NewGuid().ToString(),
+            BranchLanguageId = zhLanguageId,
+            Title = "Overview",
+            Path = "overview",
+            DocFileId = docFileId
+        });
+
+        context.SaveChanges();
+        var service = new WikiService(context);
+
+        var doc = await service.GetDocAsync("testorg", "testrepo", "overview");
+
+        Assert.Equal(legacyContent, doc.Content);
+    }
 }

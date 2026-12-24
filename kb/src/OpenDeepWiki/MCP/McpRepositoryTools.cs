@@ -12,6 +12,7 @@ using OpenDeepWiki.EFCore;
 using OpenDeepWiki.Entities;
 using OpenDeepWiki.Services.AI;
 using OpenDeepWiki.Services.Repositories;
+using OpenDeepWiki.Services.Wiki;
 
 namespace OpenDeepWiki.MCP;
 
@@ -67,10 +68,12 @@ public class McpRepositoryTools
                                        bl.LanguageCode == language && !bl.IsDeleted, cancellationToken);
 
         // Language-fallback retry (mirrors McpGlobalTools.ReadDoc): legacy
-        // repositories only have an "en" (etc.) variant, so the default exact
-        // "en-au" filter must not return an empty result when any variant
-        // exists; prefer the default variant, then report the actual code.
-        if (branchLanguage == null && !string.IsNullOrWhiteSpace(language))
+        // repositories only have an "en" (etc.) variant, so an en-AU-equivalent
+        // (or empty/any-language) request must not return an empty result when
+        // any variant exists; prefer the default variant, then report the
+        // actual code. Explicit non-en-AU requests keep the no-documentation error.
+        if (branchLanguage == null &&
+            (string.IsNullOrWhiteSpace(language) || WikiLanguageNames.IsEnAuEquivalent(language)))
         {
             branchLanguage = await context.BranchLanguages
                 .Where(bl => bl.RepositoryBranchId == branch.Id && !bl.IsDeleted)

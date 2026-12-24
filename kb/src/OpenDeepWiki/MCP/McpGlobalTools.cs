@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using ModelContextProtocol.Server;
 using OpenDeepWiki.EFCore;
 using OpenDeepWiki.Entities;
+using OpenDeepWiki.Services.Wiki;
 
 namespace OpenDeepWiki.MCP;
 
@@ -293,7 +294,9 @@ public class McpGlobalTools
             .ThenByDescending(item => item.IsDefaultLanguage)
             .FirstOrDefault();
 
-        if (document == null && !string.IsNullOrWhiteSpace(normalizedLanguage))
+        if (document == null &&
+            (string.IsNullOrWhiteSpace(normalizedLanguage) ||
+             WikiLanguageNames.IsEnAuEquivalent(normalizedLanguage)))
         {
             documents = await LoadDocumentSearchRowsAsync(context, null, cancellationToken);
             document = documents
