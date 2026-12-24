@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { CLAUDE_API_KEY_ENV, DEEPSEEK_API_KEY_ENV } from "../review/api-providers.ts";
+import { dropJevKeys } from "../route-defaults.ts";
 import { MUSE_BOT_SECRET_ENVS } from "./muse-bot.ts";
 import type { Run } from "./types.ts";
 
 /**
- * Review-leg API keys. The Claude and DeepSeek legs read them in-process, and
- * the Qwen and omp legs put the OpenRouter key into the env they pass, so no
- * child inherits one: a child sees a key only when its caller passes it in
- * `opts.env`. Without this, each agentic reviewer of an untrusted diff would
- * hold the keys of all the legs.
+ * Review-leg API keys read in-process by the Claude and DeepSeek legs. With the
+ * Jev keys `dropJevKeys` removes (the Qwen and omp legs pass theirs in the env
+ * they build), no child inherits a leg key: a child sees one only when its
+ * caller passes it in `opts.env`. Without this, each agentic reviewer of an
+ * untrusted diff would hold the keys of all the legs.
  */
-export const REVIEW_LEG_SECRET_ENVS = [
-	CLAUDE_API_KEY_ENV,
-	DEEPSEEK_API_KEY_ENV,
-	"OPENROUTER_API_KEY",
-] as const;
+const REVIEW_LEG_SECRET_ENVS = [CLAUDE_API_KEY_ENV, DEEPSEEK_API_KEY_ENV] as const;
 
 /** Exit code of a child killed at its deadline (the GNU `timeout` convention): a failure, never a clean exit 1. */
 const TIMED_OUT_EXIT = 124;
@@ -31,6 +28,7 @@ export const defaultRun: Run = (argv, opts = {}) => {
 		}
 		for (const key of MUSE_BOT_SECRET_ENVS) delete inherited[key];
 		for (const key of REVIEW_LEG_SECRET_ENVS) delete inherited[key];
+		dropJevKeys(inherited);
 		const proc = Bun.spawnSync(argv, {
 			cwd: opts.cwd,
 			...(opts.env ? { env: { ...inherited, ...opts.env } } : { env: inherited }),

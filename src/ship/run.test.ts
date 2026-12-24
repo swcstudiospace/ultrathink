@@ -22,7 +22,9 @@ describe("defaultRun", () => {
 		try {
 			for (const name of names) process.env[name] = `parent-${name}`;
 			expect(defaultRun(printed).stdout).toBe("||");
-			expect(defaultRun(printed, { env: { OPENROUTER_API_KEY: "leg-key" } }).stdout).toBe("||leg-key");
+			expect(defaultRun(printed, { env: { OPENROUTER_API_KEY: "leg-key" } }).stdout).toBe(
+				"||leg-key",
+			);
 		} finally {
 			for (const [name, value] of saved) {
 				if (value === undefined) delete process.env[name];
