@@ -78,8 +78,12 @@ function unquoteGitPath(quoted: string): string {
 
 /** The b-side path of a `+++ ` file header; undefined for /dev/null. */
 function headerPath(line: string): string | undefined {
-	// git ends a header path holding a space with a TAB.
-	const raw = line.slice(4).replace(/\t$/, "");
+	// git ends a header path holding a space with a TAB (spaces before it are
+	// part of the name). Without that terminator (older git, CRLF or a piped
+	// non-git diff) trailing whitespace is not part of a usable path, so it
+	// is trimmed or `package.json `-style names miss downstream matching.
+	const afterTab = line.slice(4).replace(/\t+$/, "");
+	const raw = /\t$/.test(line.slice(4)) ? afterTab : afterTab.replace(/[\s]+$/, "");
 	const path = raw.startsWith('"') ? unquoteGitPath(raw) : raw;
 	return path.startsWith("b/") ? path.slice(2) : undefined;
 }
@@ -95,7 +99,9 @@ function scanDiff(diff: string): Pick<PrDiff, "changedFiles" | "addedLines"> {
 	let current: string | undefined;
 	let inHunk = false;
 	let newLine = 0;
-	for (const line of diff.split("\n")) {
+	const lines = diff.split("\n");
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i] as string;
 		if (line.startsWith("diff --git ")) {
 			current = undefined;
 			inHunk = false;
@@ -112,6 +118,13 @@ function scanDiff(diff: string): Pick<PrDiff, "changedFiles" | "addedLines"> {
 				current = headerPath(line);
 				if (current !== undefined) changedFiles.push(current);
 			}
+			continue;
+		}
+		// A `--- `/`+++ ` pair inside a hunk is the next file's header in a
+		// diff without `diff --git` separators; a lone `+++ ` stays content.
+		if (line.startsWith("--- ") && lines[i + 1]?.startsWith("+++ ")) {
+			inHunk = false;
+			current = undefined;
 			continue;
 		}
 		if (current === undefined) continue;
@@ -171,11 +184,12 @@ function getPrDiff(input: {
 	});
 	if (fetched.exitCode !== 0)
 		return { error: `git fetch failed: ${fetched.stderr.trim().slice(0, 160)}` };
+	// No `-c core.quotePath=false`: PrDiff.diff keeps git's default quoted
+	// paths, the contract existing `+++ b/` consumers of the raw diff rely
+	// on; scanDiff decodes the quoted form for changedFiles/addedLines.
 	const diff = run(
 		[
 			"git",
-			"-c",
-			"core.quotePath=false",
 			"diff",
 			...SAFE_DIFF_FLAGS,
 			`origin/${base}...${input.headSha}`,

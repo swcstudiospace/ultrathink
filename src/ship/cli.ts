@@ -1028,7 +1028,10 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 		status.state === "OPEN"
 	) {
 		// The fix loop restores, cleans and stages whole paths, so anything uncommitted would be lost or committed.
-		const tree = deps.run(["git", "status", "--porcelain", "--untracked-files=normal"], { cwd });
+		// This check-then-act guard narrows (does not close) the race with
+		// files created between it and the loop; --untracked-files=all lists
+		// every untracked file instead of collapsing directories.
+		const tree = deps.run(["git", "status", "--porcelain", "--untracked-files=all"], { cwd });
 		if (tree.exitCode !== 0 || tree.stdout.trim() !== "") fixerSkipped = true;
 		else
 			loop = await runMuseFixLoop({
@@ -1629,7 +1632,11 @@ function mergeOnce(
 					headSha,
 				};
 			const comments = openThreadComments(threads.threads);
-			if (comments.length === 0 && !(head.ok && head.reviewed)) {
+			// Threads are PR-wide, not head-scoped: open findings alone never
+			// prove this head was reviewed (CodeRabbit may only have replied
+			// to threads from a previous head), so head evidence is required
+			// on every poll, not only when no thread is open.
+			if (!(head.ok && head.reviewed)) {
 				const reason = head.ok
 					? "CodeRabbit has not finished reviewing this head"
 					: `could not verify the CodeRabbit review: ${head.error}`;
@@ -1652,12 +1659,12 @@ function mergeOnce(
 			next: `${gate.reason}; run review again`,
 			headSha,
 		};
-	// Only a poll whose review gate passed (or was waived) may start/restart the
-	// no-CI absence clock, so a refused review or stale head never writes it.
-	// Asked here, before the status gate, so checks appearing (pending/passing)
-	// still restart the clock on polls the status gate then refuses.
-	const awaitingCi = ciUnregistered(headSha, status.checks);
+	// Only a poll that passed every gate may start, restart or clear the
+	// no-CI absence clock, so a poll refused for any reason (pending CI,
+	// conflicts, approval, mergeability) never writes it; a transient
+	// non-"none" report on such a poll cannot reset the window either.
 	if (!gate.ok) return classifyGateReason(gate.reason, headSha);
+	const awaitingCi = ciUnregistered(headSha, status.checks);
 	if (awaitingCi) return { kind: "transient", reason: "no CI checks reported yet", headSha };
 	// A passing local-CLI review (Claude or Muse) never merges on its own: the operator approves the merge with --approve.
 	if (usesLocalReviewer(config) && !approved) return { kind: "needs-approval", headSha };
@@ -1829,8 +1836,14 @@ async function stepMerge(
 		const same = waiting?.headSha === headSha ? waiting : undefined;
 		const since = checks === "none" ? (same?.noChecksSince ?? now) : undefined;
 		if (since !== same?.noChecksSince) {
+			const previous = waiting;
 			waiting = { headSha, since: same?.since ?? now, noChecksSince: since };
-			if (!writeShip(statePath, { waiting }, now)) return true;
+			// An unwritten stamp is not established: roll the in-memory
+			// record back so persisted and in-memory state cannot diverge.
+			if (!writeShip(statePath, { waiting }, now)) {
+				waiting = previous;
+				return true;
+			}
 		}
 		return since !== undefined && now - since < NO_CHECKS_MIN_MS;
 	};
@@ -4961,13 +4974,17 @@ async function main(): Promise<number> {
 	const stateDir = stateFile ? dirname(dirname(resolve(stateFile))) : defaultStateDir();
 	const configPaths = claudeConfigPaths(cwd);
 	// The loader skips a layer it cannot parse, which would drop that layer's opt-outs (autoMerge, deleteBranch).
-	for (const source of configPaths) {
-		const path = typeof source === "string" ? source : source.path;
-		if (!existsSync(path)) continue;
+	// Only the winning (highest-precedence existing) layer is validated: an
+	// invalid layer a higher-precedence file shadows was previously ignored.
+	const winning = configPaths
+		.map((source) => (typeof source === "string" ? source : source.path))
+		.filter((path) => existsSync(path))
+		.at(-1);
+	if (winning !== undefined) {
 		try {
-			JSON.parse(readFileSync(path, "utf8"));
+			JSON.parse(readFileSync(winning, "utf8"));
 		} catch (error) {
-			const message = `invalid config ${path}: ${error instanceof Error ? error.message : String(error)}`;
+			const message = `invalid config ${winning}: ${error instanceof Error ? error.message : String(error)}`;
 			process.stdout.write(`${JSON.stringify({ ok: false, error: message })}\n`);
 			return 1;
 		}

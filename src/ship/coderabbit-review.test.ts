@@ -220,6 +220,26 @@ describe("reviewWithCodeRabbit", () => {
 		expect(reviewPasses(config, result)).toBe(false);
 	});
 
+	test("the direct-threads path never reads head evidence and tolerates its absence", async () => {
+		const failing = await reviewWithCodeRabbit({
+			headSha: "abc",
+			reviewThreads: () => {
+				throw new Error("must not be called");
+			},
+			threads: [thread()],
+		});
+		expect(failing.verdict).toBe("fail");
+		const throwing = await reviewWithCodeRabbit({
+			headSha: "abc",
+			reviewedHead: () => {
+				throw new Error("must not be called");
+			},
+			reviewThreads: () => ({ ok: true, threads: [] }),
+			threads: [],
+		});
+		expect(throwing.verdict).toBe("pass");
+	});
+
 	test("direct thread fixtures use the same native verdict", async () => {
 		const passing = await reviewWithCodeRabbit({
 			headSha: "abc",

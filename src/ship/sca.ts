@@ -428,9 +428,17 @@ function runAudit(input: {
 				`${input.tree.ecosystem} audit at ${input.ref} exited ${reply.exitCode}: ${(reply.stderr || reply.stdout).replace(/\s+/g, " ").trim().slice(0, 160)}`,
 			);
 		}
-		return input.tree.ecosystem === "bun"
-			? parseBunAudit(reply.stdout)
-			: parseNpmAudit(reply.stdout);
+		const advisories =
+			input.tree.ecosystem === "bun" ? parseBunAudit(reply.stdout) : parseNpmAudit(reply.stdout);
+		// Exit 1 means findings or failure; a parseable report with zero
+		// advisories (an error-shaped or empty-object document from an
+		// unreachable registry) is the latter, never a clean tree.
+		if (reply.exitCode === 1 && advisories.length === 0) {
+			throw new Error(
+				`${input.tree.ecosystem} audit at ${input.ref} exited 1 with no advisories in its report: ${(reply.stderr || reply.stdout).replace(/\s+/g, " ").trim().slice(0, 160)}`,
+			);
+		}
+		return advisories;
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

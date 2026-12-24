@@ -351,6 +351,23 @@ describe("runScaStage", () => {
 		expect(result.raws).toEqual([]);
 	});
 
+	test("an audit that exits 1 with a parseable empty report is a failed stage, not zero advisories", () => {
+		const emptyReport: Run = (argv) =>
+			argv[0] === "git"
+				? fakeRun(argv)
+				: { exitCode: 1, stdout: "{}", stderr: "error: registry unreachable" };
+		const result = runScaStage({
+			run: emptyReport,
+			cwd: "/tmp",
+			base: "main",
+			headSha: "headsha",
+			changedFiles: ["bun.lock"],
+			timeoutMs: 1000,
+			today: "2026-12-08",
+		});
+		expect(result.run.status).toBe("failed");
+	});
+
 	test("an audit that exits 1 without a report is a failed stage, not zero advisories", () => {
 		const unreachable: Run = (argv) =>
 			argv[0] === "git"

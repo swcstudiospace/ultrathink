@@ -786,7 +786,14 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 				timeoutMs: LONG_TIMEOUT_MS,
 			});
 			if (remote.exitCode === 2) return { ok: true };
-			if (remote.exitCode === 0 && !remote.stdout.startsWith(headSha))
+			if (remote.exitCode !== 0)
+				return {
+					ok: false,
+					error: `could not verify the remote branch after the delete failed (${errorOf(remote)}); delete error: ${errorOf(r)}`,
+				};
+			// ls-remote prints `<sha>\t<ref>`; compare the whole sha field, never a prefix.
+			const remoteSha = remote.stdout.split("\n")[0]?.split("\t")[0]?.trim();
+			if (remoteSha !== headSha)
 				return { ok: false, error: "remote branch kept: it moved past the merged head" };
 			return { ok: false, error: errorOf(r) };
 		},
@@ -966,13 +973,23 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 			if (statuses.exitCode !== 0) return { ok: false, error: errorOf(statuses) };
 			const list = parseJson(statuses.stdout);
 			if (!Array.isArray(list)) return { ok: false, error: "unparseable commit statuses response" };
+			// Newest first: the first CodeRabbit entry governs, so a re-run's
+			// pending/failed entry supersedes an older completed one (any
+			// CodeRabbit context variant counts; the bot login is provenance).
 			const status = list
 				.map((entry) => asObj(entry))
 				.find(
 					(o) =>
-						o?.context === "CodeRabbit" &&
+						o !== undefined &&
+						/^coderabbit/i.test(str(o.context) ?? "") &&
 						Object.hasOwn(CODERABBIT_BOT_LOGINS, str(asObj(o.creator)?.login) ?? ""),
 				);
+			const failedState = str(status?.state)?.toLowerCase();
+			if (failedState === "error" || failedState === "failure")
+				return {
+					ok: false,
+					error: `CodeRabbit review failed on this head: ${str(status?.description) ?? status?.state}`,
+				};
 			if (status?.state === "pending") return { ok: true, reviewed: false };
 			// A skipped or rate-limited review also ends in "success"; only the description tells them apart.
 			if (status?.state === "success" && /^review completed/i.test(str(status.description) ?? ""))

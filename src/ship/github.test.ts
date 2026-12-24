@@ -735,6 +735,13 @@ describe("createGithub", () => {
 		expect(reviewed([], "old\tcoderabbitai[bot]\tCOMMENTED\t120\n")).toEqual(no);
 		expect(reviewed([], "abc\tcoderabbitai[bot]\tCOMMENTED\t0\n")).toEqual(no);
 		expect(reviewed([status("pending", "Review in progress")], "")).toEqual(no);
+		// A failed review is a verification failure, not "not finished yet".
+		expect(reviewed([status("error", "Review failed")], "")).toMatchObject({ ok: false });
+		expect(reviewed([status("failure", "Review failed")], "")).toMatchObject({ ok: false });
+		// The newest entry governs: a re-run supersedes an older completion.
+		expect(
+			reviewed([status("pending", "Review in progress"), status("success", "Review completed")], ""),
+		).toEqual(no);
 	});
 
 	test("comment pipes the body on stdin", () => {
