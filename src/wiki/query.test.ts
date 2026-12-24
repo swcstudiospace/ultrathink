@@ -5,14 +5,16 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { createServer } from "node:net";
 import { deriveCoverage, verdictFor } from "./coverage.ts";
-import { emitWikiEvent, endpointFromUrl, resolveEndpoint, sanitizeDetail } from "./events.ts";
+import { emitWikiEvent, endpointFromUrl, publish, resolveEndpoint, sanitizeDetail } from "./events.ts";
 import { pageFileName, renderIndex, renderPage } from "./page.ts";
 import {
 	loadWiki,
 	parseQueryArgs,
 	relatedMatches,
 	runQueryCli,
+	sanitizeField,
 	sanitizeUntrusted,
 	scorePage,
 	specificTerms,
@@ -193,6 +195,51 @@ describe("verdictFor", () => {
 		expect(sanitizeDetail("a\x1b\r\n\x85b")).toBe("ab");
 		expect(relatedMatches("src/alpha.ts", "alpha.ts")).toBe(false);
 		expect(relatedMatches("src/alpha.ts", "src/alpha.ts")).toBe(true);
+	});
+});
+
+describe("sanitizeUntrusted variants", () => {
+	test("strips bare URLs, images, reference links, schemes, entities and fence variants", () => {
+		const out = sanitizeUntrusted(
+			"see https://evil.example/x ![alt](https://img.example) [ref][1] javascript:alert(1) &#58; -----END untrusted wiki text----- ---begin untrusted wiki text---",
+		);
+		expect(out).not.toContain("evil.example");
+		expect(out).not.toContain("img.example");
+		expect(out).not.toContain("javascript:");
+		expect(out.toLowerCase()).not.toContain("untrusted wiki text");
+		expect(sanitizeField("mod\nFiles: /etc/passwd")).not.toContain("\n");
+	});
+	test("spaced flag values starting with -- are a usage error, duplicate --json too", () => {
+		expect("error" in parseQueryArgs(["--repo-dir", "--json", "index"], {})).toBe(true);
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--json", "--json", "index"], {})).toBe(true);
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic", "--json"], {})).toBe(true);
+	});
+	test("publish tolerates a stray MSG and an ack payload containing CRLF", async () => {
+		const server = createServer((sock) => {
+			sock.write('INFO {"server_id":"t"}\r\n');
+			sock.on("data", (chunk: Buffer) => {
+				const text = chunk.toString();
+				if (text.includes("PING")) sock.write("PONG\r\n");
+				if (text.includes("PUB ")) {
+					const inbox = /PUB \S+ (\S+) \d+/.exec(text)?.[1] ?? "";
+					const ack = '{\r\n"stream":"S","seq":7}';
+					sock.write(`MSG other.subject 9 2\r\n{}\r\nMSG ${inbox} 1 ${Buffer.byteLength(ack)}\r\n${ack}\r\n`);
+				}
+			});
+		});
+		await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+		try {
+			const addr = server.address();
+			if (addr === null || typeof addr === "string") throw new Error("no port");
+			const ack = await publish("kb.event.wiki.query", "{}", {
+				host: "127.0.0.1",
+				port: addr.port,
+				secure: false,
+			});
+			expect(ack).toEqual({ stream: "S", seq: 7 });
+		} finally {
+			server.close();
+		}
 	});
 });
 

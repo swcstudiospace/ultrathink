@@ -4,9 +4,11 @@
  * Best-effort kb-family event emission for the OpenWiki query path.
  *
  * Wiki usage is published to the estate JetStream plane on the
- * KANBANOS_BRIDGE stream as `kb.event.wiki.<kind>`. Emission is
- * fire-and-forget: callers in query.ts do not await it, the socket is
- * unref'd, and every failure resolves to null. No `sudo` is ever used:
+ * KANBANOS_BRIDGE stream as `kb.event.wiki.<kind>`. Callers in query.ts
+ * do not await it, but the socket stays ref'd until the ack (or a bounded
+ * connect/ack timeout) so a short-lived CLI does not exit before the PUB
+ * lands; every failure still resolves to null and never changes a query's
+ * exit code. No `sudo` is ever used:
  * the substrate env file is read directly only, and only in-process.
  *
  * Endpoint resolution, first hit wins:
@@ -18,7 +20,7 @@
  *   127.0.0.1:4222, no token     (will fail auth on the estate plane)
  * OPENWIKI_EVENTS=0 disables emission entirely.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { connect as tlsConnect } from "node:tls";
@@ -122,15 +124,23 @@ export async function emitWikiEvent(
 	const subject = `kb.event.wiki.${event.kind}`;
 	const detail: Record<string, string | number | boolean | null> = {};
 	for (const [key, value] of Object.entries(event.detail)) {
-		detail[key] = typeof value === "string" ? sanitizeDetail(value) : value;
+		// Defense in depth (any caller, not just query.ts's wrapper):
+		// free-text fields are hashed here too, never sent raw.
+		detail[key] =
+			typeof value === "string"
+				? key === "topic" || key === "terms" || key === "wanted"
+					? createHash("sha256").update(sanitizeDetail(value)).digest("hex").slice(0, 12)
+					: sanitizeDetail(value)
+				: value;
 	}
+	// Fixed fields spread last so a detail key can never spoof type/repo/etc.
 	const payload = JSON.stringify({
+		...detail,
 		ts: new Date().toISOString(),
 		type: `wiki.${event.kind}`,
 		surface: "openwiki-query",
 		agent: sanitizeDetail(event.caller),
 		repo: sanitizeDetail(event.repo),
-		...detail,
 	});
 	return await publish(subject, payload, endpoint);
 }
@@ -157,8 +167,10 @@ export function publish(
 		const socket: Socket = endpoint.secure
 			? tlsConnect({ host: endpoint.host, port: endpoint.port, servername: endpoint.host })
 			: connect({ host: endpoint.host, port: endpoint.port });
-		// Fire-and-forget: never keep a query process alive for an ack.
-		socket.unref();
+		// Deliberately ref'd: an unref'd socket lets a short-lived CLI exit
+		// before connect/PUB completes and every event is silently lost.
+		// The connect/ack timeouts above bound how long this can hold the
+		// process (done() destroys the socket).
 		socket.setTimeout(CONNECT_TIMEOUT_MS, () => done(null));
 		let buffer: Buffer = Buffer.alloc(0);
 		let phase: "info" | "pong" | "ack" = "info";
@@ -171,12 +183,19 @@ export function publish(
 				const end = buffer.indexOf("\r\n");
 				if (end < 0) return;
 				const line = buffer.subarray(0, end).toString("utf8");
-				if (line.startsWith("MSG")) {
+				if (line.startsWith("MSG ")) {
 					// MSG <subj> <sid> [reply] <#bytes>: last token is the
-					// BYTE length. Wait for the whole payload (plus CRLF)
+					// BYTE length. Only our inbox MSG is an ack; a stray MSG
+					// on another subject/sid is consumed and ignored, not a
+					// failed publish. Wait for the whole payload (plus CRLF)
 					// before consuming anything — payloads may contain
 					// CRLF and need not be single-line.
-					const size = Number(line.split(" ").pop());
+					const parts = line.split(" ");
+					if (parts[1] !== inbox || parts.length < 4 || parts.length > 5) {
+						buffer = buffer.subarray(end + 2);
+						continue;
+					}
+					const size = Number(parts.pop());
 					if (!Number.isInteger(size) || size < 0) {
 						done(null);
 						return;
@@ -218,7 +237,6 @@ export function publish(
 					socket.write(`SUB ${inbox} 1\r\n`);
 					socket.write(`PUB ${subject} ${inbox} ${Buffer.byteLength(payload)}\r\n${payload}\r\n`);
 					ackTimer = setTimeout(() => done(null), ACK_TIMEOUT_MS);
-					ackTimer.unref?.();
 				} else if (line === "PING") {
 					socket.write("PONG\r\n");
 				} else if (line.startsWith("-ERR")) {

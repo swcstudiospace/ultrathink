@@ -14,7 +14,8 @@
  * FRESHNESS_BUDGET_DAYS older than main's head.
  */
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -94,10 +95,10 @@ query($login: String!, $cursor: String) {
 
 interface GhNode {
 	name: string;
-	visibility: string;
+	visibility: string | null;
 	isArchived: boolean;
 	isFork?: boolean;
-	pushedAt: string;
+	pushedAt: string | null;
 	wiki: { target: { oid: string; committedDate: string } | null } | null;
 	main: { target: { oid: string; committedDate: string } | null } | null;
 }
@@ -136,19 +137,21 @@ export async function fetchCoverageRows(reposRoot: string): Promise<CoverageRow[
 			if (node === null || typeof node.name !== "string" || node.isArchived || node.isFork) {
 				continue;
 			}
-			const wikiHead =
-				node.wiki?.target != null
-					? { oid: node.wiki.target.oid, at: node.wiki.target.committedDate }
+			const headOf = (
+				ref: GhNode["wiki"],
+			): { oid: string; at: string } | null =>
+				ref?.target != null &&
+				typeof ref.target.oid === "string" &&
+				typeof ref.target.committedDate === "string"
+					? { oid: ref.target.oid, at: ref.target.committedDate }
 					: null;
-			const mainHead =
-				node.main?.target != null
-					? { oid: node.main.target.oid, at: node.main.target.committedDate }
-					: null;
+			const wikiHead = headOf(node.wiki);
+			const mainHead = headOf(node.main);
 			rows.push({
 				repo: node.name,
-				visibility: node.visibility,
+				visibility: typeof node.visibility === "string" ? node.visibility : "unknown",
 				archived: node.isArchived,
-				pushedAt: node.pushedAt,
+				pushedAt: typeof node.pushedAt === "string" ? node.pushedAt : "",
 				wikiHead,
 				mainHead,
 				checkout: checkoutDirFor(node.name, reposRoot),
@@ -183,6 +186,8 @@ function isValidRow(value: unknown): value is CoverageRow {
 			typeof (h as { oid?: unknown }).oid === "string" &&
 			typeof (h as { at?: unknown }).at === "string" &&
 			Number.isFinite(new Date((h as { at: string }).at).getTime()));
+	const wikiHead = row.wikiHead as { at: string } | null;
+	const mainHead = row.mainHead as { at: string } | null;
 	return (
 		typeof row.repo === "string" &&
 		typeof row.visibility === "string" &&
@@ -194,7 +199,10 @@ function isValidRow(value: unknown): value is CoverageRow {
 		(row.verdict === "citable" ||
 			row.verdict === "stale" ||
 			row.verdict === "no-wiki" ||
-			row.verdict === "unknown")
+			row.verdict === "unknown") &&
+		// Shape alone is not enough: a tampered/corrupt row must not be
+		// able to upgrade itself to citable. Recompute the verdict.
+		verdictFor(wikiHead, mainHead) === row.verdict
 	);
 }
 
@@ -237,8 +245,15 @@ export async function deriveCoverage(options?: {
 	};
 	try {
 		mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+		try {
+			chmodSync(cacheDir, 0o700);
+		} catch {
+			// Best effort: an existing dir may not be ours to chmod.
+		}
 		// Atomic rename: concurrent readers never see a partial file.
-		const tmpPath = join(cacheDir, `.coverage.json.${process.pid}.tmp`);
+		// Unpredictable tmp name: threads/processes never collide and a
+		// pre-planted symlink at a predictable path cannot be followed.
+		const tmpPath = join(cacheDir, `.coverage.json.${randomUUID()}.tmp`);
 		writeFileSync(tmpPath, `${JSON.stringify(table, null, 2)}\n`, { mode: 0o600 });
 		renameSync(tmpPath, cachePath);
 	} catch {

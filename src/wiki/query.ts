@@ -22,9 +22,9 @@
  * emission is best-effort and never changes the exit code.
  */
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { defaultCacheDir, deriveCoverage, verdictFor } from "./coverage.ts";
 import { emitWikiEvent as emitWikiEventRaw, type WikiEvent } from "./events.ts";
 import { pageFileName, parsePage, parsePageHeader } from "./page.ts";
@@ -33,9 +33,10 @@ const USAGE =
 	"usage: openwiki-query --repo-dir <dir> [--caller <name>] [--json] <index|search|page|related|freshness|coverage|consult> [args]";
 
 /**
- * Fire-and-forget event emission: callers `await` this syntactically, but it
- * returns immediately and never stalls a query. Sensitive free-text detail
- * (topic/terms/wanted) is sent only as a short hash, never raw.
+ * Event emission: callers `await` this syntactically, but it returns
+ * immediately (the socket in events.ts stays ref'd until its bounded
+ * ack/timeout, so a short-lived CLI still delivers). Sensitive free-text
+ * detail (topic/terms/wanted) is sent only as a short hash, never raw.
  */
 function emitWikiEvent(
 	event: WikiEvent,
@@ -88,6 +89,8 @@ export function parseQueryArgs(
 		const inlineValue = eq > 0 ? rawFlag.slice(eq + 1) : undefined;
 		if (flag === "--json") {
 			if (inlineValue !== undefined) return { error: "--json takes no value" };
+			if (seenFlags.has(flag)) return { error: `duplicate option ${flag}` };
+			seenFlags.add(flag);
 			args.json = true;
 			continue;
 		}
@@ -113,8 +116,13 @@ export function parseQueryArgs(
 			// --topic/--max-pages/--refresh are validated against the final
 			// command below: before the command is parsed there is nothing
 			// to validate them against yet.
-			// Any next token is the value (use --flag=<v> for values that
-			// themselves start with "--"); only a missing/empty value errors.
+			// Use --flag=<v> for values that themselves start with "--":
+			// a spaced next token starting with "--" is a missing value,
+			// never silently consumed as one (which would swallow the
+			// next flag, e.g. --repo-dir --json).
+			if (inlineValue === undefined && argv[i + 1]?.startsWith("--")) {
+				return { error: `${flag} needs a value (use ${flag}=<value> for values starting with --)` };
+			}
 			const value = inlineValue ?? argv[++i];
 			if (value === undefined || value === "") return { error: `${flag} needs a value` };
 			if (flag === "--repo-dir") args.repoDir = value;
@@ -254,14 +262,15 @@ export async function repoNameOf(repoDir: string): Promise<string> {
 		const name = match?.[1];
 		if (name) return name;
 	}
-	return repoDir.split("/").filter(Boolean).pop() ?? repoDir;
+	return repoDir.split(/[/\\]/).filter(Boolean).pop() ?? repoDir;
 }
 
 async function refInfo(
 	repoDir: string,
 	ref: string,
+	timeoutMs = 15_000,
 ): Promise<{ sha: string; at: string } | null> {
-	const out = await git(repoDir, ["log", "-1", "--format=%H %cI", ref]);
+	const out = await git(repoDir, ["log", "-1", "--format=%H %cI", ref], timeoutMs);
 	if (out === null) return null;
 	const [sha, at] = out.trim().split(" ");
 	return sha && at ? { sha, at } : null;
@@ -282,9 +291,14 @@ export async function loadWiki(
 	// stalls a query for fetchTimeout in total, never once per attempt.
 	const deadline = Date.now() + fetchTimeout;
 	const remaining = (): number => Math.max(0, deadline - Date.now());
+	// Local reads share one overall deadline too (fetch budget + a bounded
+	// local allowance): every git() below gets the time left, never a fresh
+	// 15 s per call, so a hung local git cannot stall far past the budget.
+	const overallDeadline = deadline + 5_000;
+	const localRemaining = (): number => Math.max(1, overallDeadline - Date.now());
 	const validBranch = (value: string | undefined): string | null => {
 		const branch = value?.trim();
-		return branch && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch) && !branch.includes("..")
+		return branch && /^[A-Za-z0-9][A-Za-z0-9._/+~-]*$/.test(branch) && !branch.includes("..")
 			? branch
 			: null;
 	};
@@ -307,12 +321,12 @@ export async function loadWiki(
 	// exists. Undiscovered means no default-branch comparison (unknown).
 	let defaultBranch = validBranch(/ref:\s+refs\/heads\/(\S+)\s+HEAD/m.exec(headOut ?? "")?.[1]);
 	if (defaultBranch === null) {
-		const sym = await git(repoDir, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]);
+		const sym = await git(repoDir, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"], localRemaining());
 		defaultBranch = validBranch(/refs\/remotes\/origin\/(.+)$/m.exec(sym?.trim() ?? "")?.[1]);
 	}
 	if (defaultBranch === null) {
 		for (const candidate of ["main", "master", "trunk"]) {
-			if ((await refInfo(repoDir, `refs/remotes/origin/${candidate}`)) !== null) {
+			if ((await refInfo(repoDir, `refs/remotes/origin/${candidate}`, localRemaining())) !== null) {
 				defaultBranch = candidate;
 				break;
 			}
@@ -325,22 +339,26 @@ export async function loadWiki(
 			remaining(),
 		);
 	}
-	const wiki = await refInfo(repoDir, "refs/remotes/origin/openwiki");
+	const wiki = await refInfo(repoDir, "refs/remotes/origin/openwiki", localRemaining());
 	if (wiki === null) return null;
 	const main =
-		defaultBranch === null ? null : await refInfo(repoDir, `refs/remotes/origin/${defaultBranch}`);
-	const listing = await git(repoDir, [
-		"ls-tree",
-		"-r",
-		"--name-only",
-		"refs/remotes/origin/openwiki",
-		"--",
-		"pages",
-	]);
+		defaultBranch === null
+			? null
+			: await refInfo(repoDir, `refs/remotes/origin/${defaultBranch}`, localRemaining());
+	const listing = await git(
+		repoDir,
+		["ls-tree", "-r", "--name-only", "refs/remotes/origin/openwiki", "--", "pages"],
+		localRemaining(),
+	);
 	if (listing === null) return null;
 	const pages: WikiPageData[] = [];
 	for (const file of listing.split("\n").map((l) => l.trim()).filter(Boolean)) {
-		const raw = await git(repoDir, ["show", `refs/remotes/origin/openwiki:${file}`]);
+		if (Date.now() > overallDeadline) break;
+		const raw = await git(
+			repoDir,
+			["show", `refs/remotes/origin/openwiki:${file}`],
+			localRemaining(),
+		);
 		if (raw === null) continue;
 		const header = parsePageHeader(raw);
 		if (header === null) continue;
@@ -348,16 +366,20 @@ export async function loadWiki(
 		// Header/module/sources/body are model-generated text from the
 		// branch: neutralise controls, HTML and link targets at load.
 		pages.push({
-			module: sanitizeUntrusted(header.module),
+			module: sanitizeField(header.module),
 			file,
 			sourceSha: header.sourceSha,
-			sources: header.sources.map(sanitizeUntrusted),
-			usedBy: sectionList(raw, "Used by").map(sanitizeUntrusted),
+			sources: header.sources.map(sanitizeField),
+			usedBy: sectionList(raw, "Used by").map(sanitizeField),
 			body: sanitizeUntrusted(parsed?.body ?? ""),
 			raw,
 		});
 	}
-	const indexRaw = await git(repoDir, ["show", "refs/remotes/origin/openwiki:index.md"]);
+	const indexRaw = await git(
+		repoDir,
+		["show", "refs/remotes/origin/openwiki:index.md"],
+		localRemaining(),
+	);
 	return {
 		repo: await repoNameOf(repoDir),
 		wikiSha: wiki.sha,
@@ -388,7 +410,13 @@ function noteWikiHead(
 	let seen: Record<string, string> = {};
 	try {
 		const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-		if (typeof parsed === "object" && parsed !== null) seen = parsed as Record<string, string>;
+		if (typeof parsed === "object" && parsed !== null) {
+			// Drop non-string values: corrupted entries must not be
+			// preserved and re-written (or later emitted) as-is.
+			for (const [k, v] of Object.entries(parsed)) {
+				if (typeof v === "string") seen[k] = v;
+			}
+		}
 	} catch {
 		seen = {};
 	}
@@ -397,8 +425,16 @@ function noteWikiHead(
 	seen[repo] = wikiSha;
 	try {
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		try {
+			chmodSync(dir, 0o700);
+		} catch {
+			// Best effort: an existing dir may not be ours to chmod.
+		}
 		// Atomic rename + owner-only mode: no partial reads, no world-readable SHAs.
-		const tmpPath = join(dir, `.seen.json.${process.pid}.tmp`);
+		// Unpredictable tmp name so concurrent processes/threads never collide
+		// (the read-modify-write itself remains best-effort: a lost update
+		// costs one duplicate reindex event, never a wrong answer).
+		const tmpPath = join(dir, `.seen.json.${randomUUID()}.tmp`);
 		writeFileSync(tmpPath, `${JSON.stringify(seen, null, 2)}\n`, { mode: 0o600 });
 		renameSync(tmpPath, path);
 	} catch {
@@ -428,13 +464,14 @@ export function scorePage(page: WikiPageData, terms: readonly string[]): number 
 	const module = page.module.toLowerCase();
 	const body = page.body.toLowerCase();
 	for (const term of terms) {
+		if (term.length === 0) continue;
 		if (module.includes(term)) score += 5;
 		if (page.sources.some((s) => s.toLowerCase().includes(term))) score += 3;
 		let hits = 0;
 		let at = body.indexOf(term);
 		while (at >= 0 && hits < 5) {
 			hits++;
-			at = body.indexOf(term, at + term.length);
+			at = body.indexOf(term, at + Math.max(1, term.length));
 		}
 		score += hits;
 	}
@@ -453,10 +490,12 @@ export function termWeights(
 ): Map<string, number> {
 	const weights = new Map<string, number>();
 	const commonBar = Math.max(2, Math.ceil(pages.length * 0.1));
+	const haystacks = pages.map((p) =>
+		`${p.module} ${p.sources.join(" ")} ${p.body}`.toLowerCase(),
+	);
 	for (const term of terms) {
 		let df = 0;
-		for (const page of pages) {
-			const hay = `${page.module} ${page.sources.join(" ")} ${page.body}`.toLowerCase();
+		for (const hay of haystacks) {
 			if (hay.includes(term)) df++;
 		}
 		weights.set(term, df <= commonBar ? 1 : 0.25);
@@ -475,6 +514,7 @@ export function scorePageWeighted(
 	const module = page.module.toLowerCase();
 	const body = page.body.toLowerCase();
 	for (const term of terms) {
+		if (term.length === 0) continue;
 		const weight = weights.get(term) ?? 1;
 		const inModule = module.includes(term);
 		const inSources = page.sources.some((s) => s.toLowerCase().includes(term));
@@ -482,7 +522,7 @@ export function scorePageWeighted(
 		let at = body.indexOf(term);
 		while (at >= 0 && hits < 5) {
 			hits++;
-			at = body.indexOf(term, at + term.length);
+			at = body.indexOf(term, at + Math.max(1, term.length));
 		}
 		if (inModule || inSources || hits > 0) matched.push(term);
 		if (inModule || inSources) strong = true;
@@ -498,10 +538,12 @@ export function specificTerms(
 ): Set<string> {
 	const bar = Math.max(1, Math.ceil(pages.length * 0.05));
 	const out = new Set<string>();
+	const haystacks = pages.map((p) =>
+		`${p.module} ${p.sources.join(" ")} ${p.body}`.toLowerCase(),
+	);
 	for (const term of terms) {
 		let df = 0;
-		for (const page of pages) {
-			const hay = `${page.module} ${page.sources.join(" ")} ${page.body}`.toLowerCase();
+		for (const hay of haystacks) {
 			if (hay.includes(term)) df++;
 		}
 		// A term in (nearly) every page discriminates nothing, whatever the
@@ -516,11 +558,31 @@ export function sanitizeUntrusted(text: string): string {
 	return text
 		// Every C0/C1 control except tab and newline (incl. ESC and CR).
 		.replace(/[\0-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "")
-		// Wiki text must never carry the fence markers used to present it.
-		.replace(/--- (?:begin|end) untrusted wiki text ---/g, "")
+		// Wiki text must never carry the fence markers used to present it,
+		// in any dash-count/spacing/case variant.
+		.replace(/-{2,}\s*(?:begin|end)\s+untrusted wiki text\s*-{2,}/gi, "")
+		.replace(/[- ]*(?:begin|end) untrusted wiki text[- ]*/gi, "")
 		.replace(/<!--[\s\S]*?-->/g, "")
 		.replace(/<[^>]*>/g, "")
-		.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+		// HTML entities can smuggle URLs/brackets past the rules below.
+		.replace(/&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/g, " ")
+		// Images, inline and reference links: keep the label, drop the target.
+		.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1")
+		.replace(/\b(?:javascript|data|vbscript):\S*/gi, "")
+		// Bare URLs are a live instruction channel; strip them too.
+		.replace(/\bhttps?:\/\/\S+/gi, "");
+}
+
+/**
+ * Structured fields (module/sources/usedBy) are printed outside the fence
+ * in headers, trailers and JSON, so they must be single-line: collapse all
+ * whitespace runs so a crafted header cannot forge new lines (fake
+ * `Files:`/`Used by:` lines, fake `### [n]` citations).
+ */
+export function sanitizeField(text: string): string {
+	return sanitizeUntrusted(text).replace(/\s+/g, " ").trim();
 }
 
 /** Exact match, or a `/`-delimited suffix (bare filenames never suffix-match). */
@@ -547,9 +609,21 @@ interface Ctx {
 	print: (line: string) => void;
 }
 
+/** A `.git` at this dir or any parent (worktrees/subdirs), or a bare repo. */
+function isGitCheckout(repoDir: string): boolean {
+	let dir = resolve(repoDir);
+	for (;;) {
+		if (existsSync(join(dir, ".git"))) return true;
+		if (existsSync(join(dir, "HEAD")) && existsSync(join(dir, "objects"))) return true;
+		const parent = dirname(dir);
+		if (parent === dir) return false;
+		dir = parent;
+	}
+}
+
 async function withWiki(ctx: Ctx, fn: (wiki: WikiSnapshot) => Promise<number>): Promise<number> {
 	const { args, env, print } = ctx;
-	if (!existsSync(join(args.repoDir, ".git"))) {
+	if (!isGitCheckout(args.repoDir)) {
 		await emitWikiEvent(
 			{
 				kind: "query",

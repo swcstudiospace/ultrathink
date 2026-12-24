@@ -56,7 +56,10 @@ page says who wrote it and asks the reader to check claims in the code.
 - Each source file is sent inside a randomly tagged fence, and the model is told
   that comments and strings are claims, not facts.
 - What comes back, and every path and module name, is stripped of link targets
-  and made inert: no live link or HTML can form.
+  (inline, reference, image and bare URLs alike), HTML/entities and fence-marker
+  variants, and made inert: no live link or HTML can form. Structured fields
+  (module, Files, Used by) are additionally collapsed to a single line, since
+  they are printed in headers outside the fence.
 - The job that runs the model and holds the Muse login can only read the
   repository. A second job, which runs no repository code, pushes the branch.
 
@@ -76,8 +79,10 @@ redacted from source before it is sent.
 estate census measured the on-demand git path at 9 ms for the index and
 53 ms for a full search on the estate server, so each call reads the
 checkout's `origin/openwiki` ref directly (fetch attempts share one overall
-deadline; local refs are used if the fetch fails, and the default branch is
-discovered from `origin/HEAD` or local refs rather than assumed). The pages' machine-readable
+deadline, and the local reads that follow share a bounded overall deadline
+of their own rather than a fresh timeout per `git` call; local refs are used
+if the fetch fails, and the default branch is discovered from `origin/HEAD`
+or local refs rather than assumed). The pages' machine-readable
 headers and their computed "Used by" / "Files" lists are the relationship
 index — nothing else is stored.
 
@@ -105,8 +110,10 @@ rather than dressing guesses up as citations.
 live from the GitHub org (every non-archived, non-fork repo, all
 visibilities) — the old `kb/repos.json` list was PUBLIC-only and dated
 2026-12-10 and is not a coverage source. Results cache for an hour under
-`~/.local/share/openwiki/`; the cache is shape-validated on read and
-written atomically (owner-only). A failed derivation reports
+`~/.local/share/openwiki/`; the cache is shape-validated on read (including
+recomputing each row's verdict, so a tampered cache cannot upgrade a stale
+wiki to citable) and written atomically (owner-only, unpredictable temp name).
+A failed derivation reports
 `UNAVAILABLE` (exit 3), never a stack trace.
 
 **Entry consultation.** The Ultrathink planning flow consults the wiki
@@ -122,8 +129,10 @@ that moved since the last look) are published as `kb.event.wiki.*` to
 the estate JetStream plane (KANBANOS_BRIDGE stream) by
 `src/wiki/events.ts`: `search`, `page`, `related` and `consult` each emit one
 `query` event plus one `hit`/`miss` outcome (`index`, `freshness` and
-`coverage` emit `query` only). Emission is fire-and-forget — callers do not await
-it and its socket is unref'd, so it never delays or fails a query. It
+`coverage` emit `query` only). Callers do not await emission, but the socket
+stays ref'd until the ack or a bounded connect/ack timeout, so a short-lived
+CLI does not exit before the publish lands; emission still never fails a
+query (exit code unchanged, worst case a bounded wait at exit). It
 never invokes `sudo`: the substrate env file is read directly only, and
 silently skipped when unreadable. Free-text query detail (topic, terms,
 wanted path) is sent only as a short hash, never raw.
