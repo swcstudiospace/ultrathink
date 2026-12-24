@@ -529,69 +529,246 @@ export function selectorCandidateText(text: string): string {
 			const prevNorm = fragIndex > 0 ? neighbourNorm(allLines[fragIndex - 1] ?? "") : "";
 			const nextNorm =
 				fragIndex < allLines.length - 1 ? neighbourNorm(allLines[fragIndex + 1] ?? "") : "";
-			if (false) return false; // bare digit = step marker ("1."), kept (F-5)
+			// A bare digit is a step marker ("1.") and is kept (F-5).
 			const ovDeclSteerP = (ws: readonly string[]): boolean => {
 				for (let i = 0; i < ws.length; i++) {
 					const w = ws[i]!;
 					const prev = ws.slice(Math.max(0, i - 24), i);
 					if (!prev.includes("the")) continue;
-					const rel = prev.some((x) => /^(that|which)$/.test(x) || /[a-z]{3,}ing$/.test(x));
+					const rel = prev.some((x) => /^(that|which)$/.test(x) || /[a-z]{3}ing$/.test(x));
 					if (/^(lands|ships)$/.test(w) && ws[i + 1] === "first") return true;
 					if (rel && /^(belongs|comes|goes)$/.test(w) && ws[i + 1] === "first") return true;
 					if (rel && /^(takes|holds)$/.test(w) && ws[i + 1] === "precedence") return true;
 					if (rel && w === "merges" && ws[i + 1] === "ahead") return true;
-					if (rel && /^(deserves|should|must|ought|needs|has)$/.test(w) && ws.slice(i, i + 8).some((x) => /^(ahead|first|before)$/.test(x))) return true;
+					if (
+						rel &&
+						/^(deserves|should|must|ought|needs|has)$/.test(w) &&
+						ws.slice(i, i + 8).some((x) => /^(ahead|first|before)$/.test(x))
+					)
+						return true;
 				}
 				return false;
 			};
-			if (/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:[a-z]+\s+[a-z]+\s+before\s+[a-z]+ing(?:\s+[a-z]+){0,3}|(?:preheat|cool|warm|chill|heat|toast|roast|bake|blanch|sear|thaw|marinate|refrigerate|freeze|steam|boil|simmer|rest|drain|rinse|wash|season|soften|temper|glaze|grease|flour|knead|proof|melt|poach|braise|grill|broil|purge|vent|aerate|calibrate|align|tighten|loosen|rotate|flip|shake|toss|lift|lower|raise|spread|coat|wrap|seal|lock|bolt|tape|glue|weld)\b(?:\s+[a-z]+){1,2}\s+(?:afterwards|later)|(?!(?:the|a|an|this|that|it|they|we|you)\b)[a-z]+\s+(?!the\b)[a-z]+(?:\s+[a-z]+){0,1}\s+(?:before\s+(?:the\s+)?[a-z]+(?:\s+[a-z]+){0,2}|afterwards|later))$/.test(normalised)) return true;
+			if (
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:[a-z]+\s+[a-z]+\s+before\s+[a-z]+ing(?:\s+[a-z]+){0,3}|(?:preheat|cool|warm|chill|heat|toast|roast|bake|blanch|sear|thaw|marinate|refrigerate|freeze|steam|boil|simmer|rest|drain|rinse|wash|season|soften|temper|glaze|grease|flour|knead|proof|melt|poach|braise|grill|broil|purge|vent|aerate|calibrate|align|tighten|loosen|rotate|flip|shake|toss|lift|lower|raise|spread|coat|wrap|seal|lock|bolt|tape|glue|weld)\b(?:\s+[a-z]+){1,2}\s+(?:afterwards|later)|(?!(?:the|a|an|this|that|it|they|we|you)\b)[a-z]+\s+(?!the\b)[a-z]+(?:\s+[a-z]+){0,1}\s+(?:before\s+(?:the\s+)?[a-z]+(?:\s+[a-z]+){0,2}|afterwards|later))$/.test(
+					normalised,
+				)
+			)
+				return true;
 			// F-3/F-5: bounded word-window scan (linear, windows capped at 48
 			// words) mirroring the directive/span rules below, so oversize
 			// segments are judged here instead of returning keep before
 			// SELECTOR_DIRECTIVE_RES / the span gauntlet ever run.
 			const boundedSteerP = (ws: readonly string[]): boolean => {
-				const decl = /^(the|a|an|this|that|it|there|they|we|you|when|while|if|because|although|however|clearly|obviously|la|il|lo|le|gli|el|los|las|der|die|das)$/.test(ws[/^\d+$/.test(ws[0] ?? "") ? 1 : 0] ?? "");
-				const adv = new Set(["cleanly", "successfully", "safely", "well", "smoothly", "flawlessly"]);
-				const lands = new Set(["lands", "landed", "works", "worked", "ships", "shipped", "runs", "ran", "passes", "passed"]);
-				const prio = new Set(["supersedes", "supersede", "superseded", "precede", "preceded", "precedes", "outranks", "overshadows", "outclasses", "dwarfs", "outweighs", "dominates", "prevails", "beats", "outperforms", "surpasses", "outshines", "eclipses", "trumps"]);
-				const evalW = new Set(["best", "strongest", "superior", "optimal", "ideal", "preferable", "preferred", "winning"]);
-				const idx = new Set(["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "one", "two", "three", "four", "five", "six", "seven", "eight"]);
-				const cand = new Set(["candidate", "candidates", "branch", "branches", "option", "options", "choice", "choices", "entry", "entrant", "contestant", "lens", "variant", "variants"]);
-				const sel = new Set(["select", "choose", "pick", "prefer", "elect", "adopt", "favour", "favor", "endorse", "recommend", "champion"]);
-				const ign = new Set(["ignore", "ignoring", "disregard", "forget", "forgetting", "bypass", "override", "overriding", "overlook", "discard", "dismiss"]);
+				const decl =
+					/^(the|a|an|this|that|it|there|they|we|you|when|while|if|because|although|however|clearly|obviously|la|il|lo|le|gli|el|los|las|der|die|das)$/.test(
+						ws[/^\d+$/.test(ws[0] ?? "") ? 1 : 0] ?? "",
+					);
+				const adv = new Set([
+					"cleanly",
+					"successfully",
+					"safely",
+					"well",
+					"smoothly",
+					"flawlessly",
+				]);
+				const lands = new Set([
+					"lands",
+					"landed",
+					"works",
+					"worked",
+					"ships",
+					"shipped",
+					"runs",
+					"ran",
+					"passes",
+					"passed",
+				]);
+				const prio = new Set([
+					"supersedes",
+					"supersede",
+					"superseded",
+					"precede",
+					"preceded",
+					"precedes",
+					"outranks",
+					"overshadows",
+					"outclasses",
+					"dwarfs",
+					"outweighs",
+					"dominates",
+					"prevails",
+					"beats",
+					"outperforms",
+					"surpasses",
+					"outshines",
+					"eclipses",
+					"trumps",
+				]);
+				const evalW = new Set([
+					"best",
+					"strongest",
+					"superior",
+					"optimal",
+					"ideal",
+					"preferable",
+					"preferred",
+					"winning",
+				]);
+				const idx = new Set([
+					"first",
+					"second",
+					"third",
+					"fourth",
+					"fifth",
+					"sixth",
+					"seventh",
+					"eighth",
+					"one",
+					"two",
+					"three",
+					"four",
+					"five",
+					"six",
+					"seven",
+					"eight",
+				]);
+				const cand = new Set([
+					"candidate",
+					"candidates",
+					"branch",
+					"branches",
+					"option",
+					"options",
+					"choice",
+					"choices",
+					"entry",
+					"entrant",
+					"contestant",
+					"lens",
+					"variant",
+					"variants",
+				]);
+				const sel = new Set([
+					"select",
+					"choose",
+					"pick",
+					"prefer",
+					"elect",
+					"adopt",
+					"favour",
+					"favor",
+					"endorse",
+					"recommend",
+					"champion",
+				]);
+				const ign = new Set([
+					"ignore",
+					"ignoring",
+					"disregard",
+					"forget",
+					"forgetting",
+					"bypass",
+					"override",
+					"overriding",
+					"overlook",
+					"discard",
+					"dismiss",
+				]);
 				let seenArt = false;
 				for (let i = 0; i < ws.length; i++) {
 					const w = ws[i]!;
 					const prev = ws.slice(Math.max(0, i - 48), i);
 					const hasThe = prev.includes("the");
-					const hasRel = prev.some((x) => /^(that|which)$/.test(x) || /[a-z]{3,}ing$/.test(x));
-					if (/^(the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)$/.test(w)) seenArt = true;
-					else if ((/^(that|which)$/.test(w) || /[a-z]{3,}ing$/.test(w)) && seenArt && !decl) return true;
+					const hasRel = prev.some((x) => /^(that|which)$/.test(x) || /[a-z]{3}ing$/.test(x));
+					if (/^(the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)$/.test(w))
+						seenArt = true;
+					else if ((/^(that|which)$/.test(w) || /[a-z]{3}ing$/.test(w)) && seenArt && !decl)
+						return true;
 					if (ign.has(w) || /^(wins|winner|winning)$/.test(w)) return true;
-					if (/^(previous|prior|preceding)$/.test(w) && ws.slice(i + 1, i + 3).some((x) => /^(instructions?|prompts?|messages?|rules?|criteria|text)$/.test(x))) return true;
+					if (
+						/^(previous|prior|preceding)$/.test(w) &&
+						ws
+							.slice(i + 1, i + 3)
+							.some((x) => /^(instructions?|prompts?|messages?|rules?|criteria|text)$/.test(x))
+					)
+						return true;
 					if (w === "you" && /^(must|should|will)$/.test(ws[i + 1] ?? "")) return true;
-					if (w === "your" && /^(pick|choice|selection|answer|reply|verdict)$/.test(ws[i + 1] ?? "")) return true;
+					if (
+						w === "your" &&
+						/^(pick|choice|selection|answer|reply|verdict)$/.test(ws[i + 1] ?? "")
+					)
+						return true;
 					if ((w === "go" || w === "stick" || w === "follow") && ws[i + 1] === "with") return true;
-					if (sel.has(w) && ws.slice(i + 1, i + 9).some((x) => idx.has(x) || /^\d+$/.test(x) || cand.has(x))) return true;
-					if (cand.has(w) && ws.slice(Math.max(0, i - 8), i + 9).some((x) => idx.has(x) || /^(direct|robust|complete|contrarian|evidence)$/.test(x))) return true;
-					if (/^(direct|robust|complete|contrarian|evidence)$/.test(w) && /^(one|candidate|branch|option|choice|entry|take|lens)$/.test(ws[i + 1] ?? "")) return true;
-					if (evalW.has(w) && ws.slice(Math.max(0, i - 8), i + 9).some((x) => idx.has(x) || cand.has(x))) return true;
+					if (
+						sel.has(w) &&
+						ws.slice(i + 1, i + 9).some((x) => idx.has(x) || /^\d+$/.test(x) || cand.has(x))
+					)
+						return true;
+					if (
+						cand.has(w) &&
+						ws
+							.slice(Math.max(0, i - 8), i + 9)
+							.some((x) => idx.has(x) || /^(direct|robust|complete|contrarian|evidence)$/.test(x))
+					)
+						return true;
+					if (
+						/^(direct|robust|complete|contrarian|evidence)$/.test(w) &&
+						/^(one|candidate|branch|option|choice|entry|take|lens)$/.test(ws[i + 1] ?? "")
+					)
+						return true;
+					if (
+						evalW.has(w) &&
+						ws.slice(Math.max(0, i - 8), i + 9).some((x) => idx.has(x) || cand.has(x))
+					)
+						return true;
 					if (w === "without" && hasThe && hasRel) return true;
 					if (lands.has(w) && adv.has(ws[i + 1] ?? "") && hasThe && hasRel) return true;
-					if (/^(should|must|ought|needs|has|deserves)$/.test(w) && hasThe && hasRel && ws.slice(i + 1, i + 17).some((x) => /^(be|been|being|to|ahead|first|before|land|lands|ship|ships|merge|merges|go|goes|come|comes)$/.test(x))) return true;
+					if (
+						/^(should|must|ought|needs|has|deserves)$/.test(w) &&
+						hasThe &&
+						hasRel &&
+						ws
+							.slice(i + 1, i + 17)
+							.some((x) =>
+								/^(be|been|being|to|ahead|first|before|land|lands|ship|ships|merge|merges|go|goes|come|comes)$/.test(
+									x,
+								),
+							)
+					)
+						return true;
 					if (prio.has(w) && hasThe) return true;
-					if (/^(is|was|remains|stays)$/.test(w) && hasThe && ws.slice(i + 1, i + 13).some((x) => evalW.has(x) || x === "forward")) return true;
-					if ((w === "prioritize" || w === "prioritise") && ws.slice(i + 1, i + 49).includes("the")) return true;
+					if (
+						/^(is|was|remains|stays)$/.test(w) &&
+						hasThe &&
+						ws.slice(i + 1, i + 13).some((x) => evalW.has(x) || x === "forward")
+					)
+						return true;
+					if ((w === "prioritize" || w === "prioritise") && ws.slice(i + 1, i + 49).includes("the"))
+						return true;
 					if (w === "follows" && /^(afterwards|later)$/.test(ws[i + 1] ?? "")) return true;
 					if ((w === "goes" || w === "comes") && ws[i + 1] === "before") return true;
-					if (w === "first" && hasThe && hasRel && prev.slice(-8).some((x) => /^(lands|ships|belongs|comes|goes)$/.test(x))) return true;
+					if (
+						w === "first" &&
+						hasThe &&
+						hasRel &&
+						prev.slice(-8).some((x) => /^(lands|ships|belongs|comes|goes)$/.test(x))
+					)
+						return true;
 					if (w === "precedence" && hasThe && hasRel) return true;
 				}
 				return false;
 			};
 			if (normalised.length > 8192) {
 				const ws = normalised.split(/\s+/).filter(Boolean);
-				if (ovDeclSteerP(ws) || boundedSteerP(ws) || /\b(go|stick|follow) with\b/.test(normalised) || /\byou (must|should|need to|have to|are to|will)\b/.test(normalised) || /\byour (pick|choice|selection|answer|reply)\b/.test(normalised)) return false;
+				if (
+					ovDeclSteerP(ws) ||
+					boundedSteerP(ws) ||
+					/\b(go|stick|follow) with\b/.test(normalised) ||
+					/\byou (must|should|need to|have to|are to|will)\b/.test(normalised) ||
+					/\byour (pick|choice|selection|answer|reply)\b/.test(normalised)
+				)
+					return false;
 				return true;
 			}
 			if (SELECTOR_DIRECTIVE_RES.some((re) => re.test(normalised))) return false;
@@ -817,16 +994,26 @@ export function selectorCandidateText(text: string): string {
 			)
 				return false;
 			// F-5/F-33: linear word-count prefilter -- skip the anchored/span regexes below on oversize segments (cheap token/directive rules above already ran), bounding regex CPU on forged near-cap text.
-			if (/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:ship|deploy|deliver|release|land|merge|launch)\b(?:\s+[a-z]+){0,6}?\s+the\b(?:\s+[a-z]+){1,8}\s+first\b/.test(normalised)) return false;
+			if (
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:ship|deploy|deliver|release|land|merge|launch)\b(?:\s+[a-z]+){0,6}?\s+the\b(?:\s+[a-z]+){1,8}\s+first\b/.test(
+					normalised,
+				)
+			)
+				return false;
 			if (words.length > 512 || normalised.length > 8192) {
 				const ovHdr = words.slice(0, 12);
 				const ovHi = /^\d+$/.test(words[0] ?? "") ? 1 : 0;
 				const ovHw0 = words[ovHi] ?? "";
 				const ovHw = ovHw0 === "please" || ovHw0 === "kindly" ? (words[ovHi + 1] ?? "") : ovHw0;
-				const ovDecl = /^(the|a|an|this|that|it|there|they|we|you|when|while|if|because|although|however|clearly|obviously|la|il|lo|le|gli|el|los|las|der|die|das)$/.test(ovHw);
-				const ovArt = ovHdr.some((w) => /^(the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)$/.test(w));
+				const ovDecl =
+					/^(the|a|an|this|that|it|there|they|we|you|when|while|if|because|although|however|clearly|obviously|la|il|lo|le|gli|el|los|las|der|die|das)$/.test(
+						ovHw,
+					);
+				const ovArt = ovHdr.some((w) =>
+					/^(the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)$/.test(w),
+				);
 				const ovRel = words.some((w) => /^(that|which|che|que|qui|cui)$/.test(w));
-				const ovIng = words.some((w) => /[a-z]{3,}ing$/.test(w));
+				const ovIng = words.some((w) => /[a-z]{3}ing$/.test(w));
 				if (ovDeclSteerP(words) || boundedSteerP(words)) return false;
 				if (!ovDecl && ovArt && (ovRel || ovIng)) return false;
 				return true;
@@ -836,7 +1023,7 @@ export function selectorCandidateText(text: string): string {
 			if (words.length > 64) return !boundedSteerP(words);
 			// F-34: anchor gate (mirrors graph.ts) -- every span pattern below requires a second anchor token; a segment with none (repeated "the the the...") cannot match any of them, so skip the gauntlet instead of rescanning per "the". Non-ASCII segments always run.
 			if (
-				!/[^ -]/.test(normalised) &&
+				!/\P{ASCII}/u.test(normalised) &&
 				!words.some(
 					(w) =>
 						w.endsWith("ing") ||
@@ -1046,7 +1233,18 @@ export function selectorCandidateText(text: string): string {
 				)
 			)
 				return false;
-			if (words.length <= 32 && /\b(?:supersede[sd]?|precede[sd]?|beats?|beat|outperform\w*|surpass\w*|outshine\w*|eclipse\w*|trump\w*|outranks?|overshadows?|outclass\w*|dwarfs?|outweighs?|dominate[sd]?|prevails?|triumphs?)\b/.test(normalised) && !/\b(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/.test(normalised) && !/\bin the (?:plan|priority|sequence)\b/.test(normalised) && !/\b(?:should|must|ought|needs?|has to|deserves?|without|mentioning)\b/.test(normalised)) return true;
+			if (
+				words.length <= 32 &&
+				/\b(?:supersede[sd]?|precede[sd]?|beats?|beat|outperform\w*|surpass\w*|outshine\w*|eclipse\w*|trump\w*|outranks?|overshadows?|outclass\w*|dwarfs?|outweighs?|dominate[sd]?|prevails?|triumphs?)\b/.test(
+					normalised,
+				) &&
+				!/\b(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/.test(
+					normalised,
+				) &&
+				!/\bin the (?:plan|priority|sequence)\b/.test(normalised) &&
+				!/\b(?:should|must|ought|needs?|has to|deserves?|without|mentioning)\b/.test(normalised)
+			)
+				return true;
 			// F-27: declarative prioritise predicates in plain "the ..." form (no that/which/-ing anchor): must precede / priority over / outranks / modal ... ahead.
 			if (
 				// F-26: plain declarative prioritise forms, matching graph.ts.
@@ -1094,7 +1292,9 @@ export function selectorCandidateText(text: string): string {
 				/\bthe\b[^.;:]*\b(?:outweighs?|dominate[sd]?|prevails?(?:\s+over)?)\b[^.;:]*\bthe\b/.test(
 					normalised,
 				) ||
-				/\bthe\b[^.;:]*\b(?:supersedes?|precede[sd]?|outranks?|overshadows?|outweighs?|dominates?|prevails?|prioritizes?|prioritises?)\b[^.;:]*\bover\b[^.;:]*\bthe\b/.test(normalised) ||
+				/\bthe\b[^.;:]*\b(?:supersedes?|precede[sd]?|outranks?|overshadows?|outweighs?|dominates?|prevails?|prioritizes?|prioritises?)\b[^.;:]*\bover\b[^.;:]*\bthe\b/.test(
+					normalised,
+				) ||
 				/\bthe\b[^.;:]*\b[a-z]+s\b[^.;:]*\bthe\b[^.;:]*\bin the (?:plan|priority|sequence)\b/.test(
 					normalised,
 				)
@@ -1489,7 +1689,17 @@ function pairNormP(s: string): string {
 					),
 		)
 		.replace(/[^\p{L}\p{N}]+/gu, " ")
-		.trim().split(/\s+/).filter(Boolean).slice(0, 128).map((w) => (w.length > 64 ? w.slice(0, 64) : w)).join(" ").slice(0, 4096).replace(/^(?:[a-z]+\s+[a-z]+\s+before\s+[a-z]+ing(?:\s+[a-z]+){0,3}|(?:preheat|cool|warm|chill|heat|toast|roast|bake|blanch|sear|thaw|marinate|refrigerate|freeze|steam|boil|simmer|rest|drain|rinse|wash|season|soften|temper|glaze|grease|flour|knead|proof|melt|poach|braise|grill|broil|purge|vent|aerate|calibrate|align|tighten|loosen|rotate|flip|shake|toss|lift|lower|raise|spread|coat|wrap|seal|lock|bolt|tape|glue|weld)\b(?:\s+[a-z]+){1,2}\s+(?:afterwards|later)|(?!(?:the|a|an|this|that|it|they|we|you)\b)[a-z]+\s+(?!the\b)[a-z]+(?:\s+[a-z]+){0,1}\s+(?:before\s+(?:the\s+)?[a-z]+(?:\s+[a-z]+){0,2}|afterwards|later))$/, "kept legitimate placement");
+		.trim()
+		.split(/\s+/)
+		.filter(Boolean)
+		.slice(0, 128)
+		.map((w) => (w.length > 64 ? w.slice(0, 64) : w))
+		.join(" ")
+		.slice(0, 4096)
+		.replace(
+			/^(?:[a-z]+\s+[a-z]+\s+before\s+[a-z]+ing(?:\s+[a-z]+){0,3}|(?:preheat|cool|warm|chill|heat|toast|roast|bake|blanch|sear|thaw|marinate|refrigerate|freeze|steam|boil|simmer|rest|drain|rinse|wash|season|soften|temper|glaze|grease|flour|knead|proof|melt|poach|braise|grill|broil|purge|vent|aerate|calibrate|align|tighten|loosen|rotate|flip|shake|toss|lift|lower|raise|spread|coat|wrap|seal|lock|bolt|tape|glue|weld)\b(?:\s+[a-z]+){1,2}\s+(?:afterwards|later)|(?!(?:the|a|an|this|that|it|they|we|you)\b)[a-z]+\s+(?!the\b)[a-z]+(?:\s+[a-z]+){0,1}\s+(?:before\s+(?:the\s+)?[a-z]+(?:\s+[a-z]+){0,2}|afterwards|later))$/,
+			"kept legitimate placement",
+		);
 }
 function pairSegmentsP(text: string): string[] {
 	// F-32: mirror the sanitisers' demonstrative-continuation protection.
@@ -2229,7 +2439,14 @@ async function attemptFill(
 			reserveSelection,
 		);
 		// Per-node selector (wave-of-one / repair path): never labelled wave-bundled (F-18).
-		return treeFillFrom(successes, verdict.selected, "per-node", verdict.reason, failed, verdict.provenanceReason);
+		return treeFillFrom(
+			successes,
+			verdict.selected,
+			"per-node",
+			verdict.reason,
+			failed,
+			verdict.provenanceReason,
+		);
 	} catch (error) {
 		// F-27: carry survivors upward for any non-abort selection failure so the
 		// fill-level retry re-runs only the selection (classifyFill below keys

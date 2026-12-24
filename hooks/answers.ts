@@ -6,7 +6,6 @@
  * answers back into this session's clarifications and the saved spec XML.
  * Silent and fail-open.
  */
-import { existsSync, readFileSync } from "node:fs";
 import { writeFileAtomic } from "../src/claude/atomic.ts";
 import { isChildInvocation } from "../src/claude/complete.ts";
 import { installChildReaper } from "../src/resilience/child.ts";
@@ -61,9 +60,7 @@ async function main(): Promise<void> {
 			// F-55: a seal-absent record in a key-present/corrupt-key dir is
 			// indistinguishable from a stripped seal and prunes; only a
 			// seal-absent record with no key (null) carries, unsealed.
-			const prunePrior =
-				!verifyOriginSealWithKey(anchorKey0, record, stem0) &&
-				anchorKey0 !== null;
+			const prunePrior = !verifyOriginSealWithKey(anchorKey0, record, stem0) && anchorKey0 !== null;
 			const existing: Clarification[] = prunePrior
 				? []
 				: Array.isArray(record.clarifications)
