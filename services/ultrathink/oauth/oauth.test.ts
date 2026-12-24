@@ -1984,20 +1984,24 @@ describe("OAuth state file", () => {
 		expect(savedKeys(h, "tokens")).toEqual([]);
 	});
 
-	test("hourly refresh rotation does not accumulate spent tokens", async () => {
-		const h = await makeHarness();
-		const clientId = await registered(h);
-		let current = await grant(h, clientId);
-		for (let i = 0; i < 50; i += 1) {
-			h.clock.now += HOUR_MS;
-			current = await rotate(h, clientId, current.refresh);
-		}
-		expect(savedKeys(h, "tokens").length).toBeLessThanOrEqual(3);
-		h.clock.now += 5 * 60 * 1000 + 1;
-		// Registration prunes and writes the store.
+	test("a grant keeps a bounded number of spent refresh tokens, dropping the oldest", async () => {
+		const first = await makeHarness();
+		const clientId = await registered(first);
+		const tokens = await grant(first, clientId);
+		const state = JSON.parse(readFileSync(first.statePath, "utf8")) as {
+			tokens: Record<string, { kind: string; used: boolean }>;
+		};
+		const live = Object.values(state.tokens).find((record) => record.kind === "refresh");
+		const spent = Array.from({ length: 720 }, (_, i) => [`spent-${i}`, { ...live, used: true }]);
+		state.tokens = { ...Object.fromEntries(spent), ...state.tokens };
+		writeFileSync(first.statePath, JSON.stringify(state));
+		const h = await makeHarness({}, first);
+		await rotate(h, clientId, tokens.refresh);
+		// Registration writes the store.
 		await registered(h);
-		expect(savedKeys(h, "tokens")).toHaveLength(2);
-		expect(h.oauth.verifyAccessToken(current.access)).toBe(true);
+		const kept = savedKeys(h, "tokens").filter((key) => key.startsWith("spent-"));
+		expect(kept).toHaveLength(719);
+		expect(kept).not.toContain("spent-0");
 	});
 
 	for (const [label, content] of [
@@ -2661,7 +2665,7 @@ describe("OAuth consent under load and in request bodies", () => {
 });
 
 describe("token lifecycle regressions", () => {
-	test("a spent refresh token revokes the grant after its record was pruned", async () => {
+	test("a spent refresh token revokes the grant long after it was rotated", async () => {
 		const events: string[] = [];
 		const h = await makeHarness({ audit: (event) => events.push(event) });
 		const clientId = await registered(h);
@@ -2675,7 +2679,6 @@ describe("token lifecycle regressions", () => {
 		const access = (await bodyOf(rotated)).access_token;
 		if (typeof access !== "string") throw new Error("token response has no access token");
 		h.clock.now += 6 * 60 * 1000;
-		// Any save prunes the spent record.
 		const otherClientId = await registered(h);
 		// Neither a made-up token nor the spent one named by another client touches the grant.
 		for (const [refresh_token, client_id] of [
@@ -2726,5 +2729,13 @@ describe("token lifecycle regressions", () => {
 		});
 		expect(consent.status).toBe(200);
 		expect(formAction(consent)).toBe("'self' http:");
+
+		const tls = await makeHarness({ redirectOrigins: ["https://[::1]:8443"] });
+		const secure = "https://[::1]:8443/cb";
+		const tlsClient = await registered(tls, { redirect_uris: [secure] });
+		const tlsConsent = await authorizeCall(tls, tlsClient, pkcePair().challenge, {
+			redirect_uri: secure,
+		});
+		expect(formAction(tlsConsent)).toBe("'self' https:");
 	});
 });
