@@ -208,7 +208,12 @@ describe("page", () => {
 	test("splits back into the header and the model's text", () => {
 		const header = { module: "lib", sourcesHash: "h", sourceSha: "s", sources: ["lib/a.ts"] };
 		const body = "Does a thing.\n\n## Files\n\nProse under a heading of the same name.";
-		expect(parsePage(renderPage(header, body, ["x.ts"]))).toEqual({ header, body });
+		expect(parsePage(renderPage(header, body, ["x.ts"]))).toEqual({
+			header,
+			body,
+			usedBy: ["x.ts"],
+		});
+		expect(parsePage(renderPage(header, body, []))?.usedBy).toEqual([]);
 		expect(parsePage("# not a page\n")).toBeNull();
 	});
 
