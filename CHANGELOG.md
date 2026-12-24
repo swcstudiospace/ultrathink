@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The knowledge-base index no longer stays stuck behind a lock left by a killed build. `<index>.lock` is reclaimed when its holder is provably gone (dead pid, written before the last boot, this process's own pid with no build in flight, or no pid at all after a minute); a live holder still refuses. Before this, `kb-daemon` logged `skip-locked` every cycle and never rebuilt.
+- The knowledge-base index no longer stays stuck behind a lock left by a killed build. `<index>.lock` is reclaimed when its holder is provably gone (dead pid, written before the last boot by kernel boot id / monotonic uptime rather than wall-clock age, this process's own pid with no build in flight, or no pid at all after a minute); a live holder still refuses, including after a forward clock step. Lock content is written before the lock is registered as held, reclaim is re-evaluated over bounded attempts, stale `.reclaim-` orphans are swept, same-process lock identity is canonicalized by realpath, and the lock pid is always the real process pid. Before this, `kb-daemon` logged `skip-locked` every cycle and never rebuilt.
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
 - `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.
 - The Muse Review workflow runs a pinned reviewer commit rather than the default branch's driver.

@@ -624,12 +624,11 @@ describe("buildUnifiedIndex lock recovery", () => {
 		return { root, dbPath, lockPath };
 	}
 
-	async function build(root: string, dbPath: string, pid?: number): Promise<number> {
+	async function build(root: string, dbPath: string): Promise<number> {
 		const result = await buildUnifiedIndex({
 			repoRoot: root,
 			dbPath,
 			embed: fakeEmbed(),
-			...(pid !== undefined ? { pid } : {}),
 		});
 		return result.chunkCount;
 	}
@@ -638,6 +637,11 @@ describe("buildUnifiedIndex lock recovery", () => {
 		const { root, dbPath, lockPath } = lockedIndex(
 			`pid=${deadPid()} startedAt=2026-12-06T17:17:55.493Z\n`,
 		);
+		// A claim orphaned by a crashed reclaimer is swept once aged out.
+		const orphan = `${lockPath}.reclaim-999-deadbeef`;
+		writeFileSync(orphan, "pid=999\n");
+		const aged = new Date(Date.now() - 5 * 60_000);
+		utimesSync(orphan, aged, aged);
 		expect(await build(root, dbPath)).toBeGreaterThan(0);
 		expect(existsSync(lockPath)).toBe(false);
 		expect(readdirSync(dirname(lockPath)).filter((name) => name.includes(".reclaim-"))).toEqual([]);
@@ -657,16 +661,37 @@ describe("buildUnifiedIndex lock recovery", () => {
 	});
 
 	test("reclaims a lock written before the last boot even if its pid is in use", async () => {
-		// Pid 1 is always alive, so only the lock's age can free it.
-		const { root, dbPath, lockPath } = lockedIndex("pid=1 startedAt=2000-01-01T00:00:00.000Z\n");
+		// Pid 1 is always alive, so only boot evidence (a foreign boot id) can free it.
+		const { root, dbPath, lockPath } = lockedIndex(
+			"pid=1 startedAt=2000-01-01T00:00:00.000Z bootId=00000000-0000-4000-8000-000000000000 uptimeMs=315360000000\n",
+		);
 		const beforeBoot = new Date("2000-01-01T00:00:00.000Z");
 		utimesSync(lockPath, beforeBoot, beforeBoot);
 		expect(await build(root, dbPath)).toBeGreaterThan(0);
 	});
 
+	test("does not reclaim a live holder whose lock merely looks old after a clock step", async () => {
+		const holder = Bun.spawn(["sleep", "30"]);
+		try {
+			// Same-boot monotonic evidence (uptimeMs=0) with an ancient wall mtime:
+			// a forward clock jump must not free a live holder.
+			const content = `pid=${holder.pid} startedAt=2000-01-01T00:00:00.000Z uptimeMs=0\n`;
+			const { root, dbPath, lockPath } = lockedIndex(content);
+			const before = new Date("2000-01-01T00:00:00.000Z");
+			utimesSync(lockPath, before, before);
+			await expect(build(root, dbPath)).rejects.toThrow("already in progress");
+			expect(readFileSync(lockPath, "utf8")).toBe(content);
+		} finally {
+			holder.kill();
+			await holder.exited;
+		}
+	});
+
 	test("reclaims a lock naming this process when this process holds none", async () => {
-		const { root, dbPath } = lockedIndex("pid=4242 startedAt=2026-12-06T17:17:55.493Z\n");
-		expect(await build(root, dbPath, 4242)).toBeGreaterThan(0);
+		const { root, dbPath } = lockedIndex(
+			`pid=${process.pid} startedAt=2026-12-06T17:17:55.493Z\n`,
+		);
+		expect(await build(root, dbPath)).toBeGreaterThan(0);
 	});
 
 	test("refuses a second build in the same process while the first holds the lock", async () => {

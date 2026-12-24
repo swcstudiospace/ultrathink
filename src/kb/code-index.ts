@@ -2014,20 +2014,60 @@ export interface BuildUnifiedIndexResult {
 const buildLocksHeldHere = new Set<string>();
 /** Age past which a lock that records no pid belongs to a builder that died while taking it. */
 const UNREADABLE_LOCK_STALE_MS = 60_000;
-/** Slack on the boot-time estimate, so clock jitter never ages out a lock taken just after boot. */
+/** Slack on monotonic uptime/boot comparisons, so jitter near a boot boundary never ages out a just-taken lock. */
 const BOOT_TIME_SLACK_MS = 60_000;
+/** Bounded reclaim attempts in `takeBuildLock` before refusing a contended lock. */
+const MAX_LOCK_RECLAIM_ATTEMPTS = 5;
 
-/**
- * Epoch ms of the last boot, or null when it cannot be read (a hardened unit
- * may hide `/proc/uptime`). Null disables the boot rule: a zero uptime would
- * otherwise make every lock look older than the machine.
- */
-function bootTimeMs(): number | null {
+/** Canonical key for `buildLocksHeldHere`, so symlinked/relative spellings of one lock compare equal. */
+function canonicalBuildLockPath(path: string): string {
+	const abs = resolve(path);
 	try {
-		const seconds = uptime();
-		return seconds > 0 ? Date.now() - seconds * 1000 : null;
+		return realpathSync(abs);
+	} catch {
+		try {
+			return join(realpathSync(dirname(abs)), basename(abs));
+		} catch {
+			return abs;
+		}
+	}
+}
+
+/** Kernel boot id (changes per boot, immune to wall-clock jumps), or null where unreadable. */
+function currentBootId(): string | null {
+	try {
+		const id = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+		return id.length > 0 ? id : null;
 	} catch {
 		return null;
+	}
+}
+
+/** Monotonic boot evidence recorded in every lock we take: boot id plus uptime ms at take time. */
+function lockBootFields(): string {
+	const bootId = currentBootId();
+	return `${bootId !== null ? ` bootId=${bootId}` : ""} uptimeMs=${Math.round(uptime() * 1000)}`;
+}
+
+/** Removes aged `.reclaim-` claim orphans a crashed reclaimer left beside the lock; fresh claims stay untouched. */
+function sweepStaleReclaimOrphans(lockPath: string): void {
+	const dir = dirname(resolve(lockPath));
+	const prefix = `${basename(lockPath)}.reclaim-`;
+	let names: string[];
+	try {
+		names = readdirSync(dir);
+	} catch {
+		return;
+	}
+	for (const name of names) {
+		if (!name.startsWith(prefix)) continue;
+		const orphan = join(dir, name);
+		try {
+			if (Date.now() - statSync(orphan).mtimeMs > UNREADABLE_LOCK_STALE_MS)
+				rmSync(orphan, { force: true });
+		} catch {
+			// Raced removal; nothing to sweep.
+		}
 	}
 }
 
@@ -2055,12 +2095,32 @@ function readBuildLock(path: string): BuildLockSnapshot | null {
  * aged out. Anything else counts as a live holder.
  */
 function isAbandonedBuildLock(path: string, lock: BuildLockSnapshot, ownPid: number): boolean {
-	const booted = bootTimeMs();
-	if (booted !== null && lock.mtimeMs < booted - BOOT_TIME_SLACK_MS) return true;
+	// Boot evidence is monotonic/kernel-stamped, never wall-clock derived: a
+	// forward NTP step cannot make a live same-boot lock look pre-boot. A
+	// differing boot id, or a recorded uptime ahead of this boot's uptime,
+	// proves a previous boot (and any pid reuse in it). Legacy locks with no
+	// boot evidence get no standalone boot rule: only a dead/absent holder frees them.
+	const bootIdMatch = /(?:^| )bootId=([0-9A-Za-z-]{8,})(?: |$)/.exec(lock.raw);
+	const uptimeMatch = /(?:^| )uptimeMs=(\d+)(?: |$)/.exec(lock.raw);
+	const recordedUptimeMs = uptimeMatch !== null ? Number(uptimeMatch[1]) : null;
+	const currentUptimeMs = uptime() * 1000;
+	const currentBootIdNow = currentBootId();
+	if (bootIdMatch !== null && currentBootIdNow !== null) {
+		if (bootIdMatch[1] !== currentBootIdNow) return true;
+	} else if (
+		recordedUptimeMs !== null &&
+		recordedUptimeMs - currentUptimeMs > BOOT_TIME_SLACK_MS
+	) {
+		return true;
+	}
 	const match = /(?:^| )pid=([1-9]\d*)(?: |$)/.exec(lock.raw);
-	if (match === null) return Date.now() - lock.mtimeMs > UNREADABLE_LOCK_STALE_MS;
+	if (match === null) {
+		return recordedUptimeMs !== null
+			? currentUptimeMs - recordedUptimeMs > UNREADABLE_LOCK_STALE_MS
+			: Date.now() - lock.mtimeMs > UNREADABLE_LOCK_STALE_MS;
+	}
 	const holder = Number(match[1]);
-	if (holder === ownPid) return !buildLocksHeldHere.has(path);
+	if (holder === ownPid) return !buildLocksHeldHere.has(canonicalBuildLockPath(path));
 	try {
 		process.kill(holder, 0);
 		return false;
@@ -2098,26 +2158,43 @@ function reclaimBuildLock(path: string, seen: BuildLockSnapshot, ownPid: number)
 }
 
 /**
- * Takes `<dbPath>.lock` with O_EXCL and returns its descriptor. A lock left
- * behind by a builder that was killed is reclaimed once; a live holder throws
- * `CodeIndexLockError`.
+ * Takes `<dbPath>.lock` with O_EXCL and returns its descriptor. Holder
+ * content is written before the lock is registered as held here, so a failed
+ * write removes the empty lock instead of registering it. A lock left behind
+ * by a killed builder is reclaimed and re-evaluated (bounded attempts, so a
+ * winner that crashes instantly does not strand this caller); a live holder
+ * throws `CodeIndexLockError`.
  */
-function takeBuildLock(lockPath: string, ownPid: number): number {
-	for (let attempt = 0; ; attempt++) {
+function takeBuildLock(lockPath: string, ownPid: number, content: string): number {
+	sweepStaleReclaimOrphans(lockPath);
+	let lastLock: BuildLockSnapshot | null = null;
+	for (let attempt = 0; attempt < MAX_LOCK_RECLAIM_ATTEMPTS; attempt++) {
 		try {
 			const fd = openSync(lockPath, "wx");
-			buildLocksHeldHere.add(lockPath);
+			try {
+				writeSync(fd, content);
+			} catch (error) {
+				try {
+					closeSync(fd);
+				} catch {
+					// Still unlink below.
+				}
+				rmSync(lockPath, { force: true });
+				throw error;
+			}
+			buildLocksHeldHere.add(canonicalBuildLockPath(lockPath));
 			return fd;
 		} catch (error) {
 			if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
 		}
-		const lock = readBuildLock(lockPath);
-		if (attempt === 0 && lock !== null && isAbandonedBuildLock(lockPath, lock, ownPid)) {
-			reclaimBuildLock(lockPath, lock, ownPid);
+		lastLock = readBuildLock(lockPath);
+		if (lastLock !== null && isAbandonedBuildLock(lockPath, lastLock, ownPid)) {
+			reclaimBuildLock(lockPath, lastLock, ownPid);
 			continue;
 		}
-		throw new CodeIndexLockError(lockPath, (lock?.raw ?? "").slice(0, 200));
+		throw new CodeIndexLockError(lockPath, (lastLock?.raw ?? "").slice(0, 200));
 	}
+	throw new CodeIndexLockError(lockPath, (lastLock?.raw ?? "").slice(0, 200));
 }
 
 /**
@@ -2169,17 +2246,18 @@ export async function buildUnifiedIndex(
 	// TEI max_client_batch_size is 32 (measured substrate-prod-tei /info); larger batches 422.
 	const batchSize = Math.max(1, Math.floor(deps.batchSize ?? 32));
 	const now = deps.now ?? (() => new Date());
-	const pid = deps.pid ?? process.pid;
+	// Lock identity is always this process: an injected pid would let a caller
+	// impersonate another holder (or disguise its own lock as its holder's).
+	const pid = process.pid;
 
 	mkdirSync(dirname(dbPath), { recursive: true });
 	const lockPath = `${dbPath}.lock`;
-	const lockFd = takeBuildLock(lockPath, pid);
+	const lockFd = takeBuildLock(
+		lockPath,
+		pid,
+		`pid=${pid} startedAt=${now().toISOString()}${lockBootFields()}\n`,
+	);
 	try {
-		try {
-			writeSync(lockFd, `pid=${pid} startedAt=${now().toISOString()}\n`);
-		} catch {
-			// Lock is held regardless; holder info is best-effort.
-		}
 
 		const tmpDb = `${dbPath}.tmp-${pid}`;
 		const oldDb = `${dbPath}.old`;
@@ -2864,7 +2942,7 @@ export async function buildUnifiedIndex(
 			// Already closed; still try to unlink below.
 		}
 		rmSync(lockPath, { force: true });
-		buildLocksHeldHere.delete(lockPath);
+		buildLocksHeldHere.delete(canonicalBuildLockPath(lockPath));
 	}
 }
 
