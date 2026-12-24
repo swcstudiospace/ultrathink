@@ -917,6 +917,8 @@ describe("ship review with reviewer muse", () => {
 			if (argv[0] === "env") {
 				return { exitCode: 0, stdout: "", stderr: "" };
 			}
+			// The clean-tree check before the fix loop runs: nothing is uncommitted yet.
+			if (argv.includes("--untracked-files=normal")) return { exitCode: 0, stdout: "", stderr: "" };
 			if (argv[0] === "git" && argv[1] === "status") {
 				return { exitCode: 0, stdout: head === "abc" ? " M src/x.ts\n" : "", stderr: "" };
 			}

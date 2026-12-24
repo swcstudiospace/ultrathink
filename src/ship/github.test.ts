@@ -86,7 +86,7 @@ describe("createGithub", () => {
 		const { run, calls } = fakeRun(() => ({}));
 		const gh = createGithub({ cwd: "/w", run });
 		expect(gh.push("-f")).toEqual({ ok: false, error: 'refusing branch name "-f"' });
-		expect(gh.deleteRemoteBranch("--force")).toEqual({
+		expect(gh.deleteRemoteBranch("--force", "abc")).toEqual({
 			ok: false,
 			error: 'refusing branch name "--force"',
 		});
@@ -674,18 +674,67 @@ describe("createGithub", () => {
 		expect(result.error).not.toContain("hunter2secretvalue");
 	});
 
-	test("deleteRemoteBranch treats an already-deleted ref as ok", () => {
-		const { run, calls } = fakeRun(() => ({
-			exitCode: 1,
-			stderr: "error: unable to delete 'feat': remote ref does not exist",
-		}));
-		expect(createGithub({ cwd: "/w", run }).deleteRemoteBranch("feat")).toEqual({ ok: true });
-		expect(calls[0]?.argv).toEqual(["git", "push", "origin", ":refs/heads/feat"]);
-		const denied = fakeRun(() => ({ exitCode: 1, stderr: "permission denied" }));
-		expect(createGithub({ cwd: "/w", run: denied.run }).deleteRemoteBranch("feat")).toEqual({
-			ok: false,
-			error: "permission denied",
+	test("deleteRemoteBranch deletes only a branch still at the merged head", () => {
+		const root = mkdtempSync(join(tmpdir(), "ship-remote-"));
+		try {
+			const git = (cwd: string, ...args: string[]) => {
+				const r = Bun.spawnSync(
+					["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args],
+					{ cwd },
+				);
+				if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+				return r.stdout.toString().trim();
+			};
+			const work = join(root, "work");
+			git(root, "init", "--quiet", "--bare", "origin.git");
+			git(root, "clone", "--quiet", "origin.git", "work");
+			git(work, "commit", "--quiet", "--allow-empty", "-m", "merged");
+			const merged = git(work, "rev-parse", "HEAD");
+			git(work, "push", "--quiet", "origin", "HEAD:refs/heads/done", "HEAD:refs/heads/moved");
+			git(work, "commit", "--quiet", "--allow-empty", "-m", "later");
+			git(work, "push", "--quiet", "origin", "HEAD:refs/heads/moved");
+			const run: Run = (argv, opts) => {
+				const r = Bun.spawnSync(argv, { cwd: opts?.cwd });
+				return { exitCode: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
+			};
+			const gh = createGithub({ cwd: work, run });
+			expect(gh.deleteRemoteBranch("moved", merged)).toEqual({
+				ok: false,
+				error: "remote branch kept: it moved past the merged head",
+			});
+			expect(gh.deleteRemoteBranch("done", merged)).toEqual({ ok: true });
+			expect(gh.deleteRemoteBranch("done", merged)).toEqual({ ok: true });
+			expect(git(work, "ls-remote", "--heads", "origin")).toBe(
+				`${git(work, "rev-parse", "HEAD")}\trefs/heads/moved`,
+			);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("coderabbitReviewed needs a completed status or a CodeRabbit review on that commit", () => {
+		const reviewed = (status: object[], reviews: string) =>
+			createGithub({
+				cwd: "/w",
+				run: fakeRun((argv) => ({
+					stdout: argv.join(" ").includes("/statuses") ? JSON.stringify(status) : reviews,
+				})).run,
+			}).coderabbitReviewed?.(7, "abc");
+		const status = (state: string, description: string, login = "coderabbitai[bot]") => ({
+			context: "CodeRabbit",
+			state,
+			description,
+			creator: { login },
 		});
+		const yes = { ok: true, reviewed: true } as const;
+		const no = { ok: true, reviewed: false } as const;
+		expect(reviewed([status("success", "Review completed")], "")).toEqual(yes);
+		expect(reviewed([status("success", "Review skipped")], "")).toEqual(no);
+		expect(reviewed([status("success", "Review completed", "mallory")], "")).toEqual(no);
+		expect(reviewed([], "abc\tcoderabbitai[bot]\tCOMMENTED\t120\n")).toEqual(yes);
+		expect(reviewed([], "old\tcoderabbitai[bot]\tCOMMENTED\t120\n")).toEqual(no);
+		expect(reviewed([], "abc\tcoderabbitai[bot]\tCOMMENTED\t0\n")).toEqual(no);
+		expect(reviewed([status("pending", "Review in progress")], "")).toEqual(no);
 	});
 
 	test("comment pipes the body on stdin", () => {

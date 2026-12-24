@@ -40,6 +40,32 @@ describe("parseDiffAddedLines", () => {
 	});
 });
 
+describe("diff headers", () => {
+	const file = (header: string, path: string, ...body: string[]) => [
+		`diff --git ${header}`,
+		"--- /dev/null",
+		`+++ ${path}`,
+		"@@ -0,0 +1 @@",
+		...body,
+	];
+
+	test("reads paths with spaces and quoted paths, and treats `++ ` in a hunk as content", () => {
+		const diff = [
+			...file("a/my pkg/package.json b/my pkg/package.json", "b/my pkg/package.json\t", "+{}"),
+			...file('"a/caf\\303\\251.js" "b/caf\\303\\251.js"', '"b/caf\\303\\251.js"', "+x"),
+			...file("a/app.js b/app.js", "b/app.js", "+// one", "+++ b/elsewhere", "+eval(x)"),
+		].join("\n");
+		expect(parseDiffChangedFiles(diff)).toEqual(["my pkg/package.json", "café.js", "app.js"]);
+		expect(parseDiffAddedLines(diff)).toEqual(
+			new Map([
+				["my pkg/package.json", new Set([1])],
+				["café.js", new Set([1])],
+				["app.js", new Set([1, 2, 3])],
+			]),
+		);
+	});
+});
+
 describe("securityStageEnabled", () => {
 	test("unset means on; off / 0 / false / no mean off", () => {
 		expect(securityStageEnabled({}, "MUSE_SECURITY_SCA")).toBe(true);
