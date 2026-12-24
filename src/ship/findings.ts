@@ -21,7 +21,8 @@
  * to finding ids, and a finding counts as addressed only when a later
  * round, reviewing the fixed head, no longer raises it.
  */
-import { type ChangedRanges, locationChanged } from "./finding-evidence.ts";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { addedCodeLine, type ChangedRanges, locationChanged } from "./finding-evidence.ts";
 import { GREPTILE_MAX_SCORE } from "./types.ts";
 
 /** Rubric version stamped on every finding and computed score. Changes are owner-only. */
@@ -128,6 +129,12 @@ export interface Finding {
 	 * duplicate id. Newest last; never contains the current location path.
 	 */
 	priorPaths?: string[];
+	/**
+	 * The fix a reviewer pointed at when this note was closed. Imported closures
+	 * reopen on every run; this lets the closure be checked again against the
+	 * live diff instead of depending on the model listing it a second time.
+	 */
+	resolution?: { path: string; line: string };
 }
 
 /** A raw finding as one review round produces it, before ledger reconciliation assigns identity. */
@@ -139,6 +146,15 @@ export interface RawFinding {
 	kind: FindingKind;
 	provenance: string;
 	evidence?: string;
+	/** Ledger id the reviewer says this repeats. */
+	priorId?: string;
+}
+
+/** A reviewer's claim that an open note is fixed, with the added line that fixes it. */
+export interface ResolvedClaim {
+	id: string;
+	path: string;
+	line: string;
 }
 
 /** One review stage's run record, for the rubric's stage-completeness condition. */
@@ -313,9 +329,48 @@ export function createLedger(repo: string, pr: number): FindingLedger {
 	};
 }
 
+const SEVERITY_RANK: Record<FindingSeverity, number> = { nit: 0, minor: 1, major: 2, blocker: 3 };
+
+/** The path two findings are compared on; unlocated findings share the empty path. */
+function comparablePath(path: string | undefined): string {
+	return path ? normaliseFindingPath(path).toLowerCase() : "";
+}
+
+/**
+ * Whether a raw finding may be folded into an existing record because the
+ * reviewer named its id. Same file, same producer, and never a step up in
+ * severity: a worse problem must stand as its own finding.
+ */
+function namesRecord(raw: RawFinding, record: Finding): boolean {
+	return (
+		raw.priorId === record.id &&
+		raw.provenance === record.provenance &&
+		comparablePath(raw.path) === comparablePath(record.location?.path) &&
+		SEVERITY_RANK[raw.severity] <= SEVERITY_RANK[record.severity]
+	);
+}
+
+/**
+ * Whether the reviewer's own word can close this record. Blockers, security
+ * findings and the deterministic stages keep the stricter rule: the cited
+ * line has to change, or a maintainer disposes of them.
+ */
+function closableByReviewer(finding: Finding): boolean {
+	return (
+		finding.disposition.status === "open" &&
+		finding.provenance === INCUMBENT_PROVENANCE &&
+		finding.severity !== "blocker" &&
+		finding.kind !== "security" &&
+		finding.location !== undefined &&
+		finding.disposition.evidence?.includes("unverified relocation candidate") !== true
+	);
+}
+
 export interface ReconcileResult {
 	/** Findings this round raised (new records plus re-raised open ones), in round order. */
 	raised: Finding[];
+	/** Re-raises of notes a maintainer already closed, on unchanged code: nothing new is recorded. */
+	repeats: Array<{ raw: RawFinding; finding: Finding }>;
 	/** Findings this round resolved (open before, absent now), in ledger order. */
 	addressed: Finding[];
 }
@@ -345,6 +400,10 @@ export function reconcileRound(
 		headSha: string;
 		/** Raised-head line ranges changed between `raisedHead` and this round's head, when a diff is available. */
 		changedSince?: (raisedHead: string) => ChangedRanges | undefined;
+		/** Lines added between `raisedHead` and this round's head, when a diff is available. */
+		addedSince?: (raisedHead: string) => ReadonlyMap<string, ReadonlySet<string>> | undefined;
+		/** This round's claims that open notes are fixed. */
+		resolved?: readonly ResolvedClaim[];
 	},
 ): ReconcileResult {
 	const openByKey = new Map<string, Finding>();
@@ -373,11 +432,52 @@ export function reconcileRound(
 			}
 		}
 	}
+	// Notes a maintainer closed as waived or mistaken. Without these, the next
+	// run's reviewer raises the same point under a new id and it counts again.
+	const closedByHuman = ledger.findings.filter(
+		(f) => f.disposition.status === "waived" || f.disposition.status === "false-positive",
+	);
+	// The closure stands only while the code it was about is unchanged: the
+	// cited line (or, with no line, the file) as it was when last raised.
+	const stillSameCode = (finding: Finding): boolean => {
+		if (finding.headSha === input.headSha) return true;
+		const location = finding.location;
+		if (!location) return false;
+		const ranges = input.changedSince?.(finding.headSha);
+		if (!ranges) return false;
+		const path = comparablePath(location.path);
+		const fileRanges = [...ranges].find(([p]) => comparablePath(p) === path)?.[1];
+		if (!fileRanges) return true;
+		const line = location.lineStart;
+		return line !== undefined && !fileRanges.some(([a, b]) => line >= a && line <= b);
+	};
 	const raised: Finding[] = [];
+	const repeats: ReconcileResult["repeats"] = [];
 	const seen = new Set<string>();
 	for (const raw of raws) {
 		const key = findingMatchKey(raw);
-		const existing = openByKey.get(key) ?? aliasByKey.get(key);
+		const existing =
+			openByKey.get(key) ??
+			aliasByKey.get(key) ??
+			[...openByKey.values()].find((record) => namesRecord(raw, record));
+		if (!existing) {
+			const decided = closedByHuman.find(
+				(record) =>
+					(namesRecord(raw, record) ||
+						(record.provenance === raw.provenance &&
+							findingMatchKey({
+								path: record.location?.path,
+								kind: record.kind,
+								body: record.body,
+							}) === key)) &&
+					SEVERITY_RANK[raw.severity] <= SEVERITY_RANK[record.severity] &&
+					stillSameCode(record),
+			);
+			if (decided) {
+				repeats.push({ raw, finding: decided });
+				continue;
+			}
+		}
 		if (existing) {
 			if (seen.has(existing.id)) continue; // the round raised it twice; one record stands
 			const prevPath = existing.location?.path;
@@ -395,6 +495,8 @@ export function reconcileRound(
 				normaliseFindingPath(prevPath).toLowerCase() !==
 					normaliseFindingPath(raw.path).toLowerCase();
 			if (!anchorPinned) existing.headSha = input.headSha;
+			// Raised again: any earlier claim that it was fixed is spent.
+			delete existing.resolution;
 			if (
 				raw.path &&
 				prevPath &&
@@ -492,6 +594,7 @@ export function reconcileRound(
 		}
 		return rangesIndexByHead.get(raisedHead);
 	};
+	const claims = new Map((input.resolved ?? []).map((claim) => [claim.id, claim]));
 	for (const finding of ledger.findings) {
 		if (
 			finding.disposition.status !== "open" ||
@@ -503,6 +606,25 @@ export function reconcileRound(
 			finding.disposition.evidence?.includes("unverified relocation candidate") === true
 		) {
 			continue;
+		}
+		// A fix elsewhere than the cited line: the reviewer names the note and
+		// quotes the fixing line, and the driver checks that the diff since the
+		// note really added that line. Silence alone never closes anything.
+		const claim = claims.get(finding.id) ?? finding.resolution;
+		if (claim && closableByReviewer(finding)) {
+			const path = normaliseFindingPath(claim.path);
+			if (addedCodeLine(input.addedSince?.(finding.headSha), path, claim.line)) {
+				finding.resolution = { path, line: claim.line.trim() };
+				finding.disposition = {
+					status: "addressed",
+					round: input.round,
+					headSha: input.headSha,
+					evidence: `addressed: location ${evidenceToken(path)} changed between ${evidenceToken(finding.headSha)} and ${evidenceToken(input.headSha)}`,
+				};
+				finding.roundResolved = input.round;
+				addressed.push(finding);
+				continue;
+			}
 		}
 		const location = finding.location;
 		if (!location) continue;
@@ -525,7 +647,7 @@ export function reconcileRound(
 		addressed.push(finding);
 	}
 	ledger.lastRound = Math.max(ledger.lastRound ?? 0, input.round);
-	return { raised, addressed };
+	return { raised, addressed, repeats };
 }
 
 /**
@@ -1193,6 +1315,11 @@ export function rederiveImportedDispositions(
 	return reopened;
 }
 
+/** Above this many base64 characters the ledger is stored gzipped. */
+const LEDGER_PLAIN_MAX_CHARS = 100_000;
+const LEDGER_GZIP_PREFIX = "gz:";
+const LEDGER_MAX_INFLATED_BYTES = 32 * 1024 * 1024;
+
 /** HTML-comment marker carrying the serialised ledger inside the verdict comment. */
 export const FINDINGS_LEDGER_MARKER = "muse-findings-ledger";
 
@@ -1215,7 +1342,21 @@ export function serialiseLedger(ledger: FindingLedger): string {
 			kind: normaliseKind(f.kind),
 		})),
 	};
-	return Buffer.from(JSON.stringify(sanitised), "utf8").toString("base64");
+	const json = Buffer.from(JSON.stringify(sanitised), "utf8");
+	const plain = json.toString("base64");
+	// GitHub refuses a comment much past 250,000 characters, and a ledger that
+	// cannot be written is lost with every id in it. Small ledgers stay in the
+	// form older drivers read.
+	if (plain.length <= LEDGER_PLAIN_MAX_CHARS) return plain;
+	return `${LEDGER_GZIP_PREFIX}${gzipSync(json).toString("base64")}`;
+}
+
+/** Reverses `serialiseLedger`; throws on anything unusable, including an oversized inflate. */
+function decodeLedger(payload: string): string {
+	if (!payload.startsWith(LEDGER_GZIP_PREFIX))
+		return Buffer.from(payload, "base64").toString("utf8");
+	const packed = Buffer.from(payload.slice(LEDGER_GZIP_PREFIX.length), "base64");
+	return gunzipSync(packed, { maxOutputLength: LEDGER_MAX_INFLATED_BYTES }).toString("utf8");
 }
 
 /** The HTML comment block carrying the ledger; appended to the verdict comment body. */
@@ -1241,7 +1382,7 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 	const match = matches[matches.length - 1];
 	if (!match) return undefined;
 	try {
-		const parsed: unknown = JSON.parse(Buffer.from(match[2] as string, "base64").toString("utf8"));
+		const parsed: unknown = JSON.parse(decodeLedger(match[2] as string));
 		if (typeof parsed !== "object" || parsed === null) return undefined;
 		const ledger = parsed as Partial<FindingLedger>;
 		if (
@@ -1321,6 +1462,11 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 				(d.headSha !== undefined && typeof d.headSha !== "string") ||
 				(f.evidence !== undefined && typeof f.evidence !== "string") ||
 				(f.kbPackPresent !== undefined && typeof f.kbPackPresent !== "boolean") ||
+				(f.resolution !== undefined &&
+					(typeof f.resolution !== "object" ||
+						f.resolution === null ||
+						typeof f.resolution.path !== "string" ||
+						typeof f.resolution.line !== "string")) ||
 				(f.lineCommentId !== undefined &&
 					!(Number.isInteger(f.lineCommentId) && f.lineCommentId > 0)) ||
 				(f.priorPaths !== undefined &&

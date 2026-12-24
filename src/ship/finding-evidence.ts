@@ -70,3 +70,56 @@ export function locationChanged(
 	if (!fileRanges || line === undefined) return false;
 	return fileRanges.some(([start, end]) => line >= start && line <= end);
 }
+
+const NEW_FILE = /^\+\+\+ (?:b\/)?(.+?)\t?$/;
+
+/**
+ * Per path (new side), the trimmed text of every line a `git diff -U0
+ * --no-renames` output added. Used to check a reviewer's claim that a note was
+ * fixed: the line it quotes must be one the diff since that note really added.
+ */
+export function addedLinesFromDiff(diff: string): ReadonlyMap<string, ReadonlySet<string>> {
+	const added = new Map<string, Set<string>>();
+	let path: string | undefined;
+	let inHunk = false;
+	for (const line of diff.split("\n")) {
+		if (line.startsWith("diff --git ")) {
+			path = undefined;
+			inHunk = false;
+			continue;
+		}
+		if (line.startsWith("@@ ")) {
+			inHunk = true;
+			continue;
+		}
+		if (!inHunk) {
+			if (line.startsWith("+++ ")) {
+				path = line === "+++ /dev/null" ? undefined : NEW_FILE.exec(line)?.[1];
+			}
+			continue;
+		}
+		if (path === undefined || !line.startsWith("+")) continue;
+		const lines = added.get(path);
+		if (lines) lines.add(line.slice(1).trim());
+		else added.set(path, new Set([line.slice(1).trim()]));
+	}
+	return added;
+}
+
+/** A quoted line this short (ignoring spaces) is a brace or a keyword, not evidence. */
+const MIN_EVIDENCE_CHARS = 12;
+const COMMENT_ONLY = /^(?:\/\/|\/\*|\*|#|<!--|--\s|;)/;
+
+/**
+ * True when `quoted` is, exactly, a line of code the diff added in `path`.
+ * Short and comment-only lines never count: neither shows that code changed.
+ */
+export function addedCodeLine(
+	added: ReadonlyMap<string, ReadonlySet<string>> | undefined,
+	path: string,
+	quoted: string,
+): boolean {
+	const line = quoted.trim();
+	if (line.replace(/\s+/g, "").length < MIN_EVIDENCE_CHARS || COMMENT_ONLY.test(line)) return false;
+	return added?.get(path)?.has(line) === true;
+}
