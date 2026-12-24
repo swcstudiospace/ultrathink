@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
+import { isGenuineJevClassify } from "./jev-adapter.ts";
+import { CALL_ANYWHERE, LEADING_CALL, leadingComputedCall, MEMBER_STEP } from "./source-scan.ts";
+
 /**
  * Internal provenance registry (not exported from the router barrel or
  * from classifier.ts): only host wiring that binds a token to an actual
@@ -23,22 +26,10 @@
  * Returning a freshly constructed outcome (a literal `status:` field)
  * is independent construction, not delegation.
  */
-// F-1: the Jev exemption is the genuine adapter's classify identity alone,
-// marked only by createJevTierClassifier at build time (internal, never
-// barrel-exported). It used to also demand the adapter's source shape, which
-// proved nothing the identity does not and broke whenever Bun's transpiler
-// inlined a local; no shape a local function can mimic earns it.
-const genuineJevClassify = new WeakSet<object>();
-export const markGenuineJevClassify = (fn: object): void => {
-	genuineJevClassify.add(fn);
-};
-
-const isPureDelegatingFunction = (fn: object): boolean => {
+/** Whether a function with this source text only hands its input on. Unreadable counts as yes. */
+export const isPureDelegatingSource = (source: string): boolean => {
 	try {
-		// Own `toString` is attacker-controlled: read the real source via
-		// Function.prototype.toString so a benign-looking literal returned
-		// by an own toString cannot disguise a delegating wrapper (F-1).
-		const src = Function.prototype.toString.call(fn).trim();
+		const src = source.trim();
 		if (src.includes("[native code]")) return true;
 		const arrow = src.indexOf("=>");
 		let body = "";
@@ -59,8 +50,6 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 		// and tagged templates (`backend\`...\``) delegate exactly like a
 		// plain call, so the call shape must cover `?.` segments/calls and
 		// a backtick callee terminator (F-1).
-		const callRe =
-			/[\w$]+(?:\s*\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\])*\s*(?:\?\.\s*)?(?:\(|` )|\[[^\]]+\](?:\s*(?:\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\]))*\s*(?:\?\.\s*)?(?:\(|`)|\)+\s*(?:\[[^\]]+\]|\.[\w$]+)*\s*(?:\(|`)/;
 		const derived = new Set<string>();
 		const idsOf = (s: string): string[] => s.match(/[A-Za-z_$][\w$]*/g) ?? [];
 		const pureChain = (s: string): boolean =>
@@ -107,7 +96,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 			return s.slice(start, i);
 		};
 		const rhsTainted = (rhs: string): boolean =>
-			idsOf(rhs).some((id) => derived.has(id)) || callRe.test(rhs);
+			idsOf(rhs).some((id) => derived.has(id)) || CALL_ANYWHERE.test(rhs);
 		const splitTop = (s: string): string[] => {
 			const parts: string[] = [];
 			let depth = 0;
@@ -215,15 +204,15 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 				const valueIds = [...s.matchAll(/[A-Za-z_$][\w$]*/g)]
 					.filter((m) => s[(m.index ?? 0) + m[0].length] !== ":" && s[(m.index ?? 0) - 1] !== ".")
 					.map((m) => m[0] as string);
-				if (/^\s*[\[{]/.test(s) && !callRe.test(s)) {
+				if (/^\s*[\[{]/.test(s) && !CALL_ANYWHERE.test(s)) {
 					const uniq = [...new Set(valueIds)];
 					return uniq.length === 1 ? uniq[0] : undefined;
 				}
-				if (pureChain(s) && !callRe.test(s)) return valueIds[0];
+				if (pureChain(s) && !CALL_ANYWHERE.test(s)) return valueIds[0];
 				// F-5: sole-value-id RHS of any other call-free shape
 				// (`a || a`, `cond ? a : a` with one repeated id, `!a`):
 				// lhs derives from that sole identifier.
-				if (!callRe.test(s)) {
+				if (!CALL_ANYWHERE.test(s)) {
 					const uniq = [
 						...new Set(
 							valueIds.filter(
@@ -337,7 +326,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 			}
 			for (const decl of body.matchAll(/(?:const|let|var)\s*\{([^}]*)\}\s*=\s*/g)) {
 				const rhs = extractRhs(body, (decl.index ?? 0) + decl[0].length).trim();
-				if (!derived.has(rhs) && !callRe.test(rhs)) continue;
+				if (!derived.has(rhs) && !CALL_ANYWHERE.test(rhs)) continue;
 				for (const part of (decl[1] as string).split(",")) {
 					const name = part
 						.split(/[:=]/)
@@ -368,7 +357,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 			for (const decl of body.matchAll(/(?:const|let|var)\s*\[([^\]]*)\]\s*=\s*/g)) {
 				const rhs = extractRhs(body, (decl.index ?? 0) + decl[0].length).trim();
 				const rhsDerived = (rhs.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id));
-				if (!rhsDerived && !callRe.test(rhs)) continue;
+				if (!rhsDerived && !CALL_ANYWHERE.test(rhs)) continue;
 				for (const name of arrayBoundNames(decl[1] as string)) derived.add(name);
 			}
 			// F-2: bare array assignment `[r] = [await backend(x)]` derives r
@@ -377,7 +366,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 			for (const decl of body.matchAll(/(?<![\w$])\[([^\]]+)\]\s*=(?![=>])\s*/g)) {
 				const rhs = extractRhs(body, (decl.index ?? 0) + decl[0].length).trim();
 				const rhsDerived = (rhs.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id));
-				if (!rhsDerived && !callRe.test(rhs)) continue;
+				if (!rhsDerived && !CALL_ANYWHERE.test(rhs)) continue;
 				for (const name of arrayBoundNames(decl[1] as string)) derived.add(name);
 			}
 			// Nested/bare destructuring (F-2): balanced scan binds nested
@@ -473,7 +462,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 			const dynMutRe =
 				mutatorVars.length > 0
 					? new RegExp(
-							`^\\s*([A-Za-z_$][\\w$]*)(?:\\s*(?:\\?\\.)?\\s*(?:\\.[\\w$]+|\\[[^\\]]+\\]))*?\\s*(?:\\?\\.\\s*)?\\[\\s*(?:${mutatorVars.join("|")})\\s*\\]\\s*(?:\\?\\.\\s*)?\\(([\\s\\S]*)$`,
+							`^\\s*([A-Za-z_$][\\w$]*)${MEMBER_STEP}*?\\s*(?:\\?\\.\\s*)?\\[\\s*(?:${mutatorVars.join("|")})\\s*\\]\\s*(?:\\?\\.\\s*)?\\(([\\s\\S]*)$`,
 						)
 					: undefined;
 			// F-3: extracted/bound mutators (`const p=a['push'].bind(a); p(x)`,
@@ -607,7 +596,8 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 				if (!changed) break;
 			}
 			const mutTainted = (args: string): boolean =>
-				(args.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id)) || callRe.test(args);
+				(args.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id)) ||
+				CALL_ANYWHERE.test(args);
 			// F-3: free variables (factory-closure mutators/aliases and
 			// string fragments bound outside this body) are unknown
 			// callees; a tainted call through one, or through a local
@@ -728,7 +718,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 				stmt = stmt.trim().replace(/^(?:[\s{(]+|await\s+)+/, "");
 				const mut =
 					stmt.match(
-						/^\s*([A-Za-z_$][\w$]*)(?:\s*(?:\?\.)?\s*(?:\.[\w$]+|\[[^\]]+\]))*?\s*(?:(?:\?\.\s*|\.\s*)(?:push|unshift|splice|add|addAll|set|append|insert|prepend|fill|sort|reverse|shift|pop|copyWithin|clear|delete|put|putAll|merge|extend|truncate|assign)|(?:\?\.\s*)?\[\s*['"`]\s*(?:push|unshift|splice|add|addAll|set|append|insert|prepend|fill|sort|reverse|shift|pop|copyWithin|clear|delete|put|putAll|merge|extend|truncate|assign)\s*['"`]\s*\])\s*(?:\?\.\s*)?\(([\s\S]*)$/,
+						/^\s*([A-Za-z_$][\w$]*)(?:\s*(?:\?\.\s*)?(?:\.[\w$]+|\[[^\]]+\]))*?\s*(?:(?:\?\.\s*|\.\s*)(?:push|unshift|splice|add|addAll|set|append|insert|prepend|fill|sort|reverse|shift|pop|copyWithin|clear|delete|put|putAll|merge|extend|truncate|assign)|(?:\?\.\s*)?\[\s*['"`]\s*(?:push|unshift|splice|add|addAll|set|append|insert|prepend|fill|sort|reverse|shift|pop|copyWithin|clear|delete|put|putAll|merge|extend|truncate|assign)\s*['"`]\s*\])\s*(?:\?\.\s*)?\(([\s\S]*)$/,
 					) ?? (dynMutRe ? stmt.match(dynMutRe) : null);
 				if (mut) {
 					const args = mut[2] as string;
@@ -738,32 +728,30 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 					}
 					continue;
 				}
-				const dynStrM = stmt.match(
-					/^\s*([A-Za-z_$][\w$]*)(?:\s*(?:\?\.)?\s*(?:\.[\w$]+|\[[^\]]+\]))*?\s*(?:\?\.\s*)?\[\s*((?:'[^']*'|"[^"]*"|`[^`]*`|[^\]'`])+)\s*\]\s*(?:\?\.\s*)?\(([\s\S]*)$/,
-				);
-				if (dynStrM) {
-					const name = evalStringConcat((dynStrM[2] as string).trim(), stringVars);
+				const computed = leadingComputedCall(stmt);
+				if (computed !== null) {
+					const name = evalStringConcat(computed.key, stringVars);
 					if (
 						name !== undefined &&
 						/^(?:push|unshift|splice|add|addAll|set|append|insert|prepend|fill|sort|reverse|shift|pop|copyWithin|clear|delete|put|putAll|merge|extend|truncate|assign)$/.test(
 							name,
 						) &&
-						mutTainted(dynStrM[3] as string)
+						mutTainted(computed.args)
 					) {
-						derived.add(dynStrM[1] as string);
+						derived.add(computed.receiver);
 						taintedMutation = true;
-					} else if (mutTainted(dynStrM[3] as string)) {
+					} else if (mutTainted(computed.args)) {
 						// F-3/F-7: computed name unresolvable in-body (bound
 						// outside) or a non-enumerated method name; any
 						// computed call with tainted args may mutate.
-						derived.add(dynStrM[1] as string);
+						derived.add(computed.receiver);
 						taintedMutation = true;
 					}
 					continue;
 				}
 				// F-2: Object.assign(receiver, ...tainted) mutates receiver like push.
 				const assignM = stmt.match(
-					/\bObject\s*\.\s*assign\s*\(\s*([A-Za-z_$][\w$]*)(?:\s*(?:\?\.)?\s*(?:\.[\w$]+|\[[^\]]+\]))*\s*,([\s\S]*)$/,
+					/\bObject\s*\.\s*assign\s*\(\s*([A-Za-z_$][\w$]*)(?:\s*(?:\?\.\s*)?(?:\.[\w$]+|\[[^\]]+\]))*\s*,([\s\S]*)$/,
 				);
 				if (assignM) {
 					if (mutTainted(assignM[2] as string)) {
@@ -822,7 +810,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 					continue;
 				}
 				const freeBindM = stmt.match(
-					/^\s*([A-Za-z_$][\w$]*)(?:\s*(?:\?\.)?\s*(?:\.[\w$]+|\[[^\]]+\]))*?\s*(?:\?\.\s*)?\.bind\s*\([^)]*\)\s*(?:\?\.\s*)?\(([\s\S]*)$/,
+					/^\s*([A-Za-z_$][\w$]*)(?:\s*(?:\?\.\s*)?(?:\.[\w$]+|\[[^\]]+\]))*?\s*(?:\?\.\s*)?\.bind\s*\([^)]*\)\s*(?:\?\.\s*)?\(([\s\S]*)$/,
 				);
 				if (
 					freeBindM &&
@@ -874,7 +862,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 				// block-initial extracted-mutator calls (`{ p(...) }`).
 				const enumM = stmt.match(
 					new RegExp(
-						`([A-Za-z_$][\\w$]*)(?:\\s*(?:\\?\\.)?\\s*(?:\\.[\\w$]+|\\[[^\\]]+\\]))*?\\s*(?:(?:\\?\\.\\s*|\\.\\s*)${MUT}|(?:\\?\\.\\s*)?\\[\\s*['"\`]\\s*${MUT}\\s*['"\`]\\s*\\])\\s*(?:\\?\\.\\s*)?\\(([\\s\\S]*)$`,
+						`([A-Za-z_$][\\w$]*)${MEMBER_STEP}*?\\s*(?:(?:\\?\\.\\s*|\\.\\s*)${MUT}|(?:\\?\\.\\s*)?\\[\\s*['"\`]\\s*${MUT}\\s*['"\`]\\s*\\])\\s*(?:\\?\\.\\s*)?\\(([\\s\\S]*)$`,
 					),
 				);
 				if (enumM && mutTainted(enumM[2] as string) && mut?.[1] !== enumM[1]) {
@@ -882,7 +870,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 					taintedMutation = true;
 				}
 				const methM = stmt.match(
-					/([A-Za-z_$][\w$]*)(?:\s*(?:\?\.)?\s*(?:\.[\w$]+|\[[^\]]+\]))*?\s*(?:\?\.\s*|\.\s*)([A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\(([\s\S]*)$/,
+					/([A-Za-z_$][\w$]*)(?:\s*(?:\?\.\s*)?(?:\.[\w$]+|\[[^\]]+\]))*?\s*(?:\?\.\s*|\.\s*)([A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\(([\s\S]*)$/,
 				);
 				if (
 					methM &&
@@ -924,7 +912,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 					taintedMutation = true;
 				}
 				const compM = stmt.match(
-					/([A-Za-z_$][\w$]*)(?:\s*(?:\?\.)?\s*(?:\.[\w$]+|\[[^\]]+\]))*?\s*\[\s*[^\]]+\]\s*(?:\?\.\s*)?\(([\s\S]*)$/,
+					/([A-Za-z_$][\w$]*)(?:\s*(?:\?\.\s*)?(?:\.[\w$]+|\[[^\]]+\]))*?\s*\[\s*[^\]]+\]\s*(?:\?\.\s*)?\(([\s\S]*)$/,
 				);
 				if (
 					compM &&
@@ -1088,9 +1076,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 			// picks fields off a backend result is still delegation.
 			const callTarget = expr.replace(/[\s}]+$/, "");
 			if (
-				(/^\(?\s*[\w$]+(?:\s*\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\])*\s*(?:\?\.\s*)?(?:\(|`)/.test(
-					callTarget,
-				) ||
+				(LEADING_CALL.test(callTarget) ||
 					/^\(+[^()]*\)+\s*(?:\[[^\]]+\]|\.[\w$]+)*\s*(?:\?\.\s*)?(?:\(|`)/.test(callTarget)) &&
 				(callTarget.endsWith(")") || callTarget.endsWith("`"))
 			)
@@ -1100,7 +1086,7 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 			// F-1: a call anywhere in the returned expression delegates,
 			// even when nested (ternary branch, `[await backend(x)][0]`,
 			// field pick, spread): the result still comes from that call.
-			if (callRe.test(expr)) return true;
+			if (CALL_ANYWHERE.test(expr)) return true;
 		}
 		return false;
 	} catch {
@@ -1108,8 +1094,19 @@ const isPureDelegatingFunction = (fn: object): boolean => {
 	}
 };
 
+const isPureDelegatingFunction = (fn: object): boolean => {
+	try {
+		// Own `toString` is attacker-controlled: read the real source via
+		// Function.prototype.toString so a benign-looking literal returned
+		// by an own toString cannot disguise a delegating wrapper (F-1).
+		return isPureDelegatingSource(Function.prototype.toString.call(fn));
+	} catch {
+		return true;
+	}
+};
+
 export const isPureDelegatingClassify = (fn: unknown): boolean =>
-	typeof fn === "function" && !genuineJevClassify.has(fn) && isPureDelegatingFunction(fn);
+	typeof fn === "function" && !isGenuineJevClassify(fn) && isPureDelegatingFunction(fn);
 
 const registeredProvenance = new WeakSet<object>();
 const provenanceBindings = new WeakMap<

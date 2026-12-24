@@ -21,12 +21,14 @@ export {
 	ClassifierChain,
 	createJevTierClassifier,
 	type ClassifierInput,
-	type JevAdapterEvent,
-	type JevDecide,
-	type JevDecideRequest,
-	type JevDecideResult,
 	type TierClassifier,
 } from "./classifier.ts";
+export type {
+	JevAdapterEvent,
+	JevDecide,
+	JevDecideRequest,
+	JevDecideResult,
+} from "./jev-adapter.ts";
 export { DEFAULT_ROUTER_CONFIG, DEFAULT_TIER_MODELS } from "./config.ts";
 export {
 	containsAny,

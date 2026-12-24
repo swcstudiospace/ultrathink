@@ -25,6 +25,25 @@ describe("ffi gate", () => {
 		expect(() => dlopen("/no/such/library.so", {})).not.toThrow("native code refused");
 	});
 
+	test("code that reaches the switch cannot take a refusal back", async () => {
+		const closed = await refuseFfi(refusal);
+		try {
+			const ffi = createRequire(import.meta.url)("bun:ffi") as Record<symbol, unknown>;
+			const gate = ffi[Symbol.for("ultrathink.trex.ffi-gate")] as {
+				refusal?: unknown;
+				arm: (other: () => never) => () => void;
+			};
+			expect(() => {
+				gate.refusal = undefined;
+			}).toThrow();
+			gate.arm(refusal)();
+			const { dlopen } = await import("bun:ffi");
+			expect(() => dlopen("libc.so.6", {})).toThrow("native code refused");
+		} finally {
+			closed.restore();
+		}
+	});
+
 	test("reports an import that came first and so holds the real functions", () => {
 		const script = `
 			await import("bun:ffi");

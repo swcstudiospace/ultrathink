@@ -7,7 +7,9 @@ import {
 	existsSync,
 	mkdtempSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
+	readlinkSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -144,6 +146,25 @@ describe("kb drift", () => {
 		expect(verification.actualSha256).not.toBe(verification.expectedSha256);
 		// The consumer-side check rejects the bundle; the pointer stays exactly as it was.
 		expect(readGenerationPointer(dir)).toEqual(before);
+	});
+
+	test("publishing leaves no connection open on a bundle", async () => {
+		const openBundles = (dir: string): string[] =>
+			readdirSync("/proc/self/fd").flatMap((fd) => {
+				try {
+					const target = readlinkSync(join("/proc/self/fd", fd));
+					return target.startsWith(join(dir, "generations")) ? [target] : [];
+				} catch {
+					return []; // The handle that listed the directory is gone by now.
+				}
+			});
+		const { dir } = await fixtureChain();
+		if (existsSync("/proc/self/fd")) expect(openBundles(dir)).toEqual([]);
+		// So a later writer is the last one out, and folds its own writes in.
+		const db = new Database(bundlePath(dir, 1));
+		db.run("UPDATE meta SET value = value");
+		db.close();
+		expect(existsSync(`${bundlePath(dir, 1)}-wal`)).toBe(false);
 	});
 
 	test("drift check is clean on a healthy chain, then flags counts + hash after a seeded wrong row", async () => {

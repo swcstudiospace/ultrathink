@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
 	existsSync,
@@ -9,6 +9,8 @@ import {
 	readFileSync,
 	realpathSync,
 	rmSync,
+	symlinkSync,
+	truncateSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -93,6 +95,11 @@ function states(artefact: TrexLoopArtefact): string[] {
 	return artefact.transitions.map((transition) => transition.to);
 }
 
+/** Why a run ended where it did, so a failing outcome assertion names its cause. */
+function why(artefact: TrexLoopArtefact): string {
+	return JSON.stringify({ transitions: artefact.transitions, errors: artefact.errors });
+}
+
 function expectWellFormedArtefact(artefact: TrexLoopArtefact): void {
 	expect(artefact.kind).toBe("trex-loop-run");
 	expect(artefact.advisory).toBe(true);
@@ -129,6 +136,53 @@ describe("F-45/F-46 fixer audit", () => {
 			rmSync(cwd, { recursive: true, force: true });
 		}
 	};
+	test("the finish digest of an honest fix matches a later digest of the same tree", () => {
+		const cwd = mkdtempSync(join(tmpdir(), "trex-finish-"));
+		try {
+			writeFileSync(join(cwd, "pay.ts"), "export const total = 1;");
+			expect(Bun.spawnSync(["git", "init", "-q"], { cwd }).exitCode).toBe(0);
+			// Its own process, as the driver is: the finish only mints a digest when no thread or
+			// timer has appeared since the loop first ran, which other suites in this one break.
+			const script = `
+				const here = ${JSON.stringify(import.meta.dir)};
+				await import(here + "/ffi-gate.ts");
+				const { writeFileSync } = await import("node:fs");
+				const loop = await import(here + "/loop.ts");
+				const cwd = ${JSON.stringify(cwd)};
+				const results = ${JSON.stringify([errorRun(), cleanRun()])};
+				let calls = 0;
+				let tick = Date.parse("2026-12-11T00:00:00.000Z");
+				const artefact = await loop.runTrexLoop({
+					config: ${JSON.stringify(config)},
+					repo: "acme/widgets",
+					cwd,
+					hostSecretValues: () => [],
+					now: () => (tick += 1_000),
+					runner: async () => results[Math.min(calls++, results.length - 1)],
+					fixer: async () => {
+						writeFileSync(cwd + "/pay.ts", "export const total = 2;");
+						return { patched: true, summary: "x" };
+					},
+				});
+				console.log(JSON.stringify({
+					why: JSON.stringify({ transitions: artefact.transitions, errors: artefact.errors }),
+					finish: loop.trexFinishTreeDigestFor(cwd),
+					later: await loop.trexTreeDigest(cwd),
+				}));
+				process.exit(0);
+			`;
+			const child = Bun.spawnSync([process.execPath, "-e", script]);
+			const out = child.stdout.toString().trim().split("\n").at(-1) ?? "";
+			expect(out, child.stderr.toString()).toStartWith("{");
+			const report = JSON.parse(out) as { why: string; finish?: string; later: string };
+			// The driver's own atime reset on .git/config once read as a fixer edit here.
+			expect(report.why).not.toContain(".git/config");
+			expect(report.finish, report.why).toBeDefined();
+			expect(report.finish).toBe(report.later);
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
+	}, 60_000);
 	test("F-45: build wiring edit is forbidden even with a clean recheck", async () => {
 		const artefact = await runFixerFile("build.sbt", "lazy val x = 1");
 		expect(artefact.outcome).toBe("UNRESOLVED");
@@ -204,6 +258,18 @@ describe("F-45/F-46 fixer audit", () => {
 });
 
 describe("trex full loop fixtures", () => {
+	// A checkout per test: a run that quarantines its checkout must not decide
+	// the outcome of every later test.
+	let checkout = "";
+	beforeEach(() => {
+		checkout = mkdtempSync(join(tmpdir(), "trex-loop-checkout-"));
+		mkdirSync(join(checkout, "src"));
+		writeFileSync(join(checkout, "src", "pay.ts"), "export const total = 1;\n");
+	});
+	afterEach(() => {
+		rmSync(checkout, { recursive: true, force: true });
+	});
+
 	test("a fixer session gives the driver every API back, and voids one that swapped a refusal out", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "trex-loop-giveback-"));
 		const names = ["spawn", "spawnSync", "$", "connect", "serve", "file", "write"] as const;
@@ -249,7 +315,7 @@ describe("trex full loop fixtures", () => {
 		const artefact = await runTrexLoop({
 			config,
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner,
 			fixer,
 			now: clock(),
@@ -350,7 +416,7 @@ describe("trex full loop fixtures", () => {
 			config,
 			repo: "acme/widgets",
 			prNumber: 7,
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner,
 			fixer,
 			codeblocks: (error) => (error.file === "src/pay.ts" ? "export const total = 1;" : ""),
@@ -391,7 +457,7 @@ describe("trex full loop fixtures", () => {
 			now: clock(),
 		});
 		expectWellFormedArtefact(artefact);
-		expect(artefact.outcome).toBe("NO_ERRORS");
+		expect(artefact.outcome, why(artefact)).toBe("NO_ERRORS");
 		expect(states(artefact)).toEqual(["SANDBOX_PREPARE", "RUNTIME_CHECK", "NO_ERRORS"]);
 		expect(calls()).toBe(1);
 		expect(artefact.roundsConsumed).toBe(0);
@@ -414,7 +480,7 @@ describe("trex full loop fixtures", () => {
 		const artefact = await runTrexLoop({
 			config,
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner,
 			fixer,
 			signal: controller.signal,
@@ -511,7 +577,7 @@ describe("trex full loop fixtures", () => {
 		const cleanArtefact = await runTrexLoop({
 			config,
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner: cleanSummary.runner,
 			now: clock(),
 		});
@@ -556,7 +622,7 @@ describe("trex full loop fixtures", () => {
 		const artefact = await runTrexLoop({
 			config,
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner,
 			now: clock(),
 		});
@@ -574,7 +640,7 @@ describe("trex full loop fixtures", () => {
 		const artefact = await runTrexLoop({
 			config,
 			repo: "acme/never-configured",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner,
 			now: clock(),
 		});
@@ -595,7 +661,7 @@ describe("trex full loop fixtures", () => {
 		const artefact = await runTrexLoop({
 			config,
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner,
 			fixer,
 			now: clock(),
@@ -630,7 +696,7 @@ describe("trex full loop fixtures", () => {
 		const artefact = await runTrexLoop({
 			config: { ...config, maxFixerRounds: 1 },
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner,
 			fixer: async () => ({ patched: true, summary: "patched" }),
 			now: clock(),
@@ -646,7 +712,7 @@ describe("trex full loop fixtures", () => {
 		const artefact = await runTrexLoop({
 			config,
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner,
 			fixer: async () => ({ patched: true, summary: "patched" }),
 			roundBudget: 0,
@@ -667,7 +733,7 @@ describe("trex full loop fixtures", () => {
 		const artefact = await runTrexLoop({
 			config,
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner,
 			roundBudget: 0,
 			now: clock(),
@@ -684,7 +750,7 @@ describe("trex full loop fixtures", () => {
 		const artefact = await runTrexLoop({
 			config,
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner,
 			roundBudget: 0,
 			now: clock(),
@@ -717,7 +783,7 @@ describe("trex full loop fixtures", () => {
 		const artefact = await runTrexLoop({
 			config: { ...config, mode: "gate" },
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner,
 			fixer: async () => ({ patched: true, summary: "patched" }),
 			now: clock(),
@@ -731,7 +797,7 @@ describe("trex full loop fixtures", () => {
 		const clean = await runTrexLoop({
 			config,
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner: scriptedRunner([
 				runResult({ exitCode: 0, stdout: "cannot find module mentioned in a log" }),
 			]).runner,
@@ -741,7 +807,7 @@ describe("trex full loop fixtures", () => {
 		const noFixer = await runTrexLoop({
 			config,
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner: scriptedRunner([errorRun()]).runner,
 			now: clock(),
 		});
@@ -749,7 +815,7 @@ describe("trex full loop fixtures", () => {
 		const throwing = await runTrexLoop({
 			config,
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner: scriptedRunner([errorRun()]).runner,
 			codeblocks: async () => {
 				throw new Error("boom");
@@ -771,7 +837,7 @@ describe("trex full loop fixtures", () => {
 		const artefact = await runTrexLoop({
 			config: { ...config, mode: "gate" },
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner,
 			fixer: async () => ({ patched: true, summary: "p" }),
 			now: clock(),
@@ -802,7 +868,7 @@ describe("trex full loop fixtures", () => {
 			const artefact = await runTrexLoop({
 				config,
 				repo: "acme/widgets",
-				cwd: process.cwd(),
+				cwd: checkout,
 				runner: scriptedRunner([errorRun(), cleanRun()]).runner,
 				fixer: async () => ({ patched: true, summary: "p", changedFiles: [file] }),
 				now: clock(),
@@ -815,7 +881,7 @@ describe("trex full loop fixtures", () => {
 		const sig = await runTrexLoop({
 			config: { ...config, mode: "gate" },
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner: scriptedRunner([runResult({ exitCode: null, signal: "SIGKILL" })]).runner,
 			roundBudget: 0,
 			now: clock(),
@@ -826,7 +892,7 @@ describe("trex full loop fixtures", () => {
 		const pat = await runTrexLoop({
 			config: { ...config, mode: "gate" },
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner: scriptedRunner([runResult({ exitCode: 1, stdout: "cannot find module 'x'" })]).runner,
 			roundBudget: 0,
 			now: clock(),
@@ -843,7 +909,7 @@ describe("trex full loop fixtures", () => {
 		const initial = await runTrexLoop({
 			config,
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner: boom,
 			now: clock(),
 		});
@@ -858,7 +924,7 @@ describe("trex full loop fixtures", () => {
 		const recheck = await runTrexLoop({
 			config: { ...config, mode: "gate" },
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner: flaky,
 			fixer: async () => ({ patched: true, summary: "p" }),
 			now: clock(),
@@ -898,7 +964,7 @@ describe("trex full loop fixtures", () => {
 		const artefact = await runTrexLoop({
 			config: { ...config, maxFixerRounds: 1 },
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner,
 			fixer: async () => ({ patched: true, summary: "p" }),
 			now: clock(),
@@ -914,7 +980,7 @@ describe("trex full loop fixtures", () => {
 		const artefact = await runTrexLoop({
 			config,
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner,
 			fixer: async () => ({ patched: true, summary: "p", changedFiles: ["src/pay.test.ts"] }),
 			now: clock(),
@@ -927,7 +993,7 @@ describe("trex full loop fixtures", () => {
 		const sig = await runTrexLoop({
 			config,
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner: scriptedRunner([runResult({ exitCode: 0, signal: "SIGTERM", stdout: "ok" })]).runner,
 			roundBudget: 0,
 			now: clock(),
@@ -936,7 +1002,7 @@ describe("trex full loop fixtures", () => {
 		const combined = await runTrexLoop({
 			config,
 			repo: "acme/widgets",
-			cwd: process.cwd(),
+			cwd: checkout,
 			runner: scriptedRunner([
 				runResult({ exitCode: 0, stdout: "x".repeat(40_000), stderr: "y".repeat(40_000) }),
 			]).runner,
@@ -1315,6 +1381,80 @@ describe("trex full loop fixtures", () => {
 			wf(join(outside, "keep.txt"), "tampered"); // same length class change inside the dir target
 			const after = await trexTreeDigest(dir);
 			expect(after).not.toBe(before);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+			rmSync(outside, { recursive: true, force: true });
+		}
+	});
+
+	test("an untouched link to a file in the checkout is not a write by the run", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "trex-loop-inner-link-"));
+		try {
+			// The shape of node_modules/.bin in every installed checkout.
+			mkdirSync(join(dir, "node_modules", ".bin"), { recursive: true });
+			mkdirSync(join(dir, "node_modules", "tool"));
+			writeFileSync(join(dir, "node_modules", "tool", "cli.js"), "console.log(1);");
+			symlinkSync("../tool/cli.js", join(dir, "node_modules", ".bin", "tool"));
+			symlinkSync("node_modules/tool/cli.js", join(dir, "cli.js"));
+			const run = (runner: TrexCommandRunner): Promise<TrexLoopArtefact> =>
+				runTrexLoop({ config, repo: "acme/widgets", cwd: dir, runner, now: clock() });
+
+			const untouched = await run(scriptedRunner([cleanRun()]).runner);
+			expect(untouched.outcome, why(untouched)).toBe("NO_ERRORS");
+			expect(untouched.hasUnrestoredPaths).toBe(false);
+
+			// The link still shows a write that goes through it.
+			const written = await run(async () => {
+				writeFileSync(join(dir, "cli.js"), "console.log(2);");
+				return cleanRun();
+			});
+			expect(written.outcome).toBe("UNRESOLVED");
+			expect(written.transitions.at(-1)?.detail).toContain("cli.js");
+			expect(readFileSync(join(dir, "node_modules", "tool", "cli.js"), "utf8")).toBe(
+				"console.log(1);",
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("a checkout with a normal install's weight of binaries can still end clean", async () => {
+		// Heavier than one 256 MiB file set; sparse, so only the spool copy costs time.
+		const tool = join(checkout, "node_modules", "tool");
+		mkdirSync(tool, { recursive: true });
+		for (const name of ["linter", "native"]) {
+			writeFileSync(join(tool, name), "");
+			truncateSync(join(tool, name), 130 * 1024 * 1024);
+		}
+		const artefact = await runTrexLoop({
+			config,
+			repo: "acme/widgets",
+			cwd: checkout,
+			runner: scriptedRunner([cleanRun()]).runner,
+			now: clock(),
+		});
+		expect(artefact.outcome, why(artefact)).toBe("NO_ERRORS");
+	});
+
+	test("trexTreeDigest separates same-size writes that land within one step of the file clock", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "trex-loop-step-"));
+		const outside = mkdtempSync(join(tmpdir(), "trex-outside-step-"));
+		try {
+			const inDir = join(outside, "tree", "keep.txt");
+			const alone = join(outside, "alone.txt");
+			mkdirSync(join(outside, "tree"));
+			symlinkSync(join(outside, "tree"), join(dir, "tree"));
+			symlinkSync(alone, join(dir, "alone.txt"));
+			writeFileSync(alone, "0000");
+			// One digest is quicker than a clock step, so without waiting the step out most rounds collide.
+			for (const target of [inDir, alone]) {
+				for (let round = 0; round < 20; round += 1) {
+					writeFileSync(target, `a${String(round).padStart(3, "0")}`);
+					const before = await trexTreeDigest(dir);
+					writeFileSync(target, `b${String(round).padStart(3, "0")}`);
+					expect(await trexTreeDigest(dir)).not.toBe(before);
+				}
+			}
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			rmSync(outside, { recursive: true, force: true });

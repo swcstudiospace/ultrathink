@@ -102,6 +102,7 @@ import {
 } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { escapeRegExp, fillExportStars, fillPathStar } from "../../pattern-text.ts";
 import { type ChildResult, runChild } from "../../resilience/child.ts";
 import {
 	SandboxError,
@@ -1502,13 +1503,32 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			return null;
 		};
 		/**
+		 * The part of `text` that runs, at its original offsets. Without a parser a
+		 * quote or comment mark inside a regular expression, JSX or a script header
+		 * can pass for a delimiter and hide the code after it, so a text where one
+		 * might is returned whole: quoted code then counts as code.
+		 */
+		const executablePart = (text: string): string => {
+			if (/<\/|\/>|<>|<!--|--!?>/.test(text) || /^#!.*(?:['"`]|\/\*)/.test(text)) return text;
+			const code = stripCodeForScan(text);
+			const delimiter = text.includes("${") ? /['"`{}]|\/[/*]/ : /['"`]|\/[/*]/;
+			// A slash left in the code divides or opens a regular expression, which ends on its own line.
+			const expression = /(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/[\\\n])+(?=\/)/y;
+			for (let at = code.indexOf("/"); at >= 0; at = code.indexOf("/", at + 1)) {
+				expression.lastIndex = at + 1;
+				const body = expression.exec(text);
+				if (body && delimiter.test(body[0])) return text;
+			}
+			return code;
+		};
+		/**
 		 * Module loads in `text` whose target must be pinned: each literal target,
 		 * or null for one that no literal names. Calls are located in the code
 		 * alone, so a load quoted in a string or a comment is not one.
 		 */
 		const loadTargets = (text: string): (string | null)[] => {
 			const targets: (string | null)[] = [];
-			for (const call of stripCodeForScan(text).matchAll(/(?:require|import)\s*\(/g)) {
+			for (const call of executablePart(text).matchAll(/(?:require|import)\s*\(/g)) {
 				const args = callArguments(text, call.index + call[0].length);
 				if (args !== null && args.length === 0) continue;
 				targets.push(args === null ? null : joinLiteralExpr(args[0] as string));
@@ -1523,7 +1543,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const programs: (string | null)[] = [];
 			const channel =
 				/\b(?:execFileSync|execFile|spawnSync|spawn)\s*\(\s*[\w$]+\.execPath\s*,\s*\[/g;
-			for (const call of stripCodeForScan(text).matchAll(channel)) {
+			for (const call of executablePart(text).matchAll(channel)) {
 				const argv = callArguments(text, call.index + call[0].length);
 				if (argv === null) {
 					programs.push(null);
@@ -1598,12 +1618,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			)
 				return true;
 			for (const am of text.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*(?:require|import)\b/g)) {
-				if (
-					new RegExp(
-						`\\b${(am[1] as string).replace(/[.*+?^${"}"}()|[\]\\]/g, "\\$&")}\\s*\\(`,
-					).test(text)
-				)
-					return true;
+				if (new RegExp(`\\b${escapeRegExp(am[1] as string)}\\s*\\(`).test(text)) return true;
 			}
 			if (/\b([A-Za-z_$][\w$]*)\s*=\s*[^;\n]*\bcreateRequire\b/.test(text)) return true;
 			// F-50: process-spawning channels (Worker/fork/execFile/spawn/...)
@@ -1633,12 +1648,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					/\bimport\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s*['"](?:node:)?(?:child_process|worker_threads)['"]/g,
 				))
 					knownVars.add(km[1] as string);
-				const esc = (s: string): string => s.replace(/\$/g, "\\$&");
 				for (const v of knownVars) {
 					if (
 						new RegExp(
 							"\\b" +
-								esc(v) +
+								escapeRegExp(v) +
 								"\\s*\\.\\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\\s*\\(",
 						).test(text)
 					)
@@ -1646,7 +1660,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					if (
 						new RegExp(
 							"\\b" +
-								esc(v) +
+								escapeRegExp(v) +
 								"\\s*\\[\\s*['\"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['\"]\\s*\\]\\s*\\(",
 						).test(text0)
 					)
@@ -1659,8 +1673,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				)
 					return true;
 				const aliasInvoked = (alias: string): boolean =>
-					new RegExp("\\b" + esc(alias) + "\\s*\\(").test(text) ||
-					new RegExp("\\bnew\\s+" + esc(alias) + "\\b").test(text);
+					new RegExp("\\b" + escapeRegExp(alias) + "\\s*\\(").test(text) ||
+					new RegExp("\\bnew\\s+" + escapeRegExp(alias) + "\\b").test(text);
 				for (const am of text.matchAll(
 					/\b([A-Za-z_$][\w$]*)\s*=\s*[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*\s*\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec|eval|Function)\b/g,
 				))
@@ -2132,7 +2146,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							const star = best[0].indexOf("*");
 							const mid =
 								star < 0 ? "" : spec.slice(star, spec.length - (best[0].length - star - 1));
-							for (const t of best[1]) tryExpand(t.includes("*") ? t.replace("*", mid) : t);
+							for (const t of best[1]) tryExpand(fillPathStar(t, mid));
 						}
 					}
 					for (const base of bases) {
@@ -2200,7 +2214,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 											)
 									: [t];
 								// Simpler exact capture substitution:
-								if (t.includes("*") && capture.length > 0) candidates.push(t.replace("*", capture));
+								if (t.includes("*") && capture.length > 0)
+									candidates.push(fillExportStars(t, capture));
 								for (const cand of candidates) if (tryExpand(cand)) found = true;
 							}
 						}

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
+import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { postFindingLineComments } from "./finding-comments.ts";
 import { createLedger, parseLedgerFromComment, reconcileRound, type Finding } from "./findings.ts";
@@ -352,6 +353,31 @@ describe("runMuseCiReview", () => {
 				expect({ leaked, status: out.status }).toEqual({ leaked, status: "blocked" });
 				expect(pushed(calls)).toBe(false);
 			}
+		});
+
+		test("a credential encoded deeper than the whole-text rounds reach is never pushed", async () => {
+			const base64 = (text: string) => Buffer.from(text).toString("base64");
+			const hex = (text: string) => Buffer.from(text).toString("hex");
+			const steps = [hex, base64, hex, base64, hex, base64, hex, base64];
+			const buried = steps.reduce((text, encode) => encode(text), CREDENTIAL);
+			// Words that decode by accident: they used up the form cap, which ended the audit early.
+			const { calls, input } = fixWith(`const personal = [mirror, cursor, "${buried}"];`);
+			const out = await runMuseCiReview({ ...input, hostSecretValues: () => [CREDENTIAL] });
+			expect(out.status).toBe("blocked");
+			expect(pushed(calls)).toBe(false);
+		});
+
+		test("an honest fix is pushed from a host that holds many credentials", async () => {
+			const stored = Array.from({ length: 60 }, (_, i) =>
+				createHash("sha256").update(`stored ${i}`).digest("base64url").slice(0, 24),
+			);
+			const { calls, input } = fixWith("const personal = mirror(cursor.values);");
+			const out = await runMuseCiReview({
+				...input,
+				hostSecretValues: () => [CREDENTIAL, ...stored],
+			});
+			expect(out.status).toBe("armed");
+			expect(pushed(calls)).toBe(true);
 		});
 	});
 

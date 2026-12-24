@@ -1098,6 +1098,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				: isCorrelationId(corrFromXml)
 					? corrFromXml
 					: "";
+			const dependsOnOracle = (Array.isArray(node.dependsOn) ? node.dependsOn : [])
+				.filter((d): d is string => typeof d === "string")
+				.join(",");
 			const fields = norm(
 				[
 					node.id,
@@ -1106,9 +1109,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					renderedField(cleanNode.title),
 					node.degraded ? "true" : "",
 					questionOracle,
-					(Array.isArray(node.dependsOn) ? node.dependsOn : [])
-						.filter((d): d is string => typeof d === "string")
-						.join(","),
+					dependsOnOracle,
 					renderedField(cleanNode.thinking),
 					renderedField(cleanNode.conclusion),
 					// Rendered step titles are always in the oracle.
@@ -1129,9 +1130,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				renderedField(cleanNode.title),
 				node.degraded ? "true" : "",
 				questionOracle,
-				(Array.isArray(node.dependsOn) ? node.dependsOn : [])
-					.filter((d): d is string => typeof d === "string")
-					.join(","),
+				dependsOnOracle,
 				renderedField(cleanNode.thinking),
 				renderedField(cleanNode.conclusion),
 				...(nodes[nodeIndex]?.steps ?? []).map((s) => s.title),
@@ -1151,14 +1150,13 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			const subTexts = ["QUESTION", "DEPENDS_ON", "RATIONALE", "CONCLUSION"].flatMap((t) =>
 				xmlNamedSections(m[1] ?? "", t).map((s) => norm(s.body)),
 			);
-			subTexts.push(
-				norm(
-					(m[1] ?? "").replace(
-						/<(QUESTION|DEPENDS_ON|RATIONALE|CONCLUSION)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
-						" ",
-					),
+			const outsideSections = norm(
+				(m[1] ?? "").replace(
+					/<(QUESTION|DEPENDS_ON|RATIONALE|CONCLUSION)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+					" ",
 				),
 			);
+			subTexts.push(outsideSections);
 			const fieldTokens = new Set(fieldTokenList);
 			// F-34: require the whole sentence as a contiguous run in the rendered fields (in NODE xml order); per-token/per-bigram membership let bigrams seeded in separate fields validate a forged sentence no field contains.
 			const sentenceMismatch = (sent: string): boolean => {
@@ -1167,23 +1165,41 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			};
 			const tokensOf = (value: string): string[] =>
 				value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-			// Judge each section body on its own: a genuine node may hold a one-word
-			// question beside a one-word conclusion, and no field contains that pair.
-			const bodies = subTexts.map((body) =>
+			const sentencesOf = (body: string): string[] =>
 				body
 					.split(/(?<=[.!?])\s+/)
 					.map((sent) => sent.trim())
-					.filter(Boolean),
-			);
-			const sentences = bodies.flat();
-			// F-28: consecutive one-word fragments ("Cache. Rewrite. Ship. …") carry no in-sentence bigram and pass token-set membership when each token is seeded in some rendered field -- judge adjacent cross-fragment token pairs against the oracle bigrams so reassembled fragments cannot validate.
-			const crossFragmentMismatch = bodies.some((body) => {
-				const fragments = body
+					.filter(Boolean);
+			const sentences = subTexts.flatMap(sentencesOf);
+			// F-28: one-word fragments ("Cache. Rewrite. Ship. …") carry no bigram and pass token-set membership when each token is seeded in some rendered field, so the fragments of all sections are judged as one sequence. It must occur in one field, or each section must print only what this node's own field for that section prints: a genuine one-word question beside a one-word conclusion is in no single field.
+			const fragmentSequence = (bodies: readonly string[]): string[] =>
+				bodies
+					.flatMap(sentencesOf)
 					.map(tokensOf)
 					.filter((tokens) => tokens.length >= 1 && tokens.length <= 2)
 					.flat();
-				return fragments.length >= 2 && !tokensContainContiguousAny(fieldTokenLists, fragments);
-			});
+			const fragments = fragmentSequence(subTexts);
+			const printedByOwnSection = (): boolean =>
+				fragmentSequence([outsideSections]).length === 0 &&
+				(
+					[
+						["QUESTION", questionOracle],
+						["DEPENDS_ON", dependsOnOracle],
+						["RATIONALE", renderedField(cleanNode.thinking)],
+						["CONCLUSION", renderedField(cleanNode.conclusion)],
+					] as const
+				).every(([tag, own]) => {
+					const printed = fragmentSequence(
+						xmlNamedSections(m[1] ?? "", tag).map((s) => norm(s.body)),
+					);
+					return (
+						printed.length === 0 || tokensContainContiguous(fragmentSequence([norm(own)]), printed)
+					);
+				});
+			const crossFragmentMismatch =
+				fragments.length >= 2 &&
+				!tokensContainContiguousAny(fieldTokenLists, fragments) &&
+				!printedByOwnSection();
 			return (
 				openingMismatch ||
 				sentences.some((sent) => /[\p{L}]/u.test(sent) && sentenceMismatch(sent)) ||

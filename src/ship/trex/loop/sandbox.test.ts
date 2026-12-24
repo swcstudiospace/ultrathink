@@ -38,6 +38,17 @@ describe("trex sandbox bubblewrap containment", () => {
 		expect(args).toContain("--die-with-parent");
 		expect(args).toContain("--clearenv");
 		expect(args.slice(args.indexOf("--") + 1)).toEqual(["bun", "test"]);
+		const reported = buildTrexSandboxArgs(["bun", "test"], {
+			cwd: "/srv/checkout",
+			env: {},
+			reporter: ["/usr/bin/report", "--"],
+		});
+		expect(reported.slice(reported.indexOf("--") + 1)).toEqual([
+			"/usr/bin/report",
+			"--",
+			"bun",
+			"test",
+		]);
 		// F-31: only interpreter files are bound (their paths may sit under
 		// $HOME on CI runners, and ancestor --dir entries may name $HOME);
 		// no bind source may be $HOME itself or a credential path inside it.
@@ -442,6 +453,29 @@ describe("trex sandbox runner (real child processes)", () => {
 		});
 		expect(result.exitCode).toBeNull();
 		expect(result.signal).toBe("SIGTERM");
+	});
+
+	test("only a real signal death is reported: SIGKILL is, a forged report is not", async () => {
+		if (!HAS_BWRAP) return;
+		const runner = createSandboxRunner(baseConfig, pathEnv);
+		const killed = await runner(["bun", scriptFile('process.kill(process.pid, "SIGKILL")')], {
+			cwd: sandboxWorkDir,
+		});
+		expect(killed.exitCode).toBeNull();
+		expect(killed.signal).toBe("SIGKILL");
+		// The report pipe is not open in the command, so it has nothing to write to.
+		const forged = await runner(
+			[
+				"bun",
+				scriptFile(
+					'try { require("node:fs").writeSync(3, "15"); } catch { console.log("no pipe"); } process.exit(143);',
+				),
+			],
+			{ cwd: sandboxWorkDir },
+		);
+		expect(forged.exitCode).toBe(143);
+		expect(forged.signal).toBeFalsy();
+		expect(forged.stdout).toContain("no pipe");
 	});
 
 	test("F-51: a plain exit(137) is not rewritten as a SIGKILL", async () => {

@@ -22,6 +22,15 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
+import {
+	base32Decode,
+	base64Decode,
+	escapeDecode,
+	findDeepSecret,
+	hexDecode,
+	reverseText,
+	rot13,
+} from "./deep-decode.ts";
 import { postFindingLineComments } from "./finding-comments.ts";
 import {
 	applyDispositionMarkers,
@@ -2464,35 +2473,6 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				); // F-73 (round 3): audit host values down to length 1 like loop.ts -- a 1-3 char credential (exact/encoded/fragmented/XOR) must not be excluded from this last-gate audit
 				// F-75: also audit decoded/reversed/fragmented forms, not only added lines verbatim.
 				// F-71: decode over the audited (added+context) text, including rot13, base32, and single-byte-xor decimal sequences -- forms the previous added-only list missed.
-				const rot13 = (x: string): string =>
-					x.replace(/[a-zA-Z]/g, (c) =>
-						String.fromCharCode(
-							((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26) + (c <= "Z" ? 65 : 97),
-						),
-					);
-				// F-73: decode base32 runs of any length (>=2 chars = >=1 byte fragments), canonical re-encode + printable gate.
-				const b32dec = (x: string): string =>
-					x.replace(/[A-Za-z2-7]{2,}={0,6}/g, (m) => {
-						try {
-							const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-							const clean = m.replace(/=+$/, "").toUpperCase();
-							if (![0, 2, 4, 5, 7].includes(clean.length % 8)) return m;
-							let bits = "";
-							for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0");
-							let out = "";
-							for (let i = 0; i + 8 <= bits.length; i += 8)
-								out += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2));
-							if (out.length < 1 || !/^[\x20-\x7e]*$/.test(out)) return m;
-							let rb = "";
-							for (const b of Buffer.from(out, "utf8")) rb += b.toString(2).padStart(8, "0");
-							let re = "";
-							for (let i = 0; i < rb.length; i += 5)
-								re += alpha[Number.parseInt(rb.slice(i, i + 5).padEnd(5, "0"), 2)];
-							return re === clean ? out : m;
-						} catch {
-							return m;
-						}
-					});
 				const xorDec = (x: string): string =>
 					x
 						.replace(/(?:\b\d{1,3}\b[,\s]+){0,}\b\d{1,3}\b/g, (m) => {
@@ -2556,59 +2536,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 							}
 							return outs.length ? `${m}\n${outs.join("\n")}` : m;
 						}); // F-67/F-68(round4): repeating-key lengths 1..secret.length incl. kl==secret.length (one-time-pad) -- groups shorter than the secret are covered by xorHasSecret's token-stream kl<=L pass below
-				// F-68: decode \xNN, \uXXXX/\u{...}, fullwidth and hex HTML entities too -- forms the TREX loop audit decodes but this pre-push audit previously missed. F-69: keep forms as a list; tiling is checked per single form, never over the concatenation.
-				const chainDec = (y: string): string =>
-					y
-						.replace(/&#(\d+);/g, (_m, n) => {
-							try {
-								return String.fromCodePoint(Number(n));
-							} catch {
-								return _m;
-							}
-						})
-						.replace(/&#x([0-9a-fA-F]+);/gi, (_m, h) => {
-							try {
-								return String.fromCodePoint(Number.parseInt(h, 16));
-							} catch {
-								return _m;
-							}
-						})
-						.replace(/[\uFF01-\uFF5E\u3000]/g, (ch) =>
-							ch === "\u3000" ? " " : String.fromCodePoint((ch.codePointAt(0) as number) - 0xfee0),
-						)
-						.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16)))
-						.replace(/\\u\{([0-9a-fA-F]+)\}/g, (_m, h) => {
-							try {
-								return String.fromCodePoint(Number.parseInt(h, 16));
-							} catch {
-								return _m;
-							}
-						})
-						.replace(/\\u([0-9a-fA-F]{4})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16)))
-						.replace(/%([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16)));
-				const hexDec = (y: string): string =>
-					y.replace(/[0-9a-fA-F]{4,}/g, (m) =>
-						m.length % 2 ? m : Buffer.from(m, "hex").toString("utf8"),
-					);
-				const b64Dec = (y: string): string =>
-					y.replace(/[A-Za-z0-9+/=_-]{4,}/g, (m) => {
-						try {
-							const d = Buffer.from(m, "base64").toString("utf8");
-							return /^[\x20-\x7e]*$/.test(d) ? d : m;
-						} catch {
-							return m;
-						}
-					});
 				// F-69: composed decodings (hex-of-percent, base64-of-entity, chain-of-hex/b64 and second-order mixes) are separate forms, so a secret encoded in two layers is decoded fully, never left as an intermediate encoded form.
 				// F-69 (round 2): iterate decoding to a bounded fixpoint (like TREX decodeAuditText) so triple-nested hex/base64/percent/entity wrapping fully decodes instead of stopping at an intermediate encoded form; every intermediate is a checked form.
-				const revLines = (x: string): string =>
-					x
-						.split("\n")
-						.map((l) => [...l].reverse().join(""))
-						.join("\n");
+				const revLines = (x: string): string => x.split("\n").map(reverseText).join("\n");
 				const revLineOrder = (x: string): string => x.split("\n").reverse().join("\n"); // F-67 (round 3): reversed LINE order (suffix fragment first) -- distinct from revLines (chars within lines)
 				// F-74: async chunked decode on ONE shared deadline (passed in), yielding every chunk so heartbeat timers run; never three sequential sync deadlines.
-				// The number of distinct decodings grows about tenfold per round on ordinary text, so a form cap that reads as "incomplete" refuses every commit. The first two rounds always run in full (each step already chains up to three decoders, so they cover encodings nested several layers deep) and only the shared deadline can cut them short, which fails closed; later rounds are extra depth up to the cap.
+				// These whole-text variants serve the fragment checks below. They multiply about tenfold per round on ordinary text, so past the second round they stop at a cap. That cap leaves nothing unaudited: findDeepSecret follows every nesting of the same decoders to its end and refuses when it cannot.
 				const EXHAUSTIVE_DECODE_ROUNDS = 2;
 				const DEEP_DECODE_FORM_CAP = 96;
 				const mayDecodeDeeper = (round: number, formCount: number): boolean =>
@@ -2655,23 +2588,23 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 								}
 								if (!mayDecodeDeeper(i, chunkForms.length)) break;
 								for (const f of [
-									b64Dec(hexDec(chainDec(cur))),
-									chainDec(b64Dec(hexDec(cur))),
+									base64Decode(hexDecode(escapeDecode(cur))),
+									escapeDecode(base64Decode(hexDecode(cur))),
 									rot13(cur),
 									revLines(cur),
-									revLines(hexDec(cur)),
-									revLines(b64Dec(cur)),
+									revLines(hexDecode(cur)),
+									revLines(base64Decode(cur)),
 									revLines(rot13(cur)),
-									hexDec(revLines(cur)),
-									b64Dec(revLines(cur)),
+									hexDecode(revLines(cur)),
+									base64Decode(revLines(cur)),
 									rot13(revLines(cur)),
 									revLineOrder(cur), // F-67 (round 3): line-order-reversed form so suffix-first fragment publication decodes to forward order
-									rot13(hexDec(cur)),
-									rot13(b64Dec(cur)),
-									hexDec(rot13(cur)),
-									b64Dec(rot13(cur)),
-									b32dec(cur),
-									rot13(b32dec(cur)),
+									rot13(hexDecode(cur)),
+									rot13(base64Decode(cur)),
+									hexDecode(rot13(cur)),
+									base64Decode(rot13(cur)),
+									base32Decode(cur),
+									rot13(base32Decode(cur)),
 								]) {
 									if (!chunkSeen.has(f)) {
 										chunkSeen.add(f);
@@ -2688,7 +2621,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 								.split("\n")
 								.map((l) => [...l].reverse().join(""))
 								.join("\n"),
-							chainDec(chunk),
+							escapeDecode(chunk),
 						);
 						if (Date.now() > decodeDeadline) complete = false;
 						else chunkForms.push(xorDec(chunk));
@@ -2701,12 +2634,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						}
 						canonicalByChunk.push([
 							chunk,
-							hexDec(chunk),
-							b64Dec(chunk),
-							chainDec(chunk),
+							hexDecode(chunk),
+							base64Decode(chunk),
+							escapeDecode(chunk),
 							xorDec(chunk),
 							rot13(chunk),
-							b32dec(chunk),
+							base32Decode(chunk),
 							revLines(chunk),
 							revLineOrder(chunk),
 						]); // F-72/F-67 (round 3): fixed-order canonical forms per chunk (aligned), incl. reversed-line-order form
@@ -3081,7 +3014,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					return false;
 				};
 				const addedXorNums = xorTokenNums(audited);
-				let fragLeak75 = hostSecrets.length > 0 && !decodedAddedObj.complete; // F-69: partial decode fails closed
+				const deepVerdict = await findDeepSecret(
+					audited,
+					hostSecrets.filter((s) => !s.trim().startsWith("/")),
+					auditSharedDeadline,
+				);
+				let fragLeak75 =
+					hostSecrets.length > 0 && (!decodedAddedObj.complete || deepVerdict !== "clean"); // F-69: partial decode fails closed
 				if (!fragLeak75) {
 					for (const s of hostSecrets) {
 						const t = s.trim();
