@@ -23,6 +23,7 @@ import {
 	constants,
 	existsSync,
 	fstatSync,
+	linkSync,
 	mkdirSync,
 	openSync,
 	readdirSync,
@@ -36,7 +37,6 @@ import {
 	statSync,
 	type Stats,
 	writeFileSync,
-	writeSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { EmbedClient } from "./embed.ts";
@@ -2015,6 +2015,11 @@ export interface BuildUnifiedIndexResult {
 const GUARD_FILE = ".index-build.guard";
 /** Age past which an unguarded lock naming no pid belongs to a builder that died taking it. */
 const UNREADABLE_LOCK_STALE_MS = 60_000;
+/**
+ * No build runs this long, so an older lock from before the guard is left over
+ * even when its pid is in use: the number has been handed to another process.
+ */
+const UNGUARDED_LOCK_MAX_AGE_MS = 6 * 60 * 60_000;
 
 /** Best-effort lock content: who holds it, or "" when gone or unreadable. */
 function readLockHolder(lockPath: string): string {
@@ -2029,16 +2034,17 @@ function readLockHolder(lockPath: string): string {
  * True when the writer of an existing lock cannot still be building. The caller
  * holds the guard, so a lock marked with this very guard's inode was written by
  * a process that no longer holds it. Any other lock (from a build without the
- * guard, or under a guard file since replaced) is judged by its pid.
+ * guard, or under a guard file since replaced) is judged by its pid and age.
  */
 function isAbandonedBuildLock(lockPath: string, guardMark: string): boolean {
 	const holder = readLockHolder(lockPath);
 	if (holder.split(" ").includes(guardMark)) return true;
+	const written = statSync(lockPath, { throwIfNoEntry: false })?.mtimeMs;
+	if (written === undefined) return false;
+	const age = Date.now() - written;
 	const pid = /(?:^| )pid=([1-9]\d{0,8})(?= |$)/.exec(holder)?.[1];
-	if (pid === undefined) {
-		const written = statSync(lockPath, { throwIfNoEntry: false })?.mtimeMs;
-		return written !== undefined && Date.now() - written > UNREADABLE_LOCK_STALE_MS;
-	}
+	if (pid === undefined) return age > UNREADABLE_LOCK_STALE_MS;
+	if (age > UNGUARDED_LOCK_MAX_AGE_MS) return true;
 	// Every build in this process takes the guard, so an unmarked lock naming
 	// our pid was left by an earlier process that had the same number.
 	if (Number(pid) === process.pid) return true;
@@ -2049,6 +2055,20 @@ function isAbandonedBuildLock(lockPath: string, guardMark: string): boolean {
 		// EPERM means the process exists under another user; any other answer
 		// (no such process, impossible pid) proves there is no holder.
 		return !(error instanceof Error && "code" in error && error.code === "EPERM");
+	}
+}
+
+/**
+ * Creates the lock already holding its content, so no reader and no crash ever
+ * sees it half written. Fails with EEXIST when a lock is there.
+ */
+function publishBuildLock(lockPath: string, content: string): void {
+	const staged = `${lockPath}.${process.pid}.tmp`;
+	try {
+		writeFileSync(staged, `${content}\n`);
+		linkSync(staged, lockPath);
+	} finally {
+		rmSync(staged, { force: true });
 	}
 }
 
@@ -2068,6 +2088,9 @@ function takeBuildLock(dbPath: string, holder: string): () => void {
 	let content: string;
 	try {
 		guard.exec("PRAGMA busy_timeout = 0");
+		// In the rollback journal this takes the file lock at once, even on an
+		// empty file; the kill test in code-index.test.ts depends on it.
+		guard.exec("PRAGMA journal_mode = DELETE");
 		guard.exec("BEGIN EXCLUSIVE");
 		const guardMark = `guard=${statSync(guardPath).ino}`;
 		content = `${holder} ${guardMark}`;
@@ -2077,14 +2100,7 @@ function takeBuildLock(dbPath: string, holder: string): () => void {
 			);
 			rmSync(lockPath, { force: true });
 		}
-		const fd = openSync(lockPath, "wx");
-		try {
-			writeSync(fd, `${content}\n`);
-		} catch {
-			// Lock is held regardless; holder info is best-effort.
-		} finally {
-			closeSync(fd);
-		}
+		publishBuildLock(lockPath, content);
 	} catch (error) {
 		guard.close();
 		const code = error instanceof Error && "code" in error ? error.code : undefined;

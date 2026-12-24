@@ -6,6 +6,7 @@ import {
 	existsSync,
 	mkdtempSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
 	realpathSync,
 	rmSync,
@@ -636,19 +637,32 @@ describe("buildUnifiedIndex lock recovery", () => {
 		expect(existsSync(lockPath)).toBe(false);
 	});
 
-	test("refuses a legacy lock held by a live process, however old", async () => {
+	test("refuses a legacy lock a live process took recently", async () => {
 		const holder = Bun.spawn(["sleep", "30"]);
 		try {
-			const content = `pid=${holder.pid} startedAt=2000-01-01T00:00:00.000Z\n`;
+			const content = `pid=${holder.pid} startedAt=2026-12-06T00:00:00.000Z\n`;
 			const { root, dbPath, lockPath } = lockedIndex(content);
-			const old = new Date("2000-01-01T00:00:00.000Z");
-			utimesSync(lockPath, old, old);
 			await expect(build(root, dbPath)).rejects.toThrow("already in progress");
 			expect(readFileSync(lockPath, "utf8")).toBe(content);
 		} finally {
 			holder.kill();
 			await holder.exited;
 		}
+	});
+
+	test("clears a legacy lock too old for any build, even with its pid in use", async () => {
+		// Pid 1 is always alive: a reused pid must not hold the index for good.
+		const { root, dbPath, lockPath } = lockedIndex("pid=1 startedAt=2000-01-01T00:00:00.000Z\n");
+		const old = new Date(Date.now() - 7 * 60 * 60_000);
+		utimesSync(lockPath, old, old);
+		expect(await build(root, dbPath)).toBeGreaterThan(0);
+	});
+
+	test("leaves no staging file beside the lock", async () => {
+		const root = fixtureRoot();
+		const dbPath = join(root, ".ultrathink", "kb", "index.db");
+		await build(root, dbPath);
+		expect(readdirSync(dirname(dbPath)).filter((name) => name.includes(".lock"))).toEqual([]);
 	});
 
 	test("clears a lock written under the current guard even when its pid is in use again", async () => {
