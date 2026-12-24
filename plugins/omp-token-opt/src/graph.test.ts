@@ -603,9 +603,14 @@ describe("runGraphify options", () => {
 		try {
 			setGraphifyBinForTests(bin);
 			const result = await runGraphify(cwd, ["query", "capped"]);
-			expect(result.text).toBe(`${"x".repeat(8000)}\n[graphify: output truncated]`);
+			expect(result.text).toBe(`${"x".repeat(7971)}\n[graphify: output truncated]`);
+			expect(result.text.length).toBeLessThanOrEqual(8000);
 			expect(result.exitCode).toBe(0);
 			expect(result.cached).toBe(false);
+			// A truncated result is partial output, never a cached success: the identical query re-spawns.
+			const again = await runGraphify(cwd, ["query", "capped"]);
+			expect(again.cached).toBe(false);
+			expect(again.text).toBe(result.text);
 			expect(result.ms).toBeLessThan(10_000);
 			const pid = Number(readFileSync(pidFile, "utf8"));
 			expect(() => process.kill(pid, 0)).toThrow();

@@ -176,13 +176,19 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			expect(lastSnapshot(h)?.points).toEqual([]);
 		});
 
-		test("with omp's rtk extension present, an rtk-prefixed command is left to the host's own approval flow", async () => {
+		test("an rtk-prefixed command fails closed on every host even when the rtk extension is present on disk", async () => {
 			const cwd = tempDir("token-opt-contract-cwd-");
 			const h = mount({ askOnToolInputRewrite: false }, { rtkExtensionPresent: () => true });
 			const asking = mount({ askOnToolInputRewrite: true }, { rtkExtensionPresent: () => true });
+			// Filesystem presence cannot prove this session rewrote the call (stale install, or a
+			// user/model-typed `rtk recall ...`), so a cannot-ask host must still ask/block, never
+			// fall through under a generic `rtk *` allow rule.
 			for (const command of ["rtk git status", "rtk recall e60fd9212ef4"]) {
 				const event = { toolName: "bash", cwd, input: { command } };
-				expect(await h.emit("toolCall", event)).toBeUndefined();
+				expect(await h.emit("toolCall", event)).toEqual({
+					input: { command },
+					requiresApproval: true,
+				});
 				expect(await asking.emit("toolCall", event)).toEqual({
 					input: { command },
 					requiresApproval: true,

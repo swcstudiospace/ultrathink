@@ -190,8 +190,13 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 				handler({ sessionId: sessionIdFrom(event, ctx) });
 			pi.on("session_start", listener);
 			pi.on("session_switch", listener);
-			// /branch moves to a new session without a session_switch.
-			pi.on("session_branch", listener);
+			// /branch moves to a new session without a session_switch, but only a branch carrying a
+			// parseable session id is a full new-session start: sessionStart also clears the skim
+			// archive and resets the budget, so an unparseable branch event must leave both intact.
+			pi.on("session_branch", (event: unknown, ctx: unknown) => {
+				const sessionId = sessionIdFrom(event, ctx);
+				if (sessionId !== undefined) handler({ sessionId });
+			});
 		},
 		sessionCompact(handler) {
 			pi.on("session_compact", () => handler());

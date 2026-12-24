@@ -1384,10 +1384,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	): Promise<
 		{ command: string; requiresApproval: boolean } | { failed: true; dangerous?: boolean } | null
 	> {
-		// Already-rtk-prefixed calls fail closed (ask/block on the original), never pass through under an `rtk *` allow rule.
-		// With the host's rtk extension installed the prefix is its own rewrite of this call, so a cannot-ask host leaves it to the host's approval flow.
-		if (isRtkCommand(command))
-			return rtkExtensionPresent(cwd) ? { failed: true } : { failed: true, dangerous: true };
+		// Already-rtk-prefixed calls always fail closed (ask/block on the original), never pass through under an `rtk *` allow rule.
+		// A prefix on disk (`rtkExtensionPresent`) cannot prove this session's extension rewrote this call: it may be stale/not intercepting, or a user/model-typed `rtk recall ...`, so it must not downgrade the failure on a cannot-ask host.
+		if (isRtkCommand(command)) return { failed: true, dangerous: true };
 		// Suppressed/missing rewrites are not dangerous: a host that cannot ask gets no reply and its own approval flow sees the original (never blocked merely because rtk is absent/broken).
 		if (rtkExtensionPresent(cwd)) return { failed: true };
 		const bin = rtkBinary();
@@ -1922,7 +1921,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const cappedLines = normalized.split("\n").slice(0, 200).join("\n");
 				const shrunkSpan =
 					cappedLines.length > spanCap ? shrinkToolText(cappedLines, spanCap).text : cappedLines;
-				const capped = finalizeAlreadyNormalized(shrunkSpan, spanCap);
+				// shrinkToolText can return its input unchanged (e.g. editable-source/diff/hashline spans) and the finalize pass is a no-op when normalizeOutput is off, so enforce the cap directly: a long-line span must never bypass the tool-result cap just because it skips the tool_result pipeline.
+				const hardCapped = shrunkSpan.length > spanCap ? headTail(shrunkSpan, spanCap) : shrunkSpan;
+				const capped = finalizeAlreadyNormalized(hardCapped, spanCap);
 				// Book exactly once (F-2): repeated spans charge the emitted tokens through the same
 				// telescoping contract as tool results, so capNow() tiers actually tighten.
 				try {

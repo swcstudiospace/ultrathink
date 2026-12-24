@@ -301,6 +301,7 @@ export async function runGraphify(
 	const killer = new AbortController();
 	const timer = setTimeout(() => killer.abort(), TIMEOUT_MS);
 	let capped = false;
+	let stderrCapped = false;
 	const onAbort = () => killer.abort();
 	signal?.addEventListener("abort", onAbort, { once: true });
 	try {
@@ -316,18 +317,23 @@ export async function runGraphify(
 				capped = true;
 				killer.abort();
 			}),
-			readCapped(proc.stderr, CAP, () => killer.abort()),
+			readCapped(proc.stderr, CAP, () => {
+				stderrCapped = true;
+				killer.abort();
+			}),
 		]);
 		const exited = await proc.exited;
+		const capStopped = capped || stderrCapped;
 		// Stopping a child that filled the output cap is not a failed query.
-		const exitCode = capped && proc.signalCode !== null && !signal?.aborted ? 0 : exited;
+		const exitCode = capStopped && proc.signalCode !== null && !signal?.aborted ? 0 : exited;
 		const combined =
 			stderr.length > 0 ? `${stdout}${stdout.length > 0 ? "\n" : ""}${stderr}` : stdout;
-		const text =
-			!capped && combined.length <= CAP
-				? combined
-				: `${combined.slice(0, CAP)}\n[graphify: output truncated]`;
-		if (exitCode === 0 && useCache) {
+		const truncated = capStopped || combined.length > CAP;
+		const suffix = "\n[graphify: output truncated]";
+		const text = !truncated
+			? combined
+			: `${combined.slice(0, Math.max(0, CAP - suffix.length))}${suffix}`;
+		if (exitCode === 0 && useCache && !truncated) {
 			remember(key, text);
 			if (l2) writeL2(l2, key, text);
 		}

@@ -300,6 +300,26 @@ describe("tokenOpt", () => {
 			?.execute("2", { path: join(root, "kept.ts"), start: 1, end: 1 });
 		expect(miss?.content[0]?.text).not.toContain(secret);
 	});
+
+	test("read_span caps a huge single-line span at the tool-result cap", async () => {
+		useHome();
+		const { handlers, tools } = mount();
+		handlers.get("session_start")?.({ sessionId: "sess-span-cap" }, {});
+		const hugeLine = `diff --git a/src/a.ts b/src/a.ts ${"x".repeat(50_000)}`;
+		const body = `export function kept() {\n${hugeLine}\nexport function tail() {}\n`;
+		expect(body.length).toBeGreaterThan(12_000);
+		handlers.get("tool_result")?.({
+			toolName: "read",
+			input: { path: "src/huge.ts" },
+			content: [{ type: "text", text: body }],
+		});
+		const span = await tools
+			.get("read_span")
+			?.execute("1", { path: "src/huge.ts", start: 2, end: 2 });
+		const text = span?.content[0]?.text ?? "";
+		expect(text).toContain("diff --git");
+		expect(text.length).toBeLessThanOrEqual(6000 + 64);
+	});
 });
 
 describe("tokenOpt compact command", () => {
