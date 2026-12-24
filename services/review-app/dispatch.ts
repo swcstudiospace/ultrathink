@@ -475,7 +475,7 @@ export function createDispatchService(deps: DispatchDeps): {
 				{
 					state: "leased",
 					leaseOwner: owner,
-					leaseToken: job.leaseToken,
+					...(job.leaseToken != null ? { leaseToken: job.leaseToken } : {}),
 					now: now(),
 				},
 				{
@@ -514,7 +514,7 @@ export function createDispatchService(deps: DispatchDeps): {
 					{
 						state: "leased",
 						leaseOwner: owner,
-						leaseToken: job.leaseToken,
+						...(job.leaseToken != null ? { leaseToken: job.leaseToken } : {}),
 						now: now(),
 					},
 					{
@@ -808,8 +808,10 @@ export function createDispatchService(deps: DispatchDeps): {
 
 	const leaseTokens = new Map<string, string | null>();
 	function holdsLease(jobId: string): boolean {
-		if (!leaseTokens.has(jobId)) return false;
-		return deps.store.heartbeatJob(jobId, owner, DISPATCH_LEASE_MS, now(), leaseTokens.get(jobId));
+		const token = leaseTokens.get(jobId);
+		return token != null
+			? deps.store.heartbeatJob(jobId, owner, DISPATCH_LEASE_MS, now(), token)
+			: deps.store.heartbeatJob(jobId, owner, DISPATCH_LEASE_MS, now());
 	}
 
 	function requireLease(jobId: string): void {
@@ -1047,7 +1049,7 @@ export function createDispatchService(deps: DispatchDeps): {
 					{
 						state: "leased",
 						leaseOwner: owner,
-						leaseToken: job.leaseToken,
+						...(job.leaseToken != null ? { leaseToken: job.leaseToken } : {}),
 						now: now(),
 					},
 					{
@@ -1064,21 +1066,13 @@ export function createDispatchService(deps: DispatchDeps): {
 			return "published";
 		} catch (error) {
 			const current = deps.store.getJob(job.id);
-			const tokenHeld =
+			const stillHolds =
 				current !== null &&
 				current.state === "leased" &&
 				current.leaseOwner === owner &&
-				current.leaseToken === (job.leaseToken ?? null);
-			let stillHolds = tokenHeld && (current.leaseExpiresAt ?? 0) > now();
-			let revived = false;
-			if (tokenHeld && !stillHolds) {
-				// The lease merely expired and nobody reclaimed it: renew it so the
-				// retry below transitions the job with its backoff hold instead of
-				// leaving it leased-expired and immediately reclaimable.
-				revived = deps.store.heartbeatJob(job.id, owner, DISPATCH_LEASE_MS, now(), job.leaseToken ?? null);
-				stillHolds = revived;
-			}
-			if (!stillHolds || (error instanceof LeaseLostError && !revived)) {
+				(job.leaseToken == null || current.leaseToken === job.leaseToken) &&
+				(current.leaseExpiresAt ?? 0) > now();
+			if (error instanceof LeaseLostError || !stillHolds) {
 				return abandon(job, scorePublished ? undefined : checkRunId);
 			}
 			if (job.attempts < MAX_DISPATCH_ATTEMPTS) {
@@ -1088,7 +1082,7 @@ export function createDispatchService(deps: DispatchDeps): {
 					{
 						state: "leased",
 						leaseOwner: owner,
-						leaseToken: job.leaseToken,
+						...(job.leaseToken != null ? { leaseToken: job.leaseToken } : {}),
 						now: failedAt,
 					},
 					"reviewing",
@@ -1107,7 +1101,7 @@ export function createDispatchService(deps: DispatchDeps): {
 				{
 					state: "leased",
 					leaseOwner: owner,
-					leaseToken: job.leaseToken,
+					...(job.leaseToken != null ? { leaseToken: job.leaseToken } : {}),
 					now: now(),
 				},
 				"needs_human",
@@ -1122,7 +1116,6 @@ export function createDispatchService(deps: DispatchDeps): {
 			return "terminal";
 		} finally {
 			clearInterval(heartbeat);
-			leaseTokens.delete(job.id);
 			checkout?.cleanup();
 		}
 	}

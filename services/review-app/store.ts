@@ -739,7 +739,7 @@ function createStore(db: Database): ReviewStore {
 	);
 	const claimJobRow = db.query(
 		`UPDATE review_jobs SET state = 'leased', lease_owner = ?, lease_token = ?, lease_expires_at = ?,
-			attempts = CASE WHEN attempt_stage = ? THEN attempts + 1 ELSE 1 END, attempt_stage = ?,
+			attempts = CASE WHEN attempt_stage = ? OR attempt_stage IS NULL THEN attempts + 1 ELSE 1 END, attempt_stage = ?,
 			held_until = NULL, updated_at = ?
 		 WHERE id = ?`,
 	);
@@ -749,7 +749,7 @@ function createStore(db: Database): ReviewStore {
 	);
 	const heartbeatJobTokenRow = db.query(
 		`UPDATE review_jobs SET lease_expires_at = ?, updated_at = ?
-		 WHERE id = ? AND state = 'leased' AND lease_owner = ? AND lease_token IS ?`,
+		 WHERE id = ? AND state = 'leased' AND lease_owner = ? AND lease_token = ?`,
 	);
 	const transitionJobRow = db.query(
 		`UPDATE review_jobs SET state = ?, terminal_reason = ?, lease_owner = NULL, lease_token = NULL,
@@ -1165,9 +1165,6 @@ function createStore(db: Database): ReviewStore {
 					if (condition.leaseOwner !== undefined && row.lease_owner !== condition.leaseOwner) {
 						return false;
 					}
-					if (condition.leaseOwner !== undefined) {
-						if (row.lease_expires_at === null || row.lease_expires_at <= (condition.now ?? opts.now)) return false;
-					}
 					if (condition.leaseToken !== undefined) {
 						if (row.lease_token !== condition.leaseToken) return false;
 						if (row.lease_expires_at === null || row.lease_expires_at <= (condition.now ?? opts.now)) return false;
@@ -1218,9 +1215,6 @@ function createStore(db: Database): ReviewStore {
 					if (!row || row.state !== condition.state) return false;
 					if (condition.leaseOwner !== undefined && row.lease_owner !== condition.leaseOwner) {
 						return false;
-					}
-					if (condition.leaseOwner !== undefined) {
-						if (row.lease_expires_at === null || row.lease_expires_at <= (condition.now ?? opts.now)) return false;
 					}
 					if (condition.leaseToken !== undefined) {
 						if (row.lease_token !== condition.leaseToken) return false;

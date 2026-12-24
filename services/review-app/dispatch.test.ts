@@ -340,19 +340,6 @@ describe("dispatch lease", () => {
 		}
 	});
 
-	test("a merely expired lease requeues with a retry hold instead of abandoning", async () => {
-		const { store, service, jobId } = leaseFixture(async (_s, _id, clock) => {
-			clock.now = 2_000_000;
-			throw new Error("worker down");
-		});
-		try {
-			expect(await service.runOnce(1)).toMatchObject({ claimed: 1, requeued: 1 });
-			expect(store.getJob(jobId)).toMatchObject({ state: "reviewing", heldUntil: 2_060_000 });
-		} finally {
-			store.close();
-		}
-	});
-
 	test("a job superseded mid-review publishes no score and stays superseded", async () => {
 		const { store, service, jobId, calls } = leaseFixture(async (s) => {
 			s.enqueueJob(

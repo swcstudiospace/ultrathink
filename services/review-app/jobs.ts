@@ -170,7 +170,7 @@ export function createIngestionService(deps: IngestionDeps): {
 					{
 						state: "leased",
 						leaseOwner: owner,
-						leaseToken: job.leaseToken,
+						...(job.leaseToken != null ? { leaseToken: job.leaseToken } : {}),
 						now: at,
 					},
 					"queued",

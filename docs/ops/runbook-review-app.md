@@ -209,8 +209,8 @@ write no review JSON). The queue drains after reset without operator
 replay; confirm `jobsQueued` falls and new check runs publish.
 
 A requeued job is held (`review_jobs.held_until`) for 1, 2, 4 and 8
-minutes, or longer when GitHub sends a retry hint (the hint is capped
-at 15 minutes), before the next claim. Ingestion, dispatch and merge each count attempts separately; the
+minutes, or longer when GitHub sends a retry hint, before the next
+claim. Ingestion, dispatch and merge each count attempts separately; the
 fifth failed ingestion or dispatch attempt ends `needs_human`.
 
 ## 6. Alert table
