@@ -163,6 +163,8 @@ export type AuditVerification =
 			 */
 			brokenAt: number;
 			reason: string;
+			/** Set when a file or the directory could not be read. */
+			io?: true;
 	  };
 
 export interface AuditLog {
@@ -490,9 +492,9 @@ function findBoundaryRecord(
 	throughSeq: number,
 	throughHash: string,
 	pin: ReadPin | undefined,
-): { fields?: Record<string, unknown>; failure?: string } {
+): { fields?: Record<string, unknown>; failure?: Exclude<ScanStep, { kind: "ok" }> } {
 	const found: { fields?: Record<string, unknown> } = {};
-	let failure: string | undefined;
+	let failure: Exclude<ScanStep, { kind: "ok" }> | undefined;
 	for (const file of files) {
 		const step = eachLine(
 			file,
@@ -513,7 +515,7 @@ function findBoundaryRecord(
 			},
 			pin?.path === file ? pin.bytes : undefined,
 		);
-		if (step.kind !== "ok" && failure === undefined) failure = step.reason;
+		if (step.kind !== "ok" && failure === undefined) failure = step;
 	}
 	return found.fields !== undefined ? { fields: found.fields } : { failure };
 }
@@ -589,7 +591,8 @@ function resolvePrunedPrefix(
 					ok: false,
 					records: 0,
 					brokenAt: 0,
-					reason: `cannot verify the records before seq ${head.seq}: ${found.failure}`,
+					reason: `cannot verify the records before seq ${head.seq}: ${found.failure.reason}`,
+					...(found.failure.kind === "io" ? { io: true as const } : {}),
 				},
 			};
 		}
@@ -676,7 +679,7 @@ function scanChain(path: string, fs: AuditFs, options: ScanOptions = {}): ChainS
 	// A directory that cannot be listed is a read failure, not an empty chain: the scan fails closed without reading a file.
 	if (listingError !== undefined) {
 		const reason = `cannot list the audit directory: ${listingError}`;
-		return finish({ ok: false, records: 0, brokenAt: 0, reason }, path);
+		return finish({ ok: false, records: 0, brokenAt: 0, reason, io: true }, path);
 	}
 
 	// Checks one line at its place in the chain. Returns the reason it fails, or its seq, timestamp and hash.
@@ -769,7 +772,10 @@ function scanChain(path: string, fs: AuditFs, options: ScanOptions = {}): ChainS
 		const step = scanFile(file);
 		if (halt !== undefined) return finish(halt, file);
 		if (step.kind === "io")
-			return finish({ ok: false, records: count, brokenAt: 0, reason: step.reason }, file);
+			return finish(
+				{ ok: false, records: count, brokenAt: 0, reason: step.reason, io: true },
+				file,
+			);
 		if (step.kind === "broken")
 			return finish(
 				{ ok: false, records: count, brokenAt: lastSeq + 1, reason: step.reason },

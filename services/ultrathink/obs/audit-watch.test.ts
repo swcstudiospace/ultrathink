@@ -576,6 +576,22 @@ describe("verifier failures", () => {
 		expect(alerts.map((alert) => alert.kind)).not.toContain("chain_broken");
 	});
 
+	test("a chain that could not be read is verifier_unavailable, and is read again on the next tick", async () => {
+		const h = harness();
+		h.world.disk = fp(120, 2_000);
+		h.world.outcome = { ok: false, records: 0, brokenAt: 0, reason: "cannot read: EIO", io: true };
+		await h.tickMany(2);
+		expect(h.alerts.map((alert) => [alert.kind, alert.severity])).toEqual([
+			["verifier_unavailable", "warn"],
+		]);
+		expect(h.world.scans).toBe(2);
+
+		// Without the I/O flag the same record number is a verdict: a pruned prefix that cannot be verified.
+		h.world.outcome = { ok: false, records: 0, brokenAt: 0, reason: "no valid frontier" };
+		await h.watch.tick();
+		expect(h.alerts.at(-1)).toMatchObject({ kind: "chain_broken", severity: "critical" });
+	});
+
 	test("a verified break after a verifier failure is chain_broken at critical severity", async () => {
 		const alerts: WatchAlert[] = [];
 		let reply: "throw" | ScanReply = "throw";

@@ -50,6 +50,7 @@ import {
 } from "./headless.ts";
 import { answerRequest, listPendingRequests, showRequest, startPlan } from "./journal.ts";
 import {
+	createPlanBackend,
 	type PlanBackend,
 	type PlanCallHooks,
 	PlanCompleterError,
@@ -2034,6 +2035,7 @@ function fakeBackend(
 			return ready;
 		},
 		async complete(system, user, _signal, hooks?: PlanCallHooks) {
+			hooks?.beforeSend?.();
 			stages.push(stageOf(system));
 			caps.push(hooks?.maxOutputTokens);
 			if (behavior.failover !== undefined) hooks?.onFailover?.(behavior.failover);
@@ -2369,6 +2371,67 @@ const COUNT_BREAKER = {
 	minCalls: 1,
 	failureRate: 0,
 } as const;
+
+describe("headless planner: calls queued for a plan slot", () => {
+	/** The real plan backend with one slot over a scripted claude. */
+	function oneSlot(claude: ClaudeCompleter): PlanBackend {
+		return createPlanBackend({
+			model: "claude-haiku-5-5",
+			fallback: "none",
+			concurrency: 1,
+			timeoutMs: 0,
+			env: {},
+			claude: () => claude,
+		});
+	}
+
+	/** Tokens each ledger row still counts against the ceilings, rows that count nothing left out. */
+	const charged = (store: Store): number =>
+		(
+			store.db
+				.query(
+					"SELECT COUNT(*) AS n FROM token_ledger WHERE COALESCE(actual_tokens, reserved_tokens) > 0",
+				)
+				.get() as { n: number }
+		).n;
+
+	test("a cancelled plan charges only the calls that were sent", async () => {
+		const script = scriptedModel();
+		let sent = 0;
+		// The uplift and the graph answer; the first branch of the fan-out holds the only slot.
+		const planBackend = oneSlot((system, user, signal) => {
+			sent += 1;
+			if (sent <= 2) return Promise.resolve(script(system, user));
+			return aborted(signal ?? new AbortController().signal);
+		});
+		const h = setup({}, { completer: undefined, planBackend });
+		const sessionId = randomUUID();
+		await startRunning(h, sessionId);
+		await h.planner.cancel?.({ sessionId });
+		await flush();
+		expect(sent).toBe(3);
+		expect(charged(h.store)).toBe(3);
+	});
+
+	test("calls still queued when the breaker opens are not sent", async () => {
+		const script = scriptedModel();
+		let sent = 0;
+		const planBackend = oneSlot(async (system, user) => {
+			sent += 1;
+			if (sent <= 2) return script(system, user);
+			throw new PlanCompleterError("upstream", "unavailable");
+		});
+		const h = setup(
+			{},
+			{ completer: undefined, planBackend, breaker: createCircuitBreaker(COUNT_BREAKER) },
+		);
+		const sessionId = randomUUID();
+		await startRunning(h, sessionId);
+		await h.planner.result({ sessionId, waitSeconds: 30 });
+		expect(sent).toBe(3);
+		expect(charged(h.store)).toBe(3);
+	});
+});
 
 describe("headless planner: cancel, queue and drain", () => {
 	const owner: Admission = { principal: "owner", class: "owner" };

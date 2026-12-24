@@ -30,6 +30,8 @@ type ScanOutcome =
 			readonly records: number;
 			readonly brokenAt: number;
 			readonly reason: string;
+			/** The chain could not be read, so nothing was verified: not evidence of tampering. */
+			readonly io?: true;
 	  };
 
 /** A scan's verdict on the observed state, or `raced` when the chain changed under the scan and nothing can be concluded. */
@@ -37,8 +39,8 @@ export type ScanReply = ScanOutcome | "raced";
 
 /**
  * `chain_broken` and `head_mismatch` are tamper conditions (severity `critical`): the chain was verified and does not
- * match. `verifier_unavailable` (severity `warn`) says the verifier could not run, a timeout or a worker failure, so the
- * chain is unchecked rather than known to be broken.
+ * match. `verifier_unavailable` (severity `warn`) says the verifier could not run, a timeout, a worker failure or a read
+ * error, so the chain is unchecked rather than known to be broken.
  */
 export interface WatchAlert {
 	readonly kind: "chain_broken" | "head_mismatch" | "verifier_unavailable";
@@ -104,6 +106,12 @@ function sameFingerprint(a: Fingerprint | undefined, b: Fingerprint | undefined)
  * global seq once a prune has removed segments.
  */
 function judge(outcome: ScanOutcome, ack: Acknowledged): WatchAlert | undefined {
+	if (!outcome.ok && outcome.io)
+		return {
+			kind: "verifier_unavailable",
+			severity: "warn",
+			reason: `verifier could not read the chain: ${outcome.reason}`,
+		};
 	if (!outcome.ok)
 		return {
 			kind: "chain_broken",
@@ -179,6 +187,11 @@ export function createAuditWatch(options: AuditWatchOptions): AuditWatch {
 						// A full scan that was discarded is owed again, so the next tick that can start a scan runs it.
 						if (full) fullScanOwed = true;
 						return;
+					}
+					if (!reply.ok && reply.io) {
+						// Nothing was verified, so the next tick scans again, as after a failed scan.
+						if (full) fullScanOwed = true;
+						decided = undefined;
 					}
 					apply(judge(reply, ack));
 				},

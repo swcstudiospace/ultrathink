@@ -319,6 +319,24 @@ describe("layouts", () => {
 	});
 });
 
+describe("a config root that moves after install", () => {
+	test("uninstall and reinstall stay with the install when an earlier default appears", async () => {
+		const [base] = REGISTRY;
+		const runtimes = [{ ...base!, configRoot: { env: [], defaults: ["~/.first", "~/.second"] } }];
+		mkdirSync(join(home, ".second"));
+		const [installed] = await install({ runtimes });
+		expect(installed?.configRoot).toBe(join(home, ".second"));
+		mkdirSync(join(home, ".first"));
+
+		const [again] = await install({ runtimes });
+		expect(again?.configRoot).toBe(join(home, ".second"));
+		const [removed] = await uninstall({ runtimes });
+		expect(removed?.status).toBe("removed");
+		expect(snapshot(join(home, ".second"))).toEqual({});
+		expect(snapshot(join(home, ".first"))).toEqual({});
+	});
+});
+
 describe("selection", () => {
 	test("an unknown runtime is an error for every command", async () => {
 		for (const run of [installRuntime, uninstallRuntime, listRuntimes]) {

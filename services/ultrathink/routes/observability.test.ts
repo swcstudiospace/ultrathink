@@ -23,7 +23,8 @@ function failingBackend(error: PlanCompleterError): PlanBackend {
 	return {
 		label: "plan:claude-haiku-5-5",
 		ready: () => ({ ok: true }),
-		complete: async () => {
+		complete: async (_system, _user, _signal, hooks) => {
+			hooks?.beforeSend?.();
 			throw error;
 		},
 	};
@@ -191,10 +192,15 @@ describe("runtime-fed signals", () => {
 		const failing = failingBackend(new PlanCompleterError("upstream", "unavailable"));
 		const planBackend: PlanBackend = {
 			...failing,
-			complete: (...args) => {
-				backendCalls += 1;
-				return failing.complete(...args);
-			},
+			// A call counts when it is sent: the breaker may refuse one in `beforeSend`.
+			complete: (system, user, signal, hooks) =>
+				failing.complete(system, user, signal, {
+					...hooks,
+					beforeSend: () => {
+						hooks?.beforeSend?.();
+						backendCalls += 1;
+					},
+				}),
 		};
 		// Threshold 2 is reached by a plan's two sequential pre-fill calls (prompt uplift, then graph skeleton), before
 		// any node fill fans out into parallel ToT branches that all acquire breaker slots before one of them releases

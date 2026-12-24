@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Failover: a probe rejected for its request (such as HTTP 400) no longer keeps every later call on that candidate, so a recovered primary is tried again.
+- Flow evaluation: a timeout, network error or server error is no longer repeated as a repair, so it stays within `decisions.timeoutMs` and one retry.
+- Server planning: a call still waiting for a plan slot is charged nothing when the plan ends, and is not sent if the circuit breaker has opened meanwhile.
+- Server retention: a session's `sessions/<id>.xml` spec is removed together with its record, and orphaned specs are swept.
+- Audit watch: a chain that cannot be read raises a `verifier_unavailable` warning instead of a critical tamper alert.
+- MCP relay: a failed re-initialize is attempted again on the next request instead of leaving every later request without a session.
+- MCP relay: each request in a batch now gets an error reply when the upstream fails.
+- Codex install: the hook command is quoted, so a clone path with spaces or shell characters works.
+- Uninstall and reinstall find an existing install even after an earlier default config directory has appeared.
+
 ### Added
 	
 - OpenWiki in GitHub Actions: every push to `main` rewrites the codebase wiki pages whose source files changed and publishes them on the `openwiki` branch, using the pinned Muse CLI. A run writes at most 30 pages (recently changed code first); `workflow_dispatch` takes a higher `max_pages`. See `docs/openwiki.md`.

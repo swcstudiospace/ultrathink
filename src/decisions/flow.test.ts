@@ -109,6 +109,22 @@ describe("evaluateFlowOutput", () => {
 		expect(record.confidence).toBeNull();
 	});
 
+	test("a 503 is retried once inside one request budget, never repaired", async () => {
+		let calls = 0;
+		const record = await evaluateFlowOutput({
+			subject: "audit",
+			output: "audit text",
+			apiKey: "sk-test",
+			fetch: (async () => {
+				calls += 1;
+				return json({ error: { message: "unavailable" } }, 503);
+			}) as unknown as typeof fetch,
+		});
+		expect(calls).toBe(2);
+		expect(record.state).toBe("error");
+		expect(record.retryCount).toBe(0);
+	});
+
 	test("401 is terminal auth and does not invent a score", async () => {
 		let calls = 0;
 		const record = await evaluateFlowOutput({

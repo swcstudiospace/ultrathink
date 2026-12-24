@@ -169,7 +169,8 @@ function expandHome(value: string, home: string): string {
 }
 
 /**
- * Global scope: the first env var that is set, else the first default that exists, else the first default.
+ * Global scope: the first env var that is set, else the default that already holds an install, else the first default
+ * that exists, else the first default.
  * Local scope: the first workspace-relative default, resolved against the workspace; env vars never apply.
  */
 function resolveConfigRoot(
@@ -198,7 +199,11 @@ function resolveConfigRoot(
 	const globals = configRoot.defaults
 		.filter((candidate) => classify(candidate) === "global")
 		.map((candidate) => resolve(expandHome(candidate, ctx.home)));
-	const root = globals.find((candidate) => ctx.exists(candidate)) ?? globals[0];
+	// An install stays where it was written even after an earlier default appears.
+	const root =
+		globals.find((candidate) => ctx.exists(join(candidate, MANIFEST_DIR))) ??
+		globals.find((candidate) => ctx.exists(candidate)) ??
+		globals[0];
 	return root === undefined ? fail(`${id} declares no global config root`) : { ok: true, root };
 }
 
