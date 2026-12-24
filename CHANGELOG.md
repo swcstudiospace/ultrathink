@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The planner no longer deletes ordinary engineering sentences as selector steering: "because two ..." or "standalone branch" no longer read as spelled-out picks, and verbs such as skip, ignore, override, return, use and wins only count when the sentence names a candidate, the instructions or a pick number.
+- The planner no longer deletes ordinary engineering sentences as selector steering: "because two ..." or "standalone branch" no longer read as spelled-out picks, and verbs such as skip, ignore, override, return, use and wins only count when the sentence names a candidate, the instructions, a pick number or a definite governed object (evidence, safeguards, safety or verification); spelled-out steering split across runs is still caught.
 - Unrelated test and removal conclusions in neighbouring plan nodes are no longer both emptied as a split directive.
 - A planner graph whose strings contain ``` now parses instead of falling back to the boilerplate graph.
 - A selector reply wrapped in a code fence is accepted, so the node keeps its branches.
