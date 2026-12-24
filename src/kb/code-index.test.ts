@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import * as fs from "node:fs";
 import {
 	existsSync,
 	mkdtempSync,
@@ -663,6 +664,57 @@ describe("buildUnifiedIndex lock recovery", () => {
 		symlinkSync(target, join(dirname(dbPath), ".index-build.guard"));
 		await expect(build(root, dbPath)).rejects.toThrow("is not a regular file");
 		expect(readFileSync(target, "utf8")).toBe("keep me");
+	});
+
+	test("does not open a guard swapped for a symlink after its type check", async () => {
+		const { root, dbPath } = indexPaths();
+		const target = join(root, "untouched.db");
+		writeFileSync(target, "");
+		const guardPath = join(dirname(dbPath), ".index-build.guard");
+		symlinkSync(target, guardPath);
+		// The check sees a regular file, as it would just before the swap.
+		const real = fs.lstatSync;
+		const lstat = spyOn(fs, "lstatSync").mockImplementation(((path: string, options?: never) =>
+			real(path === guardPath ? target : path, options)) as typeof fs.lstatSync);
+		try {
+			await expect(build(root, dbPath)).rejects.toThrow("cannot lock index guard");
+		} finally {
+			lstat.mockRestore();
+		}
+	});
+
+	test("builds under a symlinked index directory", async () => {
+		const { root, dbPath } = indexPaths();
+		const alias = join(root, "kb-alias");
+		symlinkSync(dirname(dbPath), alias);
+		expect(await build(root, join(alias, "index.db"))).toBeGreaterThan(0);
+	});
+
+	test("does not read a lock swapped for a symlink after its type check", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		const target = join(root, "private.txt");
+		writeFileSync(target, "not-for-logs");
+		symlinkSync(target, lockPath);
+		const holder = new Database(join(dirname(dbPath), ".index-build.guard"));
+		const real = fs.lstatSync;
+		const lstat = spyOn(fs, "lstatSync").mockImplementation(((path: string, options?: never) =>
+			real(path === lockPath ? target : path, options)) as typeof fs.lstatSync);
+		try {
+			holder.exec("BEGIN EXCLUSIVE");
+			const failure = await build(root, dbPath).catch((error: unknown) => String(error));
+			expect(failure).toContain("already in progress");
+			expect(failure).not.toContain("not-for-logs");
+		} finally {
+			lstat.mockRestore();
+			holder.close();
+		}
+	});
+
+	test("leaves a lock path it could not write and still finishes the build", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		mkdirSync(lockPath);
+		expect(await build(root, dbPath)).toBeGreaterThan(0);
+		expect(existsSync(lockPath)).toBe(true);
 	});
 
 	test("names the guard when it cannot be locked", async () => {

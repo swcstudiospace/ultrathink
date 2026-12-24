@@ -15,7 +15,12 @@
  * exclusive SQLite transaction on a guard file serializes builders. Embed failures propagate
  * as the client's typed errors, never converted or swallowed.
  */
-import { Database, type SQLQueryBindings, type Statement } from "bun:sqlite";
+import {
+	Database,
+	constants as sqliteConstants,
+	type SQLQueryBindings,
+	type Statement,
+} from "bun:sqlite";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -2017,12 +2022,22 @@ const GUARD_FILE = ".index-build.guard";
 
 /** Best-effort lock content: who holds it, or "" when there is no plain file to read. */
 function readLockHolder(lockPath: string): string {
+	let fd: number | undefined;
 	try {
 		// A symlink is not our note, and its target must not reach errors or logs.
 		if (!lstatSync(lockPath).isFile()) return "";
-		return readFileSync(lockPath, "utf8").trim().replace(/\s+/g, " ").slice(0, 200);
+		// The path can be swapped after that check: open without following a
+		// symlink or waiting on a pipe, then check the file actually opened.
+		fd = openSync(
+			lockPath,
+			constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+		);
+		if (!fstatSync(fd).isFile()) return "";
+		return readFileSync(fd, "utf8").trim().replace(/\s+/g, " ").slice(0, 200);
 	} catch {
 		return "";
+	} finally {
+		if (fd !== undefined) closeSync(fd);
 	}
 }
 
@@ -2043,14 +2058,22 @@ function takeBuildLock(dbPath: string, holder: string): () => void {
 	if (lstatSync(guardPath, { throwIfNoEntry: false })?.isFile() === false) {
 		throw new Error(`ultrathink-kb: index guard ${guardPath} is not a regular file; remove it`);
 	}
-	const guard = new Database(guardPath);
+	let guard: Database | undefined;
 	try {
+		// NOFOLLOW covers a symlink planted after the check above. SQLite applies
+		// it to every component, so the directory is resolved first.
+		guard = new Database(
+			join(repoRealpathSync(dirname(dbPath)), GUARD_FILE),
+			sqliteConstants.SQLITE_OPEN_READWRITE |
+				sqliteConstants.SQLITE_OPEN_CREATE |
+				sqliteConstants.SQLITE_OPEN_NOFOLLOW,
+		);
 		guard.exec("PRAGMA busy_timeout = 0");
 		// A new file is in the rollback journal, where this takes the file lock at
 		// once; the kill test in code-index.test.ts depends on it.
 		guard.exec("BEGIN EXCLUSIVE");
 	} catch (error) {
-		guard.close();
+		guard?.close();
 		const code = error instanceof Error && "code" in error ? String(error.code) : "";
 		// Extended codes (SQLITE_BUSY_RECOVERY and so on) are a held lock too.
 		if (code.startsWith("SQLITE_BUSY")) {
@@ -2066,10 +2089,12 @@ function takeBuildLock(dbPath: string, holder: string): () => void {
 			`ultrathink-kb: replacing leftover index lock ${lockPath} (${readLockHolder(lockPath) || "no holder recorded"})\n`,
 		);
 	}
+	let recorded = false;
 	try {
 		// Remove first, then create exclusively: never write through a symlink.
 		rmSync(lockPath, { force: true });
 		writeFileSync(lockPath, `${holder}\n`, { flag: "wx" });
+		recorded = true;
 	} catch (error) {
 		// The note is for people; the guard is already held.
 		process.stderr.write(
@@ -2078,7 +2103,8 @@ function takeBuildLock(dbPath: string, holder: string): () => void {
 	}
 	return () => {
 		try {
-			rmSync(lockPath, { force: true });
+			// Only our own note: anything else at that path is not ours to remove.
+			if (recorded) rmSync(lockPath, { force: true });
 		} finally {
 			guard.close();
 		}
