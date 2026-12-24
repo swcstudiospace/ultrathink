@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- A spent OAuth refresh token presented again now revokes its grant for as long as the grant lives, not only for five minutes. Refresh tokens issued before this change keep the old five-minute window until rotated once.
+- A spent OAuth refresh token presented again now revokes its grant for as long as the grant lives, not only for five minutes, as long as it is one of the last 720 rotated out of that grant. Tokens rotated out before this change keep the old five-minute window.
 - The mTLS listener answers 400 to a request path containing a backslash, which could slip past the proxy's route rules.
 - A Cookie header stuffed with session cookie copies now produces at most one security event.
 - A retried OAuth revocation no longer reports success while the revoked tokens are still in the state file.

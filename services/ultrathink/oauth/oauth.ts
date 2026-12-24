@@ -33,8 +33,10 @@ export const DEFAULT_REDIRECT_ORIGINS: readonly string[] = [
 
 const ACCESS_TTL_MS = 60 * 60 * 1000;
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-// A rotated refresh token stays on record only long enough to detect reuse.
+// A rotated refresh token keeps its record this long; after that only its digest on the grant detects reuse.
 const SPENT_REFRESH_TTL_MS = 5 * 60 * 1000;
+/** Spent refresh token digests kept per grant: 30 days of hourly rotation. The oldest is dropped first. */
+const MAX_SPENT_REFRESH_DIGESTS = 30 * 24;
 const CODE_TTL_MS = 60 * 1000;
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const SWEEP_INTERVAL_MS = 30 * 1000;
@@ -143,6 +145,8 @@ interface GrantRecord {
 	resource: string;
 	createdAt: number;
 	lastUsedAt?: number;
+	/** Digests of rotated-out refresh tokens, oldest first. */
+	spentRefresh?: string[];
 }
 
 interface CodeRecord {
@@ -920,8 +924,7 @@ export function createOAuth(options: OAuthOptions): OAuth {
 	): { body: Record<string, unknown>; undo: () => void } {
 		const t = now();
 		const access = secret("ut_at_");
-		// The grant id in the token lets a spent token be traced to its grant after its record is pruned.
-		const refresh = secret(`ut_rt_${grantId}.`);
+		const refresh = secret("ut_rt_");
 		const accessKey = digest(access);
 		const refreshKey = digest(refresh);
 		data.tokens[accessKey] = {
@@ -1246,13 +1249,13 @@ export function createOAuth(options: OAuthOptions): OAuth {
 	}
 
 	function refreshGrant(form: URLSearchParams, clientId: string): Response {
-		const presentedToken = form.get("refresh_token") ?? "";
-		const record = own(data.tokens, digest(presentedToken));
+		const key = digest(form.get("refresh_token") ?? "");
+		const record = own(data.tokens, key);
 		if (!record) {
-			// No record but a live grant of this client: the token was rotated out and its record pruned.
-			const grantId = /^ut_rt_([A-Za-z0-9_-]+)\./.exec(presentedToken)?.[1] ?? "";
-			if (own(data.grants, grantId)?.clientId === clientId)
-				return revokeReusedGrant(grantId, clientId);
+			// The record of a rotated-out token is pruned, but its grant still lists the digest.
+			for (const [grantId, grant] of Object.entries(data.grants))
+				if (grant.clientId === clientId && grant.spentRefresh?.includes(key))
+					return revokeReusedGrant(grantId, clientId);
 		}
 		if (!record || record.kind !== "refresh") return invalidGrant("The refresh token is unknown.");
 		if (record.clientId !== clientId)
@@ -1271,6 +1274,10 @@ export function createOAuth(options: OAuthOptions): OAuth {
 		record.used = true;
 		// Keep the spent token only for the reuse-detection window so prune() reclaims it.
 		record.expiresAt = Math.min(record.expiresAt, now() + SPENT_REFRESH_TTL_MS);
+		grant.spentRefresh ??= [];
+		const spent = grant.spentRefresh;
+		if (spent.length >= MAX_SPENT_REFRESH_DIGESTS) spent.shift();
+		spent.push(key);
 		const issued = issueTokens(
 			record.grantId,
 			record.clientId,
@@ -1283,6 +1290,7 @@ export function createOAuth(options: OAuthOptions): OAuth {
 			logger.error("refreshGrant: state save failed", { error: failureLabel(error) });
 			record.used = false;
 			record.expiresAt = previousExpiresAt;
+			spent.pop();
 			issued.undo();
 			return oauthError(500, "server_error", "OAuth state could not be saved.");
 		}

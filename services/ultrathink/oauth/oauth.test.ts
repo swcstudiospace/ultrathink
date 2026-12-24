@@ -2676,7 +2676,20 @@ describe("token lifecycle regressions", () => {
 		if (typeof access !== "string") throw new Error("token response has no access token");
 		h.clock.now += 6 * 60 * 1000;
 		// Any save prunes the spent record.
-		await registered(h);
+		const otherClientId = await registered(h);
+		// Neither a made-up token nor the spent one named by another client touches the grant.
+		for (const [refresh_token, client_id] of [
+			[`${tokens.refresh}x`, clientId],
+			[tokens.refresh, otherClientId],
+		] as const) {
+			const refused = await tokenCall(h, {
+				grant_type: "refresh_token",
+				refresh_token,
+				client_id,
+			});
+			expect(refused.status).toBe(400);
+		}
+		expect(h.oauth.verifyAccessToken(access)).toBe(true);
 		const replayed = await tokenCall(h, {
 			grant_type: "refresh_token",
 			refresh_token: tokens.refresh,
