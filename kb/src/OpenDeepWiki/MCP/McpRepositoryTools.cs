@@ -70,14 +70,20 @@ public class McpRepositoryTools
         // Language-fallback retry (mirrors McpGlobalTools.ReadDoc): legacy
         // repositories only have an "en" (etc.) variant, so an en-AU-equivalent
         // (or empty/any-language) request must not return an empty result when
-        // any variant exists; prefer the default variant, then report the
-        // actual code. Explicit non-en-AU requests keep the no-documentation error.
+        // any variant exists; prefer an en-AU-equivalent variant over a legacy
+        // default in another language, then the default (oldest first for a
+        // deterministic tiebreak), then report the actual code. Explicit
+        // non-en-AU requests keep the no-documentation error.
         if (branchLanguage == null &&
             (string.IsNullOrWhiteSpace(language) || WikiLanguageNames.IsEnAuEquivalent(language)))
         {
             branchLanguage = await context.BranchLanguages
                 .Where(bl => bl.RepositoryBranchId == branch.Id && !bl.IsDeleted)
-                .OrderByDescending(bl => bl.IsDefault)
+                .OrderByDescending(bl => bl.LanguageCode == "en" || bl.LanguageCode == "en-us" ||
+                                         bl.LanguageCode == "en-gb" || bl.LanguageCode == "en-au")
+                .ThenByDescending(bl => bl.IsDefault)
+                .ThenBy(bl => bl.CreatedAt)
+                .ThenBy(bl => bl.LanguageCode)
                 .FirstOrDefaultAsync(cancellationToken);
         }
 

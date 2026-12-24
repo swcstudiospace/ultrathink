@@ -435,12 +435,25 @@ public class McpGlobalTools
                     docFile.SourceFiles
                 });
 
+        var rows = await query.ToListAsync(cancellationToken);
+
+        // en-AU-equivalent requests (incl. the en-au default) must not miss
+        // legacy repositories that only have an "en"/"en-us"/"en-gb" variant:
+        // filter to the equivalence set first, and when no such variant
+        // exists at all, fall back to every language (mirrors ReadDoc).
+        // Explicit non-en-AU languages keep exact filtering.
         if (!string.IsNullOrWhiteSpace(language))
         {
-            query = query.Where(item => item.Language == language);
+            var isEnAuEquivalent = WikiLanguageNames.IsEnAuEquivalent(language);
+            var filteredRows = isEnAuEquivalent
+                ? rows.Where(row => WikiLanguageNames.IsEnAuEquivalent(row.Language)).ToList()
+                : rows.Where(row => string.Equals(row.Language, language, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (filteredRows.Count > 0 || !isEnAuEquivalent)
+            {
+                rows = filteredRows;
+            }
         }
 
-        var rows = await query.ToListAsync(cancellationToken);
         return rows
             .Select(row => new DocumentSearchRow(
                 row.RepositoryId,

@@ -250,6 +250,34 @@ public class McpGlobalToolsTests
         Assert.Contains("not found", root.GetProperty("message").GetString());
     }
 
+    [Fact]
+    public async Task Search_WithDefaultLanguage_ShouldFindLegacyEnOnlyRepository()
+    {
+        await using var context = TestDbContext.Create();
+        await SeedRepositoryAsync(
+            context,
+            "repo-camera",
+            "YD_HW/services",
+            "youdao-capture-frame",
+            "Camera capture service",
+            "en",
+            "CaptureFrame startup flow",
+            "capture/startup",
+            "CaptureFrame handles camera sensor frame initialization.");
+
+        using var repositoriesDocument = JsonDocument.Parse(
+            await McpGlobalTools.SearchRepositories(context, "camera sensor frame"));
+        var repositories = repositoriesDocument.RootElement.GetProperty("repositories");
+        Assert.True(repositories.GetArrayLength() > 0);
+        Assert.Equal("youdao-capture-frame", repositories[0].GetProperty("repo").GetString());
+
+        using var docsDocument = JsonDocument.Parse(
+            await McpGlobalTools.SearchDocs(context, "camera sensor frame"));
+        var results = docsDocument.RootElement.GetProperty("results");
+        Assert.True(results.GetArrayLength() > 0);
+        Assert.Equal("capture/startup", results[0].GetProperty("path").GetString());
+    }
+
     private static async Task SeedRepositoryAsync(
         TestDbContext context,
         string repositoryId,
