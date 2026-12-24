@@ -4,7 +4,7 @@
  * Pstack verification worker pool — swarm pool surface for pstack
  * verification subagents. Pure config and skill routing; never spawns or
  * queues. Skill paths resolve under an explicit `skillsDir`, defaulting to the
- * vendored `adapters/pstack/skills` tree — never a hardcoded home-dir path.
+ * vendored `adapters/pstack/skills` tree, never a hardcoded home-dir path.
  */
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -121,7 +121,7 @@ export function hasWorkbookFrame(skillsDir: string): boolean {
 
 /**
  * Pick one skill for a worker on `stage`: the stage's first skill present
- * on disk, else null. Null means no exact match — the caller refuses the
+ * on disk, else null. Null means no exact match, so the caller refuses the
  * work, never a silent fallback skill. Fail-closed on the
  * workbook frame too: when the poteto-mode frame (`SKILL.md` + `worker.md`)
  * is missing from the vendored skills dir (or `skillsDir` when given), no
