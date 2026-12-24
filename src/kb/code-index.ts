@@ -2105,8 +2105,18 @@ function takeBuildLock(dbPath: string, holder: string): () => void {
 		try {
 			// Only our own note: anything else at that path is not ours to remove.
 			if (recorded) rmSync(lockPath, { force: true });
+		} catch (error) {
+			// Release runs in a finally: a note left behind must not fail the build or hide its error.
+			process.stderr.write(
+				`ultrathink-kb: could not remove the index lock holder at ${lockPath}: ${error instanceof Error ? error.message : String(error)}\n`,
+			);
 		} finally {
-			guard.close();
+			try {
+				// close() may defer, so end the transaction that holds the lock first.
+				guard.exec("ROLLBACK");
+			} finally {
+				guard.close();
+			}
 		}
 	};
 }

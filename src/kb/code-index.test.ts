@@ -704,6 +704,8 @@ describe("buildUnifiedIndex lock recovery", () => {
 			const failure = await build(root, dbPath).catch((error: unknown) => String(error));
 			expect(failure).toContain("already in progress");
 			expect(failure).not.toContain("not-for-logs");
+			// Proves the stand-in was used, so the swap really got past the check.
+			expect(lstat).toHaveBeenCalledWith(lockPath);
 		} finally {
 			lstat.mockRestore();
 			holder.close();
@@ -715,6 +717,21 @@ describe("buildUnifiedIndex lock recovery", () => {
 		mkdirSync(lockPath);
 		expect(await build(root, dbPath)).toBeGreaterThan(0);
 		expect(existsSync(lockPath)).toBe(true);
+	});
+
+	test("finishes a build whose lock note cannot be removed", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		const inner = fakeEmbed();
+		const embed: EmbedClient = {
+			...inner,
+			embedBatch: async (texts) => {
+				rmSync(lockPath, { force: true, recursive: true });
+				mkdirSync(lockPath);
+				return inner.embedBatch(texts);
+			},
+		};
+		const result = await buildUnifiedIndex({ repoRoot: root, dbPath, embed });
+		expect(result.chunkCount).toBeGreaterThan(0);
 	});
 
 	test("names the guard when it cannot be locked", async () => {
