@@ -62,7 +62,13 @@ public class WikiLanguageNamesTests
 
         Assert.Empty(options.GetTranslationLanguages("en-au"));
         Assert.Equal(new[] { "en-au" }, options.GetTranslationLanguages("zh"));
-        Assert.Throws<ArgumentException>(() => WikiLanguageNames.GuardLanguageCode("zh"));
+        // Misconfigured Languages without en-au must not silently disable
+        // translation for a legacy primary.
+        var misconfigured = new WikiGeneratorOptions { Languages = "zh,ja" };
+        Assert.Equal(new[] { "en-au" }, misconfigured.GetTranslationLanguages("zh"));
+        Assert.Empty(misconfigured.GetTranslationLanguages("en-au"));
+        var ex = Assert.Throws<UnsupportedWikiLanguageException>(() => WikiLanguageNames.GuardLanguageCode("zh"));
+        Assert.Equal("languageCode", ex.ParamName);
         Assert.Equal("en-au", WikiLanguageNames.GuardLanguageCode("en"));
         Assert.Equal("en-au", WikiLanguageNames.GuardLanguageCode(null));
     }

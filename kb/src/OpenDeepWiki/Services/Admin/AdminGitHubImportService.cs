@@ -210,6 +210,9 @@ public class AdminGitHubImportService : IAdminGitHubImportService
     public async Task<BatchImportResult> BatchImportAsync(
         BatchImportRequest request, string ownerUserId, CancellationToken cancellationToken = default)
     {
+        // Validate once before any persistence so a rejected batch is atomic.
+        var languageCode = OpenDeepWiki.Services.Wiki.WikiLanguageNames.GuardLanguageCode(request.LanguageCode);
+
         var result = new BatchImportResult
         {
             TotalRequested = request.Repos.Count
@@ -273,7 +276,7 @@ public class AdminGitHubImportService : IAdminGitHubImportService
             {
                 Id = Guid.NewGuid().ToString(),
                 RepositoryBranchId = branch.Id,
-                LanguageCode = OpenDeepWiki.Services.Wiki.WikiLanguageNames.GuardLanguageCode(request.LanguageCode),
+                LanguageCode = languageCode,
                 IsDefault = true
             };
 

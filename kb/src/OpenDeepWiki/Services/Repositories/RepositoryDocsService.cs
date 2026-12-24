@@ -656,7 +656,10 @@ public class RepositoryDocsService(
             }
         }
 
-        // Pinned en-AU wins over a legacy IsDefault row on pre-existing repos.
+        // Contract (changed for pinned en-AU): explicit match above wins first;
+        // only with no explicit match does pinned en-AU win over a legacy
+        // IsDefault row, then IsDefault, then earliest. Clients relying on
+        // IsDefault without an explicit lang now get en-AU if present.
         var pinnedLanguage = languages.FirstOrDefault(item => string.Equals(item.LanguageCode, FallbackLanguageCode, StringComparison.OrdinalIgnoreCase));
         if (pinnedLanguage is not null)
         {

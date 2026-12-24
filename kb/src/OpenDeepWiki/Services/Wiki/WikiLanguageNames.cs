@@ -4,6 +4,11 @@ namespace OpenDeepWiki.Services.Wiki;
 /// Maps wiki / chat language codes to English display names for prompts.
 /// Unknown codes are returned as-is so custom WIKI_LANGUAGES values still work.
 /// </summary>
+/// <summary>Dedicated language-guard exception so HTTP/worker boundaries can
+/// distinguish client language errors from internal ArgumentExceptions.</summary>
+public sealed class UnsupportedWikiLanguageException(string message)
+    : ArgumentException(message, "languageCode");
+
 public static class WikiLanguageNames
 {
     /// <summary>
@@ -41,9 +46,8 @@ public static class WikiLanguageNames
             return DefaultLanguageCode;
         }
 
-        throw new ArgumentException(
-            "Unsupported wiki language. This deployment generates wikis in en-AU only.",
-            nameof(languageCode));
+        throw new UnsupportedWikiLanguageException(
+            "Unsupported wiki language. This deployment generates wikis in en-AU only.");
     }
 
     public static string Normalize(string? languageCode)
