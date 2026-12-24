@@ -306,9 +306,20 @@ public class TranslationWorker : BackgroundService
                 await repositoryAnalyzer.CleanupWorkspaceAsync(workspace, stoppingToken);
             }
         }
+        catch (UnsupportedWikiLanguageException ex)
+        {
+            // Queued legacy target rejected by the guard: logged skip, terminal
+            // failure (no retry) so it cannot poison-loop every poll.
+            _logger.LogWarning(ex, "Skipping translation task {TaskId}: unsupported target language {TargetLang}", task.Id, task.TargetLanguageCode);
+            task.Status = TranslationTaskStatus.Failed;
+            task.ErrorMessage = ex.Message;
+            task.RetryCount = task.MaxRetryCount;
+            task.UpdateTimestamp();
+            await context.SaveChangesAsync(CancellationToken.None);
+        }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-            await translationService.MarkAsFailedAsync(task.Id, "Task cancelled", stoppingToken);
+            await translationService.MarkAsFailedAsync(task.Id, "Task cancelled", CancellationToken.None);
             throw;
         }
         catch (Exception ex)
@@ -318,7 +329,7 @@ public class TranslationWorker : BackgroundService
                 "Translation task failed. TaskId: {TaskId}, TargetLang: {TargetLang}, Duration: {Duration}ms",
                 task.Id, task.TargetLanguageCode, stopwatch.ElapsedMilliseconds);
 
-            await translationService.MarkAsFailedAsync(task.Id, ex.Message, stoppingToken);
+            await translationService.MarkAsFailedAsync(task.Id, ex.Message, CancellationToken.None);
 
             if (processingLogService != null)
             {

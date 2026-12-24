@@ -74,7 +74,7 @@
       - WIKI_MAX_CONCURRENT_GENERATIONS=${WIKI_MAX_CONCURRENT_GENERATIONS:-1}
 
       # 多语言支持 (逗号分隔，如: en,zh,ja,ko,es,fr,de,pt-br)
-      - WIKI_LANGUAGES=${WIKI_LANGUAGES:-en,zh,zh-tw,ja,ko,es,fr,de,pt-br,pl,ru,ar}
+      - WIKI_LANGUAGES=${WIKI_LANGUAGES:-en-au}
     volumes:
       - ./data:/data
       # 可选：如需启用本地目录导入，请取消注释并替换为实际路径
