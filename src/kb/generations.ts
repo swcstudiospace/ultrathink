@@ -3442,7 +3442,7 @@ export async function applyGeneration(
 		}
 		// A quarantined generation can sit above the current one; its number
 		// and bundle stay reserved as history.
-		const generation = Math.max(...pointer.generations.map((e) => e.generation)) + 1;
+		const generation = Math.max(0, ...pointer.generations.map((e) => e.generation)) + 1;
 		const bundlePath = join(generationsDir(dir), bundleFileName(generation));
 		const repo = deps.repo ?? pointer.repo;
 		const currentBundlePath = join(generationsDir(dir), current.bundleFile);

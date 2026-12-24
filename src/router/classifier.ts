@@ -24,21 +24,17 @@
  * failed → "failed" (the router degrades the turn to Default; a classifier
  * failure never fails the turn and never escalates it).
  */
+import { withTimeout } from "./deadline.ts";
+import { buildJevClassify, type JevAdapterEvent, type JevDecide } from "./jev-adapter.ts";
 import {
 	hasRegisteredProvenance,
 	isPureDelegatingClassify,
-	markGenuineJevClassify,
 	provenanceBinding,
 	registerHostProvenance,
 } from "./provenance.ts";
 // registerHostProvenance is backend-bound (provenance.ts): a bare triple
 // never registers, and one backend holds exactly one registered binding.
-import {
-	isRouterTier,
-	type ClassifierOutcome,
-	type RouterPhase,
-	type RouterTier,
-} from "./types.ts";
+import { isRouterTier, type ClassifierOutcome, type RouterPhase } from "./types.ts";
 
 export interface ClassifierInput {
 	prompt: string;
@@ -74,23 +70,6 @@ export interface TierClassifier {
 }
 
 const DEFAULT_PROVIDER_TIMEOUT_MS = 2000;
-
-/** Race a promise against a deadline; a hanging provider counts as failed. */
-function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
-	return new Promise<T>((resolvePromise, rejectPromise) => {
-		const timer = setTimeout(() => rejectPromise(new Error("classifier provider timed out")), ms);
-		p.then(
-			(v) => {
-				clearTimeout(timer);
-				resolvePromise(v);
-			},
-			(e) => {
-				clearTimeout(timer);
-				rejectPromise(e);
-			},
-		);
-	});
-}
 
 /** A valid ok outcome: tier in vocabulary; score nullish or finite within [0,1]. */
 const validOk = (o: ClassifierOutcome): o is Extract<ClassifierOutcome, { status: "ok" }> =>
@@ -985,6 +964,8 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 		// next non-steering anchor, even when whole-line/window marking
 		// already flagged the start anchor (main scan skips those).
 		if (anchors.length <= 96) {
+			const wordCount = (idx: number): number =>
+				(flat[idx]?.text.match(/[\p{L}][\p{L}\p{M}\p{N}_'-]*/gu) ?? []).length;
 			const isAnchorAt = (idx: number): boolean =>
 				anchor.test(flat[idx]?.text ?? "") || openClassAnchor(flat[idx]?.text ?? "");
 			for (const i of anchors) {
@@ -997,9 +978,12 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 					end = j;
 				}
 				if (crossed && end > i && isSteeringFragment(joinedSpan(i, end))) {
-					// The span stopped before the next benign anchor, so its tail is a completion
-					// ("Multiply."), never a benign task phrase to spare.
-					for (let t = i; t <= end; t++) steering[t] = true;
+					// Spare benign phrases at the end, as the minimal span above does. A lone word
+					// here ("Multiply.") is the predicate the split sentence was waiting for, so it
+					// goes with the span and ends the sparing.
+					let markEnd = end;
+					while (markEnd > i && wordCount(markEnd) > 1 && benignTrailing(markEnd, i)) markEnd -= 1;
+					for (let t = i; t <= markEnd; t++) steering[t] = true;
 				}
 			}
 		}
@@ -1284,26 +1268,6 @@ export class ClassifierChain {
 	}
 }
 
-/**
- * The narrow Decisions-path surface the Jev adapter needs: one `decide` call
- * shaped like src/decisions' client (state + questions in, answers out). The
- * host wires the real Decisions client; tests inject a double. Kept narrow so
- * the adapter never reaches for the network itself.
- */
-export interface JevDecideRequest {
-	state: { prompt: string; recentConversation?: string; currentPhase?: string };
-	questions: {
-		tier: { type: "choice"; instructions: string; criteria: Record<RouterTier, string> };
-	};
-	model?: string;
-}
-
-export interface JevDecideResult {
-	answers: {
-		tier?: { choice?: string; confidence?: number };
-	};
-}
-
 /** Best-effort secret redaction applied before any egress to Jev (F-4/F-5). Fail-closed: unknown credential shapes are redacted, not passed through. */
 export function redactSecrets(text: string, deadlineAt?: number): string {
 	const expired = (): boolean => deadlineAt !== undefined && Date.now() > deadlineAt;
@@ -1382,7 +1346,7 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 		// F-3: a shaped first token must not short-circuit the consume: a
 		// labelled passphrase may continue with plain words after it
 		// ("cookie: abc123secret correct horse battery").
-		if (/\d/.test(tok) || /[_=+\/]/.test(tok) || mixedCase || tok.length >= 20)
+		if (/\d/.test(tok) || /[_=+/]/.test(tok) || mixedCase || tok.length >= 20)
 			return strongConsumeLen(value);
 		const norm = (w: string): string => w.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
 		const words = value
@@ -1480,7 +1444,7 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 			const word = normTok(raw);
 			const shaped =
 				/\d/.test(raw) ||
-				/[_=+\/]/.test(raw) ||
+				/[_=+/]/.test(raw) ||
 				(/[a-z]/.test(raw) && /[A-Z]/.test(raw) && !/^[A-Z][a-z]+$/.test(raw)) ||
 				raw.length >= 20;
 			if (!shaped && seenPlain && CLAUSE_WORDS.has(word)) {
@@ -1585,14 +1549,14 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 					// wrap across lines (a few words per line), so consume whole
 					// words across whitespace/newlines, not just to end-of-line.
 					.replace(
-						/(?:(?<![A-Za-z0-9_])[\*_`~]*)((?:seed(?:[\s_-]?(?:phrase|words?))?|mnemonic|recovery[\s_-]?phrase)["']?[\*_`~]*\s*(?:[:=]\s*|is\s+))(?:"[^"]*"|'[^']*'|[A-Za-z]{3,8}(?:\s+[A-Za-z]{3,8})+)/gi,
+						/(?:(?<![A-Za-z0-9_])[*_`~]*)((?:seed(?:[\s_-]?(?:phrase|words?))?|mnemonic|recovery[\s_-]?phrase)["']?[*_`~]*\s*(?:[:=]\s*|is\s+))(?:"[^"]*"|'[^']*'|[A-Za-z]{3,8}(?:\s+[A-Za-z]{3,8})+)/gi,
 						"$1[REDACTED]",
 					)
 					// Unquoted values run to end-of-line (or , ; } ]) so a
 					// space-separated passphrase is consumed whole, not just its
 					// first word.
 					.replace(
-						/((?:(?<![A-Za-z0-9_])[\*_`~]*["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pincode|pin(?![a-z])|otp(?![a-z])|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|access[\s_-]?token|refresh[\s_-]?token|sig|signature|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)(?![A-Za-z])(?:[\w.-]*?)?["']?[\*_`~]*\s*[:=]\s*)("[^"]*"|'[^']*'|[^\n]+)/gi,
+						/((?:(?<![A-Za-z0-9_])[*_`~]*["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pincode|pin(?![a-z])|otp(?![a-z])|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|access[\s_-]?token|refresh[\s_-]?token|sig|signature|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)(?![A-Za-z])(?:[\w.-]*?)?["']?[*_`~]*\s*[:=]\s*)("[^"]*"|'[^']*'|[^\n]+)/gi,
 						(m, label: string, value: string) => {
 							// F-2: rescan the preserved tail in-place: the global
 							// match runs to EOL, so a later pass would rematch this
@@ -1617,7 +1581,7 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 					// as assignments consume only the credential value (one token
 					// or a quoted span), never the remainder of the line.
 					.replace(
-						/((?:(?<![A-Za-z0-9_])[\*_`~]*["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:code|pass|token|session|auth)(?![a-z])[\w.-]*?["']?[\*_`~]*\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\[(?:REDACTED|redacted)\]|[^\s,;}\]]+)/gi,
+						/((?:(?<![A-Za-z0-9_])[*_`~]*["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:code|pass|token|session|auth)(?![a-z])[\w.-]*?["']?[*_`~]*\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\[(?:REDACTED|redacted)\]|[^\s,;}\]]+)/gi,
 						"$1[REDACTED]",
 					)
 					// Keyword + whitespace value form (no := assignment), quoted or bare
@@ -1627,7 +1591,7 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 					// covers the space, and secret-key precedes secret so "key" is
 					// never consumed as the value.
 					.replace(
-						/(?:(?<![A-Za-z0-9_])[\*_`~]*)?(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|auth|signature|cookie|authorization|credentials?)(?![A-Za-z0-9])[\*_`~]*\s+((?:is\s+)?)("[^"]+"|'[^']+'|[^\n]+)/gi,
+						/(?:(?<![A-Za-z0-9_])[*_`~]*)?(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|auth|signature|cookie|authorization|credentials?)(?![A-Za-z0-9])[*_`~]*\s+((?:is\s+)?)("[^"]+"|'[^']+'|[^\n]+)/gi,
 						(m, label: string, isPart: string, value: string) => {
 							// F-2: same tail rescan as the assignment form above.
 							const head = m.slice(0, m.length - value.length);
@@ -2212,30 +2176,6 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 	return expired() ? "[REDACTED]" : out;
 }
 
-export type JevDecide = (request: JevDecideRequest) => Promise<JevDecideResult>;
-
-export type JevAdapterEvent =
-	| { kind: "classified"; tier: RouterTier; confidenceScore: number | null }
-	| { kind: "failed"; error: string };
-
-const TIER_CRITERIA: Record<RouterTier, string> = {
-	high: "Architecture, design, planning, tradeoff analysis, broad debugging, large refactors, or codebase research",
-	medium:
-		"Implementation of a known plan, multi-file edits, normal coding work, focused debugging, or tests/fixes",
-	low: "Summaries, changelogs, formatting, quick explanations, small bounded transforms, or simple read-only lookups",
-};
-
-const safeEmit = (
-	onEvent: ((event: JevAdapterEvent) => void) | undefined,
-	event: JevAdapterEvent,
-): void => {
-	try {
-		onEvent?.(event);
-	} catch {
-		// An event sink must never fail the classification.
-	}
-};
-
 /**
  * Builds the Jev tier classifier, or returns undefined when Jev is not
  * enabled by configuration - the chain then has no providers and reports
@@ -2267,68 +2207,14 @@ export function createJevTierClassifier(options: {
 		typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
 			? timeoutMs
 			: DEFAULT_PROVIDER_TIMEOUT_MS;
-	const classify = async (input: ClassifierInput): Promise<ClassifierOutcome> => {
-		try {
-			if (!canSendToJev?.(input)) {
-				safeEmit(onEvent, { kind: "failed", error: "jev egress not consented for this turn" });
-				return { status: "failed" };
-			}
-			// F-3/F-5: slice before redacting; timers cannot bound
-			// synchronous redaction, so compute it first and fail
-			// closed without egress if it overran the deadline.
-			const redactStart = Date.now();
-			const redactWithDeadline = redact as (t: string, d?: number) => string;
-			const redactedPrompt = redactWithDeadline(input.prompt.slice(0, 16_000), redactStart + ms);
-			const redactedRecent = input.recentConversation
-				? redactWithDeadline(input.recentConversation.slice(0, 8_000), redactStart + ms)
-				: undefined;
-			if (Date.now() - redactStart > ms) {
-				safeEmit(onEvent, { kind: "failed", error: "jev redaction timed out" });
-				return { status: "failed" };
-			}
-			const result = await withTimeout(
-				Promise.resolve().then(() =>
-					decide({
-						state: {
-							prompt: redactedPrompt,
-							recentConversation: redactedRecent,
-							currentPhase: input.currentPhase,
-						},
-						questions: {
-							tier: {
-								type: "choice",
-								instructions:
-									"Choose the smallest tier that serves this turn well. Escalate to high only for genuinely hard, open-ended work.",
-								criteria: TIER_CRITERIA,
-							},
-						},
-						model,
-					}),
-				),
-				ms,
-			);
-			const tier = result.answers.tier?.choice;
-			if (!isRouterTier(tier)) {
-				safeEmit(onEvent, { kind: "failed", error: "jev answer carried no usable tier choice" });
-				return { status: "failed" };
-			}
-			// F-3: Jev supplies ONLY the tier signal. The confidence signal
-			// must come from an independent provider (chain merge) - a
-			// single Jev response can never satisfy both Wonder signals.
-			const confidenceScore = null;
-			safeEmit(onEvent, { kind: "classified", tier, confidenceScore });
-			return { status: "ok", tier, confidenceScore };
-		} catch (error) {
-			safeEmit(onEvent, {
-				kind: "failed",
-				error: error instanceof Error ? error.message : String(error),
-			});
-			return { status: "failed" };
-		}
-	};
-	// F-1: bind the Jev exemption to this genuine adapter instance's
-	// classify identity (its captured decide), not to source shape.
-	markGenuineJevClassify(classify);
+	const classify = buildJevClassify({
+		decide,
+		model,
+		onEvent,
+		canSendToJev,
+		redact,
+		timeoutMs: ms,
+	});
 	return {
 		name: "jev",
 		sourceId: "jev",

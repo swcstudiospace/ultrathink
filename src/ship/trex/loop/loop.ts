@@ -53,6 +53,7 @@ import {
 	readlinkSync,
 	readdirSync,
 	realpathSync,
+	statfsSync,
 	statSync,
 	chmodSync,
 	fchmodSync,
@@ -79,7 +80,7 @@ import nodeModule from "node:module";
 import nodeWorker from "node:worker_threads";
 import nodeDgram from "node:dgram";
 import nodeTimers from "node:timers";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { SAFE_DIFF_FLAGS } from "../../git-safe-diff.ts";
 import {
 	isCredentialEnvName,
@@ -440,7 +441,12 @@ const SNAPSHOT_DEADLINE_MS = 30_000;
 const spoolReuse = new Map<string, string>();
 /** F-48: aggregate spool bytes across all live/reused dirs; beyond the cap a capture is left unset (restore reports it unrestored) instead of filling tmpfs/disk. */
 const spoolDirBytes = new Map<string, number>();
-const SNAPSHOT_MAX_SPOOL_TOTAL_BYTES = 256 * 1024 * 1024;
+/** Equal to the tree bound: a checkout small enough to fingerprint must also be
+ * restorable, or every run in it ends UNRESOLVED. An ordinary install (platform
+ * binaries of a linter and a native module) already passes 256 MiB. */
+const SNAPSHOT_MAX_SPOOL_TOTAL_BYTES = SNAPSHOT_MAX_TOTAL_BYTES;
+/** Room the spool leaves free on its file system, which may be a tmpfs. */
+const SPOOL_FREE_RESERVE_BYTES = 256 * 1024 * 1024;
 const spoolReuseDirs = new Set<string>();
 // F-49: pin counts per spool dir -- eviction must never delete a dir a live
 // loop's snapshots still reference via their spilled maps.
@@ -2222,6 +2228,12 @@ function trexCaughtSignalMask(): bigint {
  * baseline does not list; counting them as evidence made every fix refuse its own push. A thread
  * made by a captured pthread_create inherits its creator's name ("bun") and is still foreign, and
  * so are the two kinds a fixer can start from JS, "Worker" and "fs.watch".
+ *
+ * A name is a label, not proof: a process can rename its own threads, and nothing the kernel
+ * reports about a thread says who started it. Thread ids cannot replace names either, because the
+ * engine retires its JIT and collector threads when idle and starts new ones under new ids. So
+ * this ledger shows threads that do not hide. Keeping a fixer from starting one rests on the
+ * refusals around it: bun:ffi, native modules and workers.
  */
 const RUNTIME_THREAD_NAME =
 	/^(?:HelperThread|HeapHelper|JITWorker|JSCWarmUp|ollector Thread|mi-scavenger|HTTP Client|Bun (?:Pool|DNS) \d+)$/;
@@ -3122,20 +3134,30 @@ const TREX_ANCHOR_PARENTS = new Set([".git", ".git/info", ".git/ultrathink-trext
 function dirMode(fingerprint: string): string {
 	return fingerprint.split(":", 2).join(":");
 }
+/**
+ * The digest of one snapshot and of the git execution surface outside `cwd` (F-63). The
+ * finish baseline and every later check must hash a tree the same way, so both come here.
+ */
+function digestSnapshot(
+	cwd: string,
+	fingerprints: ReadonlyMap<string, string>,
+	truncated: boolean,
+): string {
+	const h = createHash("sha256");
+	h.update(truncated ? "T\n" : "F\n");
+	for (const p of [...fingerprints.keys()].sort()) {
+		if (trexDigestExcludedPath(p)) continue;
+		const fingerprint = fingerprints.get(p) ?? "";
+		h.update(`${p}\0${TREX_ANCHOR_PARENTS.has(p) ? dirMode(fingerprint) : fingerprint}\n`);
+	}
+	const surface = trexGitSurfaceFingerprints(cwd);
+	for (const p of [...surface.keys()].sort()) h.update(`${p}\0${surface.get(p)}\n`);
+	return h.digest("hex");
+}
 export async function trexTreeDigest(cwd: string): Promise<string> {
 	const s = await snapshotTree(cwd, {});
 	try {
-		const h = createHash("sha256");
-		h.update(s.truncated || s.enumerationTruncated ? "T\n" : "F\n");
-		for (const p of [...s.fingerprints.keys()].sort()) {
-			if (trexDigestExcludedPath(p)) continue;
-			const fingerprint = s.fingerprints.get(p) ?? "";
-			h.update(`${p}\0${TREX_ANCHOR_PARENTS.has(p) ? dirMode(fingerprint) : fingerprint}\n`);
-		}
-		// F-63: include the resolved git execution surface outside cwd (commondir/global config, hooksPath and program targets).
-		const surface = trexGitSurfaceFingerprints(cwd);
-		for (const p of [...surface.keys()].sort()) h.update(`${p}\0${surface.get(p)}\n`);
-		return h.digest("hex");
+		return digestSnapshot(cwd, s.fingerprints, Boolean(s.truncated || s.enumerationTruncated));
 	} catch {
 		return "";
 	}
@@ -3484,6 +3506,38 @@ function unpinSpoolDir(dir: string): void {
 	const n = (spoolDirPins.get(dir) ?? 0) - 1;
 	if (n <= 0) spoolDirPins.delete(dir);
 	else spoolDirPins.set(dir, n);
+}
+
+/** Drops the oldest retained spool dir that no live snapshot references; false when there is none. */
+function evictOldestSpoolDir(referenced?: ReadonlySet<string>): boolean {
+	const oldest = [...spoolReuseDirs].find((d) => !spoolDirPins.has(d) && !referenced?.has(d));
+	if (oldest === undefined) return false;
+	spoolDirBytes.delete(oldest);
+	spoolReuseDirs.delete(oldest);
+	for (const [k, v] of spoolReuse) if (v.startsWith(oldest)) spoolReuse.delete(k);
+	try {
+		rmSync(oldest, { recursive: true, force: true });
+	} catch {
+		/* best-effort */
+	}
+	return true;
+}
+
+/** Whether `bytes` more fit the spool, after dropping material that only an earlier run kept. */
+function makeSpoolRoom(bytes: number, referenced: ReadonlySet<string>): boolean {
+	const fits = (): boolean => {
+		let used = bytes;
+		for (const held of spoolDirBytes.values()) used += held;
+		if (used > SNAPSHOT_MAX_SPOOL_TOTAL_BYTES) return false;
+		try {
+			const disk = statfsSync(tmpdir());
+			return disk.bavail * disk.bsize - bytes >= SPOOL_FREE_RESERVE_BYTES;
+		} catch {
+			return true; // No free-space figure here: a copy that fails still fails closed.
+		}
+	};
+	while (!fits()) if (!evictOldestSpoolDir(referenced)) return false;
+	return true;
 }
 /** F-50: thrown inside synchronous reads/copies when abort/deadline fires. */
 class SnapshotAborted extends Error {
@@ -4602,6 +4656,31 @@ async function restorePaths(
  * changes diff (F-30). No walk-position budgets: an unchanged file's
  * fingerprint is identical across snapshots (F-35).
  */
+/** How a snapshot records the target a symlink resolves to. Every capture must
+ * spell it the same way, or a link nobody touched reads as a tamper write. */
+function followedTargetSuffix(target: Stats): string {
+	return `:t:${target.mode}:${target.size}:${target.mtimeMs}:${target.ctimeMs}:${target.ino}:${target.dev}`;
+}
+
+/** Longest step of the kernel clock that stamps files (100 Hz), plus the
+ * millisecond that a runtime which rounds stat times down can lose. */
+const FILE_CLOCK_STEP_MS = 11;
+
+/** Stats a path once its last change lies a whole file-clock step back. Two
+ * writes within one step carry equal mtime and ctime, so a stat taken inside
+ * the step would also describe a same-size write that lands after it. A stamp
+ * well in the future (clock set back, remote file system) is not waited for,
+ * nor is a file that something keeps writing: its next stamp differs anyway. */
+function settledStat(read: () => Stats): Stats {
+	for (let attempt = 0; ; attempt += 1) {
+		const readAt = Date.now();
+		const stat = read();
+		const age = readAt - Math.max(stat.mtimeMs, stat.ctimeMs);
+		if (attempt === 3 || age > FILE_CLOCK_STEP_MS || age < -1_000) return stat;
+		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, FILE_CLOCK_STEP_MS + 1);
+	}
+}
+
 async function snapshotTree(
 	root: string,
 	opts: { captureContents?: boolean; signal?: AbortSignal } = {},
@@ -4676,7 +4755,7 @@ async function snapshotTree(
 				}
 				const p = rel ? `${rel}/${e.name}` : e.name;
 				try {
-					const st = lstatSync(join(dir, e.name));
+					const st = settledStat(() => lstatSync(join(dir, e.name)));
 					parts.push(
 						`${p}:${st.mode}:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}:${st.dev}:${st.isDirectory() && !st.isSymbolicLink() ? "d" : st.isSymbolicLink() ? "l" : "f"}`,
 					);
@@ -4744,7 +4823,7 @@ async function snapshotTree(
 			seenPaths.add(path);
 			const abs = join(root, path);
 			try {
-				const stat = lstatSync(abs);
+				const stat = settledStat(() => lstatSync(abs));
 				if (stat.isDirectory()) {
 					// F-46: include meta so create-then-delete under dir diffs.
 					fingerprints.set(
@@ -4776,7 +4855,7 @@ async function snapshotTree(
 					// fingerprint even when the target lives outside cwd.
 					let suffix = "";
 					try {
-						const tStat = statSync(abs);
+						const tStat = settledStat(() => statSync(abs));
 						// F-51: ctimeMs included -- a write-through edit (even
 						// same-size with mtime restored via utimes) advances ctime,
 						// which cannot be rolled back, so it diffs and is audited.
@@ -4788,7 +4867,7 @@ async function snapshotTree(
 						suffix =
 							!snapTargetInside(abs) && tStat.isDirectory()
 								? outsideDirFingerprint(abs)
-								: `:t:${tStat.mode}:${tStat.size}:${tStat.mtimeMs}:${tStat.ctimeMs}:${tStat.ino}:${tStat.dev}`; // F-67/F-69: outside-root file/dir targets fingerprint by stat+listing (ctime catches same-size utimes-restored writes), never a constant.
+								: followedTargetSuffix(tStat); // F-67/F-69: outside-root file/dir targets fingerprint by stat+listing (ctime catches same-size utimes-restored writes), never a constant.
 						if (
 							opts.captureContents === true &&
 							snapTargetInside(abs) &&
@@ -4838,7 +4917,7 @@ async function snapshotTree(
 											try {
 												const post = statSync(abs);
 												if (post.ino === fst.ino && post.dev === fst.dev)
-													suffix = `:t:${post.mode}:${post.size}:${post.mtimeMs}:${post.ctimeMs}:${post.ino}`;
+													suffix = followedTargetSuffix(post);
 											} catch {
 												/* keep pre-read suffix */
 											}
@@ -4939,17 +5018,19 @@ async function snapshotTree(
 								path,
 								fp.startsWith("h:") ? (fp.split(":").at(-1) as string) : (reusedHash as string),
 							);
-						} else if (
-							[...spoolDirBytes.values()].reduce((a, b) => a + b, 0) + stat.size >
-							SNAPSHOT_MAX_SPOOL_TOTAL_BYTES
-						) {
-							// F-48: aggregate spool bound hit -- leave uncaptured
-							// (restorePaths reports unrestored, fail closed).
+						} else if (!makeSpoolRoom(stat.size, referencedSpoolDirs)) {
+							// F-48: aggregate spool bound hit, or the disk is nearly
+							// full -- leave uncaptured (restorePaths reports
+							// unrestored, fail closed).
 							truncated = true;
 						} else {
 							try {
-								spoolDir ??= mkdtempSync(join(tmpdir(), "trex-spool-"));
-								referencedSpoolDirs.add(spoolDir);
+								if (spoolDir === undefined) {
+									// Pinned from birth: a walk running beside this one may evict.
+									spoolDir = mkdtempSync(join(tmpdir(), "trex-spool-"));
+									referencedSpoolDirs.add(spoolDir);
+									pinSpoolDir(spoolDir);
+								}
 								const dest = join(spoolDir, `${spilled.size}`);
 								const copiedHash = await copyFileNoFollowYielding(
 									abs,
@@ -4981,19 +5062,8 @@ async function snapshotTree(
 								// references alone must not retain a dir for
 								// the process life -- eviction drops those
 								// map entries so a later snapshot recopies.
-								while (spoolReuseDirs.size > 8) {
-									const oldest = [...spoolReuseDirs].find(
-										(d) => !spoolDirPins.has(d) && !referencedSpoolDirs.has(d),
-									);
-									if (oldest === undefined) break;
-									spoolDirBytes.delete(oldest);
-									spoolReuseDirs.delete(oldest);
-									for (const [k, v] of spoolReuse) if (v.startsWith(oldest)) spoolReuse.delete(k);
-									try {
-										rmSync(oldest, { recursive: true, force: true });
-									} catch {
-										/* best-effort */
-									}
+								while (spoolReuseDirs.size > 8 && evictOldestSpoolDir(referencedSpoolDirs)) {
+									// Each pass drops one.
 								}
 							} catch {
 								truncated = true; /* F-52: failed spill copy leaves the file uncaptured, so audits fail closed instead of passing unverified content */
@@ -5073,6 +5143,26 @@ async function snapshotTree(
 }
 
 /** Added/modified/deleted paths between two snapshots, sorted. */
+/**
+ * The credential audit resets a file's atime with utimes, which also advances its ctime. When the
+ * file is part of the audited tree (the checkout's own .git/config) the baseline was captured
+ * before the reset, so the driver's own touch read as a fixer edit and refused an honest fix.
+ * Only the ctime moves, and only if nothing else moved it since the capture: mode and content
+ * hash stay as captured, so a real change is still seen.
+ */
+function adoptOwnCtime(
+	baseline: TreeSnapshot,
+	root: string,
+	file: string,
+	before: number,
+	after: number,
+): void {
+	const path = relative(root, file);
+	const [kind, mode, ctime, hash] = baseline.fingerprints.get(path)?.split(":") ?? [];
+	if (kind === "h" && ctime === String(before))
+		baseline.fingerprints.set(path, `h:${mode}:${after}:${hash}`);
+}
+
 function changedSince(before: TreeSnapshot, after: TreeSnapshot): string[] {
 	const changed: string[] = [];
 	// Review F-46: truncation is tracked only by snapshot.truncated --
@@ -5504,8 +5594,8 @@ function classify(
 	// explains the failure. PR-controlled stdout/stderr text (e.g. a
 	// forged "bwrap: execvp ..." line + exit 127) is scored, not trusted:
 	// no output-text check here can mint an unscored ENV_GAP. F-54: a
-	// self-SIGKILL arrives via signalNameFromExitCode (exit 137 -> signal),
-	// so it is scored as a signal termination, never an env gap.
+	// self-SIGKILL arrives as a signal (the sandbox reporter sees it), so it
+	// is scored as a signal termination, never an env gap.
 	if (result.execFailed && result.exitCode === 127 && !budgetKilled && !result.signal) {
 		return { kind: "env-gap", result, excerpt };
 	}
@@ -5715,10 +5805,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		runSnapshots.push(s);
 		// F-49: pin every spool dir this snapshot references so concurrent
 		// eviction cannot delete material a later restore still needs.
-		// F-54: reused dirs were already pinned in-walk (once per dir);
-		// pin only this snapshot's own spool dir here, so releaseSnapshot's
-		// single unpin per dir stays balanced.
-		if (s.spoolDir) pinSpoolDir(s.spoolDir);
+		// F-54: the walk pins each dir once, its own and reused ones, which
+		// balances releaseSnapshot's single unpin per dir.
 		return s;
 	};
 	const releaseSnapshot = (s: TreeSnapshot): void => {
@@ -5728,17 +5816,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		for (const d of dirs) unpinSpoolDir(d);
 		// F-49: releasing can make a cached dir evictable -- bound retained
 		// spool dirs here too, not only on the next copy insertion.
-		while (spoolReuseDirs.size > 8) {
-			const oldest = [...spoolReuseDirs].find((d) => !spoolDirPins.has(d));
-			if (oldest === undefined) break;
-			spoolDirBytes.delete(oldest);
-			spoolReuseDirs.delete(oldest);
-			for (const [k, v] of spoolReuse) if (v.startsWith(oldest)) spoolReuse.delete(k);
-			try {
-				rmSync(oldest, { recursive: true, force: true });
-			} catch {
-				/* best-effort */
-			}
+		while (spoolReuseDirs.size > 8 && evictOldestSpoolDir()) {
+			// Each pass drops one.
 		}
 		s.contents.clear();
 		s.spilled.clear();
@@ -5926,15 +6005,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				// F-72: a fixer-ran UNRESOLVED/RECURRED finish with a stable, plant-free, survivor-free audited tree mints a trusted digest too -- otherwise muse-ci trexSafeToCollectPatch('pre') refuses every non-resolved fix. F-69: quarantine/unrestored still never mints.
 				// F-61: fixer-ran finishes without an audited baseline fall to else (unavailable) below -- fresh-vs-settled stability alone never mints a trusted digest that muse-ci adopts as git-surface baseline.
 				if (!fresh.truncated && !fresh.enumerationTruncated) {
-					const h = createHash("sha256");
-					h.update("F\n");
-					for (const p of [...fresh.fingerprints.keys()].sort()) {
-						if (!trexDigestExcludedPath(p)) h.update(`${p}\0${fresh.fingerprints.get(p)}\n`);
-					} // F-71: same exclusion as trexTreeDigest
-					// F-63: finish baseline includes the git execution surface outside cwd, same as trexTreeDigest.
-					const surface = trexGitSurfaceFingerprints(input.cwd);
-					for (const p of [...surface.keys()].sort()) h.update(`${p}\0${surface.get(p)}\n`);
-					const digest = h.digest("hex");
+					const digest = digestSnapshot(input.cwd, fresh.fingerprints, false);
 					lastFinishTreeDigest = { cwd: input.cwd, digest };
 					lastFinishDigestUnavailable = undefined;
 					persistTrexFinishDigest(input.cwd, digest);
@@ -6537,7 +6608,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 						} catch {
 							/* atime sentinel best-effort */
 						}
-						credTimesBefore.set(cf, origStatSyncForAudit(cf).atimeMs);
+						const reset = origStatSyncForAudit(cf);
+						credTimesBefore.set(cf, reset.atimeMs);
+						adoptOwnCtime(preFixerSnapshot, input.cwd, cf, st.ctimeMs, reset.ctimeMs);
 					} catch {
 						/* absent */
 					}

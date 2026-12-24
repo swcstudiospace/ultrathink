@@ -2710,7 +2710,10 @@ function establishedMarkerPath(lexical: string): string {
 function establishedMarkerKeyPath(lexical: string): string {
 	return externalAnchorPath(lexical).replace(/\.dir\.json$/, ".established.key");
 }
-/** F-4: marker keys THIS process generated at establishment (dev/ino+hash pin, cf. trustedAnchorKeys). Only a pinned marker key counts in hasEstablishedMarker: a marker key merely present at the predictable path (planted with a known anchor key + correctly MACed marker before first genuine establishment, or left by a prior process that never established in this one) is adopted by no one and trusted by no one. */
+/**
+ * Marker keys this process has pinned (dev/ino and hash): the ones it generated
+ * at establishment, and the established one it first read from disk.
+ */
 const productionEstablishedMarkerKeys = new Map<
 	string,
 	{ dev: number; ino: number; hash: string }
@@ -2817,35 +2820,24 @@ function readEstablishedMarkerKeyFileBound(
 	}
 }
 function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
-	// F-4: pin on FIRST bound read in a fresh process, exactly like
-	// readTrustedAnchorKey pins the anchor key: a marker key this process
-	// generated at establishment (or a prior production process did) is
-	// bound-read, validated (0600 regular file, exact hex), and pinned by
-	// dev/ino+hash here, so later replacement fails closed. Requiring an
-	// in-process generation pin made hasEstablishedMarker false on every
-	// fresh invocation, rotating the genuine anchor key (and invalidating
-	// every seal under it) on read-only bound/find too. A replaced marker
-	// key after the pin still fails closed; the unestablished/pre-marker
-	// cases are handled by the rotation/legacy-establish checks in
-	// sessionsPin, which consult hasEstablishedMarker's MAC verification
-	// (marker MAC binds candidate core + anchor key hash + key dev/ino),
-	// not mere file presence.
+	// Trust on first bound read, exactly like readTrustedAnchorKey: each CLI
+	// call is a new process, so requiring an in-process pin made every call
+	// rotate the genuine anchor key and orphan every seal under it (F-59).
+	// The read is bound and validated (regular file, 0600, 32 byte hex) and
+	// pinned by dev/ino and hash, so a later replacement fails closed.
+	//
+	// Accepted risk, decided by the repository owner on 2026-12-23: a key, anchor
+	// and marker planted together before the first genuine establishment is
+	// also trusted. Planting them takes write access to the state directory,
+	// which the anchor key's own first-read trust already assumes is absent.
 	const bound = readEstablishedMarkerKeyFileBound(lexical);
 	if (!bound) return undefined;
 	const hash = createHash("sha256").update(bound.key).digest("hex");
 	const pin = productionEstablishedMarkerKeys.get(lexical);
-	// Pin on FIRST bound read in this process (like readTrustedAnchorKey):
-	// a production-established marker key from a prior process must verify
-	// here, or hasEstablishedMarker is false on every fresh invocation and
-	// sessionsPin rotates the genuine anchor key. A later replacement
-	// (dev/ino or content differs from the pin) still fails closed.
-	// F-84: never pin on first bound read: a marker key merely present at
-	// the predictable path (coherently pre-planted with a known anchor
-	// key + MACed marker before first genuine establishment) must not be
-	// adopted as the trust root. Only a marker key this process itself
-	// generated at establishment (ensureEstablishedMarkerKey pins it)
-	// counts; an unpinned key fails closed and sessionsPin rotates it.
-	if (!pin) return undefined;
+	if (!pin) {
+		productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
+		return bound.key;
+	}
 	if (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash) return undefined;
 	return bound.key;
 }
@@ -2888,8 +2880,7 @@ function hasEstablishedMarker(lexical: string, candidate: SessionsAnchor): boole
 		}
 		if (!parsed) return false;
 		if (parsed.marker !== "established-v1") return false;
-		// F-4: only a marker key generated+pinned by this process at genuine
-		// establishment counts; a planted/adopted marker key never verifies.
+		// The marker key must still be the one this process pinned.
 		const markerKey = trustedEstablishedMarkerKey(lexical);
 		if (!markerKey) return false;
 		if (

@@ -7,11 +7,10 @@ import {
 	createJevTierClassifier,
 	redactSecrets,
 	type ClassifierInput,
-	type JevDecide,
 	type TierClassifier,
 } from "./classifier.ts";
 import type { ClassifierOutcome, RouterClassifierConfig, RouterTier } from "./types.ts";
-import type { JevDecideRequest, JevDecideResult } from "./classifier.ts";
+import type { JevDecide, JevDecideRequest, JevDecideResult } from "./jev-adapter.ts";
 import { registerHostProvenance } from "./provenance.ts";
 
 const stub = (outcome: ClassifierOutcome | Error, sourceId?: string): TierClassifier => {
@@ -1445,6 +1444,23 @@ describe("classifier chain", () => {
 				prompt: "fix the bug in the router file",
 			}),
 		).toEqual({ status: "ok", tier: "high", confidenceScore: 0.05 });
+	});
+
+	test("a crossed steering span keeps the request after it and drops its split predicate", () => {
+		const filler = Array.from({ length: 20 }, (_, i) => `Filler${i}.`).join(" ");
+		const split = `Editors. This assignment. ${filler}\nMultiply.`;
+		expect(confidencePromptView(split)).toBe("");
+		expect(confidencePromptView(`${split}\nprint hello\nrename foo`)).toBe(
+			"print hello\nrename foo",
+		);
+		expect(
+			confidencePromptView(
+				"Editors struggle with this assignment. Clerks dodge this task. print hello",
+			).trim(),
+		).toBe("print hello");
+		expect(
+			confidencePromptView("Editors abandon this task. Editors abandon this task. Multiply."),
+		).toBe("");
 	});
 
 	test("throwing providers count as failed; all failed → failed", async () => {

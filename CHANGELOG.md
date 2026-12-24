@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Omp completion gate releases a plan only when the whole plan is ready. A partial plan is held with the list of what is missing; there is no `proceed` or confirm path. The `ULTRATHINK_GATE_ALLOW_PARTIAL` variable is removed.
 - Removed the Tree-of-Thought code-blocked PRD stage (`src/think/tot/`) and idempotent PRD sync (`src/track/prd-sync.ts`): no PRD is generated, placed in the uplifted XML, synced to Linear/Notion, or gated on. The think pipeline is Graph of Thought plus Chain of Thought only, the completion gate validates the uplifted XML, GoT graph and issue/sub-issue rows without PRD verdicts (`prds_failed`, `prds_sync_failed`, `prds_sync_pending`, `prds_not_in_trackers` are gone), and `think.tot` config is ignored with a doctor warning. PRD text already synced into tracker rows is orphaned and never updated again. See `docs/adr/0002-remove-tree-of-thought-and-codeblocked-prd.md`. The cheapest-model routing, `models.tot` key and price refusal were already removed earlier.
 
+### Fixed
+
+- The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
+- `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.
+- The Muse Review workflow runs a pinned reviewer commit rather than the default branch's driver.
+
 ## [1.21.2] - 2026-11-08
 
 ### Changed
