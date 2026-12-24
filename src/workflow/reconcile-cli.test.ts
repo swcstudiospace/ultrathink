@@ -184,4 +184,20 @@ describe("reconcile CLI", () => {
 			]);
 		});
 	});
+
+	test("records at the state-dir root are still read beside phase-loop, which wins per loop", () => {
+		withTemp((root, stateDir) => {
+			const records = join(stateDir, "phase-loop");
+			mkdirSync(records);
+			writeFileSync(join(records, "a.json"), JSON.stringify(record("rt-cli-both")));
+			writeFileSync(join(stateDir, "a.json"), JSON.stringify(record("rt-cli-both")));
+			writeFileSync(join(stateDir, "b.json"), JSON.stringify(record("rt-cli-root")));
+			const viewsPath = join(root, "views.json");
+			writeFileSync(viewsPath, JSON.stringify({ "rt-cli-root": { linear: { status: "Done" } } }));
+			const run = runCli(["--all", "--state-dir", stateDir, "--views-json", viewsPath]);
+			expect(run.exitCode).toBe(1);
+			expect(run.stdout).toContain("- rt-cli-root [linear.status]: fsm=Open view=Done");
+			expect(run.stderr).toContain("2 loop record(s)");
+		});
+	});
 });

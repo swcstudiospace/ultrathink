@@ -299,6 +299,16 @@ describe("live views (gateway-backed fetch)", () => {
 		expect(live.views[record.runtimeId]?.linear).toEqual({ status: "Done" });
 	});
 
+	test("an issue without a status among done ones surfaces as unknown", async () => {
+		const record = baseRecord({ graphId: "graph-live-1" });
+		const linear = linearReturning([
+			issue("graph-live-1", "Done", 1),
+			{ description: issue("graph-live-1", "Done").description },
+		]);
+		const live = await fetchLiveViews([record], { linear });
+		expect(live.views[record.runtimeId]?.linear).toEqual({ status: "unknown" });
+	});
+
 	test("absent credentials skip live views with a named reason and fabricate no drift", async () => {
 		const record = baseRecord();
 		const live = await fetchLiveViews([record], {});

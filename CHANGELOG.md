@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Poteto-mode lanes and pool probes are pointed at `poteto-mode/worker.md`, which exists, instead of a `worker.md` in the stage skill folder.
 - Shutting down after a shipped or cleaned-up phase loop no longer reports that the phase record could not be updated.
 - The reconcile check reads Linear status only from issues carrying the loop's graph footer and reports Done only when all of them are done.
-- The reconcile CLI reads records from `<state dir>/phase-loop/` when it exists and prints how many it loaded; the nightly run no longer calls a run with no records healthy.
+- The reconcile CLI reads records from `<state dir>/phase-loop/` as well as the state dir itself and prints how many it loaded; the nightly run no longer calls a run with no records healthy.
 - `hindsight check --roundtrip` on the gateway backend says the round trip was not run, and why, instead of exiting 1 under an ok report.
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
 - `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.

@@ -333,10 +333,10 @@ export async function fetchLiveViews(
 				const statuses = listEntries(result)
 					.filter((e) => typeof e.description === "string" && hasJoinKey(e.description, key))
 					.map(statusOf);
-				// Done only when every issue of the loop is done; one finished step says nothing.
+				// Done only when every issue of the loop is done; an issue without a status is reported as unknown.
 				const status =
 					statuses.find((s) => s !== undefined && !isDone(s)) ??
-					(statuses.includes(undefined) ? undefined : statuses[0]);
+					(statuses.includes(undefined) ? "unknown" : statuses[0]);
 				if (status !== undefined) (views[record.runtimeId] as ReconcileViews).linear = { status };
 			} catch (error) {
 				skip("linear", `linear: live read failed (${shortReason(error)})`);
@@ -518,7 +518,7 @@ export function loadPersistedReconcileResults(stateDir: string): number {
 /**
  * CLI honoring the nightly-job contract (see reconcile-schedule.yml):
  * `bun reconcile.ts --all [--state-dir <dir>] [--views-json <file>] [--verbose] [--help]`.
- * Loads every `*.json` record under `<dir>/phase-loop` when it exists, else `<dir>`
+ * Loads every `*.json` record under `<dir>/phase-loop` and `<dir>` (the former wins per runtime id)
  * (`$ULTRATHINK_STATE_DIR`, else cwd; a missing dir is quiet, not an error),
  * prints the loaded record count on stderr, and compares against view snapshots:
  * `--views-json` (`{runtimeId: {projection?, linear?, notion?}}`) is the
@@ -567,21 +567,23 @@ if (import.meta.main) {
 		console.error(`${stateDir}: no state directory; nothing to reconcile`);
 		process.exit(0);
 	}
-	// Hosts keep the records in `<stateDir>/phase-loop/`; a directory without one holds them itself.
+	// Hosts keep the records in `<stateDir>/phase-loop/`; records can also sit in the directory itself.
 	const hostDir = join(stateDir, "phase-loop");
-	const recordsDir = existsSync(hostDir) ? hostDir : stateDir;
-	const records: PhaseLoopState[] = [];
-	for (const name of readdirSync(recordsDir).sort()) {
-		if (!name.endsWith(".json") || name === RECONCILE_RESULTS_FILE) continue;
-		try {
-			const record = JSON.parse(readFileSync(join(recordsDir, name), "utf8")) as PhaseLoopState;
-			if (typeof record.runtimeId !== "string") throw new Error("not a phase-loop record");
-			records.push(record);
-		} catch (error) {
-			console.error(`${name}: skipped (${error instanceof Error ? error.message : String(error)})`);
+	const byRuntime = new Map<string, PhaseLoopState>();
+	for (const dir of existsSync(hostDir) ? [hostDir, stateDir] : [stateDir]) {
+		for (const name of readdirSync(dir).sort()) {
+			if (!name.endsWith(".json") || name === RECONCILE_RESULTS_FILE) continue;
+			try {
+				const record = JSON.parse(readFileSync(join(dir, name), "utf8")) as PhaseLoopState;
+				if (typeof record.runtimeId !== "string") throw new Error("not a phase-loop record");
+				if (!byRuntime.has(record.runtimeId)) byRuntime.set(record.runtimeId, record);
+			} catch (error) {
+				console.error(`${name}: skipped (${error instanceof Error ? error.message : String(error)})`);
+			}
 		}
 	}
-	console.error(`reconcile: ${records.length} loop record(s) read from ${recordsDir}`);
+	const records = [...byRuntime.values()];
+	console.error(`reconcile: ${records.length} loop record(s) read from ${stateDir}`);
 	let snapshots: Record<string, ReconcileViews>;
 	if (viewsFlag !== -1) {
 		const viewsPath = resolve(argv[viewsFlag + 1] as string);

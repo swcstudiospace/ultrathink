@@ -11,6 +11,7 @@
  */
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { OmpAdapter } from "./omp-adapter.ts";
 /** Pool task outcome: host states plus the fail-closed routing verdict — a task
 whose stage has no exact skill on disk is `verification-failed`, never run on a fallback skill. */
@@ -92,7 +93,9 @@ const VENDORED_SKILLS_SUFFIX = join("adapters", "pstack", "skills");
  * this file's directory). Returns undefined when no ancestor holds it —
  * callers then report blocked, never fall back to a home-dir path.
  */
-export function resolveVendoredSkillsDir(startDir: string = import.meta.dir): string | undefined {
+export function resolveVendoredSkillsDir(
+	startDir: string = dirname(fileURLToPath(import.meta.url)),
+): string | undefined {
 	let dir = startDir;
 	for (;;) {
 		const candidate = join(dir, VENDORED_SKILLS_SUFFIX);
