@@ -108,8 +108,8 @@ export function resolveEndpoint(env: Record<string, string | undefined>): Endpoi
 	return { host: "127.0.0.1", port: 4222, secure: false };
 }
 
-function sanitizeDetail(value: string): string {
-	return value.replace(/[\0-\b\v\f\x1f\x7f]/g, "").slice(0, 200);
+export function sanitizeDetail(value: string): string {
+	return value.replace(/[\0-\x1f\x7f-\x9f]/g, "").slice(0, 200);
 }
 
 /** Publish one wiki event; resolves to the JetStream ack or null. Never throws. */

@@ -75,8 +75,9 @@ redacted from source before it is sent.
 `src/wiki/query.ts` is the query path agents call. There is no daemon: the
 estate census measured the on-demand git path at 9 ms for the index and
 53 ms for a full search on the estate server, so each call reads the
-checkout's `origin/openwiki` ref directly (a time-boxed fetch first;
-local refs are used if the fetch fails). The pages' machine-readable
+checkout's `origin/openwiki` ref directly (fetch attempts share one overall
+deadline; local refs are used if the fetch fails, and the default branch is
+discovered from `origin/HEAD` or local refs rather than assumed). The pages' machine-readable
 headers and their computed "Used by" / "Files" lists are the relationship
 index — nothing else is stored.
 
@@ -119,7 +120,9 @@ stall a planning run.
 **Events.** Queries, hits, misses and observed re-indexes (a wiki head
 that moved since the last look) are published as `kb.event.wiki.*` to
 the estate JetStream plane (KANBANOS_BRIDGE stream) by
-`src/wiki/events.ts`. Emission is fire-and-forget — callers do not await
+`src/wiki/events.ts`: `search`, `page`, `related` and `consult` each emit one
+`query` event plus one `hit`/`miss` outcome (`index`, `freshness` and
+`coverage` emit `query` only). Emission is fire-and-forget — callers do not await
 it and its socket is unref'd, so it never delays or fails a query. It
 never invokes `sudo`: the substrate env file is read directly only, and
 silently skipped when unreadable. Free-text query detail (topic, terms,
