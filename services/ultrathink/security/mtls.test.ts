@@ -692,6 +692,65 @@ describe.skipIf(!ADAPTER_SUPPORTED)(ADAPTER_TITLE, () => {
 		await closed;
 	});
 
+	test("aborts the request signal when the client disconnects mid-handler", async () => {
+		const seen = Promise.withResolvers<AbortSignal>();
+		const aborted = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const waiting = await startMtlsServer(serverOptions(30), async (req) => {
+			req.signal.addEventListener("abort", () => aborted.resolve());
+			seen.resolve(req.signal);
+			await release.promise;
+			return new Response("late");
+		});
+		try {
+			const client = edgeClient(waiting.port);
+			client.write("POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2\r\n\r\nhi");
+			const signal = await seen.promise;
+			expect(signal.aborted).toBe(false);
+			client.destroy();
+			await aborted.promise;
+			expect(signal.aborted).toBe(true);
+		} finally {
+			release.resolve();
+			await waiting.stop();
+		}
+	});
+
+	test("stop lets an in-flight request finish before it resolves", async () => {
+		const entered = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const draining = await startMtlsServer(serverOptions(30), async () => {
+			entered.resolve();
+			await release.promise;
+			return new Response("done");
+		});
+		const response = fetchWith(draining.port, {
+			body: "x",
+			tls: { ca, cert: edgeCreds.cert, key: edgeCreds.key },
+		});
+		await entered.promise;
+		const order: string[] = [];
+		const stopped = draining.stop().then(() => order.push("stopped"));
+		order.push("released");
+		release.resolve();
+		const answered = await response;
+		expect(answered.status).toBe(200);
+		expect(await answered.text()).toBe("done");
+		await stopped;
+		expect(order).toEqual(["released", "stopped"]);
+	});
+
+	test("answers 400 to a backslash path and never calls the handler", async () => {
+		calls = 0;
+		const client = edgeClient(server.port);
+		const reply = Promise.withResolvers<string>();
+		client.once("data", (chunk: Buffer) => reply.resolve(chunk.toString()));
+		client.write("GET /ultrathink/..\\readyz HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+		expect(await reply.promise).toStartWith("HTTP/1.1 400");
+		client.destroy();
+		expect(calls).toBe(0);
+	});
+
 	test("reports a bind failure as a rejection", async () => {
 		const holder = net.createServer();
 		await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", () => resolve()));
