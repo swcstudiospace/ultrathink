@@ -87,20 +87,27 @@ describe("release.yml", () => {
 		},
 	);
 
-	test("the security gate runs the origin/main copy, past a preload and a gate script in the tagged checkout", () => {
-		const temp = mkdtempSync(join(scratch, "runner-temp-"));
-		mkdirSync(join(temp, "trusted-main/scripts"), { recursive: true });
-		writeFileSync(join(temp, "trusted-main/scripts/security-gate.ts"), "process.exit(7);\n");
-		const tagged = [
-			`printf 'preload = ["./preload.ts"]\\n' > bunfig.toml`,
-			`printf 'process.exit(0);\\n' > preload.ts`,
-			"mkdir scripts",
-			`printf 'process.exit(0);\\n' > scripts/security-gate.ts`,
-		].join("\n");
-		const script = stepScript("release.yml", "verify", "Security gate");
-		const run = runStep(`${tagged}\n${script}`, {}, { SHA, TAG: "v1.0.0", RUNNER_TEMP: temp });
-		expect(run.code).toBe(7);
-	});
+	test.each([
+		["Security gate", "security-gate.ts"],
+		["Verify tag, manifests and changelog agree", "release-check.ts"],
+		["Extract release notes", "release-check.ts"],
+	])(
+		"%s runs the origin/main copy, past a preload and a copy in the tagged checkout",
+		(step, file) => {
+			const temp = mkdtempSync(join(scratch, "runner-temp-"));
+			mkdirSync(join(temp, "trusted-main/scripts"), { recursive: true });
+			writeFileSync(join(temp, `trusted-main/scripts/${file}`), "process.exit(7);\n");
+			const tagged = [
+				`printf 'preload = ["./preload.ts"]\\n' > bunfig.toml`,
+				`printf 'process.exit(0);\\n' > preload.ts`,
+				"mkdir scripts",
+				`printf 'process.exit(0);\\n' > scripts/${file}`,
+			].join("\n");
+			const script = stepScript("release.yml", "verify", step);
+			const run = runStep(`${tagged}\n${script}`, {}, { SHA, TAG: "v1.0.0", RUNNER_TEMP: temp });
+			expect(run.code).toBe(7);
+		},
+	);
 
 	test("the ancestry gate ignores a bunfig.toml preload from the tagged checkout", () => {
 		const step = stepScript(

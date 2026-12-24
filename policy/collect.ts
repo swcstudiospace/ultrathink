@@ -290,23 +290,22 @@ const TEST_FILE = /\.test\.tsx?$/;
 // member (`#url = "https://openrouter.ai/..."`), so a `#` line is never dropped there; JSON has no comments at all.
 const C_STYLE_EXTENSIONS = [".ts", ".tsx", ".js", ".mjs", ".cjs"];
 const HASH_COMMENT_LINE = /^\s*#/;
-// A regex literal, classes included, so `/\/*$/` or `/[/*]/` does not open a comment; only tried where an operator
-// (not `<`, which closes a JSX tag, nor `++`, `--` or a non-null `!`) or an expression keyword precedes it, or
-// nothing does.
-const REGEX_LITERAL = /\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^\\/[])+\//y;
-const REGEX_MAY_FOLLOW =
-	/(?:^|(?<!\+)\+|(?<!-)-|(?<![\w$)\]])!|[(,=:[&|?{};*%>~^]|\b(?:return|else|throw|case|yield|await|typeof|void|delete|in|of|instanceof|new|do))\s*$/;
-
 /**
  * Drops trailing `//` comments and `/* ... *\/` blocks, including multi-line ones. Quotes are tracked so the `//` in
  * "https://openrouter.ai" stays code. A quote left open at a line end is dropped, except a template literal, which
- * spans lines. Regex literals are kept whole. A file that ends inside a block comment was misread, so it is scanned raw:
- * every mistake left over-reports.
+ * spans lines.
+ *
+ * Regex literals are never told apart from division: from a `/` that opens no comment, the rest of the line is kept as
+ * it is, and when that rest holds a `/*` or a backtick the following lines are too. So no regex can open a comment and
+ * hide code; the cost is a comment left in place, which only over-reports. A file that ends inside a block comment was
+ * misread and is scanned raw.
  */
 function stripCStyleComments(lines: string[]): string[] {
 	let inBlock = false;
 	let quote = "";
+	let lost = false;
 	const stripped = lines.map((line) => {
+		if (lost) return line;
 		let kept = "";
 		let i = 0;
 		while (i < line.length) {
@@ -337,19 +336,11 @@ function stripCStyleComments(lines: string[]): string[] {
 				i += 2;
 				continue;
 			}
-			if (char === "\\") {
-				kept += char + line.charAt(i + 1);
-				i += 2;
-				continue;
-			}
-			if (char === "/" && REGEX_MAY_FOLLOW.test(kept)) {
-				REGEX_LITERAL.lastIndex = i;
-				const regex = REGEX_LITERAL.exec(line)?.[0];
-				if (regex !== undefined) {
-					kept += regex;
-					i += regex.length;
-					continue;
-				}
+			if (char === "/") {
+				const rest = line.slice(i);
+				lost = rest.includes("/*") || rest.includes("`");
+				kept += rest;
+				break;
 			}
 			if (char === '"' || char === "'" || char === "`") quote = char;
 			kept += char;

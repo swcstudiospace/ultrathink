@@ -1486,6 +1486,26 @@ describe("writeFeatureSelection", () => {
 		rmSync(dir, { recursive: true, force: true });
 	});
 
+	test("refuses a symlinked config whose target is not a JSON object, leaving both", () => {
+		const dir = mkdtempSync(join(tmpdir(), "onboard-link-other-"));
+		const target = join(dir, "shellrc");
+		const link = join(dir, "config.json");
+		writeFileSync(target, "export A=1\n");
+		symlinkSync(target, link);
+		expect(() =>
+			writeFeatureSelection(link, {
+				trackEnabled: false,
+				reviewer: "greptile",
+				mcpMode: "local",
+				mcpUrl: "",
+				agents: [],
+			}),
+		).toThrow("not a JSON object");
+		expect(readFileSync(target, "utf8")).toBe("export A=1\n");
+		expect(lstatSync(link).isSymbolicLink()).toBe(true);
+		rmSync(dir, { recursive: true, force: true });
+	});
+
 	test("updates the target of a symlinked config and keeps the link", () => {
 		const dir = mkdtempSync(join(tmpdir(), "onboard-link-"));
 		const target = join(dir, "dotfiles.json");

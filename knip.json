@@ -25,6 +25,7 @@
 		"src/wiki/cli.ts",
 		"src/kb/ping-main.ts",
 		"scripts/kb-ping.ts",
+		"scripts/security-gate.ts",
 		"**/*.test.ts"
 	]
 }
