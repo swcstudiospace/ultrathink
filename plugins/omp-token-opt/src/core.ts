@@ -1841,11 +1841,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * The line to send in place of a long result this session still has in context, or null (and the result is remembered) the first time.
 	 * `hashText` (F-2) is hashed instead of the capped `text` when supplied, so spans that only differ beyond the cap are not false repeats.
 	 */
+	const DEDUPE_SUBJECT_CAP = 80;
+
 	function repeatPointer(
 		toolName: string,
 		text: string,
 		subject: string,
 		hashText?: string,
+		subjectCap: number = DEDUPE_SUBJECT_CAP,
 	): string | null {
 		// Small results are still recorded (below) so a later identical one is known;
 		// only the pointer is size-gated for generic tools. read_span passes hashText and
@@ -1873,8 +1876,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (text.length <= DEDUPE_MIN_CHARS && hashText === undefined) return null;
 		// Name the call so the model can re-run it after the original result left its context.
 		const named = flags.normalizeOutput ? normalizeBounded(subject, capNow()) : subject;
-		const slice = graphemeSafeSlice(named, 80);
-		return `token-opt: repeated ${toolName} result omitted (${text.length} chars)${named.length > 0 ? ` for ${slice}` : ""}`;
+		const cap =
+			Number.isSafeInteger(subjectCap) && subjectCap > 0 ? subjectCap : DEDUPE_SUBJECT_CAP;
+		const slice = graphemeSafeSlice(named, cap);
+		const shown = named.length > slice.length ? `${slice}…` : slice;
+		return `token-opt: repeated ${toolName} result omitted (${text.length} chars)${named.length > 0 ? ` for ${shown}` : ""}`;
 	}
 
 	async function runGraph(args: string[], call: ToolCall): Promise<ToolOutput> {
