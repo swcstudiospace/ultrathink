@@ -1510,6 +1510,52 @@ describe("five-suite shadow wiring (panel/TREX/enforcement/calibration/KB)", () 
 });
 
 describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
+	test("a minor note closes when the reviewer quotes a line the real diff added", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "total is never checked",
+					path: "src/f.ts",
+					line: 9,
+					severity: "minor",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_B },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_B })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const added = "if (!Number.isFinite(total)) return 0;";
+		const h = harness({
+			reviews: [
+				(headSha) =>
+					result({
+						score: 5,
+						comments: [],
+						resolved: [{ id: "F-1", path: "src/f.ts", line: added }],
+						headSha,
+					}),
+			],
+			priorVerdict,
+		});
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun(FIX_TOUCHES_F3.replace("+new", `+\t${added}`)).run,
+			...h,
+			readDispositionComments: () => [],
+		});
+		expect(out.status).toBe("armed");
+		const body = h.verdicts.at(-1)?.body ?? "";
+		expect(body).toContain("Closed because the reviewer pointed at the fixing line:");
+		expect(parseLedgerFromComment(body)?.findings[0]?.disposition.status).toBe("addressed");
+	});
+
 	test("a closed note raised again, reworded, is not counted and the gate passes", async () => {
 		const prior = createLedger("acme/app", 7);
 		reconcileRound(

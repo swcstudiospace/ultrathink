@@ -127,8 +127,43 @@ describe("closed notes stay closed", () => {
 	});
 });
 
+describe("naming a note cannot hide a different problem", () => {
+	const reworded = { body: "Different words entirely.", priorId: "F-1" };
+
+	test.each([
+		["another kind", { kind: "runtime" as const }],
+		["a line far from the note", { line: 90 }],
+		["no line", { line: undefined }],
+	])("a closed note does not cover %s", (_name, over) => {
+		const ledger = withNote();
+		waive(ledger);
+		const result = reconcileRound(ledger, [raw({ ...reworded, ...over })], {
+			round: 2,
+			headSha: A,
+		});
+		expect(result.repeats).toHaveLength(0);
+		expect(ledger.findings).toHaveLength(2);
+	});
+
+	test("a closed security note is dropped only when the wording is identical", () => {
+		const ledger = withNote({ kind: "security" });
+		waive(ledger);
+		const same = reconcileRound(ledger, [raw({ kind: "security" })], { round: 2, headSha: A });
+		expect(same.repeats).toHaveLength(1);
+		reconcileRound(ledger, [raw({ ...reworded, kind: "security" })], { round: 3, headSha: A });
+		expect(ledger.findings).toHaveLength(2);
+	});
+
+	test("an open note re-raised in new words shows the new words", () => {
+		const ledger = withNote();
+		reconcileRound(ledger, [raw(reworded)], { round: 2, headSha: B });
+		expect(ledger.findings[0]?.body).toBe("Different words entirely.");
+	});
+});
+
 describe("old notes close only on evidence", () => {
 	const claim = { id: "F-1", path: "src/a.ts", line: FIX };
+	const minorNote = () => withNote({ severity: "minor" });
 
 	test("silence alone closes nothing", () => {
 		const ledger = withNote();
@@ -137,7 +172,7 @@ describe("old notes close only on evidence", () => {
 	});
 
 	test("a claim quoting an added line closes the note, and survives a reload", () => {
-		const ledger = withNote();
+		const ledger = minorNote();
 		reconcileRound(ledger, [], { round: 2, headSha: B, ...since, resolved: [claim] });
 		expect(ledger.findings[0]?.disposition.status).toBe("addressed");
 
@@ -154,7 +189,7 @@ describe("old notes close only on evidence", () => {
 		["a comment", { line: "// this comment mentions the empty list case" }],
 		["another file", { path: "src/b.ts" }],
 	])("a claim quoting %s is refused", (_name, over) => {
-		const ledger = withNote();
+		const ledger = minorNote();
 		reconcileRound(ledger, [], {
 			round: 2,
 			headSha: B,
@@ -166,17 +201,18 @@ describe("old notes close only on evidence", () => {
 
 	test.each([
 		["a blocker", { severity: "blocker" as const }],
+		["a major", { severity: "major" as const }],
 		["a security finding", { kind: "security" as const }],
 		["a deterministic-stage hit", { provenance: "opengrep:rule" }],
 	])("the reviewer cannot close %s", (_name, over) => {
-		const ledger = withNote(over);
+		const ledger = withNote({ severity: "minor", ...over });
 		reconcileRound(ledger, [], { round: 2, headSha: B, ...since, resolved: [claim] });
 		expect(ledger.findings[0]?.disposition.status).toBe("open");
 	});
 
 	test("raising the note again wins over a claim that it is fixed", () => {
-		const ledger = withNote();
-		reconcileRound(ledger, [raw({ priorId: "F-1" })], {
+		const ledger = minorNote();
+		reconcileRound(ledger, [raw({ severity: "minor", priorId: "F-1" })], {
 			round: 2,
 			headSha: B,
 			...since,

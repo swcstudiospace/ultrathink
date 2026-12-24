@@ -55,16 +55,20 @@ disposition, not by silence.
 Each review is told which notes earlier reviews left, and can name one by id
 instead of raising it again in new words. Two things follow.
 
-A second kind of evidence closes a note whose fix is not on the cited line:
-the reviewer names the note and quotes one line that fixes it, and the driver
-checks that the diff since the note was raised added exactly that line. Short
-and comment-only lines do not count. This never closes a blocker, a security
-finding or a deterministic-stage hit: those keep the cited-line rule or need a
-maintainer. A reviewer that says nothing about a note closes nothing.
+A second kind of evidence closes a minor note or nit whose fix is not on the
+cited line: the reviewer names the note and quotes one line that fixes it, and
+the driver checks that the diff since the note was raised added exactly that
+line to the file the note cites. Short and comment-only lines do not count.
+Majors, blockers, security findings and deterministic-stage hits never close
+this way: they keep the cited-line rule or need a maintainer. A reviewer that
+says nothing about a note closes nothing. The check proves the line is new,
+not that it fixes the problem, which is why it stops at minor.
 
 A note a maintainer waived or marked false-positive stays closed when it is
-raised again from the same file, at no higher severity, while the code it
-cited is unchanged. The verdict lists every such repeat.
+raised again in identical words while the code it cited is unchanged. A
+reworded repeat that names the note is also dropped, unless it is a blocker or
+a security finding, has another kind, a higher severity, or sits more than 20
+lines away. The verdict lists every dropped repeat.
 
 The ledger of a PR's findings is stored in the PR's living verdict
 comment (base64 JSON in an HTML comment at the foot of the comment), so it

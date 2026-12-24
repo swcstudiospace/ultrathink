@@ -55,6 +55,7 @@ export function claudeReviewPrompt(nonce: string): string {
 }
 
 const PRIOR_ID = /^F-\d+$/;
+const MAX_CLAIM_CHARS = 500;
 
 /** One parsed review comment: a finding in embryo, before the driver's ledger assigns it an id. */
 export interface ParsedComment {
@@ -113,6 +114,8 @@ function parseResolved(value: unknown): ResolvedClaim[] {
 		const { id, path, line } = item as Record<string, unknown>;
 		if (typeof id !== "string" || !PRIOR_ID.test(id)) continue;
 		if (typeof path !== "string" || !path.trim() || typeof line !== "string") continue;
+		// The claim is stored in the ledger, so model text stays bounded.
+		if (path.length > MAX_CLAIM_CHARS || line.length > MAX_CLAIM_CHARS) continue;
 		claims.push({ id, path: path.trim(), line: line.trim() });
 	}
 	return claims;

@@ -142,6 +142,7 @@ import { runSecurityStages, type SecurityOutcome } from "./security.ts";
 import {
 	DEFAULT_SHIP_CONFIG,
 	type PrStatus,
+	type ReviewComment,
 	type ReviewResult,
 	type Run,
 	type ShipConfig,
@@ -1367,17 +1368,24 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// findings targeting the driver's own artifacts are dropped at
 		// ingestion, before ledger reconciliation, so they are never raised
 		// and never enter the score inputs.
+		// Which comment each raw finding came from, so a suppressed repeat
+		// removes exactly its own comment and no other.
+		const rawOf = new Map<ReviewComment, RawFinding>();
 		const raws: RawFinding[] = result.comments
 			.filter((comment) => !isReviewArtifactPath(comment.path))
-			.map((comment) => ({
-				body: comment.body,
-				...(comment.path ? { path: comment.path } : {}),
-				...(comment.line ? { line: comment.line } : {}),
-				severity: normaliseSeverity(comment.severity),
-				kind: normaliseKind(comment.kind),
-				provenance: INCUMBENT_PROVENANCE,
-				...(comment.priorId ? { priorId: comment.priorId } : {}),
-			}));
+			.map((comment) => {
+				const raw: RawFinding = {
+					body: comment.body,
+					...(comment.path ? { path: comment.path } : {}),
+					...(comment.line ? { line: comment.line } : {}),
+					severity: normaliseSeverity(comment.severity),
+					kind: normaliseKind(comment.kind),
+					provenance: INCUMBENT_PROVENANCE,
+					...(comment.priorId ? { priorId: comment.priorId } : {}),
+				};
+				rawOf.set(comment, raw);
+				return raw;
+			});
 		// Security stages (Greptile-Parity Phase 4): run for the same head,
 		// their findings folded into the SAME reconciliation as the
 		// incumbent's, so one round's identity and disposition rules govern
@@ -1448,17 +1456,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// must neither reach the fixer nor hold the merge. It is named on the
 		// verdict so the suppression is never silent.
 		if (repeats.length > 0) {
-			const decided = new Map(
-				repeats.map(({ raw, finding }) => [findingMatchKey(raw), finding.id]),
-			);
+			const decided = new Map(repeats.map(({ raw, finding }) => [raw, finding.id]));
 			result.comments = result.comments.filter((comment) => {
-				const id = decided.get(
-					findingMatchKey({
-						path: comment.path,
-						kind: normaliseKind(comment.kind),
-						body: comment.body,
-					}),
-				);
+				const raw = rawOf.get(comment);
+				const id = raw ? decided.get(raw) : undefined;
 				if (id) repeatedClosed.add(id);
 				return !id;
 			});
