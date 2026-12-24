@@ -124,6 +124,16 @@ describe("projects", () => {
 });
 
 describe("issues and sub-issues", () => {
+	test("another integration's project is never taken for ours by its description", async () => {
+		const { plane, service } = bench;
+		const theirs = plane.addProject({ name: "Theirs", identifier: "THEIRS" });
+		Object.assign(plane.projects[0] as Record<string, unknown>, {
+			external_source: "someone-else",
+			description: "ultrathink project repo:o/core",
+		});
+		expect((await service.ensureProject("o/core")).id).not.toBe(theirs.id);
+	});
+
 	test("a synced plan lands on the board: To do column, sub-issues under their parents", async () => {
 		const { plane, service } = bench;
 		const project = await service.ensureProject("o/core");
@@ -182,7 +192,9 @@ describe("issues and sub-issues", () => {
 		const first = await service.sync(project, PLAN);
 		expect(first.status).toBe("partial");
 		expect(first.missing).toBe(3);
-		expect(first.errors).toEqual([expect.stringContaining("plane ut-1/n2: ")]);
+		// The issue's own failure, then each of its sub-issues named as left out.
+		const leftOut = expect.stringContaining("not written, because its issue was not");
+		expect(first.errors).toEqual([expect.stringContaining("plane ut-1/n2: "), leftOut, leftOut]);
 		plane.fault = undefined;
 		const second = await service.sync(project, PLAN);
 		expect(second).toMatchObject({ status: "complete", counts: { created: 3, unchanged: 6 } });
@@ -359,6 +371,8 @@ describe("text rules", () => {
 		const content = itemContent({ title: `run with ${TEST_KEY}`, description: `key=${TEST_KEY}` });
 		expect(content.name + content.html).not.toContain(TEST_KEY);
 		expect(revisionOf(`<div>${content.html}</div>`)).toBe(content.revision);
+		// Text above the footer that quotes another row's mark does not stand for this row's.
+		expect(revisionOf(`<p>ultrathink rev 000000000000</p>${content.html}`)).toBe(content.revision);
 	});
 
 	test("works without a lock directory", async () => {

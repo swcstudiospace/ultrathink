@@ -21,7 +21,7 @@ const MAX_PROJECT_NAME = 80;
 const MAX_IDENTIFIER = 10;
 /** Characters Plane refuses in a project name or identifier (`FORBIDDEN_IDENTIFIER_CHARS_PATTERN` in its source). */
 const FORBIDDEN_NAME_CHARS = /[&+,:;$^}{*=?@#|'<>.()%!-]/g;
-const REVISION = /ultrathink rev ([0-9a-f]{12})\b/;
+const REVISION = /ultrathink rev ([0-9a-f]{12})\b/g;
 
 function digest(text: string, length: number): string {
 	return createHash("sha256").update(text).digest("hex").slice(0, length);
@@ -133,7 +133,8 @@ export function itemContent(input: {
 
 /** The revision mark in a stored description; undefined when someone removed it or ultrathink never wrote it. */
 export function revisionOf(html: string): string | undefined {
-	return REVISION.exec(html)?.[1];
+	// The last one: the footer is written at the end, and text above it may quote another row's mark.
+	return Array.from(html.matchAll(REVISION)).at(-1)?.[1];
 }
 
 export function projectName(raw: string): string {

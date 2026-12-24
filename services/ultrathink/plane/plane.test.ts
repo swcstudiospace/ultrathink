@@ -151,6 +151,29 @@ describe("tools", () => {
 		expect(bench.plane.titlesIn("unstarted")).toEqual(["v1.0 Phase 2: Next", "AB-01"]);
 	});
 
+	test("a GSD root outside the server's repository is refused before anything is read or sent", async () => {
+		const outside = mkdtempSync(join(tmpdir(), "ut-plane-outside-"));
+		try {
+			mkdirSync(join(outside, ".planning"));
+			writeFileSync(join(outside, ".planning", "ROADMAP.md"), "## v1.0 X\n\n### Phase 1: Leaked\n");
+			const refused = await call("plane_sync_gsd_milestone", { root: outside });
+			expect(refused.data.error).toBe("plane_usage");
+			expect(JSON.stringify(refused)).not.toContain("Leaked");
+			expect(bench.plane.requests).toHaveLength(0);
+		} finally {
+			rmSync(outside, { recursive: true, force: true });
+		}
+	});
+
+	test("a bad priority on a nested row is refused before any request", async () => {
+		const refused = await call("plane_sync_plan", {
+			key: "ut-2",
+			issues: [{ key: "a", title: "A", subIssues: [{ key: "b", title: "B", priority: "now" }] }],
+		});
+		expect(refused.isError).toBe(true);
+		expect(bench.plane.requests).toHaveLength(0);
+	});
+
 	test("failures say what to do and never carry the key", async () => {
 		bench.plane.fault = () => Response.json({ detail: `no ${TEST_KEY}` }, { status: 401 });
 		const refused = await call("plane_list_projects");

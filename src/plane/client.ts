@@ -12,6 +12,7 @@
  * No error or log text ever carries the API key: every message goes through the repo's redactor with the key as an exact
  * secret, and redirects are refused so the key header is never sent to another host.
  */
+import { type BodyPrefix, readBodyPrefix } from "../net/body.ts";
 import { redactSecrets } from "../redact.ts";
 import {
 	isTransientFailure,
@@ -36,7 +37,7 @@ import {
 const PAGE_SIZE = 100;
 /** Pages one list may read (20,000 rows). A server that keeps reporting more pages fails the list instead of looping. */
 const MAX_PAGES = 200;
-const MAX_BODY_CHARS = 16 * 1024 * 1024;
+const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const MAX_MESSAGE_CHARS = 240;
 /** Plane counts requests over a minute, so a 429 without a hint waits a good part of one. */
 const DEFAULT_THROTTLE_MS = 15_000;
@@ -234,7 +235,8 @@ export function createPlaneClient(options: PlaneClientOptions): PlaneClient {
 		const label = `plane ${request.method} ${request.path}`;
 		const timeout = AbortSignal.timeout(timeoutMs);
 		let response: Response;
-		let raw: string;
+		let read: BodyPrefix;
+		const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
 		try {
 			response = await fetchFn(`${root}${request.path}${query === "" ? "" : `?${query}`}`, {
 				method: request.method,
@@ -246,9 +248,9 @@ export function createPlaneClient(options: PlaneClientOptions): PlaneClient {
 				...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
 				// A redirect would resend the key to wherever it points, so it is an error.
 				redirect: "error",
-				signal: request.signal ? AbortSignal.any([request.signal, timeout]) : timeout,
+				signal,
 			});
-			raw = await response.text();
+			read = await readBodyPrefix(response, MAX_BODY_BYTES, signal);
 		} catch (error) {
 			if (request.signal?.aborted)
 				throw Object.assign(new Error("plane request aborted"), { name: "AbortError" });
@@ -256,7 +258,8 @@ export function createPlaneClient(options: PlaneClientOptions): PlaneClient {
 			const reason = error instanceof Error ? error.message : String(error);
 			throw new PlaneApiError(safe(`${label}: no response (${reason})`));
 		}
-		if (raw.length > MAX_BODY_CHARS) throw new PlaneApiError(`${label}: response too large`);
+		if (!read.complete) throw new PlaneApiError(`${label}: response too large`);
+		const raw = read.text;
 		let body: unknown = raw;
 		try {
 			body = raw === "" ? undefined : JSON.parse(raw);
@@ -383,7 +386,12 @@ export function createPlaneClient(options: PlaneClientOptions): PlaneClient {
 			});
 			if (body === undefined) return undefined;
 			// Plane answers this lookup with the one item. A server that ignores or lists the filter is checked row by row.
-			const rows = isRecord(body) && Array.isArray(body.results) ? body.results : [body];
+			const rows =
+				isRecord(body) && Array.isArray(body.results)
+					? body.results
+					: isRecord(body) && "id" in body
+						? [body]
+						: [];
 			return rows
 				.map(parseWorkItem)
 				.find((item) => item.externalId === externalId && item.externalSource === source);
