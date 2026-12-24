@@ -36,12 +36,15 @@ nothing here needs the command line except generating the webhook secret.
      reviewed head SHA).
    - **Contents**: Read-only (reads diffs).
    - **Pull requests**: Read-only (reads PR metadata).
+   - **Actions**: Read and write (dispatches the review workflow).
    - Leave everything else at **No access** (`metadata` read access is
      automatic and cannot be removed).
 5. Under **Subscribe to events**, check exactly:
    - `pull_request`
    - `pull_request_review`
    - `check_suite`
+   - `check_run`
+   - `issue_comment`
 6. Choose **Only on this account** (or **Any account** if you run Ultrathink
    for others), then click **Create GitHub App**.
 
@@ -58,19 +61,21 @@ disagree, the registered app wins and the manifest must be updated to match.
 ## 4. Wire the secrets and the trigger
 
 1. On the webhook host, store the webhook secret from step 2 so signature
-   verification reads it (for example as the `GITHUB_WEBHOOK_SECRET`
+   verification reads it (the `GITHUB_APP_WEBHOOK_SECRET`
    environment variable). The host must reject any delivery whose
    `x-hub-signature-256` does not verify — fail closed.
 2. In each gated repository, add the subscription OAuth token to **Settings →
    Secrets and variables → Actions** as a secret (the name the review
    workflow expects). CI auth is fail closed: a missing, empty, invalid, or
    expired token yields an explicit `failed` review that blocks the merge.
-3. The app's webhook routes `pull_request` opened/synchronize and
-   `check_suite` requested to a `workflow_dispatch` of `muse-review.yml`
+3. The app's webhook routes `pull_request` opened/synchronize,
+   `check_suite` requested, the Fix with Muse check-run action and a
+   `/fix-with-Muse` PR comment to a `workflow_dispatch` of `muse-review.yml`
    (see `buildWorkflowDispatch` in `src/github-app/webhook.ts`), and that
-   workflow runs the existing ship review,
-   `bun src/ship/cli.ts review --state <sessions/<id>.json`. No second
-   runner: the webhook triggers, the ship gate reviews.
+   workflow runs the existing ship review, `bun src/ship/muse-ci.ts`. No
+   second runner: the webhook triggers, the ship gate reviews.
+   Pull requests from forks are never dispatched: the workflow would run the
+   fork's code next to the repository's secrets.
 
 ## 5. Verify
 
