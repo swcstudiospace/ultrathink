@@ -26,6 +26,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readdirSync,
 	renameSync,
 	rmSync,
 	writeFileSync,
@@ -610,6 +611,47 @@ describe("failure semantics (§5, offline equivalents)", () => {
 		expect(loadQueue(dir).find("acme/widget", fixture.shas.later as string)?.status).toBe(
 			"applied",
 		);
+	});
+});
+
+describe("without a live pointer", () => {
+	test("a remembered lastApplied SHA does not mark a ping applied", async () => {
+		const dir = freshKbDir();
+		recordLastApplied(dir, {
+			repo: "acme/widget",
+			lastAppliedSha: fixture.shas.merge as string,
+			generation: 3,
+			appliedAt: "2026-12-08T00:00:00.000Z",
+			result: "applied",
+		});
+		enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "t0");
+		await drainPings(dir, makeStubStack(dir), { log: () => undefined });
+		expect(loadQueue(dir).find("acme/widget", fixture.shas.merge as string)?.status).toBe("queued");
+	});
+});
+
+describe("mirror failures", () => {
+	test("a clone that keeps failing is counted and writes an incident", async () => {
+		const dir = freshKbDir();
+		const stack = makeStubStack(dir);
+		stack.setPointer({
+			repo: "acme/widget",
+			currentGeneration: 0,
+			headSha: fixture.shas.seed as string,
+		});
+		enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "t0");
+		const deps = {
+			log: () => undefined,
+			env: {},
+			repoUrlFor: () => join(dir, "no-such-repo"),
+		};
+		await drainPings(dir, stack, deps);
+		await drainPings(dir, stack, deps);
+		const { pingDir, incidentsDir } = pingQueuePaths(dir);
+		const counters = JSON.parse(readFileSync(join(pingDir, "failures.json"), "utf8"));
+		expect(counters["acme/widget"].count).toBe(2);
+		expect(readdirSync(incidentsDir)).toHaveLength(1);
+		expect(loadQueue(dir).find("acme/widget", fixture.shas.merge as string)?.status).toBe("queued");
 	});
 });
 

@@ -624,9 +624,8 @@ export class Daemon {
 	private heartbeatTimer: NodeJS.Timeout | null = null;
 	private pollTimer: NodeJS.Timeout | null = null;
 	private inFlight = false;
-	private pending = false;
-	/** A kick or ping (not a mere due interval) arrived mid-run. */
-	private retriggered = false;
+	/** A follow-up owed after the run in flight; "trigger" is a kick or ping, which also unparks. */
+	private pending: "due" | "trigger" | null = null;
 	private lastNotifySeenMs: number | null = null;
 	private deferred: NodeJS.Timeout[] = [];
 
@@ -720,7 +719,7 @@ export class Daemon {
 			clearInterval(this.pollTimer);
 			this.pollTimer = null;
 		}
-		this.pending = false;
+		this.pending = null;
 		for (const timer of this.deferred) clearTimeout(timer);
 		this.deferred = [];
 		this.stopHeartbeat();
@@ -750,8 +749,7 @@ export class Daemon {
 			this.log({ event: "unparked", dir: this.dir, trigger });
 		}
 		if (this.inFlight) {
-			this.pending = true;
-			this.retriggered = true;
+			this.pending = "trigger";
 			return;
 		}
 		this.defer();
@@ -789,7 +787,7 @@ export class Daemon {
 	 */
 	async runOnce(): Promise<DaemonRunOutcome> {
 		if (this.inFlight) {
-			this.pending = true;
+			this.pending ??= "due";
 			return { outcome: "coalesced" };
 		}
 		const state = readDaemonState(this.dir) ?? initialDaemonState(this.now);
@@ -922,15 +920,14 @@ export class Daemon {
 			this.inFlight = false;
 		}
 		// Only after `inFlight` is cleared, or the follow-up would coalesce into itself.
-		const retriggered = this.retriggered;
-		this.retriggered = false;
-		if (this.pending) {
-			this.pending = false;
+		const pending = this.pending;
+		this.pending = null;
+		if (pending !== null) {
 			const parked = outcome.outcome === "failed" && (readDaemonState(this.dir)?.parked ?? false);
-			// Run the coalesced follow-up, but this call's caller observes THIS run's outcome.
-			if (!parked) await this.runOnce();
 			// A kick or ping unparks, the same as one arriving just after the park.
-			else if (retriggered) this.kick("coalesced");
+			if (parked && pending === "trigger") this.kick("coalesced");
+			// Run the coalesced follow-up, but this call's caller observes THIS run's outcome.
+			else if (!parked) await this.runOnce();
 		}
 		return outcome;
 	}

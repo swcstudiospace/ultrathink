@@ -312,24 +312,11 @@ export async function drainPings(
 		// Base chain FIRST, mirror second: a repo with no generation chain, a
 		// live pointer naming a different repo, or a target already at the
 		// pointer is a cheap skip/no-op and must never pay a mirror
-		// clone/fetch (120s timeout, failure logs) on every tick. The
-		// lastApplied fallback applies only when NO live pointer exists - it
-		// must not bypass the live-pointer repo check (generations.ts has one
-		// pointer per KB dir; chaining another repo's SHA onto it is refused
-		// there as WrongRepoError and skipped here). Neither → no chain;
-		// bootstrapping is out of scope (SC3); leave queued.
-		const livePointer = stack.readGenerationPointer(dir);
-		if (livePointer !== null && livePointer.repo !== repo) {
-			skipped.push(repo);
-			continue;
-		}
-		const fallback = livePointer === null ? queue.lastApplied(repo) : null;
-		const pointer: PingPointer | null =
-			livePointer ??
-			(fallback !== null
-				? { repo, currentGeneration: fallback.generation, headSha: fallback.lastAppliedSha }
-				: null);
-		if (pointer === null) {
+		// clone/fetch (120s timeout) on every tick. Without a live pointer there
+		// is no chain to apply onto; bootstrapping is out of scope (SC3), so the
+		// record stays queued.
+		const pointer = stack.readGenerationPointer(dir);
+		if (pointer === null || pointer.repo !== repo) {
 			skipped.push(repo);
 			continue;
 		}
@@ -355,48 +342,40 @@ export async function drainPings(
 		// Only repos that may actually apply pay for the mirror (§3.1 managed
 		// bare mirror + worktree, clone-on-first-use, checkout at mergeSha).
 		// No manifest URL (private repo not wired) → leave queued.
-		let repoRoot = deps.repoRootFor?.(repo) ?? null;
-		if (repoRoot === null || !existsSync(repoRoot)) {
-			const url =
-				deps.repoUrlFor?.(repo) ??
-				repoUrlFromManifest(deps.manifestPath ?? resolve("kb", "repos.json"), repo);
-			if (url === null) {
-				skipped.push(repo);
-				continue;
-			}
-			try {
-				repoRoot = ensureRepoMirror(dir, repo, url, plan.target.mergeSha, git);
-			} catch (error) {
-				deps.log({
-					event: "ping-apply-fail",
-					repo,
-					error: error instanceof Error ? error.message : String(error),
-				});
-				skipped.push(repo);
-				continue;
-			}
-		}
-		if (isAncestor(git, repoRoot, plan.target.mergeSha, base)) {
-			// Ping is BEHIND the live pointer: stale, no-op (§3.5).
-			markRecords(dir, [
-				{ repo, mergeSha: plan.target.mergeSha, status: "stale" },
-				...plan.coalesce.map((record) => ({
-					repo,
-					mergeSha: record.mergeSha,
-					status: "stale" as const,
-				})),
-			]);
+		const given = deps.repoRootFor?.(repo) ?? null;
+		let repoRoot = given !== null && existsSync(given) ? given : null;
+		const url =
+			repoRoot === null
+				? (deps.repoUrlFor?.(repo) ??
+					repoUrlFromManifest(deps.manifestPath ?? resolve("kb", "repos.json"), repo))
+				: null;
+		if (repoRoot === null && url === null) {
+			skipped.push(repo);
 			continue;
 		}
-		const changedSet = resolveChangedSet(
-			git,
-			repoRoot,
-			base,
-			plan.target.mergeSha,
-			plan.target.changedPaths ?? null,
-			plan.target.truncated,
-		);
 		try {
+			// Inside the try: a clone or fetch that keeps failing counts and escalates like a failed apply.
+			repoRoot ??= ensureRepoMirror(dir, repo, url as string, plan.target.mergeSha, git);
+			if (isAncestor(git, repoRoot, plan.target.mergeSha, base)) {
+				// Ping is BEHIND the live pointer: stale, no-op (§3.5).
+				markRecords(dir, [
+					{ repo, mergeSha: plan.target.mergeSha, status: "stale" },
+					...plan.coalesce.map((record) => ({
+						repo,
+						mergeSha: record.mergeSha,
+						status: "stale" as const,
+					})),
+				]);
+				continue;
+			}
+			const changedSet = resolveChangedSet(
+				git,
+				repoRoot,
+				base,
+				plan.target.mergeSha,
+				plan.target.changedPaths ?? null,
+				plan.target.truncated,
+			);
 			const result = await stack.applyGeneration(dir, {
 				repo,
 				repoRoot,
@@ -463,7 +442,7 @@ export async function drainPings(
 				repo,
 				mergeSha: plan.target.mergeSha,
 				baseSha: base,
-				stage: "apply-generation",
+				stage: repoRoot === null ? "mirror" : "apply-generation",
 				error: message,
 				git,
 				failedAt: now().toISOString(),
@@ -510,35 +489,31 @@ export async function drainPingsIfWired(
 	deps: DrainDeps = { log: () => undefined },
 ): Promise<DrainOutcome> {
 	try {
-		// The embed client is built only when queued work exists, so an idle queue
-		// never needs one. An unconfigured endpoint is reported, not an apply failure.
-		let embed = deps.embed;
+		// An idle queue never needs an embed client, so an unconfigured endpoint is
+		// only reported when there is work; it is not an apply failure.
 		if (
-			embed === undefined &&
-			loadQueue(dir)
+			!loadQueue(dir)
 				.all()
 				.some((record) => record.status === "queued")
 		) {
-			try {
-				embed = createEmbedClient(resolveEmbedConfig(deps.env ?? process.env));
-			} catch (error) {
-				deps.log({
-					event: "ping-unwired",
-					repo: "*",
-					error: error instanceof Error ? error.message : String(error),
-				});
-				return { status: "failed" };
-			}
+			return { status: "empty" };
+		}
+		let embed: EmbedClient;
+		try {
+			embed = deps.embed ?? createEmbedClient(resolveEmbedConfig(deps.env ?? process.env));
+		} catch (error) {
+			deps.log({
+				event: "ping-unwired",
+				repo: "*",
+				error: error instanceof Error ? error.message : String(error),
+			});
+			return { status: "failed" };
 		}
 		return await drainPings(
 			dir,
 			{
 				readGenerationPointer,
-				// A ping enqueued after the check above builds its client at apply time.
-				applyGeneration: async (target, opts) =>
-					applyGeneration(target, opts, {
-						embed: embed ?? createEmbedClient(resolveEmbedConfig(deps.env ?? process.env)),
-					}),
+				applyGeneration: async (target, opts) => applyGeneration(target, opts, { embed }),
 			},
 			deps,
 		);

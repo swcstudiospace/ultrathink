@@ -455,6 +455,25 @@ describe("syncKb", () => {
 		expect(readState(dir)?.builtAt).toBe(BUILT_AT.toISOString());
 	});
 
+	test("a state without docHashes removes only the dropped docs its index.md linked", async () => {
+		const dir = tmpKbDir();
+		await syncKb(syncDeps(dir, fakeFetch().fetch));
+		const state = readState(dir);
+		delete state?.docHashes;
+		writeFileSync(join(dir, "kb-state.json"), JSON.stringify(state));
+		writeFileSync(join(dir, "notes.md"), "hand written\n");
+
+		const { fetch: fetchFn } = fakeFetch({
+			catalog: catalogBody([
+				{ title: "Overview", path: "overview", order: 0, hasContent: true, children: [] },
+			]),
+		});
+		const result = await syncKb(syncDeps(dir, fetchFn));
+
+		expect(result.removedDocs).toEqual(["guide/setup.md"]);
+		expect(existsSync(join(dir, "notes.md"))).toBe(true);
+	});
+
 	test("an old-format index.md at the same HEAD self-heals instead of reporting alreadyCurrent", async () => {
 		const dir = tmpKbDir();
 		await syncKb(syncDeps(dir, fakeFetch().fetch));

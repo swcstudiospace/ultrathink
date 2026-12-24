@@ -35,7 +35,16 @@ import {
 import { enqueuePing, NonceLedger, pingHealth, pingQueuePaths } from "./ping-queue.ts";
 
 /** Receiver rejection codes; each maps to exactly one HTTP status. */
-type PingRejectCode = "body-too-large" | "malformed" | "bad-signature" | "ts-skew" | "nonce-replay";
+type PingRejectCode =
+	| "body-too-large"
+	| "body-timeout"
+	| "malformed"
+	| "bad-signature"
+	| "ts-skew"
+	| "nonce-replay";
+
+/** A whole body, or the reason it was not read. */
+type PingBodyRead = { body: string } | { code: "body-too-large" | "body-timeout" };
 
 /** Log sink matching the daemon's event contract (§5 `ping-reject`). */
 type PingReceiverLog = (event: {
@@ -58,6 +67,8 @@ export interface PingReceiverOptions {
 	log?: PingReceiverLog;
 	/** Kick after enqueue; injectable for tests (production: `notifyDaemon`). */
 	kick?: (dir: string) => void;
+	/** Deadline for one request body; default 5 s. */
+	bodyTimeoutMs?: number;
 }
 
 /** A running receiver; `stop()` is safe to call twice. */
@@ -174,31 +185,41 @@ function defaultKick(dir: string): void {
 
 /**
  * Stream the body under the app cap instead of buffering it whole: a
- * chunked/undeclared body just over the cap is refused (null) as soon as
- * the cap is crossed, cancelling the reader, rather than after
- * `request.text()` has buffered it under Bun's larger limit.
+ * chunked/undeclared body just over the cap is refused as soon as the cap is
+ * crossed, rather than after `request.text()` has buffered it under Bun's
+ * larger limit. Aborting `abandon` gives up on a body that has not finished.
  */
-async function readPingBodyBounded(request: Request): Promise<string | null> {
-	if (request.body === null) return "";
+async function readPingBodyBounded(request: Request, abandon: AbortSignal): Promise<PingBodyRead> {
+	if (request.body === null) return { body: "" };
 	const reader = request.body.getReader();
+	// Cancelling settles a pending `read()` as done.
+	const cancel = () => void reader.cancel().catch(() => undefined);
+	abandon.addEventListener("abort", cancel, { once: true });
 	const chunks: Uint8Array[] = [];
 	let total = 0;
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		if (value === undefined || value.byteLength === 0) continue;
-		total += value.byteLength;
-		if (total > KB_PING_MAX_BODY_BYTES) {
-			await reader.cancel().catch(() => undefined);
-			return null;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (abandon.aborted) return { code: "body-timeout" };
+			if (done) break;
+			total += value.byteLength;
+			if (total > KB_PING_MAX_BODY_BYTES) {
+				cancel();
+				return { code: "body-too-large" };
+			}
+			chunks.push(value);
 		}
-		chunks.push(value);
+	} finally {
+		abandon.removeEventListener("abort", cancel);
 	}
-	return Buffer.concat(chunks, total).toString("utf8");
+	return { body: Buffer.concat(chunks, total).toString("utf8") };
 }
 
 /** Bodies read at once; with `maxRequestBodySize` this bounds what concurrent senders can make us hold. */
 export const KB_PING_MAX_CONCURRENT_BODIES = 8;
+
+/** A signed ping is a few KiB over loopback; a body still arriving after this is a stalled sender. */
+const KB_PING_BODY_TIMEOUT_MS = 5_000;
 
 /** The single request router for the receiver server (§2). */
 function createPingFetchHandler(
@@ -208,7 +229,10 @@ function createPingFetchHandler(
 	const nonceLedger = new NonceLedger(opts.dir);
 	const log = opts.log ?? (() => undefined);
 	const kick = opts.kick ?? defaultKick;
-	let reading = 0;
+	const bodyTimeoutMs = opts.bodyTimeoutMs ?? KB_PING_BODY_TIMEOUT_MS;
+	// Oldest first. A full set drops its oldest read instead of refusing the new
+	// request, so stalled senders cannot lock out a real ping.
+	const reading = new Set<AbortController>();
 	return async (request: Request): Promise<Response> => {
 		const path = new URL(request.url).pathname;
 		if (request.method === "GET" && path === "/kb/ping/health") {
@@ -224,17 +248,24 @@ function createPingFetchHandler(
 			log({ event: "ping-reject", repo: "", code: "body-too-large" });
 			return json(413, { error: "body-too-large" });
 		}
-		if (reading >= KB_PING_MAX_CONCURRENT_BODIES) return json(503, { error: "busy" });
-		reading += 1;
-		let rawBody: string | null;
-		try {
-			rawBody = await readPingBodyBounded(request);
-		} finally {
-			reading -= 1;
+		if (reading.size >= KB_PING_MAX_CONCURRENT_BODIES) {
+			const [oldest] = reading;
+			reading.delete(oldest as AbortController);
+			oldest?.abort();
 		}
-		if (rawBody === null) {
-			log({ event: "ping-reject", repo: "", code: "body-too-large" });
-			return json(413, { error: "body-too-large" });
+		const slot = new AbortController();
+		reading.add(slot);
+		const timer = setTimeout(() => slot.abort(), bodyTimeoutMs);
+		let read: PingBodyRead;
+		try {
+			read = await readPingBodyBounded(request, slot.signal);
+		} finally {
+			clearTimeout(timer);
+			reading.delete(slot);
+		}
+		if ("code" in read) {
+			log({ event: "ping-reject", repo: "", code: read.code });
+			return json(read.code === "body-timeout" ? 408 : 413, { error: read.code });
 		}
 		return handlePingBody(
 			{
@@ -251,7 +282,7 @@ function createPingFetchHandler(
 				timestamp: request.headers.get(KB_PING_TIMESTAMP_HEADER),
 				nonce: request.headers.get(KB_PING_NONCE_HEADER),
 			},
-			rawBody,
+			read.body,
 		);
 	};
 }

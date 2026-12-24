@@ -278,32 +278,63 @@ describe("ping receiver on 127.0.0.1 (port 0)", () => {
 	});
 });
 
-test("bodies past the concurrent read limit are refused until a slot frees", async () => {
-	const receiver = startPingReceiver({ dir: freshDir(), secret: SECRET, port: 0 });
+/** A POST whose body sends one byte and then stalls. */
+function stalledPost(url: string): Promise<Response> {
+	return fetch(url, {
+		method: "POST",
+		body: new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new Uint8Array(1));
+			},
+		}),
+		duplex: "half",
+	} as RequestInit);
+}
+
+test("stalled senders cannot lock a signed ping out: a full set drops one of them", async () => {
+	const receiver = startPingReceiver({
+		dir: freshDir(),
+		secret: SECRET,
+		port: 0,
+		kick: () => undefined,
+		bodyTimeoutMs: 60_000,
+	});
 	const url = `http://127.0.0.1:${receiver.port}/kb/ping`;
-	const held: ReadableStreamDefaultController<Uint8Array>[] = [];
 	try {
-		const stalled = Array.from({ length: KB_PING_MAX_CONCURRENT_BODIES }, () =>
-			fetch(url, {
-				method: "POST",
-				body: new ReadableStream<Uint8Array>({
-					start(controller) {
-						controller.enqueue(new Uint8Array(1));
-						held.push(controller);
-					},
-				}),
-				duplex: "half",
-			} as RequestInit),
+		const stalled = Array.from({ length: KB_PING_MAX_CONCURRENT_BODIES + 1 }, () =>
+			stalledPost(url),
 		);
-		// The stalled requests reach the server asynchronously; probe until they hold every slot.
-		let status = 0;
-		for (let attempt = 0; attempt < 200 && status !== 503; attempt += 1) {
-			status = (await fetch(url, { method: "POST", body: "{}" })).status;
-		}
-		expect(status).toBe(503);
-		for (const controller of held) controller.close();
-		await Promise.all(stalled);
-		expect((await fetch(url, { method: "POST", body: "{}" })).status).not.toBe(503);
+		// One more than fits: exactly one is given up on so the newest can be read.
+		expect((await Promise.race(stalled)).status).toBe(408);
+		const ping = envelope();
+		const signed = await fetch(url, {
+			method: "POST",
+			headers: {
+				[KB_PING_SIGNATURE_HEADER]: kbPingSignatureHeader(SECRET, ping),
+				[KB_PING_TIMESTAMP_HEADER]: String(ping.ts),
+				[KB_PING_NONCE_HEADER]: ping.nonce,
+			},
+			body: JSON.stringify(ping),
+		});
+		expect(signed.status).toBe(200);
+		for (const request of stalled) request.catch(() => undefined);
+	} finally {
+		receiver.stop();
+	}
+});
+
+test("a body that never finishes is given up on at the deadline", async () => {
+	// A real, short deadline: the timer under test lives inside the server's request handling.
+	const receiver = startPingReceiver({
+		dir: freshDir(),
+		secret: SECRET,
+		port: 0,
+		bodyTimeoutMs: 20,
+	});
+	try {
+		const response = await stalledPost(`http://127.0.0.1:${receiver.port}/kb/ping`);
+		expect(response.status).toBe(408);
+		expect(await response.json()).toEqual({ error: "body-timeout" });
 	} finally {
 		receiver.stop();
 	}

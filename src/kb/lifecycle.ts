@@ -604,10 +604,12 @@ function clearParentRegistryFailed(dir: string, repo: string): void {
 		return;
 	}
 	if (parsed === null || !Array.isArray(parsed.failed)) return;
-	const remaining = parsed.failed.filter(
-		(entry) => !(typeof entry === "string" && entry.trim() === repo),
+	// Same entry rule as `parseRegistry`, so junk entries are dropped too.
+	const failed = parsed.failed.filter(
+		(entry): entry is string => typeof entry === "string" && entry.trim() !== "",
 	);
-	if (remaining.length === parsed.failed.length) return;
+	const remaining = failed.filter((entry) => entry.trim() !== repo);
+	if (remaining.length === failed.length) return;
 	if (remaining.length === 0) delete parsed.failed;
 	else parsed.failed = remaining;
 	try {
@@ -738,20 +740,28 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 			if (onDisk !== content) changed.push({ entry, content });
 		});
 		const newLocalPaths = new Set(entries.map((entry) => entry.localPath));
-		// Only docs a previous sync wrote are ours to delete. A state file from
-		// before `docHashes` cannot say which files it wrote, so nothing is
-		// deleted on that upgrade (hand-written markdown in a shared/manual dir
-		// must survive); the new state written below records ownership.
-		const owned = existingState?.docHashes;
-		const removedDocs = listLocalDocs(dir).filter(
-			(rel) => !newLocalPaths.has(rel) && owned !== undefined && Object.hasOwn(owned, rel),
-		);
-		let indexDiffers = true;
+		let previousIndex: string | null = null;
 		try {
-			indexDiffers = readFileSync(join(dir, KB_INDEX_FILE), "utf8") !== indexContent;
+			previousIndex = readFileSync(join(dir, KB_INDEX_FILE), "utf8");
 		} catch {
-			indexDiffers = true;
+			previousIndex = null;
 		}
+		const indexDiffers = previousIndex !== indexContent;
+		// Only docs a previous sync wrote are ours to delete (hand-written markdown in a
+		// shared dir must survive). A single-repo state from before `docHashes` recorded
+		// them only as the links `renderIndex` wrote to index.md.
+		const owned = new Set<string>();
+		if (existingState !== null && existingState.repos === undefined) {
+			if (existingState.docHashes !== undefined) {
+				for (const rel of Object.keys(existingState.docHashes)) owned.add(rel);
+			} else {
+				for (const link of (previousIndex ?? "").matchAll(/ -> \[`([^`]+)`\]\(/g))
+					owned.add(link[1] as string);
+			}
+		}
+		const removedDocs = listLocalDocs(dir).filter(
+			(rel) => !newLocalPaths.has(rel) && owned.has(rel),
+		);
 		if (
 			identityMatches &&
 			existingState !== null &&

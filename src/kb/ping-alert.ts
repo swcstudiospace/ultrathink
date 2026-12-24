@@ -226,7 +226,7 @@ export async function raiseLinearApplyFailure(
 		if (parentIssue === null || parentIssue === undefined || typeof parentIssue !== "object") {
 			return {
 				raised: false,
-				degraded: `linear-parent-lookup-failed: parent ${parentId} not found`,
+				degraded: `linear-parent-lookup-failed: parent ${parentId} ${parentIssue === null ? "not found" : "missing from the response"}`,
 				issueId: null,
 				deduped: false,
 			};
