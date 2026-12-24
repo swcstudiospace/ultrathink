@@ -14,7 +14,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { buildUnifiedIndex } from "./code-index.ts";
 import type { EmbedClient } from "./embed.ts";
 import { applyGeneration, bootstrapGenerations, readGenerationPointer } from "./generations.ts";
 import {
@@ -105,16 +104,12 @@ function currentBundle(dir: string): string {
 	return join(dir, "generations", entry.bundleFile);
 }
 
+/** An independent full build of the checked-out head: only a pinned generation carries provenance. */
 async function fullBuild(root: string, headSha: string): Promise<string> {
-	const dbPath = join(mkdtempSync(join(tmpdir(), "kb-harness-full-")), "full.db");
-	await buildUnifiedIndex({
-		repoRoot: root,
-		dbPath,
-		embed: fakeEmbed(),
-		gitHead: headSha,
-		now: () => NOW,
-	});
-	return dbPath;
+	const dir = mkdtempSync(join(tmpdir(), "kb-harness-full-"));
+	const manifest = await bootstrapGenerations(dir, root, { embed: fakeEmbed(), now: () => NOW });
+	expect(manifest.headSha).toBe(headSha);
+	return currentBundle(dir);
 }
 
 describe("kb harness", () => {

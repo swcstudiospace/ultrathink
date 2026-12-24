@@ -26,6 +26,7 @@
  *    mentions the plan. Genuine planning prompts still fire via design /
  *    migration / strategy / architecture / the word-count thresholds.
  */
+import { escapeRegExp } from "../pattern-text.ts";
 import type { RouterPhase, RouterTier, RoutingRule } from "./types.ts";
 
 export const phaseForTier = (tier: RouterTier): RouterPhase => {
@@ -75,8 +76,6 @@ const hasMinLines = (text: string, minLines: number): boolean => {
 	const lines = newlines + (text.endsWith("\n") ? 0 : 1);
 	return lines >= minLines;
 };
-
-const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * Whether `text` (already lowercased) contains `keyword`. Multi-word or

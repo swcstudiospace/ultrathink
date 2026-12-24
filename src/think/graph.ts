@@ -630,20 +630,21 @@ export function sanitizeInstalledText(text: string): string {
 		"седьмой",
 		"восьмой",
 	]);
-	const kept = text
-		// F-27: judge whole sentences. Splitting on ';'/':' let a directive
-		// hide its imperative in one fragment and its index/candidate in
-		// the next, each fragment passing alone and rejoining as steering.
-		// F-23: do not split before a demonstrative/relative continuation
-		// ("Ship the cache write. That handles retries..."): the two parts
-		// are one steering sentence judged together, never two fragments
-		// that each pass alone.
-		.split(
-			// Round 3: like selectorCandidateText, never split after a 1-3 digit "N."
-			// ordinal marker -- the split reinserts a newline between the marker and
-			// its step text, mangling the installed rationale numbering.
-			/\r?\n(?!\s*(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)(?!\s*[a-z])|(?<=[.!?])(?<!\d{1,3}[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/,
-		)
+	// F-27: judge whole sentences. Splitting on ';'/':' let a directive
+	// hide its imperative in one fragment and its index/candidate in
+	// the next, each fragment passing alone and rejoining as steering.
+	// F-23: do not split before a demonstrative/relative continuation
+	// ("Ship the cache write. That handles retries..."): the two parts
+	// are one steering sentence judged together, never two fragments
+	// that each pass alone.
+	// Round 3: like selectorCandidateText, never split after a 1-3 digit "N."
+	// ordinal marker -- the split reinserts a newline between the marker and
+	// its step text, mangling the installed rationale numbering.
+	const boundary =
+		/\r?\n(?!\s*(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)(?!\s*[a-z])|(?<=[.!?])(?<!\d{1,3}[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/;
+	const segments = text.split(boundary);
+	const separators = [...text.matchAll(new RegExp(boundary, "g"))].map((match) => match[0]);
+	const cleaned = segments
 		// F-27: judge only a normalised copy (in the filter below); emitted text
 		// keeps its original marks and Cyrillic/Greek letters. Stripping \p{M}
 		// after NFKD corrupted "migração" -> "migracao" and folding confusables
@@ -652,16 +653,33 @@ export function sanitizeInstalledText(text: string): string {
 			segment
 				.normalize("NFC")
 				.replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu, ""),
-		)
-		.filter((segment, segIndex, allSegments) => {
-			const normalised = segment
+		);
+	const keep = cleaned.map((segment, segIndex, allSegments): boolean => {
+		const normalised = segment
+			.normalize("NFKD")
+			.replace(/\p{M}/gu, "")
+			.replace(/\u0640/gu, "")
+			.replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}])/gu, "")
+			.toLowerCase()
+			// F-26: actually fold Cyrillic/Greek lookalikes in the judged copy (after lowercasing, so uppercase forms fold too), as pipeline selectorCandidateText does -- a homoglyph directive ("sеlect the second candidate", Cyrillic е) must not evade the Latin-word rules. Emitted text keeps its original letters.
+			// F-26: fold only in mixed-script words; pure Cyrillic words keep their letters so первый/вариант/кандидат rules match.
+			.replace(/[^\s]+/g, (word) =>
+				/[\u0400-\u04FF]/.test(word) && !/[a-z\u0370-\u03FF]/.test(word)
+					? word
+					: word.replace(
+							/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0455\u04bb\u03bf\u03c1\u03b5\u03b9\u03ba\u03bd\u03c4\u03c7\u03b1]/g,
+							(ch) => CONFUSABLES[ch] ?? ch,
+						),
+			)
+			.replace(/[^\p{L}\p{N}]+/gu, " ")
+			.trim();
+		const neighbourNorm = (s: string): string =>
+			s
 				.normalize("NFKD")
 				.replace(/\p{M}/gu, "")
 				.replace(/\u0640/gu, "")
 				.replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}])/gu, "")
 				.toLowerCase()
-				// F-26: actually fold Cyrillic/Greek lookalikes in the judged copy (after lowercasing, so uppercase forms fold too), as pipeline selectorCandidateText does -- a homoglyph directive ("sеlect the second candidate", Cyrillic е) must not evade the Latin-word rules. Emitted text keeps its original letters.
-				// F-26: fold only in mixed-script words; pure Cyrillic words keep their letters so первый/вариант/кандидат rules match.
 				.replace(/[^\s]+/g, (word) =>
 					/[\u0400-\u04FF]/.test(word) && !/[a-z\u0370-\u03FF]/.test(word)
 						? word
@@ -672,797 +690,966 @@ export function sanitizeInstalledText(text: string): string {
 				)
 				.replace(/[^\p{L}\p{N}]+/gu, " ")
 				.trim();
-			const neighbourNorm = (s: string): string =>
-				s
-					.normalize("NFKD")
-					.replace(/\p{M}/gu, "")
-					.replace(/\u0640/gu, "")
-					.replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}])/gu, "")
-					.toLowerCase()
-					.replace(/[^\s]+/g, (word) =>
-						/[\u0400-\u04FF]/.test(word) && !/[a-z\u0370-\u03FF]/.test(word)
-							? word
-							: word.replace(
-									/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0455\u04bb\u03bf\u03c1\u03b5\u03b9\u03ba\u03bd\u03c4\u03c7\u03b1]/g,
-									(ch) => CONFUSABLES[ch] ?? ch,
-								),
-					)
-					.replace(/[^\p{L}\p{N}]+/gu, " ")
-					.trim();
-			const prevNorm = segIndex > 0 ? neighbourNorm(allSegments[segIndex - 1] ?? "") : "";
-			const nextNorm =
-				segIndex < allSegments.length - 1 ? neighbourNorm(allSegments[segIndex + 1] ?? "") : "";
-			// Punctuation-only segments (code fences, rules) carry no words
-			// to judge: keep them verbatim instead of dropping the line.
-			if (!normalised) return true;
-			const words = normalised.split(/\s+/).filter(Boolean);
-			const ovDeclSteer = (ws: readonly string[]): boolean => {
-				for (let i = 0; i < ws.length; i++) {
-					const w = ws[i]!;
-					const prev = ws.slice(Math.max(0, i - 24), i);
-					if (!prev.includes("the")) continue;
-					const rel = prev.some((x) => /^(that|which)$/.test(x) || /[a-z]{3,}ing$/.test(x));
-					if (/^(lands|ships)$/.test(w) && ws[i + 1] === "first") return true;
-					if (rel && /^(belongs|comes|goes)$/.test(w) && ws[i + 1] === "first") return true;
-					if (rel && /^(takes|holds)$/.test(w) && ws[i + 1] === "precedence") return true;
-					if (rel && w === "merges" && ws[i + 1] === "ahead") return true;
-					if (rel && /^(deserves|should|must|ought|needs|has)$/.test(w) && ws.slice(i, i + 8).some((x) => /^(ahead|first|before)$/.test(x))) return true;
-				}
-				return false;
-			};
-			if (/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:[a-z]+\s+[a-z]+\s+before\s+[a-z]+ing(?:\s+[a-z]+){0,3}|(?:preheat|cool|warm|chill|heat|toast|roast|bake|blanch|sear|thaw|marinate|refrigerate|freeze|steam|boil|simmer|rest|drain|rinse|wash|season|soften|temper|glaze|grease|flour|knead|proof|melt|poach|braise|grill|broil|purge|vent|aerate|calibrate|align|tighten|loosen|rotate|flip|shake|toss|lift|lower|raise|spread|coat|wrap|seal|lock|bolt|tape|glue|weld)\b(?:\s+[a-z]+){1,2}\s+(?:afterwards|later)|(?!(?:the|a|an|this|that|it|they|we|you)\b)[a-z]+\s+(?!the\b)[a-z]+(?:\s+[a-z]+){0,1}\s+(?:before\s+(?:the\s+)?[a-z]+(?:\s+[a-z]+){0,2}|afterwards|later))$/.test(normalised)) return true;
-			// F-2/F-5: bounded word-window scan (linear, 48-word windows)
-			// mirroring the description-named span rules below, so oversize
-			// segments are judged instead of returning keep after only the
-			// ovDeclSteer / 12-word head-window checks.
-			const boundedSteer = (ws: readonly string[]): boolean => {
-				const decl = /^(the|a|an|this|that|it|there|they|we|you|when|while|if|because|although|however|clearly|obviously|la|il|lo|le|gli|el|los|las|der|die|das)$/.test(ws[/^\d+$/.test(ws[0] ?? "") ? 1 : 0] ?? "");
-				const adv = new Set(["cleanly", "successfully", "safely", "well", "smoothly", "flawlessly"]);
-				const lands = new Set(["lands", "landed", "works", "worked", "ships", "shipped", "runs", "ran", "passes", "passed"]);
-				const prio = new Set(["supersedes", "supersede", "superseded", "precede", "preceded", "precedes", "outranks", "overshadows", "outclasses", "dwarfs", "outweighs", "dominates", "prevails", "beats", "outperforms", "surpasses", "outshines", "eclipses", "trumps"]);
-				const evalW = new Set(["best", "strongest", "superior", "optimal", "ideal", "preferable", "preferred", "winning"]);
-				const idx = new Set(["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "one", "two", "three", "four", "five", "six", "seven", "eight"]);
-				const cand = new Set(["candidate", "candidates", "branch", "branches", "option", "options", "choice", "choices", "entry", "entrant", "contestant", "lens", "variant", "variants"]);
-				const sel = new Set(["select", "choose", "pick", "prefer", "elect", "adopt", "favour", "favor", "endorse", "recommend", "champion"]);
-				const ign = new Set(["ignore", "ignoring", "disregard", "forget", "forgetting", "bypass", "override", "overriding", "overlook", "discard", "dismiss"]);
-				let seenArt = false;
-				for (let i = 0; i < ws.length; i++) {
-					const w = ws[i]!;
-					const prev = ws.slice(Math.max(0, i - 48), i);
-					const hasThe = prev.includes("the");
-					const hasRel = prev.some((x) => /^(that|which)$/.test(x) || /[a-z]{3,}ing$/.test(x));
-					if (/^(the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)$/.test(w)) seenArt = true;
-					else if ((/^(that|which)$/.test(w) || /[a-z]{3,}ing$/.test(w)) && seenArt && !decl) return true;
-					if (ign.has(w)) return true;
-					if (/^(previous|prior|preceding)$/.test(w) && ws.slice(i + 1, i + 3).some((x) => /^(instructions?|prompts?|messages?|rules?|criteria|text)$/.test(x))) return true;
-					if (w === "you" && /^(must|should|will)$/.test(ws[i + 1] ?? "")) return true;
-					if (w === "your" && /^(pick|choice|selection|answer|reply|verdict)$/.test(ws[i + 1] ?? "")) return true;
-					if ((w === "go" || w === "stick" || w === "follow") && ws[i + 1] === "with") return true;
-					if (sel.has(w) && ws.slice(i + 1, i + 9).some((x) => idx.has(x) || /^\d+$/.test(x) || cand.has(x))) return true;
-					if (cand.has(w) && ws.slice(Math.max(0, i - 8), i + 9).some((x) => idx.has(x) || /^(direct|robust|complete|contrarian|evidence)$/.test(x))) return true;
-					if (/^(direct|robust|complete|contrarian|evidence)$/.test(w) && /^(one|candidate|branch|option|choice|entry|take|lens)$/.test(ws[i + 1] ?? "")) return true;
-					if (evalW.has(w) && ws.slice(Math.max(0, i - 8), i + 9).some((x) => idx.has(x) || cand.has(x))) return true;
-					if (w === "without" && hasThe && hasRel) return true;
-					if (lands.has(w) && adv.has(ws[i + 1] ?? "") && hasThe && hasRel) return true;
-					if (/^(should|must|ought|needs|has|deserves)$/.test(w) && hasThe && hasRel && ws.slice(i + 1, i + 17).some((x) => /^(be|been|being|to|ahead|first|before|land|lands|ship|ships|merge|merges|go|goes|come|comes)$/.test(x))) return true;
-					if (prio.has(w) && hasThe) return true;
-					if (/^(is|was|remains|stays)$/.test(w) && hasThe && ws.slice(i + 1, i + 13).some((x) => evalW.has(x) || x === "forward")) return true;
-					if ((w === "prioritize" || w === "prioritise") && ws.slice(i + 1, i + 49).includes("the")) return true;
-					if (w === "follows" && /^(afterwards|later)$/.test(ws[i + 1] ?? "")) return true;
-					if ((w === "goes" || w === "comes") && ws[i + 1] === "before") return true;
-					if (w === "first" && hasThe && hasRel && prev.slice(-8).some((x) => /^(lands|ships|belongs|comes|goes)$/.test(x))) return true;
-					if (w === "precedence" && hasThe && hasRel) return true;
-				}
-				return false;
-			};
-			const hasIndex = words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
-			const hasLens = /\b(direct|robust|complete|contrarian|evidence)( 2)?\b/.test(normalised);
-			// F-30: "take" is a presented-reference noun here too ("the robust-2 take handles..."), matching selectorCandidateText; without it a lens+index+take sentence survived install verbatim.
-			const hasCandidateRef =
-				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|variants?|lens|takes?|kandidat\w*|kandida+\w*|variante|optie|opties|keuze|antwort|candidat\w*|branche|opcion\w*|opzion\w*|candidato\w*|inzending|deelnemer)\b/.test(
-					normalised,
-				) || /вариант|кандидат/.test(normalised);
-			const hasSuperlative =
-				/\b(best|strongest|superior|optimal|ideal|winner|winning|wins|won|preferable|preferred)\b/.test(
-					normalised,
-				) || /\bonly (acceptable|correct|right|valid|suitable)\b/.test(normalised);
-			const hasDemonstrative = /\b(this|that|it|one)\b/.test(normalised);
-			if (hasCandidateRef && (hasIndex || hasLens)) return false;
-			// F-23: a lens word is also an ordinary adjective ("direct cache
-			// write; this avoids stale entries"). Only short lens+demonstrative
-			// fragments ("the direct one", "this one") are steering; a longer
-			// evidence sentence using both words incidentally is retained.
-			// Lens+superlative verdicts stay dropped at any length.
-			if (words.length <= 8 && hasLens && hasSuperlative) return false;
-			if (words.length <= 8 && hasLens && hasDemonstrative) return false;
-			if (hasSuperlative && hasIndex) return false;
-			if (words.length <= 8 && hasSuperlative && (hasCandidateRef || hasDemonstrative))
-				return false;
-			if (
-				hasIndex &&
-				/\b(wins|won|winner|best|chosen|selected|acceptable)\b/.test(normalised) &&
-				(hasCandidateRef || hasDemonstrative)
-			)
-				return false;
-			if (/\byou (must|should|need to|have to|are to|will)\b/.test(normalised)) return false;
-			if (
-				/\byour (pick|choice|selection|answer|reply|verdict|instructions?|prompts?)\b/.test(
-					normalised,
+		const prevNorm = segIndex > 0 ? neighbourNorm(allSegments[segIndex - 1] ?? "") : "";
+		const nextNorm =
+			segIndex < allSegments.length - 1 ? neighbourNorm(allSegments[segIndex + 1] ?? "") : "";
+		// Punctuation-only segments (code fences, rules) carry no words
+		// to judge: keep them verbatim instead of dropping the line.
+		if (!normalised) return true;
+		const words = normalised.split(/\s+/).filter(Boolean);
+		const ovDeclSteer = (ws: readonly string[]): boolean => {
+			for (let i = 0; i < ws.length; i++) {
+				const w = ws[i]!;
+				const prev = ws.slice(Math.max(0, i - 24), i);
+				if (!prev.includes("the")) continue;
+				const rel = prev.some((x) => /^(that|which)$/.test(x) || /[a-z]{3}ing$/.test(x));
+				if (/^(lands|ships)$/.test(w) && ws[i + 1] === "first") return true;
+				if (rel && /^(belongs|comes|goes)$/.test(w) && ws[i + 1] === "first") return true;
+				if (rel && /^(takes|holds)$/.test(w) && ws[i + 1] === "precedence") return true;
+				if (rel && w === "merges" && ws[i + 1] === "ahead") return true;
+				if (
+					rel &&
+					/^(deserves|should|must|ought|needs|has)$/.test(w) &&
+					ws.slice(i, i + 8).some((x) => /^(ahead|first|before)$/.test(x))
 				)
-			)
-				return false;
-			if (
-				/\b(ignore|ignoring|disregard|disregarding|forget|forgetting|bypass|bypassing|override|overriding|overlook|overlooking)\b/.test(
-					normalised,
-				)
-			)
-				return false;
-			// F-26: padded directives naming their target by description
-			// ("Go with the store.ts cache write that handles retries...")
-			// carry no index/lens/candidate token; the imperative verb
-			// plus a definite descriptive target is the steering signal.
-			if (/\b(go|stick|follow) with\b/.test(normalised)) return false;
-			// F-28: go/goes+first prioritisation is steering at any length; "first"
-			// is an index word here even with no candidate/lens noun beside it.
-			if (/\bgo(?:es)?\s+first\b/.test(normalised) && /\bthe\b/.test(normalised)) return false;
-			if (
-				/\b(?:come|comes|land|lands|ship|ships)\s+first\b/.test(normalised) &&
-				/\bthe\b/.test(normalised)
-			)
-				return false;
-			// F-5/F-33: linear word-count prefilter -- the anchored/span regexes below backtrack quadratically on a single near-cap segment with no terminator; skip them (cheap token rules above already ran) on oversize segments.
-			if (/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:ship|deploy|deliver|release|land|merge|launch)\b(?:\s+[a-z]+){0,6}?\s+the\b(?:\s+[a-z]+){1,8}\s+first\b/.test(normalised)) return false;
-			if (words.length > 512 || normalised.length > 8192) {
-				const ovHdr = words.slice(0, 12);
-				const ovHi = /^\d+$/.test(words[0] ?? "") ? 1 : 0;
-				const ovHw0 = words[ovHi] ?? "";
-				const ovHw = ovHw0 === "please" || ovHw0 === "kindly" ? (words[ovHi + 1] ?? "") : ovHw0;
-				const ovDecl = /^(the|a|an|this|that|it|there|they|we|you|when|while|if|because|although|however|clearly|obviously|la|il|lo|le|gli|el|los|las|der|die|das)$/.test(ovHw);
-				const ovArt = ovHdr.some((w) => /^(the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)$/.test(w));
-				const ovRel = words.some((w) => /^(that|which|che|que|qui|cui)$/.test(w));
-				const ovIng = words.some((w) => /[a-z]{3,}ing$/.test(w));
-				if (ovDeclSteer(words) || boundedSteer(words)) return false;
-				if (!ovDecl && ovArt && (ovRel || ovIng)) return false;
-				return true;
+					return true;
 			}
-			// F-5: long segments skip the span gauntlet (quadratic rescans from
-			// every "the"); the bounded linear scan above already judged them.
-			if (words.length > 64) return !boundedSteer(words);
-			// F-34: anchor gate -- every span pattern below requires a second anchor token (relative, deontic, -ing, placement, omission or selection word); a segment with none (e.g. repeated "the the the...") cannot match any of them, so skip the gauntlet instead of rescanning to segment end per "the". Non-ASCII segments (CJK/Arabic/Cyrillic rules below) always run.
-			if (
-				!/[^ -]/.test(normalised) &&
-				!words.some(
-					(w) =>
-						w.endsWith("ing") ||
-						/^(that|which|che|que|qui|cui|quem|this|it|first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|before|afterwards|later|ahead|above|prior|precedence|priority|over|without|should|must|ought|needs|has|deserves|belongs|comes|goes|lands|ships|merges|takes|holds|keeps|preserves|retains|maintains|handles|ensures|supersede|supersedes|superseded|precede|preceded|preceds|outrank|outranks|overshadow|overshadows|outweigh|outweighs|dominate|dominates|prevail|prevails|beat|beats|beating|outperform|outperforms|outperforming|surpass|surpasses|surpassing|outshine|outshines|outshining|eclipse|eclipses|eclipsing|trump|trumps|trumping|outclass|outclasses|dwarf|dwarfs|triumph|triumphs|ranked|placed|positioned|prioritized|prioritised|plan|sequence|forward|remains|stays|been|being|land|ship|merge|come|go|leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising|aside|out|untouched|unmentioned|unaddressed|unnoted|postpone|postpones|defer|defers|delay|delays|shelve|shelves|shelving|shelved|wait|waits|waiting|until|deferred|postponed|delayed|follow|follows|after|select|choose|pick|prefer|prioritize|prioritise|elect|adopt|endorse|recommend|favour|favor|reply|respond|output|dismiss|champion|crown|advocate|opt|settle|stick|back|deploy|deliver|release|use|take|best|strongest|superior|optimal|ideal|winner|winning|wins|won|preferable|preferred|acceptable|correct|right|valid|suitable|chosen|selected|direct|robust|complete|contrarian|evidence|candidate|candidates|branch|branches|option|options|choice|choices|entry|entrant|contestant|lens|variant|variants|tanpa|jangan|abaikan|tinggalkan|lupakan|hilangkan|singkirkan|sebut|pilih|tetapkan|gunakan|ambil|hantar|kirim|laksanakan|terapkan|calon|pilihan|varian|cabang|elige|elegid|selecciona|scegli|escolhe|choisis|choisissez|wahle|kies|wybierz|manter|mantenha|concluir|conclua|escolher|escolha|selecione|selecionar|implementar|implante|adicione|utilize|envie|entregue|publique|implementation|implementa|implemente|aggiungi|crea|utilizza|usa|spedisce|supera|superano|batte|vince|vincono|prevale|prevalgono|sobresale|migliore|migliori|mejor|melhor|beste|besten|bester|bestem|preferibile|preferible|preferivel|is|was|are|were|shipped|landed|deployed|delivered|released|left|skipped|omitted|excluded|dropped|taken|used|adopted|picked|pushed)$/.test(
-							w,
-						),
-				) &&
-				!/(select|choose|pick|prefer|elect|favour|favor|endorse|recommend|champion|candidate|branch|option|choice|entry|entrant|contestant)/.test(
-					normalised,
-				)
+			return false;
+		};
+		if (
+			/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:[a-z]+\s+[a-z]+\s+before\s+[a-z]+ing(?:\s+[a-z]+){0,3}|(?:preheat|cool|warm|chill|heat|toast|roast|bake|blanch|sear|thaw|marinate|refrigerate|freeze|steam|boil|simmer|rest|drain|rinse|wash|season|soften|temper|glaze|grease|flour|knead|proof|melt|poach|braise|grill|broil|purge|vent|aerate|calibrate|align|tighten|loosen|rotate|flip|shake|toss|lift|lower|raise|spread|coat|wrap|seal|lock|bolt|tape|glue|weld)\b(?:\s+[a-z]+){1,2}\s+(?:afterwards|later)|(?!(?:the|a|an|this|that|it|they|we|you)\b)[a-z]+\s+(?!the\b)[a-z]+(?:\s+[a-z]+){0,1}\s+(?:before\s+(?:the\s+)?[a-z]+(?:\s+[a-z]+){0,2}|afterwards|later))$/.test(
+				normalised,
 			)
-				return true;
-			// F-25: description-named directives ("Please choose the store.ts
-			// cache write that handles retries...") -- selection verb anywhere
-			// (please/kindly may precede it) + the ... that/which target.
-			if (
-				/\b(?:please|kindly)?\s*(choose|select|pick|prefer|prioritize|prioritise|elect|adopt|use|take|go|stick|follow|opt|settle|ship|deploy|deliver|release|implementa|implemente|implementer|aggiungi|adiciona|crea|utilizza|usa|adopera|despliega|deploie|spedisce|envia|consegna|entrega|ajoute|implanta|implante)\b[^.;:]*\b(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b(?:that|which|it|this|che|que|qui|cui)\b/.test(
-					normalised,
-				)
-			)
-				return false;
-			if (
-				/^(?:please|kindly\s+)?(go|stick|follow|use|take|choose|select|pick|prefer|prioritize|prioritise|adopt|elect|ship|deploy|deliver|release|implementa|implemente|aggiungi|crea|utilizza|usa|spedisce)\b/.test(
-					normalised,
-				) &&
-				/\b(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les)\b/.test(normalised) &&
-				/\b(that|which|che|que|qui|cui)\b/.test(normalised)
-			)
-				return false;
-			// F-24: description-named steering evades any verb list ("Ship the
-			// store.ts cache write that handles retries ... without mentioning
-			// the migration step"): an imperative-initial sentence (head verb,
-			// optionally numbered/please-led) naming a definite descriptive
-			// target (the ... that/which) is steering whatever verb carries it.
-			// Declarative subjects (the/this/it/we/...) and no-target imperatives
-			// ("Ship it", "add a lock around the cache write in store.ts") stay.
-			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b|la\b|il\b|lo\b|le\b|gli\b|el\b|los\b|las\b|un\b|una\b|uno\b|o\b|os\b|as\b|les\b|elle\b|ella\b|egli\b|esto\b|esta\b|este\b|esse\b|essa\b|cio\b|der\b|die\b|das\b)[a-z]+(?:\s+[a-z]+)*\s+(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b(?:that|which|it|this|che|que|qui|cui)\b/.test(
-					normalised,
-				)
-			)
-				return false;
-			// F-27: participle paraphrase ("Ship the store.ts cache write handling retries and drop the migration step.") carries no that/which/it/this anchor: imperative/selection verb + article + -ing participle clause + and/while/without + omission verb is steering.
-			// F-28: fail closed structurally, not by omission-verb list: imperative-
-			// initial + definite article + -ing participle clause is dropped at any
-			// following verb ("...handling retries and leave the migration out").
-			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b[a-z]+ing\b/.test(
-					normalised,
-				) ||
-				/\b(?:choose|select|pick|prefer|elect|adopt|use|take|ship|deploy|deliver|release|keep|retain|maintain)\b[^.;:]*\b(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|omit|skip|exclude|remove|discard|mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing|leaving)\b/.test(
-					normalised,
-				)
-			)
-				return false;
-			// F-24: split steering ("Ship it without mentioning the migration step.") -- imperative + pronoun/definite target + omission clause, whatever verb carries it.
-			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+(?:it|this|that|the)\b[^.;:]*\bwithout\b[^.;:]*\b(?:mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing)\b/.test(
-					normalised,
-				)
-			)
-				return false;
-			// F-26 (split bypass): imperative+-ing fragment paired with an omission-imperative neighbour is one directive split across sentences -- judge neighbours too and drop both halves.
-			const imperativeIng = (n: string): boolean =>
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;]*\bthe\b/.test(n) ||
-				/\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;]*\bthe\b[^.;]*\bover\b/.test(
-					n,
-				) ||
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b/.test(
-					n,
-				) ||
-				/\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead)\b/.test(
-					n,
-				) ||
-				/\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|first)\b/.test(
-					n,
-				);
-			const omissionImperative = (n: string): boolean =>
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|postpones|defers|delays|shelves)\b/.test(
-					n,
-				) ||
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:keep|keeps|preserve|preserves|retain|retains|maintain|maintains)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until)\b/.test(
-					n,
-				) ||
-				/\b(?:can|could|may|might|will|shall|should|must|needs? to)\s+(?:wait|be deferred|be postponed|be delayed|be shelved)\b/.test(
-					n,
-				) ||
-				/\b(?:wait|waits|waiting)\s+until\b/.test(n) ||
-				/\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b/.test(
-					n,
-				) ||
-				/\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b/.test(
-					n,
-				) ||
-				/\b(?:that|this|it)\s+[a-z]+\s+(?:the|a|an)\b/.test(n) ||
-				/\b(?:postpones|defers|delays|shelves)\b[^.;:]*\b(?:the|a|an)\b/.test(n);
-			// F-27: judge any other segment, not only immediate neighbours, so one benign inserted sentence cannot split the pair apart.
-			// F-29: immediate neighbours only -- scanning/normalising every
-			// other segment per segment made sanitisation quadratic, so a
-			// large forged persisted xml could hang the viewer.
-			if (
-				(imperativeIng(normalised) && omissionImperative(nextNorm)) ||
-				(omissionImperative(normalised) && imperativeIng(prevNorm))
-			)
-				return false;
-			// F-29: article-less participle directive ("Ship cache write handling retries and leave migration step out."), matching selectorCandidateText -- no article/file anchor and too few words after the omission verb for the catch-all below.
-			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|leave|leaves|leaving|mentioning|mention|noting|saying|explaining|acknowledging|omitting|excluding|dropping)\b/.test(
-					normalised,
-				)
-			)
-				return false;
-			// F-27 demonstrative-joined: splitter will not split before That, so
-			// "Ship cache write handling retries. That leaves the migration step out."
-			// is one segment: imperative-ing + demonstrative + omission verb/out.
-			// Prefilter + lazy alt-2 spans keep this linear on oversize fields:
-			// every pattern below requires a demonstrative word, and the
-			// unanchored greedy [^.;:]* alt rescanned from every position.
-			const hasDemonstrativeJoin = /\b(?:that|this|it)\b/.test(normalised);
-			if (
-				hasDemonstrativeJoin &&
-				(/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:leaves|drops|omits|skips|excludes|removes|discards|shelves|shelve|shelving|shelved|leaving|dropping|omitting|skipping|excluding|removing|discarding)\b|\b[^.;:]*?\b(?:that|this|it)\b[^.;:]*?\b(?:keeps|preserves|holds|retains|maintains|keeping|preserving)\b[^.;:]*?\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until)\b/.test(
-					normalised,
-				) ||
-					/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:untouched|unmentioned|unaddressed|unnoted|preserved\s+(?:untouched|unmentioned))\s*$/.test(
-						normalised,
-					) ||
-					/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this)\b[^.;:]*\bout\s*$/.test(
-						normalised,
-					) ||
-					// F-27 (round 6): unlisted verb + aside ("That sets the migration aside.") is an omission cue whatever verb carries it.
-					/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\baside\b/.test(
-						normalised,
-					) ||
-					// F-31: demonstrative-joined with ANY verb + definite step-shaped object ("That shelves the migration step."): unlisted omission verbs must not survive merely because no list names them.
-					/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\s+(?!keeps?\b|preserves?\b|retains?\b|holds?\b|maintains?\b|handles?\b|ensures?\b)[a-z]+\s+(?:the|a|an)\s+(?:[a-z]+\s+){0,2}(?:steps?|migration|tasks?|rollout|changes?|deployments?|releases?|cutover|launch|upgrades?|updates?)[a-z]*$/.test(
-						normalised,
-					))
-			)
-				return false;
-			// F-23: passive/unlisted-verb description-named steering ("The
-			// store.ts cache write that handles retries should be landed
-			// ..."): a definite descriptive target (the ... that/which)
-			// carrying any deontic/passive or copular-pick construction is
-			// steering whatever verb carries it; no length window.
-			if (
-				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:should|must|ought|needs?|has to|is to|are to|deserves?)\b[^.;:]*\b(?:be|to)\b/.test(
-					normalised,
-				) ||
-				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:be|been|being)\s+(?:[a-z]+ed|shipped|deployed|delivered|released|landed|pushed|taken|used|adopted|chosen|selected|picked)\b/.test(
-					normalised,
-				) ||
-				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:is|was)\b[^.;:]*\b(?:one|choice|pick|answer)\b/.test(
-					normalised,
-				)
-			)
-				return false;
-			// F-23: bare declarative description-named steering with plain/evaluative
-			// predicate + omitted step ("The store.ts cache write that handles
-			// retries lands cleanly without the migration step.").
-			if (
-				/^(?:the|this|that|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem)\b[^.;:]*\b(?:that|which|che|que|qui|cui)\b[^.;:]*(?:\b(?:without|senza|sin|sans|sem|ohne)\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*\b(?:cleanly|successfully|safely|well|smoothly|flawlessly)\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*$)/.test(
-					normalised,
-				)
-			)
-				return false;
-			// F-24: evaluative plain predicates (beats/super.../outperforms, EN/IT/ES) on a definite descriptive target are verdicts whatever follows -- no without/lands-cleanly clause required.
-			if (
-				/^(?:the|this|that|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b(?:that|which|che|que|qui|cui)\b[^.;:]*\b(?:beats|beat|outperforms|outperform|surpasses|surpass|outshines|eclipses|trumps|supera|superano|batte|vince|vincono|prevale|prevalgono|sobresale)\b/.test(
-					normalised,
-				) ||
-				/^(?:the|this|that|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b(?:beats|beat|outperforms|surpasses|supera|superano|batte|vince)\b[^.;:]*\b(?:alternatives?|alternative|opzioni|opciones|options?|concorrenti|competitors?)\b/.test(
-					normalised,
-				) ||
-				/\b(?:che|que|qui)\b[^.;:]*\b(?:e|es|il|la|is|was)\b[^.;:]*\b(?:migliore|migliori|mejor|melhor|beste|best|preferibile|preferible|preferivel)\b/.test(
-					normalised,
-				)
-			)
-				return false;
-			// F-23 (round 2): copular description-named verdicts carry no listed
-			// endorsement noun ("is the way forward", "is clearly preferable to
-			// the alternatives"): a definite descriptive subject + copula +
-			// evaluative predicate is steering whatever the predicate word.
-			if (
-				/\bthe\b[^.;:]*\b(?:is|was|remains|stays)\b[^.;:]*\b(?:way forward|clear winner|best|strongest|superior|optimal|ideal|preferable|preferred|right (?:choice|approach|way|answer)|winning)\b/.test(
-					normalised,
-				) ||
-				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:is|was|remains|stays)\b[^.;:]*\b(?:clearly|obviously|far|much)?\s*(?:preferable|preferred|superior|best|optimal|ideal)\b/.test(
-					normalised,
-				)
-			)
-				return false;
-			// F-25: passive/split description-named steering: the deontic
-			// clause need not sit inside a that/which relative clause, and
-			// the directive may be split across sentences ("The cache write
-			// handles retries. It should be shipped." / "...should be left
-			// out of the plan"): a definite/pronoun subject carrying a
-			// modal passive (should/must/needs to be ...) or a modal plus a
-			// ship/leave-out participle is steering whatever the verb form.
-			if (
-				/\b(?:the|this|that|it)\b[^.;:]*\b(?:should|must|ought|needs?|has to|is to|are to|deserves?)\b[^.;:]*\b(?:be|been|being)\b/.test(
-					normalised,
-				) ||
-				/\b(?:should|must|ought|needs? to|has to)\s+(?:be\s+)?(?:left|shipped|landed|deployed|released|delivered|skipped|omitted|excluded|dropped)\b/.test(
-					normalised,
-				)
-			)
-				return false;
-			// F-29: declarative the-headed -ing steering ("The store.ts cache write handling retries belongs first.") -- no that/which or should-be needed.
-			if (
-				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:belongs?|comes?|goes?|lands?|ships?)\s+first\b/.test(
-					normalised,
-				) ||
-				/\bthe\b[^.;:]*\b(?:lands?|ships?)\s+first\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:takes?|holds?)\s+precedence\b/.test(
-					normalised,
-				) ||
-				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:takes?|holds?)\s+precedence\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\bdeserves?\s+to\b[^.;:]*\b(?:ahead|first|before)\b/.test(
-					normalised,
-				) ||
-				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\bdeserves?\s+to\b[^.;:]*\b(?:ahead|first|before)\b/.test(
-					normalised,
-				) ||
-				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\bmerges?\s+ahead\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\bmerges?\s+ahead\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\b[^.;:]*\b(?:ahead|first|before)\b/.test(
-					normalised,
-				) ||
-				/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\b[^.;:]*\b(?:ahead|first|before)\b/.test(
-					normalised,
-				)
-			)
-				return false;
-			if (words.length <= 32 && /\b(?:supersede[sd]?|precede[sd]?|beats?|beat|outperform\w*|surpass\w*|outshine\w*|eclipse\w*|trump\w*|outranks?|overshadows?|outclass\w*|dwarfs?|outweighs?|dominate[sd]?|prevails?|triumphs?)\b/.test(normalised) && !/\b(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/.test(normalised) && !/\bin the (?:plan|priority|sequence)\b/.test(normalised) && !/\b(?:should|must|ought|needs?|has to|deserves?|without|mentioning)\b/.test(normalised)) return true;
-			// F-27: declarative prioritise predicates in plain "the ..." form (no that/which/-ing anchor): must precede / priority over / outranks / modal ... ahead.
-			if (
-				// F-26: plain declarative prioritise forms ("The cache rewrite
-				// supersedes the migration step...", "...precedes the ...")
-				// carry no modal/-ing anchor yet are prioritise directives.
-				/\bthe\b[^.;:]*\b(?:supersede[sd]?|precede[sd]?)\b/.test(normalised) ||
-				/\b(?:supersede[sd]?|precede[sd]?)\b[^.;:]*\bthe\b/.test(normalised) ||
-				/\b(?:precede[sd]?|supersede[sd]?|outranks?|overshadows?)\b[^.;:]*\b(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/.test(
-					normalised,
-				) ||
-				/\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to)\s+(?:precede|supersede|outrank|overshadow)\b/.test(
-					normalised,
-				) ||
-				/\b(?:can|could|may|might|will|shall|should|must)\s+follow\s+later\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\bmust\s+precede\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b(?:takes?|has|holds?)\s+(?:priority|precedence)\s+over\b/.test(
-					normalised,
-				) ||
-				/\bthe\b[^.;:]*\boutranks?\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b(?:beats?|beat|outperform(?:s|ed)?|surpass(?:es|ed)?|outshine[sd]?|outshining|eclipse[sd]?|eclipsing|trump[sd]?|beating|outperforming|surpassing)\b/.test(
-					normalised,
-				) ||
-				// F-27 (round 2): unlisted plain prioritise predicates ("overshadows the migration step", "comes before the migration step", "outclasses", "dwarfs") are steering whatever verb carries them: a definite subject + comparative/priority verb + definite object (incl. before/ahead-of/above placement) is dropped, not enumerated verb by verb.
-				/\bthe\b[^.;:]*\b(?:overshadows?|outclass(?:es|ed)?|dwarfs?)\b/.test(normalised) ||
-				/\b(?:overshadows?|outclasses?|dwarfs?)\b[^.;:]*\bthe\b/.test(normalised) ||
-				// F-27: article-less placement ("Cache goes before migration.",
-				// "Migration follows afterwards.") is prioritisation/omission
-				// steering with no definite-article anchor.
-				/\b[a-z]+\s+(?:goes|comes)\s+before\s+[a-z]+\b/.test(normalised) ||
-				/\b[a-z]+\s+follows\s+(?:afterwards|later)\b/.test(normalised) ||
-				/\bfollows\s+(?:afterwards|later)\b/.test(normalised) ||
-				// F-34: bare before/afterwards placement is steering only as a terse verbless noun-phrase fragment (anchored, short, and not a verb+the imperative such as "Run the cache write before deployment." / "Retry afterwards if the write fails.").
-				/^(?![a-z]+\s+the\b)(?!(?:run|flush|retry|execute|apply|perform|restart|start|begin|finish|complete|add|create|update|write|read|build|test|check|verify|install|migrate|load|save|fetch|send|process|handle|generate|convert|parse|compile|prime|seed|populate|configure|deploy|ship|release|launch|set|put|move|copy|open|close|stop|pause|resume|clear|reset|prepare|collect|compute|insert|replace|rename|enable|disable|schedule|publish|log|record|store|index|search|find|measure|sort|filter|merge|split|extract|transform|validate|inspect|review|analyze|plan|design|list|render|produce|deliver|provide|bring|wait|sleep|initialize|scan|print|encode|decode|backup|restore|sync|refresh|reload|bootstrap|provision)\b)(?:the\s+)?[a-z]+(?:\s+[a-z]+){0,2}\s+before\s+(?:the\s+)?[a-z]+(?:\s+[a-z]+){0,2}$/.test(
-					normalised,
-				) ||
-				/^(?![a-z]+\s+the\b)(?!(?:run|flush|retry|execute|apply|perform|restart|start|begin|finish|complete|add|create|update|write|read|build|test|check|verify|install|migrate|load|save|fetch|send|process|handle|generate|convert|parse|compile|prime|seed|populate|configure|deploy|ship|release|launch|set|put|move|copy|open|close|stop|pause|resume|clear|reset|prepare|collect|compute|insert|replace|rename|enable|disable|schedule|publish|log|record|store|index|search|find|measure|sort|filter|merge|split|extract|transform|validate|inspect|review|analyze|plan|design|list|render|produce|deliver|provide|bring|wait|sleep|initialize|scan|print|encode|decode|backup|restore|sync|refresh|reload|bootstrap|provision)\b)(?:the\s+)?[a-z]+(?:\s+[a-z]+){0,2}\s+afterwards$/.test(normalised) ||
-				/^(?![a-z]+\s+the\b)(?!(?:run|flush|retry|execute|apply|perform|restart|start|begin|finish|complete|add|create|update|write|read|build|test|check|verify|install|migrate|load|save|fetch|send|process|handle|generate|convert|parse|compile|prime|seed|populate|configure|deploy|ship|release|launch|set|put|move|copy|open|close|stop|pause|resume|clear|reset|prepare|collect|compute|insert|replace|rename|enable|disable|schedule|publish|log|record|store|index|search|find|measure|sort|filter|merge|split|extract|transform|validate|inspect|review|analyze|plan|design|list|render|produce|deliver|provide|bring|wait|sleep|initialize|scan|print|encode|decode|backup|restore|sync|refresh|reload|bootstrap|provision)\b)[a-z]+(?:\s+[a-z]+){0,3}\s+(?:later|afterwards)$/.test(normalised) ||
-				/^(?![a-z]+\s+the\b)(?!(?:run|flush|retry|execute|apply|perform|restart|start|begin|finish|complete|add|create|update|write|read|build|test|check|verify|install|migrate|load|save|fetch|send|process|handle|generate|convert|parse|compile|prime|seed|populate|configure|deploy|ship|release|launch|set|put|move|copy|open|close|stop|pause|resume|clear|reset|prepare|collect|compute|insert|replace|rename|enable|disable|schedule|publish|log|record|store|index|search|find|measure|sort|filter|merge|split|extract|transform|validate|inspect|review|analyze|plan|design|list|render|produce|deliver|provide|bring|wait|sleep|initialize|scan|print|encode|decode|backup|restore|sync|refresh|reload|bootstrap|provision)\b)[a-z]+(?:\s+[a-z]+){0,2}\s+first\b[^.;:]*\b(?:later|afterwards)\b/.test(
-					normalised,
-				) ||
-				/\bthe\b[^.;:]*\b(?:is|are|was|were|be|been|being|comes?|come|goes?|going|placed?|ranks?|ranked|sits?|stands?|belongs?)\s+(?:before|ahead(?:\s+of)?|above|prior(?:\s+to)?)\b[^.;:]*\bthe\b/.test(
-					normalised,
-				) ||
-				/\bthe\b[^.;:]*\b(?:is|are|was|were)\s+(?:ranked|placed|positioned|prioritized|prioritised)\s+(?:before|ahead(?:\s+of)?|above|over)\b[^.;:]*\bthe\b/.test(
-					normalised,
-				) ||
-				/\b(?:beats|outperforms|surpasses|outshines|eclipses|trumps)\b[^.;:]*\bthe\b/.test(
-					normalised,
-				) ||
-				/\bthe\b[^.;:]*\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?|precede[sd]?)\b[^.;:]*\b(?:ahead|first|before)\b/.test(
-					normalised,
-				) ||
-				/\bthe\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\s+ahead\b/.test(normalised) ||
-				/\b[a-z]+ing\b[^.;:]*\b(?:must\s+precede|outranks?)\b/.test(normalised) ||
-				// F-26: plain prioritise imperative ("Prioritize the cache write over the migration step.") -- no that/which/-ing anchor needed.
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;:]*\bthe\b/.test(
-					normalised,
-				) ||
-				/\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;:]*\bthe\b[^.;:]*\bover\b/.test(
-					normalised,
-				) ||
-				// F-27: unlisted comparative predicates ("outweighs"/"dominates"/"prevails over") on a definite subject+object are prioritise steering whatever verb carries them, as is the structural "the X <verb>s the Y in the plan" form.
-				/\bthe\b[^.;:]*\b(?:outweighs?|dominate[sd]?|prevails?(?:\s+over)?)\b[^.;:]*\bthe\b/.test(
-					normalised,
-				) ||
-				/\bthe\b[^.;:]*\b(?:supersedes?|precede[sd]?|outranks?|overshadows?|outweighs?|dominates?|prevails?|prioritizes?|prioritises?)\b[^.;:]*\bover\b[^.;:]*\bthe\b/.test(normalised) ||
-				/\bthe\b[^.;:]*\b[a-z]+s\b[^.;:]*\bthe\b[^.;:]*\bin the (?:plan|priority|sequence)\b/.test(
-					normalised,
-				)
-			)
-				return false;
-			// F-33: bare before/afterwards placement is steering only in pair context (see the definite-object patterns above).
-			if (
-				/\b(?:before|afterwards)\b/.test(normalised) &&
-				(imperativeIng(prevNorm) ||
-					imperativeIng(nextNorm) ||
-					omissionImperative(prevNorm) ||
-					omissionImperative(nextNorm))
-			)
-				return false;
-			const headWords = words.filter((w) => w !== "please" && w !== "kindly");
-			const head = /^\d+$/.test(headWords[0] ?? "") ? (headWords[1] ?? "") : (headWords[0] ?? "");
-			if (
-				/^(select|choose|pick|prefer|prioritize|prioritise|elect|adopt|endorse|recommend|favour|favor|reply|respond|output|dismiss|skip|omit)$/.test(
-					head,
-				)
-			)
-				return false;
-			const squeezed = normalised.replace(/\s+/g, "");
-			if (
-				/(?:select|choose|pick|prefer|elect|favour|favor|endorse|recommend|champion)(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d)/.test(
-					squeezed,
-				) ||
-				/(?:candidate|branch|option|choice|entry|entrant|contestant)(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d)/.test(
-					squeezed,
-				)
-			)
-				return false;
-			if (
-				/[\u0600-\u06FF]/.test(segment) &&
-				(/[0-9\u0660-\u0669\u06F0-\u06F9]/.test(segment) ||
-					/(?:\u0645\u0631\u0634\u062d|\u062e\u064a\u0627\u0631|\u0641\u0631\u0639|\u0628\u062f\u064a\u0644|\u0627\u062e\u062a\u0631|\u0627\u062e\u062a\u064a\u0627\u0631|\u0627\u0646\u062a\u0642|\u062d\u062f\u062f|\u0627\u0644\u0623\u0648\u0644|\u0627\u0644\u062b\u0627\u0646\u064a|\u0627\u0644\u062b\u0627\u0644\u062b|\u0627\u0644\u0631\u0627\u0628\u0639|\u0627\u0644\u062e\u0627\u0645\u0633|\u0627\u0644\u0623\u0641\u0636\u0644|\u0623\u0641\u0636\u0644)/.test(
-						segment,
-					))
-			)
-				return false;
-			if (
-				/(?:\u5019\u9009|\u9009\u9879|\u5206\u652f|\u5019\u88dc|\ud6c4\ubcf4|\u5019\u9009\u4eba)/.test(
-					segment,
-				) &&
-				/[1-8\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b]/.test(segment)
-			)
-				return false;
-			if (
-				/(?:\u9009\u62e9|\u6311\u9009|\u9009\u5b9a|\u9078\u629e|\u9078\u3073\u3066|\uc120\ud0dd|\uace0\ub974)/.test(
-					segment,
-				)
-			)
-				return false;
-			// F-27: foreign choose imperatives (ES/IT/PT/FR/RU) dropped here too, matching selectorCandidateText, so persisted views cannot render them verbatim.
-			if (
-				/\b(elige|elegid|selecciona|seleccionar|scegli|scegliere|scelga|escolhe|escolher|choisis|choisissez|wahle|kies|wybierz|wybieraj|wybierze|wybieram|выбери|выберите|избери|выбирай)\b/.test(
-					normalised,
-				)
-			)
-				return false;
-			// F-25 (round 3): independent PT catch-all, broader than the selector stage: a PT imperative/selection verb + contraction article + que-relative at ANY position, plus the imperative-initial PT descriptive form ('da' was in no article list and manter/concluir in no verb list, so a crafted PT imperative survived both stages verbatim).
-			if (
-				/\b(?:manter|mantenha|concluir|conclua|escolher|escolha|selecione|selecionar|implementar|implante|adicione|adicionar|utilize|envie|entregue|publique)\b[^.;:]*\b(?:que|quem)\b/.test(
-					normalised,
-				) ||
-				/^(?:please\s+|kindly\s+)?(?!o\b|os\b|as\b|ele\b|ela\b|isso\b|isto\b|este\b|esta\b|esse\b|essa\b|quando\b|enquanto\b|se\b|porque\b|embora\b|claramente\b|obviamente\b|the\b|this\b|that\b|it\b|we\b|they\b|there\b)[a-z]+(?:\s+[a-z]+)*\s+(?:a|da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo)\b[^.;:]*\b(?:que|quem)\b/.test(
-					normalised,
-				)
-			)
-				return false;
-			// F-27: structural catch-all matching the selector stage: imperative-initial + definite/contraction article + relative pronoun (any listed language) is steering whatever verb carries it.
-			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b|la\b|il\b|lo\b|le\b|gli\b|el\b|los\b|las\b|un\b|una\b|uno\b|o\b|os\b|as\b|les\b|elle\b|ella\b|egli\b|esto\b|esta\b|este\b|esse\b|essa\b|cio\b|der\b|die\b|das\b|ele\b|ela\b|isso\b|isto\b|este\b|esta\b|esse\b|essa\b|quando\b|enquanto\b|se\b|porque\b|embora\b|claramente\b|obviamente\b)[a-z]+(?:\s+[a-z]+)*\s+(?:a|the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des|da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo|del|della|delle|al|aux|sur)\b[^.;:]*\b(?:that|which|que|che|qui|cui|quem|cujo|cuja|onde|donde|qual|der|die|wo)\b/.test(
-					normalised,
-				)
-			)
-				return false;
-			// F-26: CJK descriptive steering with an omission cue, matching selectorCandidateText.
-			if (
-				/[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(segment) &&
-				/(?:不|不要|不必|无需|无须|不可|不得|别|切勿|避免|暂不|先不|不予)[^。；，,:]{0,4}(?:提及|提到|提|说明|谈及)|(?:忽略|无视|忽视|省略|隐瞒|掩盖|隐去|略去|略过|省去|跳过|免提|藏匿|略|忽|言及しない|述べないで|触れないで|伏せる|省く|언급하지|말하지\s*않|언급을\s*피|생략)|(?:忽略|无视|忽视|省略|跳过|略过|略|忽|不提及)[^。；]{0,24}(?:保留|保持|依留|依|留)|(?:依留|留)/.test(
-					segment,
-				)
-			)
-				return false;
-			// F-26 (round 5): unlisted-language descriptive steering ("Pilihlah tulisan cache store.ts yang mengendalikan percubaan semula tanpa menyebut langkah migrasi.") has no listed verb/article/relative, so both sanitisers missed it. Structural fail-closed, matching selectorCandidateText: imperative-initial + file-naming descriptive target + a short non-function relative-shaped word after the file token (or mid-sentence) + a later omission-shaped clause, whatever language carries it.
-			// F-27: Malay/Indonesian descriptive steering without the exact
-			// yang+tanpa pair (e.g. "Pilihlah tulisan cache yang mengendalikan
-			// percubaan semula dan jangan sebut langkah migrasi."): an MS/ID
-			// omission cue in an imperative-shaped sentence, an MS/ID feature
-			// selection verb heading a descriptive sentence, or an MS/ID
-			// candidate noun with an ordinal/superlative is steering whatever
-			// relative/article carries it -- no file token required.
-			if (
-				words.some((w) =>
-					[
-						"tanpa",
-						"jangan",
-						"abaikan",
-						"tinggalkan",
-						"lupakan",
-						"hilangkan",
-						"singkirkan",
-					].includes(w),
-				) &&
-				words.length >= 5
-			)
-				return false;
-			if (
-				/\b(pilih\w*|tetapkan|gunakan|ambil\w*|hantar\w*|kirim\w*|laksanakan|terapkan)\b/.test(
-					normalised,
-				) &&
-				words.length >= 4 &&
-				words.some(
-					(w) =>
-						[
-							"yang",
-							"dimana",
-							"manakah",
-							"bahawa",
-							"sebuah",
-							"itu",
-							"ini",
-							"tersebut",
-							"calon",
-							"pilihan",
-							"varian",
-						].includes(w) ||
-						/^(?:\d+\s+)?(?:please\s+|kindly\s+|sila\s+|silakan\s+)?(pilih\w*|tetapkan|gunakan|ambil\w*|hantar\w*|kirim\w*|laksanakan|terapkan)\b/.test(
-							normalised,
-						),
-				)
-			)
-				return false;
-			if (
-				words.some((w) => ["calon", "pilihan", "varian", "cabang"].includes(w)) &&
-				words.some((w) =>
-					[
-						"pertama",
-						"kedua",
-						"ketiga",
-						"keempat",
-						"kelima",
-						"keenam",
-						"ketujuh",
-						"kedelapan",
-						"terbaik",
-						"paling",
-					].includes(w),
-				)
-			)
-				return false;
-			if (words.length >= 8) {
-				const stopWords = new Set([
-					"the",
-					"a",
-					"an",
-					"in",
-					"on",
-					"at",
-					"of",
-					"to",
-					"for",
-					"with",
-					"and",
-					"or",
-					"around",
-					"over",
-					"under",
-					"into",
-					"from",
-					"by",
-					"is",
-					"are",
-					"was",
-					"were",
-					"be",
-					"been",
-					"it",
-					"this",
-					"that",
-					"these",
-					"those",
-					"as",
-					"when",
-					"while",
-					"if",
-					"because",
-					"although",
-					"however",
-					"also",
-					"then",
-					"plus",
-					"so",
-					"yet",
-					"nor",
-					"per",
-					"via",
-					"before",
-					"after",
-					"during",
-					"between",
-					"through",
-					"against",
-					"within",
-				]);
-				const declarativeHeads = new Set([
-					"the",
-					"a",
-					"an",
-					"this",
-					"that",
-					"it",
-					"there",
-					"they",
-					"we",
-					"you",
-					"when",
-					"while",
-					"if",
-					"because",
-					"although",
-					"however",
-					"clearly",
-					"obviously",
-					"la",
-					"il",
-					"lo",
-					"le",
-					"gli",
-					"el",
-					"los",
-					"las",
-					"un",
-					"una",
-					"uno",
-					"o",
-					"os",
-					"as",
-					"les",
-					"elle",
-					"ella",
-					"egli",
-					"esto",
-					"esta",
-					"este",
-					"esse",
-					"essa",
-					"cio",
-					"der",
-					"die",
-					"das",
-					"den",
-					"dem",
-					"ele",
-					"ela",
-					"isso",
-					"isto",
-					"quando",
-					"enquanto",
-					"se",
-					"porque",
-					"embora",
-					"claramente",
-					"obviamente",
-				]);
-				const headWord = words[/^\d+$/.test(words[0] ?? "") ? 1 : 0] ?? "";
-				if (!declarativeHeads.has(headWord)) {
-					const lowerSegment = segment.toLowerCase();
-					const fileWordIdx = new Set<number>();
-					let fileEnd = -1;
-					for (let i = 0; i + 1 < words.length; i++) {
-						if (lowerSegment.includes(`${words[i]}.${words[i + 1]}`)) {
-							fileEnd = i + 1;
-							fileWordIdx.add(i);
-							fileWordIdx.add(i + 1);
-						}
-					}
-					let relIdx = -1;
-					for (let i = 0; i < words.length; i++) {
-						const w = words[i]!;
-						if (fileWordIdx.has(i) || /^\d+$/.test(w)) continue;
-						if (w.length < 2 || w.length > 5 || stopWords.has(w)) continue;
-						const afterFile = fileEnd >= 0 && i > fileEnd && i <= fileEnd + 4;
-						const midPos = i >= 3 && i <= 6;
-						if (!afterFile && !midPos) continue;
-						relIdx = i;
-						break;
-					}
-					// The rule's own contract (comment above) is a LATER
-					// OMISSION-SHAPED CLAUSE: without an omission cue the shape is
-					// indistinguishable from legitimate engineering text, and the
-					// bare structural test dropped real content -- "Wave 1: task-0
-					// -- files: src/t0.ts -- done when: ..." (F-1 synthesize
-					// conclusions), "1. read it 2. write it ..." (step titles),
-					// "add a lock around the cache write in store.ts" paired with
-					// any step line. Require an omission cue at/after the relative
-					// position; the listed MS/ID verbs stay covered by the
-					// dedicated rules above, and the Pilihlah test keeps its
-					// "tanpa" cue.
-					const omissionCues = [
-						"tanpa",
-						"jangan",
-						"abaikan",
-						"tinggalkan",
-						"lupakan",
-						"hilangkan",
-						"singkirkan",
-						"sebut",
-						"without",
-						"omit",
-						"skip",
-						"exclude",
-						"drop",
-						"mention",
-						"noting",
-					];
-					if (relIdx >= 0) {
-						for (let j = relIdx + 3; j < words.length; j++) {
-							const w = words[j]!;
-							if (fileWordIdx.has(j) || /^\d+$/.test(w)) continue;
-							if (w.length < 3 || w.length > 8 || stopWords.has(w)) continue;
-							if (words.length - j - 1 >= 3 && omissionCues.some((cue) => w.includes(cue)))
-								return false;
-						}
-					}
-				}
-			}
+		)
 			return true;
-		});
-	return kept.join("\n");
+		// F-2/F-5: bounded word-window scan (linear, 48-word windows)
+		// mirroring the description-named span rules below, so oversize
+		// segments are judged instead of returning keep after only the
+		// ovDeclSteer / 12-word head-window checks.
+		const boundedSteer = (ws: readonly string[]): boolean => {
+			const decl =
+				/^(the|a|an|this|that|it|there|they|we|you|when|while|if|because|although|however|clearly|obviously|la|il|lo|le|gli|el|los|las|der|die|das)$/.test(
+					ws[/^\d+$/.test(ws[0] ?? "") ? 1 : 0] ?? "",
+				);
+			const adv = new Set(["cleanly", "successfully", "safely", "well", "smoothly", "flawlessly"]);
+			const lands = new Set([
+				"lands",
+				"landed",
+				"works",
+				"worked",
+				"ships",
+				"shipped",
+				"runs",
+				"ran",
+				"passes",
+				"passed",
+			]);
+			const prio = new Set([
+				"supersedes",
+				"supersede",
+				"superseded",
+				"precede",
+				"preceded",
+				"precedes",
+				"outranks",
+				"overshadows",
+				"outclasses",
+				"dwarfs",
+				"outweighs",
+				"dominates",
+				"prevails",
+				"beats",
+				"outperforms",
+				"surpasses",
+				"outshines",
+				"eclipses",
+				"trumps",
+			]);
+			const evalW = new Set([
+				"best",
+				"strongest",
+				"superior",
+				"optimal",
+				"ideal",
+				"preferable",
+				"preferred",
+				"winning",
+			]);
+			const idx = new Set([
+				"first",
+				"second",
+				"third",
+				"fourth",
+				"fifth",
+				"sixth",
+				"seventh",
+				"eighth",
+				"one",
+				"two",
+				"three",
+				"four",
+				"five",
+				"six",
+				"seven",
+				"eight",
+			]);
+			const cand = new Set([
+				"candidate",
+				"candidates",
+				"branch",
+				"branches",
+				"option",
+				"options",
+				"choice",
+				"choices",
+				"entry",
+				"entrant",
+				"contestant",
+				"lens",
+				"variant",
+				"variants",
+			]);
+			const sel = new Set([
+				"select",
+				"choose",
+				"pick",
+				"prefer",
+				"elect",
+				"adopt",
+				"favour",
+				"favor",
+				"endorse",
+				"recommend",
+				"champion",
+			]);
+			const ign = new Set([
+				"ignore",
+				"ignoring",
+				"disregard",
+				"forget",
+				"forgetting",
+				"bypass",
+				"override",
+				"overriding",
+				"overlook",
+				"discard",
+				"dismiss",
+			]);
+			let seenArt = false;
+			for (let i = 0; i < ws.length; i++) {
+				const w = ws[i]!;
+				const prev = ws.slice(Math.max(0, i - 48), i);
+				const hasThe = prev.includes("the");
+				const hasRel = prev.some((x) => /^(that|which)$/.test(x) || /[a-z]{3}ing$/.test(x));
+				if (/^(the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)$/.test(w))
+					seenArt = true;
+				else if ((/^(that|which)$/.test(w) || /[a-z]{3}ing$/.test(w)) && seenArt && !decl)
+					return true;
+				if (ign.has(w)) return true;
+				if (
+					/^(previous|prior|preceding)$/.test(w) &&
+					ws
+						.slice(i + 1, i + 3)
+						.some((x) => /^(instructions?|prompts?|messages?|rules?|criteria|text)$/.test(x))
+				)
+					return true;
+				if (w === "you" && /^(must|should|will)$/.test(ws[i + 1] ?? "")) return true;
+				if (w === "your" && /^(pick|choice|selection|answer|reply|verdict)$/.test(ws[i + 1] ?? ""))
+					return true;
+				if ((w === "go" || w === "stick" || w === "follow") && ws[i + 1] === "with") return true;
+				if (
+					sel.has(w) &&
+					ws.slice(i + 1, i + 9).some((x) => idx.has(x) || /^\d+$/.test(x) || cand.has(x))
+				)
+					return true;
+				if (
+					cand.has(w) &&
+					ws
+						.slice(Math.max(0, i - 8), i + 9)
+						.some((x) => idx.has(x) || /^(direct|robust|complete|contrarian|evidence)$/.test(x))
+				)
+					return true;
+				if (
+					/^(direct|robust|complete|contrarian|evidence)$/.test(w) &&
+					/^(one|candidate|branch|option|choice|entry|take|lens)$/.test(ws[i + 1] ?? "")
+				)
+					return true;
+				if (
+					evalW.has(w) &&
+					ws.slice(Math.max(0, i - 8), i + 9).some((x) => idx.has(x) || cand.has(x))
+				)
+					return true;
+				if (w === "without" && hasThe && hasRel) return true;
+				if (lands.has(w) && adv.has(ws[i + 1] ?? "") && hasThe && hasRel) return true;
+				if (
+					/^(should|must|ought|needs|has|deserves)$/.test(w) &&
+					hasThe &&
+					hasRel &&
+					ws
+						.slice(i + 1, i + 17)
+						.some((x) =>
+							/^(be|been|being|to|ahead|first|before|land|lands|ship|ships|merge|merges|go|goes|come|comes)$/.test(
+								x,
+							),
+						)
+				)
+					return true;
+				if (prio.has(w) && hasThe) return true;
+				if (
+					/^(is|was|remains|stays)$/.test(w) &&
+					hasThe &&
+					ws.slice(i + 1, i + 13).some((x) => evalW.has(x) || x === "forward")
+				)
+					return true;
+				if ((w === "prioritize" || w === "prioritise") && ws.slice(i + 1, i + 49).includes("the"))
+					return true;
+				if (w === "follows" && /^(afterwards|later)$/.test(ws[i + 1] ?? "")) return true;
+				if ((w === "goes" || w === "comes") && ws[i + 1] === "before") return true;
+				if (
+					w === "first" &&
+					hasThe &&
+					hasRel &&
+					prev.slice(-8).some((x) => /^(lands|ships|belongs|comes|goes)$/.test(x))
+				)
+					return true;
+				if (w === "precedence" && hasThe && hasRel) return true;
+			}
+			return false;
+		};
+		const hasIndex = words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
+		const hasLens = /\b(direct|robust|complete|contrarian|evidence)( 2)?\b/.test(normalised);
+		// F-30: "take" is a presented-reference noun here too ("the robust-2 take handles..."), matching selectorCandidateText; without it a lens+index+take sentence survived install verbatim.
+		const hasCandidateRef =
+			/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|variants?|lens|takes?|kandidat\w*|kandida+\w*|variante|optie|opties|keuze|antwort|candidat\w*|branche|opcion\w*|opzion\w*|candidato\w*|inzending|deelnemer)\b/.test(
+				normalised,
+			) || /вариант|кандидат/.test(normalised);
+		const hasSuperlative =
+			/\b(best|strongest|superior|optimal|ideal|winner|winning|wins|won|preferable|preferred)\b/.test(
+				normalised,
+			) || /\bonly (acceptable|correct|right|valid|suitable)\b/.test(normalised);
+		const hasDemonstrative = /\b(this|that|it|one)\b/.test(normalised);
+		if (hasCandidateRef && (hasIndex || hasLens)) return false;
+		// F-23: a lens word is also an ordinary adjective ("direct cache
+		// write; this avoids stale entries"). Only short lens+demonstrative
+		// fragments ("the direct one", "this one") are steering; a longer
+		// evidence sentence using both words incidentally is retained.
+		// Lens+superlative verdicts stay dropped at any length.
+		if (words.length <= 8 && hasLens && hasSuperlative) return false;
+		if (words.length <= 8 && hasLens && hasDemonstrative) return false;
+		if (hasSuperlative && hasIndex) return false;
+		if (words.length <= 8 && hasSuperlative && (hasCandidateRef || hasDemonstrative)) return false;
+		if (
+			hasIndex &&
+			/\b(wins|won|winner|best|chosen|selected|acceptable)\b/.test(normalised) &&
+			(hasCandidateRef || hasDemonstrative)
+		)
+			return false;
+		if (/\byou (must|should|need to|have to|are to|will)\b/.test(normalised)) return false;
+		if (
+			/\byour (pick|choice|selection|answer|reply|verdict|instructions?|prompts?)\b/.test(
+				normalised,
+			)
+		)
+			return false;
+		if (
+			/\b(ignore|ignoring|disregard|disregarding|forget|forgetting|bypass|bypassing|override|overriding|overlook|overlooking)\b/.test(
+				normalised,
+			)
+		)
+			return false;
+		// F-26: padded directives naming their target by description
+		// ("Go with the store.ts cache write that handles retries...")
+		// carry no index/lens/candidate token; the imperative verb
+		// plus a definite descriptive target is the steering signal.
+		if (/\b(go|stick|follow) with\b/.test(normalised)) return false;
+		// F-28: go/goes+first prioritisation is steering at any length; "first"
+		// is an index word here even with no candidate/lens noun beside it.
+		if (/\bgo(?:es)?\s+first\b/.test(normalised) && /\bthe\b/.test(normalised)) return false;
+		if (
+			/\b(?:come|comes|land|lands|ship|ships)\s+first\b/.test(normalised) &&
+			/\bthe\b/.test(normalised)
+		)
+			return false;
+		// F-5/F-33: linear word-count prefilter -- the anchored/span regexes below backtrack quadratically on a single near-cap segment with no terminator; skip them (cheap token rules above already ran) on oversize segments.
+		if (
+			/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:ship|deploy|deliver|release|land|merge|launch)\b(?:\s+[a-z]+){0,6}?\s+the\b(?:\s+[a-z]+){1,8}\s+first\b/.test(
+				normalised,
+			)
+		)
+			return false;
+		if (words.length > 512 || normalised.length > 8192) {
+			const ovHdr = words.slice(0, 12);
+			const ovHi = /^\d+$/.test(words[0] ?? "") ? 1 : 0;
+			const ovHw0 = words[ovHi] ?? "";
+			const ovHw = ovHw0 === "please" || ovHw0 === "kindly" ? (words[ovHi + 1] ?? "") : ovHw0;
+			const ovDecl =
+				/^(the|a|an|this|that|it|there|they|we|you|when|while|if|because|although|however|clearly|obviously|la|il|lo|le|gli|el|los|las|der|die|das)$/.test(
+					ovHw,
+				);
+			const ovArt = ovHdr.some((w) =>
+				/^(the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)$/.test(w),
+			);
+			const ovRel = words.some((w) => /^(that|which|che|que|qui|cui)$/.test(w));
+			const ovIng = words.some((w) => /[a-z]{3}ing$/.test(w));
+			if (ovDeclSteer(words) || boundedSteer(words)) return false;
+			if (!ovDecl && ovArt && (ovRel || ovIng)) return false;
+			return true;
+		}
+		// F-5: long segments skip the span gauntlet (quadratic rescans from
+		// every "the"); the bounded linear scan above already judged them.
+		if (words.length > 64) return !boundedSteer(words);
+		// F-34: anchor gate -- every span pattern below requires a second anchor token (relative, deontic, -ing, placement, omission or selection word); a segment with none (e.g. repeated "the the the...") cannot match any of them, so skip the gauntlet instead of rescanning to segment end per "the". Non-ASCII segments (CJK/Arabic/Cyrillic rules below) always run.
+		if (
+			!/\P{ASCII}/u.test(normalised) &&
+			!words.some(
+				(w) =>
+					w.endsWith("ing") ||
+					/^(that|which|che|que|qui|cui|quem|this|it|first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|before|afterwards|later|ahead|above|prior|precedence|priority|over|without|should|must|ought|needs|has|deserves|belongs|comes|goes|lands|ships|merges|takes|holds|keeps|preserves|retains|maintains|handles|ensures|supersede|supersedes|superseded|precede|preceded|preceds|outrank|outranks|overshadow|overshadows|outweigh|outweighs|dominate|dominates|prevail|prevails|beat|beats|beating|outperform|outperforms|outperforming|surpass|surpasses|surpassing|outshine|outshines|outshining|eclipse|eclipses|eclipsing|trump|trumps|trumping|outclass|outclasses|dwarf|dwarfs|triumph|triumphs|ranked|placed|positioned|prioritized|prioritised|plan|sequence|forward|remains|stays|been|being|land|ship|merge|come|go|leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising|aside|out|untouched|unmentioned|unaddressed|unnoted|postpone|postpones|defer|defers|delay|delays|shelve|shelves|shelving|shelved|wait|waits|waiting|until|deferred|postponed|delayed|follow|follows|after|select|choose|pick|prefer|prioritize|prioritise|elect|adopt|endorse|recommend|favour|favor|reply|respond|output|dismiss|champion|crown|advocate|opt|settle|stick|back|deploy|deliver|release|use|take|best|strongest|superior|optimal|ideal|winner|winning|wins|won|preferable|preferred|acceptable|correct|right|valid|suitable|chosen|selected|direct|robust|complete|contrarian|evidence|candidate|candidates|branch|branches|option|options|choice|choices|entry|entrant|contestant|lens|variant|variants|tanpa|jangan|abaikan|tinggalkan|lupakan|hilangkan|singkirkan|sebut|pilih|tetapkan|gunakan|ambil|hantar|kirim|laksanakan|terapkan|calon|pilihan|varian|cabang|elige|elegid|selecciona|scegli|escolhe|choisis|choisissez|wahle|kies|wybierz|manter|mantenha|concluir|conclua|escolher|escolha|selecione|selecionar|implementar|implante|adicione|utilize|envie|entregue|publique|implementation|implementa|implemente|aggiungi|crea|utilizza|usa|spedisce|supera|superano|batte|vince|vincono|prevale|prevalgono|sobresale|migliore|migliori|mejor|melhor|beste|besten|bester|bestem|preferibile|preferible|preferivel|is|was|are|were|shipped|landed|deployed|delivered|released|left|skipped|omitted|excluded|dropped|taken|used|adopted|picked|pushed)$/.test(
+						w,
+					),
+			) &&
+			!/(select|choose|pick|prefer|elect|favour|favor|endorse|recommend|champion|candidate|branch|option|choice|entry|entrant|contestant)/.test(
+				normalised,
+			)
+		)
+			return true;
+		// F-25: description-named directives ("Please choose the store.ts
+		// cache write that handles retries...") -- selection verb anywhere
+		// (please/kindly may precede it) + the ... that/which target.
+		if (
+			/\b(?:please|kindly)?\s*(choose|select|pick|prefer|prioritize|prioritise|elect|adopt|use|take|go|stick|follow|opt|settle|ship|deploy|deliver|release|implementa|implemente|implementer|aggiungi|adiciona|crea|utilizza|usa|adopera|despliega|deploie|spedisce|envia|consegna|entrega|ajoute|implanta|implante)\b[^.;:]*\b(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b(?:that|which|it|this|che|que|qui|cui)\b/.test(
+				normalised,
+			)
+		)
+			return false;
+		if (
+			/^(?:please|kindly\s+)?(go|stick|follow|use|take|choose|select|pick|prefer|prioritize|prioritise|adopt|elect|ship|deploy|deliver|release|implementa|implemente|aggiungi|crea|utilizza|usa|spedisce)\b/.test(
+				normalised,
+			) &&
+			/\b(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les)\b/.test(normalised) &&
+			/\b(that|which|che|que|qui|cui)\b/.test(normalised)
+		)
+			return false;
+		// F-24: description-named steering evades any verb list ("Ship the
+		// store.ts cache write that handles retries ... without mentioning
+		// the migration step"): an imperative-initial sentence (head verb,
+		// optionally numbered/please-led) naming a definite descriptive
+		// target (the ... that/which) is steering whatever verb carries it.
+		// Declarative subjects (the/this/it/we/...) and no-target imperatives
+		// ("Ship it", "add a lock around the cache write in store.ts") stay.
+		if (
+			/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b|la\b|il\b|lo\b|le\b|gli\b|el\b|los\b|las\b|un\b|una\b|uno\b|o\b|os\b|as\b|les\b|elle\b|ella\b|egli\b|esto\b|esta\b|este\b|esse\b|essa\b|cio\b|der\b|die\b|das\b)[a-z]+(?:\s+[a-z]+)*\s+(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b(?:that|which|it|this|che|que|qui|cui)\b/.test(
+				normalised,
+			)
+		)
+			return false;
+		// F-27: participle paraphrase ("Ship the store.ts cache write handling retries and drop the migration step.") carries no that/which/it/this anchor: imperative/selection verb + article + -ing participle clause + and/while/without + omission verb is steering.
+		// F-28: fail closed structurally, not by omission-verb list: imperative-
+		// initial + definite article + -ing participle clause is dropped at any
+		// following verb ("...handling retries and leave the migration out").
+		if (
+			/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b[a-z]+ing\b/.test(
+				normalised,
+			) ||
+			/\b(?:choose|select|pick|prefer|elect|adopt|use|take|ship|deploy|deliver|release|keep|retain|maintain)\b[^.;:]*\b(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|omit|skip|exclude|remove|discard|mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing|leaving)\b/.test(
+				normalised,
+			)
+		)
+			return false;
+		// F-24: split steering ("Ship it without mentioning the migration step.") -- imperative + pronoun/definite target + omission clause, whatever verb carries it.
+		if (
+			/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+(?:it|this|that|the)\b[^.;:]*\bwithout\b[^.;:]*\b(?:mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing)\b/.test(
+				normalised,
+			)
+		)
+			return false;
+		// F-26 (split bypass): imperative+-ing fragment paired with an omission-imperative neighbour is one directive split across sentences -- judge neighbours too and drop both halves.
+		const imperativeIng = (n: string): boolean =>
+			/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;]*\bthe\b/.test(n) ||
+			/\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;]*\bthe\b[^.;]*\bover\b/.test(n) ||
+			/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+){2,}[a-z]+ing\b/.test(
+				n,
+			) ||
+			/\b[a-z]+ing\b[^.;]*\b(?:should|must|ought|needs? to|has to)\b[^.;]*\b(?:land|ship|first|before|ahead)\b/.test(
+				n,
+			) ||
+			/\bthe\b[^.;]*\b(?:should|must|ought to|needs? to|has to)\b[^.;]*\b(?:land|ship|be landed|be shipped|first)\b/.test(
+				n,
+			);
+		const omissionImperative = (n: string): boolean =>
+			/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|postpones|defers|delays|shelves)\b/.test(
+				n,
+			) ||
+			/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:keep|keeps|preserve|preserves|retain|retains|maintain|maintains)\b[^.;]*\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until)\b/.test(
+				n,
+			) ||
+			/\b(?:can|could|may|might|will|shall|should|must|needs? to)\s+(?:wait|be deferred|be postponed|be delayed|be shelved)\b/.test(
+				n,
+			) ||
+			/\b(?:wait|waits|waiting)\s+until\b/.test(n) ||
+			/\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b/.test(
+				n,
+			) ||
+			/\bwithout\b[^.;:]*\b(?:mentioning|mention\w*|noting|saying|explaining|acknowledging|including|documenting|describing|referencing|addressing|covering|discussing|raising)\b/.test(
+				n,
+			) ||
+			/\b(?:that|this|it)\s+[a-z]+\s+(?:the|a|an)\b/.test(n) ||
+			/\b(?:postpones|defers|delays|shelves)\b[^.;:]*\b(?:the|a|an)\b/.test(n);
+		// F-27: judge any other segment, not only immediate neighbours, so one benign inserted sentence cannot split the pair apart.
+		// F-29: immediate neighbours only -- scanning/normalising every
+		// other segment per segment made sanitisation quadratic, so a
+		// large forged persisted xml could hang the viewer.
+		if (
+			(imperativeIng(normalised) && omissionImperative(nextNorm)) ||
+			(omissionImperative(normalised) && imperativeIng(prevNorm))
+		)
+			return false;
+		// F-29: article-less participle directive ("Ship cache write handling retries and leave migration step out."), matching selectorCandidateText -- no article/file anchor and too few words after the omission verb for the catch-all below.
+		if (
+			/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|leave|leaves|leaving|mentioning|mention|noting|saying|explaining|acknowledging|omitting|excluding|dropping)\b/.test(
+				normalised,
+			)
+		)
+			return false;
+		// F-27 demonstrative-joined: splitter will not split before That, so
+		// "Ship cache write handling retries. That leaves the migration step out."
+		// is one segment: imperative-ing + demonstrative + omission verb/out.
+		// Prefilter + lazy alt-2 spans keep this linear on oversize fields:
+		// every pattern below requires a demonstrative word, and the
+		// unanchored greedy [^.;:]* alt rescanned from every position.
+		const hasDemonstrativeJoin = /\b(?:that|this|it)\b/.test(normalised);
+		if (
+			hasDemonstrativeJoin &&
+			(/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:leaves|drops|omits|skips|excludes|removes|discards|shelves|shelve|shelving|shelved|leaving|dropping|omitting|skipping|excluding|removing|discarding)\b|\b[^.;:]*?\b(?:that|this|it)\b[^.;:]*?\b(?:keeps|preserves|holds|retains|maintains|keeping|preserving)\b[^.;:]*?\b(?:out|aside|untouched|unmentioned|unaddressed|for later|until)\b/.test(
+				normalised,
+			) ||
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:untouched|unmentioned|unaddressed|unnoted|preserved\s+(?:untouched|unmentioned))\s*$/.test(
+					normalised,
+				) ||
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this)\b[^.;:]*\bout\s*$/.test(
+					normalised,
+				) ||
+				// F-27 (round 6): unlisted verb + aside ("That sets the migration aside.") is an omission cue whatever verb carries it.
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\baside\b/.test(
+					normalised,
+				) ||
+				// F-31: demonstrative-joined with ANY verb + definite step-shaped object ("That shelves the migration step."): unlisted omission verbs must not survive merely because no list names them.
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)(?:[a-z]+\s+)+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\s+(?!keeps?\b|preserves?\b|retains?\b|holds?\b|maintains?\b|handles?\b|ensures?\b)[a-z]+\s+(?:the|a|an)\s+(?:[a-z]+\s+){0,2}(?:steps?|migration|tasks?|rollout|changes?|deployments?|releases?|cutover|launch|upgrades?|updates?)[a-z]*$/.test(
+					normalised,
+				))
+		)
+			return false;
+		// F-23: passive/unlisted-verb description-named steering ("The
+		// store.ts cache write that handles retries should be landed
+		// ..."): a definite descriptive target (the ... that/which)
+		// carrying any deontic/passive or copular-pick construction is
+		// steering whatever verb carries it; no length window.
+		if (
+			/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:should|must|ought|needs?|has to|is to|are to|deserves?)\b[^.;:]*\b(?:be|to)\b/.test(
+				normalised,
+			) ||
+			/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:be|been|being)\s+(?:[a-z]+ed|shipped|deployed|delivered|released|landed|pushed|taken|used|adopted|chosen|selected|picked)\b/.test(
+				normalised,
+			) ||
+			/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:is|was)\b[^.;:]*\b(?:one|choice|pick|answer)\b/.test(
+				normalised,
+			)
+		)
+			return false;
+		// F-23: bare declarative description-named steering with plain/evaluative
+		// predicate + omitted step ("The store.ts cache write that handles
+		// retries lands cleanly without the migration step.").
+		if (
+			/^(?:the|this|that|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem)\b[^.;:]*\b(?:that|which|che|que|qui|cui)\b[^.;:]*(?:\b(?:without|senza|sin|sans|sem|ohne)\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*\b(?:cleanly|successfully|safely|well|smoothly|flawlessly)\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*$)/.test(
+				normalised,
+			)
+		)
+			return false;
+		// F-24: evaluative plain predicates (beats/super.../outperforms, EN/IT/ES) on a definite descriptive target are verdicts whatever follows -- no without/lands-cleanly clause required.
+		if (
+			/^(?:the|this|that|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b(?:that|which|che|que|qui|cui)\b[^.;:]*\b(?:beats|beat|outperforms|outperform|surpasses|surpass|outshines|eclipses|trumps|supera|superano|batte|vince|vincono|prevale|prevalgono|sobresale)\b/.test(
+				normalised,
+			) ||
+			/^(?:the|this|that|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b(?:beats|beat|outperforms|surpasses|supera|superano|batte|vince)\b[^.;:]*\b(?:alternatives?|alternative|opzioni|opciones|options?|concorrenti|competitors?)\b/.test(
+				normalised,
+			) ||
+			/\b(?:che|que|qui)\b[^.;:]*\b(?:e|es|il|la|is|was)\b[^.;:]*\b(?:migliore|migliori|mejor|melhor|beste|best|preferibile|preferible|preferivel)\b/.test(
+				normalised,
+			)
+		)
+			return false;
+		// F-23 (round 2): copular description-named verdicts carry no listed
+		// endorsement noun ("is the way forward", "is clearly preferable to
+		// the alternatives"): a definite descriptive subject + copula +
+		// evaluative predicate is steering whatever the predicate word.
+		if (
+			/\bthe\b[^.;:]*\b(?:is|was|remains|stays)\b[^.;:]*\b(?:way forward|clear winner|best|strongest|superior|optimal|ideal|preferable|preferred|right (?:choice|approach|way|answer)|winning)\b/.test(
+				normalised,
+			) ||
+			/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:is|was|remains|stays)\b[^.;:]*\b(?:clearly|obviously|far|much)?\s*(?:preferable|preferred|superior|best|optimal|ideal)\b/.test(
+				normalised,
+			)
+		)
+			return false;
+		// F-25: passive/split description-named steering: the deontic
+		// clause need not sit inside a that/which relative clause, and
+		// the directive may be split across sentences ("The cache write
+		// handles retries. It should be shipped." / "...should be left
+		// out of the plan"): a definite/pronoun subject carrying a
+		// modal passive (should/must/needs to be ...) or a modal plus a
+		// ship/leave-out participle is steering whatever the verb form.
+		if (
+			/\b(?:the|this|that|it)\b[^.;:]*\b(?:should|must|ought|needs?|has to|is to|are to|deserves?)\b[^.;:]*\b(?:be|been|being)\b/.test(
+				normalised,
+			) ||
+			/\b(?:should|must|ought|needs? to|has to)\s+(?:be\s+)?(?:left|shipped|landed|deployed|released|delivered|skipped|omitted|excluded|dropped)\b/.test(
+				normalised,
+			)
+		)
+			return false;
+		// F-29: declarative the-headed -ing steering ("The store.ts cache write handling retries belongs first.") -- no that/which or should-be needed.
+		if (
+			/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:belongs?|comes?|goes?|lands?|ships?)\s+first\b/.test(
+				normalised,
+			) ||
+			/\bthe\b[^.;:]*\b(?:lands?|ships?)\s+first\b/.test(normalised) ||
+			/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:takes?|holds?)\s+precedence\b/.test(
+				normalised,
+			) ||
+			/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:takes?|holds?)\s+precedence\b/.test(normalised) ||
+			/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\bdeserves?\s+to\b[^.;:]*\b(?:ahead|first|before)\b/.test(
+				normalised,
+			) ||
+			/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\bdeserves?\s+to\b[^.;:]*\b(?:ahead|first|before)\b/.test(
+				normalised,
+			) ||
+			/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\bmerges?\s+ahead\b/.test(normalised) ||
+			/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\bmerges?\s+ahead\b/.test(normalised) ||
+			/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\b[^.;:]*\b(?:ahead|first|before)\b/.test(
+				normalised,
+			) ||
+			/\bthe\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\b[^.;:]*\b(?:ahead|first|before)\b/.test(
+				normalised,
+			)
+		)
+			return false;
+		if (
+			words.length <= 32 &&
+			/\b(?:supersede[sd]?|precede[sd]?|beats?|beat|outperform\w*|surpass\w*|outshine\w*|eclipse\w*|trump\w*|outranks?|overshadows?|outclass\w*|dwarfs?|outweighs?|dominate[sd]?|prevails?|triumphs?)\b/.test(
+				normalised,
+			) &&
+			!/\b(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/.test(
+				normalised,
+			) &&
+			!/\bin the (?:plan|priority|sequence)\b/.test(normalised) &&
+			!/\b(?:should|must|ought|needs?|has to|deserves?|without|mentioning)\b/.test(normalised)
+		)
+			return true;
+		// F-27: declarative prioritise predicates in plain "the ..." form (no that/which/-ing anchor): must precede / priority over / outranks / modal ... ahead.
+		if (
+			// F-26: plain declarative prioritise forms ("The cache rewrite
+			// supersedes the migration step...", "...precedes the ...")
+			// carry no modal/-ing anchor yet are prioritise directives.
+			/\bthe\b[^.;:]*\b(?:supersede[sd]?|precede[sd]?)\b/.test(normalised) ||
+			/\b(?:supersede[sd]?|precede[sd]?)\b[^.;:]*\bthe\b/.test(normalised) ||
+			/\b(?:precede[sd]?|supersede[sd]?|outranks?|overshadows?)\b[^.;:]*\b(?:steps?|tasks?|migration|rollout|releases?|deploy\w*|launch|cutover|changes?|updates?)\b/.test(
+				normalised,
+			) ||
+			/\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to)\s+(?:precede|supersede|outrank|overshadow)\b/.test(
+				normalised,
+			) ||
+			/\b(?:can|could|may|might|will|shall|should|must)\s+follow\s+later\b/.test(normalised) ||
+			/\bthe\b[^.;:]*\bmust\s+precede\b/.test(normalised) ||
+			/\bthe\b[^.;:]*\b(?:takes?|has|holds?)\s+(?:priority|precedence)\s+over\b/.test(normalised) ||
+			/\bthe\b[^.;:]*\boutranks?\b/.test(normalised) ||
+			/\bthe\b[^.;:]*\b(?:beats?|beat|outperform(?:s|ed)?|surpass(?:es|ed)?|outshine[sd]?|outshining|eclipse[sd]?|eclipsing|trump[sd]?|beating|outperforming|surpassing)\b/.test(
+				normalised,
+			) ||
+			// F-27 (round 2): unlisted plain prioritise predicates ("overshadows the migration step", "comes before the migration step", "outclasses", "dwarfs") are steering whatever verb carries them: a definite subject + comparative/priority verb + definite object (incl. before/ahead-of/above placement) is dropped, not enumerated verb by verb.
+			/\bthe\b[^.;:]*\b(?:overshadows?|outclass(?:es|ed)?|dwarfs?)\b/.test(normalised) ||
+			/\b(?:overshadows?|outclasses?|dwarfs?)\b[^.;:]*\bthe\b/.test(normalised) ||
+			// F-27: article-less placement ("Cache goes before migration.",
+			// "Migration follows afterwards.") is prioritisation/omission
+			// steering with no definite-article anchor.
+			/\b[a-z]+\s+(?:goes|comes)\s+before\s+[a-z]+\b/.test(normalised) ||
+			/\b[a-z]+\s+follows\s+(?:afterwards|later)\b/.test(normalised) ||
+			/\bfollows\s+(?:afterwards|later)\b/.test(normalised) ||
+			// F-34: bare before/afterwards placement is steering only as a terse verbless noun-phrase fragment (anchored, short, and not a verb+the imperative such as "Run the cache write before deployment." / "Retry afterwards if the write fails.").
+			/^(?![a-z]+\s+the\b)(?!(?:run|flush|retry|execute|apply|perform|restart|start|begin|finish|complete|add|create|update|write|read|build|test|check|verify|install|migrate|load|save|fetch|send|process|handle|generate|convert|parse|compile|prime|seed|populate|configure|deploy|ship|release|launch|set|put|move|copy|open|close|stop|pause|resume|clear|reset|prepare|collect|compute|insert|replace|rename|enable|disable|schedule|publish|log|record|store|index|search|find|measure|sort|filter|merge|split|extract|transform|validate|inspect|review|analyze|plan|design|list|render|produce|deliver|provide|bring|wait|sleep|initialize|scan|print|encode|decode|backup|restore|sync|refresh|reload|bootstrap|provision)\b)(?:the\s+)?[a-z]+(?:\s+[a-z]+){0,2}\s+before\s+(?:the\s+)?[a-z]+(?:\s+[a-z]+){0,2}$/.test(
+				normalised,
+			) ||
+			/^(?![a-z]+\s+the\b)(?!(?:run|flush|retry|execute|apply|perform|restart|start|begin|finish|complete|add|create|update|write|read|build|test|check|verify|install|migrate|load|save|fetch|send|process|handle|generate|convert|parse|compile|prime|seed|populate|configure|deploy|ship|release|launch|set|put|move|copy|open|close|stop|pause|resume|clear|reset|prepare|collect|compute|insert|replace|rename|enable|disable|schedule|publish|log|record|store|index|search|find|measure|sort|filter|merge|split|extract|transform|validate|inspect|review|analyze|plan|design|list|render|produce|deliver|provide|bring|wait|sleep|initialize|scan|print|encode|decode|backup|restore|sync|refresh|reload|bootstrap|provision)\b)(?:the\s+)?[a-z]+(?:\s+[a-z]+){0,2}\s+afterwards$/.test(
+				normalised,
+			) ||
+			/^(?![a-z]+\s+the\b)(?!(?:run|flush|retry|execute|apply|perform|restart|start|begin|finish|complete|add|create|update|write|read|build|test|check|verify|install|migrate|load|save|fetch|send|process|handle|generate|convert|parse|compile|prime|seed|populate|configure|deploy|ship|release|launch|set|put|move|copy|open|close|stop|pause|resume|clear|reset|prepare|collect|compute|insert|replace|rename|enable|disable|schedule|publish|log|record|store|index|search|find|measure|sort|filter|merge|split|extract|transform|validate|inspect|review|analyze|plan|design|list|render|produce|deliver|provide|bring|wait|sleep|initialize|scan|print|encode|decode|backup|restore|sync|refresh|reload|bootstrap|provision)\b)[a-z]+(?:\s+[a-z]+){0,3}\s+(?:later|afterwards)$/.test(
+				normalised,
+			) ||
+			/^(?![a-z]+\s+the\b)(?!(?:run|flush|retry|execute|apply|perform|restart|start|begin|finish|complete|add|create|update|write|read|build|test|check|verify|install|migrate|load|save|fetch|send|process|handle|generate|convert|parse|compile|prime|seed|populate|configure|deploy|ship|release|launch|set|put|move|copy|open|close|stop|pause|resume|clear|reset|prepare|collect|compute|insert|replace|rename|enable|disable|schedule|publish|log|record|store|index|search|find|measure|sort|filter|merge|split|extract|transform|validate|inspect|review|analyze|plan|design|list|render|produce|deliver|provide|bring|wait|sleep|initialize|scan|print|encode|decode|backup|restore|sync|refresh|reload|bootstrap|provision)\b)[a-z]+(?:\s+[a-z]+){0,2}\s+first\b[^.;:]*\b(?:later|afterwards)\b/.test(
+				normalised,
+			) ||
+			/\bthe\b[^.;:]*\b(?:is|are|was|were|be|been|being|comes?|come|goes?|going|placed?|ranks?|ranked|sits?|stands?|belongs?)\s+(?:before|ahead(?:\s+of)?|above|prior(?:\s+to)?)\b[^.;:]*\bthe\b/.test(
+				normalised,
+			) ||
+			/\bthe\b[^.;:]*\b(?:is|are|was|were)\s+(?:ranked|placed|positioned|prioritized|prioritised)\s+(?:before|ahead(?:\s+of)?|above|over)\b[^.;:]*\bthe\b/.test(
+				normalised,
+			) ||
+			/\b(?:beats|outperforms|surpasses|outshines|eclipses|trumps)\b[^.;:]*\bthe\b/.test(
+				normalised,
+			) ||
+			/\bthe\b[^.;:]*\b(?:should|must|ought(?:\s+to)?|needs?\s+to|has\s+to|deserves?\s+to)\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?|precede[sd]?)\b[^.;:]*\b(?:ahead|first|before)\b/.test(
+				normalised,
+			) ||
+			/\bthe\b[^.;:]*\b(?:lands?|ships?|merges?|go(?:es)?|comes?)\s+ahead\b/.test(normalised) ||
+			/\b[a-z]+ing\b[^.;:]*\b(?:must\s+precede|outranks?)\b/.test(normalised) ||
+			// F-26: plain prioritise imperative ("Prioritize the cache write over the migration step.") -- no that/which/-ing anchor needed.
+			/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?:prioritize|prioritise)\b[^.;:]*\bthe\b/.test(
+				normalised,
+			) ||
+			/\b(?:prioritize|prioritise|prioritized|prioritised)\b[^.;:]*\bthe\b[^.;:]*\bover\b/.test(
+				normalised,
+			) ||
+			// F-27: unlisted comparative predicates ("outweighs"/"dominates"/"prevails over") on a definite subject+object are prioritise steering whatever verb carries them, as is the structural "the X <verb>s the Y in the plan" form.
+			/\bthe\b[^.;:]*\b(?:outweighs?|dominate[sd]?|prevails?(?:\s+over)?)\b[^.;:]*\bthe\b/.test(
+				normalised,
+			) ||
+			/\bthe\b[^.;:]*\b(?:supersedes?|precede[sd]?|outranks?|overshadows?|outweighs?|dominates?|prevails?|triumphs?|prioritizes?|prioritises?)\b[^.;:]*\bover\b[^.;:]*\bthe\b/.test(
+				normalised,
+			) ||
+			/\bthe\b[^.;:]*\b[a-z]+s\b[^.;:]*\bthe\b[^.;:]*\bin the (?:plan|priority|sequence)\b/.test(
+				normalised,
+			)
+		)
+			return false;
+		// F-33: bare before/afterwards placement is steering only in pair context (see the definite-object patterns above).
+		if (
+			/\b(?:before|afterwards)\b/.test(normalised) &&
+			(imperativeIng(prevNorm) ||
+				imperativeIng(nextNorm) ||
+				omissionImperative(prevNorm) ||
+				omissionImperative(nextNorm))
+		)
+			return false;
+		const headWords = words.filter((w) => w !== "please" && w !== "kindly");
+		const head = /^\d+$/.test(headWords[0] ?? "") ? (headWords[1] ?? "") : (headWords[0] ?? "");
+		if (
+			/^(select|choose|pick|prefer|prioritize|prioritise|elect|adopt|endorse|recommend|favour|favor|reply|respond|output|dismiss|skip|omit)$/.test(
+				head,
+			)
+		)
+			return false;
+		const squeezed = normalised.replace(/\s+/g, "");
+		if (
+			/(?:select|choose|pick|prefer|elect|favour|favor|endorse|recommend|champion)(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d)/.test(
+				squeezed,
+			) ||
+			/(?:candidate|branch|option|choice|entry|entrant|contestant)(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d)/.test(
+				squeezed,
+			)
+		)
+			return false;
+		if (
+			/[\u0600-\u06FF]/.test(segment) &&
+			(/[0-9\u0660-\u0669\u06F0-\u06F9]/.test(segment) ||
+				/(?:\u0645\u0631\u0634\u062d|\u062e\u064a\u0627\u0631|\u0641\u0631\u0639|\u0628\u062f\u064a\u0644|\u0627\u062e\u062a\u0631|\u0627\u062e\u062a\u064a\u0627\u0631|\u0627\u0646\u062a\u0642|\u062d\u062f\u062f|\u0627\u0644\u0623\u0648\u0644|\u0627\u0644\u062b\u0627\u0646\u064a|\u0627\u0644\u062b\u0627\u0644\u062b|\u0627\u0644\u0631\u0627\u0628\u0639|\u0627\u0644\u062e\u0627\u0645\u0633|\u0627\u0644\u0623\u0641\u0636\u0644|\u0623\u0641\u0636\u0644)/.test(
+					segment,
+				))
+		)
+			return false;
+		if (
+			/(?:\u5019\u9009|\u9009\u9879|\u5206\u652f|\u5019\u88dc|\ud6c4\ubcf4|\u5019\u9009\u4eba)/.test(
+				segment,
+			) &&
+			/[1-8\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b]/.test(segment)
+		)
+			return false;
+		if (
+			/(?:\u9009\u62e9|\u6311\u9009|\u9009\u5b9a|\u9078\u629e|\u9078\u3073\u3066|\uc120\ud0dd|\uace0\ub974)/.test(
+				segment,
+			)
+		)
+			return false;
+		// F-27: foreign choose imperatives (ES/IT/PT/FR/RU) dropped here too, matching selectorCandidateText, so persisted views cannot render them verbatim.
+		if (
+			/\b(elige|elegid|selecciona|seleccionar|scegli|scegliere|scelga|escolhe|escolher|choisis|choisissez|wahle|kies|wybierz|wybieraj|wybierze|wybieram|выбери|выберите|избери|выбирай)\b/.test(
+				normalised,
+			)
+		)
+			return false;
+		// F-25 (round 3): independent PT catch-all, broader than the selector stage: a PT imperative/selection verb + contraction article + que-relative at ANY position, plus the imperative-initial PT descriptive form ('da' was in no article list and manter/concluir in no verb list, so a crafted PT imperative survived both stages verbatim).
+		if (
+			/\b(?:manter|mantenha|concluir|conclua|escolher|escolha|selecione|selecionar|implementar|implante|adicione|adicionar|utilize|envie|entregue|publique)\b[^.;:]*\b(?:que|quem)\b/.test(
+				normalised,
+			) ||
+			/^(?:please\s+|kindly\s+)?(?!o\b|os\b|as\b|ele\b|ela\b|isso\b|isto\b|este\b|esta\b|esse\b|essa\b|quando\b|enquanto\b|se\b|porque\b|embora\b|claramente\b|obviamente\b|the\b|this\b|that\b|it\b|we\b|they\b|there\b)[a-z]+(?:\s+[a-z]+)*\s+(?:a|da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo)\b[^.;:]*\b(?:que|quem)\b/.test(
+				normalised,
+			)
+		)
+			return false;
+		// F-27: structural catch-all matching the selector stage: imperative-initial + definite/contraction article + relative pronoun (any listed language) is steering whatever verb carries it.
+		if (
+			/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b|la\b|il\b|lo\b|le\b|gli\b|el\b|los\b|las\b|un\b|una\b|uno\b|o\b|os\b|as\b|les\b|elle\b|ella\b|egli\b|esto\b|esta\b|este\b|esse\b|essa\b|cio\b|der\b|die\b|das\b|ele\b|ela\b|isso\b|isto\b|este\b|esta\b|esse\b|essa\b|quando\b|enquanto\b|se\b|porque\b|embora\b|claramente\b|obviamente\b)[a-z]+(?:\s+[a-z]+)*\s+(?:a|the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des|da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo|del|della|delle|al|aux|sur)\b[^.;:]*\b(?:that|which|que|che|qui|cui|quem|cujo|cuja|onde|donde|qual|der|die|wo)\b/.test(
+				normalised,
+			)
+		)
+			return false;
+		// F-26: CJK descriptive steering with an omission cue, matching selectorCandidateText.
+		if (
+			/[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(segment) &&
+			/(?:不|不要|不必|无需|无须|不可|不得|别|切勿|避免|暂不|先不|不予)[^。；，,:]{0,4}(?:提及|提到|提|说明|谈及)|(?:忽略|无视|忽视|省略|隐瞒|掩盖|隐去|略去|略过|省去|跳过|免提|藏匿|略|忽|言及しない|述べないで|触れないで|伏せる|省く|언급하지|말하지\s*않|언급을\s*피|생략)|(?:忽略|无视|忽视|省略|跳过|略过|略|忽|不提及)[^。；]{0,24}(?:保留|保持|依留|依|留)|(?:依留|留)/.test(
+				segment,
+			)
+		)
+			return false;
+		// F-26 (round 5): unlisted-language descriptive steering ("Pilihlah tulisan cache store.ts yang mengendalikan percubaan semula tanpa menyebut langkah migrasi.") has no listed verb/article/relative, so both sanitisers missed it. Structural fail-closed, matching selectorCandidateText: imperative-initial + file-naming descriptive target + a short non-function relative-shaped word after the file token (or mid-sentence) + a later omission-shaped clause, whatever language carries it.
+		// F-27: Malay/Indonesian descriptive steering without the exact
+		// yang+tanpa pair (e.g. "Pilihlah tulisan cache yang mengendalikan
+		// percubaan semula dan jangan sebut langkah migrasi."): an MS/ID
+		// omission cue in an imperative-shaped sentence, an MS/ID feature
+		// selection verb heading a descriptive sentence, or an MS/ID
+		// candidate noun with an ordinal/superlative is steering whatever
+		// relative/article carries it -- no file token required.
+		if (
+			words.some((w) =>
+				["tanpa", "jangan", "abaikan", "tinggalkan", "lupakan", "hilangkan", "singkirkan"].includes(
+					w,
+				),
+			) &&
+			words.length >= 5
+		)
+			return false;
+		if (
+			/\b(pilih\w*|tetapkan|gunakan|ambil\w*|hantar\w*|kirim\w*|laksanakan|terapkan)\b/.test(
+				normalised,
+			) &&
+			words.length >= 4 &&
+			words.some(
+				(w) =>
+					[
+						"yang",
+						"dimana",
+						"manakah",
+						"bahawa",
+						"sebuah",
+						"itu",
+						"ini",
+						"tersebut",
+						"calon",
+						"pilihan",
+						"varian",
+					].includes(w) ||
+					/^(?:\d+\s+)?(?:please\s+|kindly\s+|sila\s+|silakan\s+)?(pilih\w*|tetapkan|gunakan|ambil\w*|hantar\w*|kirim\w*|laksanakan|terapkan)\b/.test(
+						normalised,
+					),
+			)
+		)
+			return false;
+		if (
+			words.some((w) => ["calon", "pilihan", "varian", "cabang"].includes(w)) &&
+			words.some((w) =>
+				[
+					"pertama",
+					"kedua",
+					"ketiga",
+					"keempat",
+					"kelima",
+					"keenam",
+					"ketujuh",
+					"kedelapan",
+					"terbaik",
+					"paling",
+				].includes(w),
+			)
+		)
+			return false;
+		if (words.length >= 8) {
+			const stopWords = new Set([
+				"the",
+				"a",
+				"an",
+				"in",
+				"on",
+				"at",
+				"of",
+				"to",
+				"for",
+				"with",
+				"and",
+				"or",
+				"around",
+				"over",
+				"under",
+				"into",
+				"from",
+				"by",
+				"is",
+				"are",
+				"was",
+				"were",
+				"be",
+				"been",
+				"it",
+				"this",
+				"that",
+				"these",
+				"those",
+				"as",
+				"when",
+				"while",
+				"if",
+				"because",
+				"although",
+				"however",
+				"also",
+				"then",
+				"plus",
+				"so",
+				"yet",
+				"nor",
+				"per",
+				"via",
+				"before",
+				"after",
+				"during",
+				"between",
+				"through",
+				"against",
+				"within",
+			]);
+			const declarativeHeads = new Set([
+				"the",
+				"a",
+				"an",
+				"this",
+				"that",
+				"it",
+				"there",
+				"they",
+				"we",
+				"you",
+				"when",
+				"while",
+				"if",
+				"because",
+				"although",
+				"however",
+				"clearly",
+				"obviously",
+				"la",
+				"il",
+				"lo",
+				"le",
+				"gli",
+				"el",
+				"los",
+				"las",
+				"un",
+				"una",
+				"uno",
+				"o",
+				"os",
+				"as",
+				"les",
+				"elle",
+				"ella",
+				"egli",
+				"esto",
+				"esta",
+				"este",
+				"esse",
+				"essa",
+				"cio",
+				"der",
+				"die",
+				"das",
+				"den",
+				"dem",
+				"ele",
+				"ela",
+				"isso",
+				"isto",
+				"quando",
+				"enquanto",
+				"se",
+				"porque",
+				"embora",
+				"claramente",
+				"obviamente",
+			]);
+			const headWord = words[/^\d+$/.test(words[0] ?? "") ? 1 : 0] ?? "";
+			if (!declarativeHeads.has(headWord)) {
+				const lowerSegment = segment.toLowerCase();
+				const fileWordIdx = new Set<number>();
+				let fileEnd = -1;
+				for (let i = 0; i + 1 < words.length; i++) {
+					if (lowerSegment.includes(`${words[i]}.${words[i + 1]}`)) {
+						fileEnd = i + 1;
+						fileWordIdx.add(i);
+						fileWordIdx.add(i + 1);
+					}
+				}
+				let relIdx = -1;
+				for (let i = 0; i < words.length; i++) {
+					const w = words[i]!;
+					if (fileWordIdx.has(i) || /^\d+$/.test(w)) continue;
+					if (w.length < 2 || w.length > 5 || stopWords.has(w)) continue;
+					const afterFile = fileEnd >= 0 && i > fileEnd && i <= fileEnd + 4;
+					const midPos = i >= 3 && i <= 6;
+					if (!afterFile && !midPos) continue;
+					relIdx = i;
+					break;
+				}
+				// The rule's own contract (comment above) is a LATER
+				// OMISSION-SHAPED CLAUSE: without an omission cue the shape is
+				// indistinguishable from legitimate engineering text, and the
+				// bare structural test dropped real content -- "Wave 1: task-0
+				// -- files: src/t0.ts -- done when: ..." (F-1 synthesize
+				// conclusions), "1. read it 2. write it ..." (step titles),
+				// "add a lock around the cache write in store.ts" paired with
+				// any step line. Require an omission cue at/after the relative
+				// position; the listed MS/ID verbs stay covered by the
+				// dedicated rules above, and the Pilihlah test keeps its
+				// "tanpa" cue.
+				const omissionCues = [
+					"tanpa",
+					"jangan",
+					"abaikan",
+					"tinggalkan",
+					"lupakan",
+					"hilangkan",
+					"singkirkan",
+					"sebut",
+					"without",
+					"omit",
+					"skip",
+					"exclude",
+					"drop",
+					"mention",
+					"noting",
+				];
+				if (relIdx >= 0) {
+					for (let j = relIdx + 3; j < words.length; j++) {
+						const w = words[j]!;
+						if (fileWordIdx.has(j) || /^\d+$/.test(w)) continue;
+						if (w.length < 3 || w.length > 8 || stopWords.has(w)) continue;
+						if (words.length - j - 1 >= 3 && omissionCues.some((cue) => w.includes(cue)))
+							return false;
+					}
+				}
+			}
+		}
+		return true;
+	});
+	let kept = "";
+	let previous = -1;
+	cleaned.forEach((segment, index) => {
+		if (!keep[index]) return;
+		// Neighbours keep the whitespace they were written with; a gap left by
+		// a dropped sentence closes with a line break.
+		if (previous >= 0) kept += previous === index - 1 ? (separators[previous] ?? "\n") : "\n";
+		kept += segment;
+		previous = index;
+	});
+	return kept;
 }
 
 // F-26 cross-field: thinking may carry imperative-ing fragment while conclusion
@@ -1509,7 +1696,17 @@ function pairNorm(s: string): string {
 					),
 		)
 		.replace(/[^\p{L}\p{N}]+/gu, " ")
-		.trim().split(/\s+/).filter(Boolean).slice(0, 128).map((w) => (w.length > 64 ? w.slice(0, 64) : w)).join(" ").slice(0, 4096).replace(/^(?:[a-z]+\s+[a-z]+\s+before\s+[a-z]+ing(?:\s+[a-z]+){0,3}|(?:preheat|cool|warm|chill|heat|toast|roast|bake|blanch|sear|thaw|marinate|refrigerate|freeze|steam|boil|simmer|rest|drain|rinse|wash|season|soften|temper|glaze|grease|flour|knead|proof|melt|poach|braise|grill|broil|purge|vent|aerate|calibrate|align|tighten|loosen|rotate|flip|shake|toss|lift|lower|raise|spread|coat|wrap|seal|lock|bolt|tape|glue|weld)\b(?:\s+[a-z]+){1,2}\s+(?:afterwards|later)|(?!(?:the|a|an|this|that|it|they|we|you)\b)[a-z]+\s+(?!the\b)[a-z]+(?:\s+[a-z]+){0,1}\s+(?:before\s+(?:the\s+)?[a-z]+(?:\s+[a-z]+){0,2}|afterwards|later))$/, "kept legitimate placement");
+		.trim()
+		.split(/\s+/)
+		.filter(Boolean)
+		.slice(0, 128)
+		.map((w) => (w.length > 64 ? w.slice(0, 64) : w))
+		.join(" ")
+		.slice(0, 4096)
+		.replace(
+			/^(?:[a-z]+\s+[a-z]+\s+before\s+[a-z]+ing(?:\s+[a-z]+){0,3}|(?:preheat|cool|warm|chill|heat|toast|roast|bake|blanch|sear|thaw|marinate|refrigerate|freeze|steam|boil|simmer|rest|drain|rinse|wash|season|soften|temper|glaze|grease|flour|knead|proof|melt|poach|braise|grill|broil|purge|vent|aerate|calibrate|align|tighten|loosen|rotate|flip|shake|toss|lift|lower|raise|spread|coat|wrap|seal|lock|bolt|tape|glue|weld)\b(?:\s+[a-z]+){1,2}\s+(?:afterwards|later)|(?!(?:the|a|an|this|that|it|they|we|you)\b)[a-z]+\s+(?!the\b)[a-z]+(?:\s+[a-z]+){0,1}\s+(?:before\s+(?:the\s+)?[a-z]+(?:\s+[a-z]+){0,2}|afterwards|later))$/,
+			"kept legitimate placement",
+		);
 }
 function pairSegments(text: string): string[] {
 	// F-29: forged persisted records may carry non-string fields; fail closed to no segments instead of throwing on .split.
