@@ -6,13 +6,10 @@ import {
 	existsSync,
 	mkdtempSync,
 	mkdirSync,
-	readdirSync,
 	readFileSync,
 	realpathSync,
 	rmSync,
-	statSync,
 	symlinkSync,
-	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
@@ -610,18 +607,11 @@ describe("buildUnifiedIndex", () => {
 });
 
 describe("buildUnifiedIndex lock recovery", () => {
-	/** A pid that has exited and been reaped. */
-	function deadPid(): number {
-		return Bun.spawnSync(["true"]).pid;
-	}
-
-	function lockedIndex(content: string): { root: string; dbPath: string; lockPath: string } {
+	function indexPaths(): { root: string; dbPath: string; lockPath: string } {
 		const root = fixtureRoot();
 		const dbPath = join(root, ".ultrathink", "kb", "index.db");
-		const lockPath = `${dbPath}.lock`;
-		mkdirSync(dirname(lockPath), { recursive: true });
-		writeFileSync(lockPath, content);
-		return { root, dbPath, lockPath };
+		mkdirSync(dirname(dbPath), { recursive: true });
+		return { root, dbPath, lockPath: `${dbPath}.lock` };
 	}
 
 	async function build(root: string, dbPath: string): Promise<number> {
@@ -629,80 +619,29 @@ describe("buildUnifiedIndex lock recovery", () => {
 		return result.chunkCount;
 	}
 
-	test("clears a legacy lock whose process is gone", async () => {
-		const { root, dbPath, lockPath } = lockedIndex(
-			`pid=${deadPid()} startedAt=2026-12-06T17:17:55.493Z\n`,
-		);
+	test.each([
+		["a process that is gone", "pid=999999999 startedAt=2026-12-06T17:17:55.493Z\n"],
+		// Pid 1 is always alive: a reused pid must not hold the index.
+		["a pid now used by another process", "pid=1 startedAt=2026-12-06T00:00:00.000Z\n"],
+		["a holder that died before naming itself", ""],
+	])("replaces a lock left by %s", async (_case, content) => {
+		const { root, dbPath, lockPath } = indexPaths();
+		writeFileSync(lockPath, content);
 		expect(await build(root, dbPath)).toBeGreaterThan(0);
 		expect(existsSync(lockPath)).toBe(false);
 	});
 
-	test("refuses a legacy lock a live process took recently", async () => {
-		const holder = Bun.spawn(["sleep", "30"]);
-		try {
-			const content = `pid=${holder.pid} startedAt=2026-12-06T00:00:00.000Z\n`;
-			const { root, dbPath, lockPath } = lockedIndex(content);
-			await expect(build(root, dbPath)).rejects.toThrow("already in progress");
-			expect(readFileSync(lockPath, "utf8")).toBe(content);
-		} finally {
-			holder.kill();
-			await holder.exited;
-		}
-	});
-
-	test("clears a legacy lock too old for any build, even with its pid in use", async () => {
-		// Pid 1 is always alive: a reused pid must not hold the index for good.
-		const { root, dbPath, lockPath } = lockedIndex("pid=1 startedAt=2000-01-01T00:00:00.000Z\n");
-		const old = new Date(Date.now() - 7 * 60 * 60_000);
-		utimesSync(lockPath, old, old);
+	test("does not write through a symlink planted as the lock", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		const target = join(root, "untouched.txt");
+		writeFileSync(target, "keep me");
+		symlinkSync(target, lockPath);
 		expect(await build(root, dbPath)).toBeGreaterThan(0);
-	});
-
-	test("leaves no staging file beside the lock", async () => {
-		const root = fixtureRoot();
-		const dbPath = join(root, ".ultrathink", "kb", "index.db");
-		await build(root, dbPath);
-		expect(readdirSync(dirname(dbPath)).filter((name) => name.includes(".lock"))).toEqual([]);
-	});
-
-	test("clears a lock written under the current guard even when its pid is in use again", async () => {
-		const { root, dbPath, lockPath } = lockedIndex("");
-		rmSync(lockPath);
-		await build(root, dbPath);
-		const guard = statSync(join(dirname(dbPath), ".index-build.guard")).ino;
-		// Pid 1 is always alive: only holding the guard proves the writer is gone.
-		writeFileSync(lockPath, `pid=1 startedAt=2026-12-06T00:00:00.000Z guard=${guard}\n`);
-		expect(await build(root, dbPath)).toBeGreaterThan(0);
-	});
-
-	test("judges a lock marked for some other guard by its pid", async () => {
-		const content = "pid=1 startedAt=2026-12-06T00:00:00.000Z guard=1\n";
-		const { root, dbPath, lockPath } = lockedIndex(content);
-		await expect(build(root, dbPath)).rejects.toThrow("already in progress");
-		expect(readFileSync(lockPath, "utf8")).toBe(content);
-	});
-
-	test("clears a legacy lock whose pid cannot exist", async () => {
-		const { root, dbPath } = lockedIndex("pid=999999999 startedAt=2026-12-06T00:00:00.000Z\n");
-		expect(await build(root, dbPath)).toBeGreaterThan(0);
-	});
-
-	test("clears a legacy lock naming this process", async () => {
-		const { root, dbPath } = lockedIndex(`pid=${process.pid} startedAt=2026-12-06T00:00:00.000Z\n`);
-		expect(await build(root, dbPath)).toBeGreaterThan(0);
-	});
-
-	test("refuses a fresh lock with no pid and clears it once it has aged", async () => {
-		const { root, dbPath, lockPath } = lockedIndex("");
-		await expect(build(root, dbPath)).rejects.toThrow("already in progress");
-		const old = new Date(Date.now() - 5 * 60_000);
-		utimesSync(lockPath, old, old);
-		expect(await build(root, dbPath)).toBeGreaterThan(0);
+		expect(readFileSync(target, "utf8")).toBe("keep me");
 	});
 
 	test("refuses a second build in this process while the first is running", async () => {
-		const root = fixtureRoot();
-		const dbPath = join(root, ".ultrathink", "kb", "index.db");
+		const { root, dbPath, lockPath } = indexPaths();
 		const gate = Promise.withResolvers<void>();
 		const entered = Promise.withResolvers<void>();
 		const inner = fakeEmbed();
@@ -717,27 +656,28 @@ describe("buildUnifiedIndex lock recovery", () => {
 		const first = buildUnifiedIndex({ repoRoot: root, dbPath, embed: slow });
 		await entered.promise;
 		await expect(build(root, dbPath)).rejects.toThrow("already in progress");
+		expect(readFileSync(lockPath, "utf8")).toContain(`pid=${process.pid} `);
 		gate.resolve();
 		expect((await first).chunkCount).toBeGreaterThan(0);
+		expect(existsSync(lockPath)).toBe(false);
 	});
 
 	test("blocks while another process holds the guard and recovers once it is killed", async () => {
-		const { root, dbPath, lockPath } = lockedIndex("");
-		rmSync(lockPath);
+		const { root, dbPath, lockPath } = indexPaths();
 		const script = `
 			const { Database } = require("bun:sqlite");
 			const fs = require("node:fs");
 			const file = require("node:path").join(require("node:path").dirname(process.argv[1]), ".index-build.guard");
 			const guard = new Database(file);
 			guard.exec("BEGIN EXCLUSIVE");
-			fs.writeFileSync(process.argv[1] + ".lock", "pid=" + process.pid + " guard=" + fs.statSync(file).ino);
+			fs.writeFileSync(process.argv[1] + ".lock", "pid=" + process.pid);
 			process.stdout.write("held");
 			setInterval(() => {}, 1000);
 		`;
 		const holder = Bun.spawn([process.execPath, "-e", script, dbPath], { stdout: "pipe" });
 		try {
 			await holder.stdout.getReader().read();
-			await expect(build(root, dbPath)).rejects.toThrow("already in progress");
+			await expect(build(root, dbPath)).rejects.toThrow(`pid=${holder.pid}`);
 		} finally {
 			holder.kill("SIGKILL");
 			await holder.exited;

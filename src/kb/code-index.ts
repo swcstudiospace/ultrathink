@@ -11,8 +11,8 @@
  *
  * Atomicity mirrors `syncKb` in `./lifecycle.ts`: the build assembles a
  * sibling temp DB and swaps it into place; any failure deletes the temp DB
- * and leaves the existing index byte-untouched (last-known-good). A
- * `<dbPath>.lock` file (O_EXCL) serializes builders. Embed failures propagate
+ * and leaves the existing index byte-untouched (last-known-good). An
+ * exclusive SQLite transaction on a guard file serializes builders. Embed failures propagate
  * as the client's typed errors, never converted or swallowed.
  */
 import { Database, type SQLQueryBindings, type Statement } from "bun:sqlite";
@@ -23,7 +23,6 @@ import {
 	constants,
 	existsSync,
 	fstatSync,
-	linkSync,
 	mkdirSync,
 	openSync,
 	readdirSync,
@@ -2013,13 +2012,6 @@ export interface BuildUnifiedIndexResult {
  * two builders lock two different files.
  */
 const GUARD_FILE = ".index-build.guard";
-/** Age past which an unguarded lock naming no pid belongs to a builder that died taking it. */
-const UNREADABLE_LOCK_STALE_MS = 60_000;
-/**
- * No build runs this long, so an older lock from before the guard is left over
- * even when its pid is in use: the number has been handed to another process.
- */
-const UNGUARDED_LOCK_MAX_AGE_MS = 6 * 60 * 60_000;
 
 /** Best-effort lock content: who holds it, or "" when gone or unreadable. */
 function readLockHolder(lockPath: string): string {
@@ -2031,88 +2023,48 @@ function readLockHolder(lockPath: string): string {
 }
 
 /**
- * True when the writer of an existing lock cannot still be building. The caller
- * holds the guard, so a lock marked with this very guard's inode was written by
- * a process that no longer holds it. Any other lock (from a build without the
- * guard, or under a guard file since replaced) is judged by its pid and age.
- */
-function isAbandonedBuildLock(lockPath: string, guardMark: string): boolean {
-	const holder = readLockHolder(lockPath);
-	if (holder.split(" ").includes(guardMark)) return true;
-	const written = statSync(lockPath, { throwIfNoEntry: false })?.mtimeMs;
-	if (written === undefined) return false;
-	const age = Date.now() - written;
-	const pid = /(?:^| )pid=([1-9]\d{0,8})(?= |$)/.exec(holder)?.[1];
-	if (pid === undefined) return age > UNREADABLE_LOCK_STALE_MS;
-	if (age > UNGUARDED_LOCK_MAX_AGE_MS) return true;
-	// Every build in this process takes the guard, so an unmarked lock naming
-	// our pid was left by an earlier process that had the same number.
-	if (Number(pid) === process.pid) return true;
-	try {
-		process.kill(Number(pid), 0);
-		return false;
-	} catch (error) {
-		// EPERM means the process exists under another user; any other answer
-		// (no such process, impossible pid) proves there is no holder.
-		return !(error instanceof Error && "code" in error && error.code === "EPERM");
-	}
-}
-
-/**
- * Creates the lock already holding its content, so no reader and no crash ever
- * sees it half written. Fails with EEXIST when a lock is there.
- */
-function publishBuildLock(lockPath: string, content: string): void {
-	const staged = `${lockPath}.${process.pid}.tmp`;
-	try {
-		writeFileSync(staged, `${content}\n`);
-		linkSync(staged, lockPath);
-	} finally {
-		rmSync(staged, { force: true });
-	}
-}
-
-/**
  * Takes the build lock for `dbPath` and returns its release.
  *
- * The guard is an exclusive SQLite transaction on a file beside the index: the
- * kernel drops it when its process dies, so a killed build never blocks the
- * next one, and only one builder at a time can clear a leftover lock.
- * `<dbPath>.lock` names the holder for operators and for builds that predate
- * the guard. A live holder throws `CodeIndexLockError`.
+ * The lock is an exclusive SQLite transaction on a guard file beside the index.
+ * The kernel drops it when its process dies, so a killed build never blocks the
+ * next one and nothing has to guess whether a holder is still alive.
+ * `<dbPath>.lock` only names the holder, for operators and skip messages: one
+ * found while the guard is free was left behind, and is replaced. A live holder
+ * throws `CodeIndexLockError`.
  */
 function takeBuildLock(dbPath: string, holder: string): () => void {
 	const lockPath = `${dbPath}.lock`;
-	const guardPath = join(dirname(dbPath), GUARD_FILE);
-	const guard = new Database(guardPath);
-	let content: string;
+	const guard = new Database(join(dirname(dbPath), GUARD_FILE));
 	try {
 		guard.exec("PRAGMA busy_timeout = 0");
-		// In the rollback journal this takes the file lock at once, even on an
-		// empty file; the kill test in code-index.test.ts depends on it.
-		guard.exec("PRAGMA journal_mode = DELETE");
+		// A new file is in the rollback journal, where this takes the file lock at
+		// once; the kill test in code-index.test.ts depends on it.
 		guard.exec("BEGIN EXCLUSIVE");
-		const guardMark = `guard=${statSync(guardPath).ino}`;
-		content = `${holder} ${guardMark}`;
-		if (existsSync(lockPath) && isAbandonedBuildLock(lockPath, guardMark)) {
-			process.stderr.write(
-				`ultrathink-kb: removing abandoned index lock ${lockPath} (${readLockHolder(lockPath) || "no holder recorded"})\n`,
-			);
-			rmSync(lockPath, { force: true });
-		}
-		publishBuildLock(lockPath, content);
 	} catch (error) {
 		guard.close();
-		const code = error instanceof Error && "code" in error ? error.code : undefined;
-		if (code === "SQLITE_BUSY" || code === "EEXIST") {
+		if (error instanceof Error && "code" in error && error.code === "SQLITE_BUSY") {
 			throw new CodeIndexLockError(lockPath, readLockHolder(lockPath));
 		}
 		throw error;
 	}
+	if (existsSync(lockPath)) {
+		process.stderr.write(
+			`ultrathink-kb: replacing leftover index lock ${lockPath} (${readLockHolder(lockPath) || "no holder recorded"})\n`,
+		);
+	}
+	try {
+		// Remove first, then create exclusively: never write through a symlink.
+		rmSync(lockPath, { force: true });
+		writeFileSync(lockPath, `${holder}\n`, { flag: "wx" });
+	} catch {
+		// The note is for people; the guard is already held.
+	}
 	return () => {
-		// Only our own lock: never remove one that has since replaced it.
-		if (readLockHolder(lockPath) === content) rmSync(lockPath, { force: true });
-		guard.close();
+		try {
+			rmSync(lockPath, { force: true });
+		} finally {
+			guard.close();
+		}
 	};
 }
 
