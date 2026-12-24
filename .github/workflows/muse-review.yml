@@ -296,7 +296,12 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           MUSE_PANEL_SECRET: ${{ secrets.MUSE_PANEL_SECRET }}
-        run: bun "$GITHUB_WORKSPACE/.trusted-driver/src/ship/muse-ci.ts"
+        run: |
+          set -euo pipefail
+          # cwd is the PR tree. Without these flags Bun loads that tree's bunfig.toml and .env
+          # files into this step: a `preload` entry would run with every secret above.
+          : > "$RUNNER_TEMP/bunfig.toml"
+          bun --config="$RUNNER_TEMP/bunfig.toml" --env-file=/dev/null "$GITHUB_WORKSPACE/.trusted-driver/src/ship/muse-ci.ts"
 
   # SPK-42-01 bounded shadow experiment (EVALUATION.md §6). Default OFF: this
   # job only exists for `workflow_dispatch` runs with hosted_swarm=on — a PR
