@@ -24,6 +24,7 @@ py_test(
 
 # The tree the wrapper-first Bun targets run: the whole repository minus the
 # vendored .NET subtree (kb/, excluded in .bazelignore) and build output.
+# A glob stops at package boundaries, so every other package adds its own tree.
 # Bazel has no Bun ruleset and rules_js does not consume bun.lock, so the
 # Bun suites are wrapped, not re-platformed — see docs/bazel.md.
 filegroup(
@@ -40,7 +41,7 @@ filegroup(
             "bazel-ultrathink/**",
             ".git/**",
         ],
-    ),
+    ) + ["//hosts/prime-agent:tree"],
 )
 
 # Files hosts/prime-agent/bridge_test.py copies out of the repository root

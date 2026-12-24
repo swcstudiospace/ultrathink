@@ -38,7 +38,7 @@ linux x86_64 they run the Bun release pinned in `MODULE.bazel`; other hosts need
    `load("@rules_python//python:defs.bzl", "py_test")`.
 2. If the rules need a new module, add `bazel_dep(name = ..., version = ...)` with an exact version to
    `MODULE.bazel`.
-3. Run `bazel mod deps` and commit `MODULE.bazel.lock` with the change.
+3. Run `bazel mod deps --lockfile_mode=update` and commit `MODULE.bazel.lock` with the change.
 4. Run `bazel test //path/to/package/...` before you push.
 
 ## Lockfile policy
@@ -63,8 +63,8 @@ Seeded targets:
 - `//:bazel_smoke` and `//:python_smoke` (hermetic Python 3.13 toolchain).
 - `//hosts/prime-agent:prime_agent`: the Prime Agent host package (stdlib-only Python) as a native
   `rules_python` library. Its suite runs two ways: `//hosts/prime-agent:bridge_test` (the default)
-  executes the 20-test stdlib suite the way its own header documents, system `python3` against the
-  tree; `//hosts/prime-agent:bridge_test_native` is the same suite as a hermetic `py_test`, tagged
+  executes the 20-test stdlib suite the way its own header documents, system `python3`, on a copy
+  of the target's declared inputs; `//hosts/prime-agent:bridge_test_native` is the same suite as a hermetic `py_test`, tagged
   `manual` because under Bazel the sandbox interpreter path is ~270 characters and one test writes a
   fake-engine script whose shebang is that path verbatim, past the kernel's 256-byte shebang limit,
   the fake engine cannot exec (`engine did not publish its pid`). The suite is 20/20 green under the
@@ -86,5 +86,9 @@ Not migrated yet (these keep their existing tooling):
   separately in CI); not covered by the wrapper scopes in this introduction.
 - Codegen (`gen:*` scripts and their `check:*` drift gates): left outside Bazel; model as `genrule`s
   only where a drift gate exists to prove equivalence.
-- CI wiring: a dedicated `bazel.yml` workflow in the estate shape (pinned setup-bazel, lockfile check,
-  `--config=ci`) lands with the programme's CI wave; the existing workflows are untouched.
+
+## CI
+
+`.github/workflows/bazel.yml` runs on pull requests from this repository, pushes to `main` and manual
+dispatch: the lockfile check, then `bazel build //...` and `bazel test //...` with `--config=ci`. The
+existing workflows are untouched.

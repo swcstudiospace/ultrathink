@@ -15,14 +15,25 @@ py_library(
 
 exports_files(["SKILL.md"])
 
+# This package's share of //:bun_tree.
+filegroup(
+    name = "tree",
+    srcs = glob(
+        ["**"],
+        exclude = ["**/__pycache__/**"],
+    ),
+    visibility = ["//:__pkg__"],
+)
+
 # The repo's own stdlib unittest suite for the bridge (20 tests), run the
-# way its header documents: system python3 against the real tree.
+# way its header documents: system python3, on a copy of the declared data.
 sh_test(
     name = "bridge_test",
     srcs = ["//:bazel/run_bridge_test.sh"],
     data = [
         ":SKILL.md",
         ":bridge_test.py",
+        ":prime_agent",
         "//:prime_agent_bridge_data",
     ],
 )
