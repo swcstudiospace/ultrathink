@@ -20,9 +20,15 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+	buildMuseChildEnv,
+	MUSE_OAUTH_TOKEN_ENV,
+	resolveMuseOAuthToken,
+} from "../muse/complete.ts";
 import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
-import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
+import { buildOmpChildEnv } from "../review/omp-openrouter.ts";
+import { QWEN_REVIEW_MODEL, qwenAuthEnv } from "../review/qwen.ts";
 import { normaliseFindingPath } from "./findings.ts";
 import { SAFE_DIFF_FLAGS } from "./git-safe-diff.ts";
 import { MUSE_REVIEW_MODEL } from "./muse-review.ts";
@@ -231,9 +237,16 @@ export async function fixMuseFindings(input: {
 			`muse fix prompt file failed (${error instanceof Error ? error.message : String(error)})`,
 		);
 	}
-	const attempts: { fixer: MuseFixer; argv: string[] }[] = [
+	// Each fixer acts on text from an untrusted diff: it gets an exact, allowlisted
+	// env with only its own credential, never this process's other secrets.
+	const token = resolveMuseOAuthToken();
+	const attempts: { fixer: MuseFixer; env: Record<string, string>; argv: string[] }[] = [
 		{
 			fixer: "muse",
+			env: {
+				...buildMuseChildEnv(process.env),
+				...(token ? { [MUSE_OAUTH_TOKEN_ENV]: token } : {}),
+			},
 			argv: [
 				"env",
 				"ULTRATHINK_CHILD=1",
@@ -257,10 +270,12 @@ export async function fixMuseFindings(input: {
 		},
 		{
 			fixer: "omp",
+			env: buildOmpChildEnv(process.env),
 			argv: ["env", "ULTRATHINK_CHILD=1", "omp", "-p", prompt, "--approval-mode", "yolo"],
 		},
 		{
 			fixer: "qwen",
+			env: { ...buildMuseChildEnv(process.env), ...qwenAuthEnv(process.env) },
 			argv: [
 				"env",
 				"ULTRATHINK_CHILD=1",
@@ -280,7 +295,12 @@ export async function fixMuseFindings(input: {
 		for (const attempt of attempts) {
 			let reply: { exitCode: number; stdout: string; stderr: string };
 			try {
-				reply = run(attempt.argv, { cwd: input.cwd, timeoutMs });
+				reply = run(attempt.argv, {
+					cwd: input.cwd,
+					timeoutMs,
+					env: attempt.env,
+					exactEnv: true,
+				});
 			} catch (error) {
 				failures.push(
 					`${attempt.fixer} spawn failed: ${error instanceof Error ? error.message : String(error)}`,
