@@ -193,6 +193,7 @@ describe("Linear sub-issue (env-gated, second consecutive failure)", () => {
 	test("no open match → create payload: parent, title, incident body", async () => {
 		const stub = linearStub([
 			{ data: { issues: { nodes: [] } } },
+			{ data: { issue: { team: { id: "team-1" } } } },
 			{ data: { issueCreate: { success: true, issue: { id: "NEW-9" } } } },
 		]);
 		const result = await raiseLinearApplyFailure(
@@ -207,8 +208,8 @@ describe("Linear sub-issue (env-gated, second consecutive failure)", () => {
 			stub,
 		);
 		expect(result).toEqual({ raised: true, degraded: null, issueId: "NEW-9", deduped: false });
-		expect(stub.calls.length).toBe(2);
-		const create = stub.calls[1];
+		expect(stub.calls.length).toBe(3);
+		const create = stub.calls[2];
 		expect(create?.query).toContain("issueCreate");
 		const input = create?.variables.input as {
 			parentId: string;
@@ -259,6 +260,7 @@ describe("Linear sub-issue (env-gated, second consecutive failure)", () => {
 		});
 		const stub = linearStub([
 			{ data: { issues: { nodes: [] } } },
+			{ data: { issue: { team: { id: "team-1" } } } },
 			{ data: { issueCreate: { success: true, issue: { id: "NEW-3" } } } },
 		]);
 		const result = await recordApplyFailure(
@@ -267,8 +269,34 @@ describe("Linear sub-issue (env-gated, second consecutive failure)", () => {
 			stub,
 		);
 		expect(result.raised).toBe(true);
-		const input = stub.calls[1]?.variables.input as { description: string };
+		const input = stub.calls[2]?.variables.input as { description: string };
 		expect(input.description).toContain("sqlite disk full");
 		expect(input.description).toContain("2026-12-08T00:10:00.000Z");
+	});
+});
+
+describe("Linear sub-issue schema", () => {
+	test("raises against a transport that rejects what Linear's schema rejects", async () => {
+		const schemaStub = (async (_url: string | URL | Request, init?: RequestInit) => {
+			const { query, variables } = JSON.parse(String(init?.body)) as StubCall;
+			const reject = () => Response.json({ errors: [{ message: "invalid" }] });
+			if (query.includes("issueCreate")) {
+				const input = variables.input as { teamId?: string };
+				if (input.teamId !== "team-7") return reject();
+				return Response.json({ data: { issueCreate: { success: true, issue: { id: "NEW-7" } } } });
+			}
+			if (query.includes("issues(")) {
+				// IssueFilter has no parentId, and the state type comparator takes a string.
+				if (/parentId:\s*\{/.test(query) || /neq:\s*completed/.test(query)) return reject();
+				return Response.json({ data: { issues: { nodes: [] } } });
+			}
+			return Response.json({ data: { issue: { team: { id: "team-7" } } } });
+		}) as unknown as typeof fetch;
+		const result = await raiseLinearApplyFailure(
+			{ repo: "acme/widget", mergeSha: MERGE_SHA, incidentFile: "/tmp/inc.json" },
+			{ ULTRATHINK_LINEAR_API_KEY: "k", ULTRATHINK_LINEAR_KB_PARENT_ID: "parent-1" },
+			{ fetch: schemaStub },
+		);
+		expect(result).toEqual({ raised: true, degraded: null, issueId: "NEW-7", deduped: false });
 	});
 });
