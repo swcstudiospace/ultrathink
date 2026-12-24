@@ -52,7 +52,7 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           git worktree add --detach "$RUNNER_TEMP/trusted-main" origin/main
-          bun "$RUNNER_TEMP/trusted-main/scripts/security-gate.ts" ancestry --sha "$SHA"
+          bun --no-env-file --env-file=/dev/null --config=/dev/null "$RUNNER_TEMP/trusted-main/scripts/security-gate.ts" ancestry --sha "$SHA"
 
       # hosts/hermes and hosts/prime-agent need Python 3.10+; pin the minimum so newer syntax is caught.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -65,7 +65,7 @@ jobs:
           node-version: "22.x"
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       # The runner has no git identity and git refuses to commit without one; set it in case a test shells out to git.
       - name: Configure git identity
@@ -93,7 +93,7 @@ jobs:
 
       - name: Install plugin dependencies
         working-directory: plugins/omp-token-opt
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Collect required check runs
         env:
@@ -102,7 +102,7 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           mkdir -p security-evidence
-          gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" --jq '.check_runs[] | {id,name,status,conclusion}' > security-evidence/checks.ndjson
+          gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" --jq '.check_runs[] | {id,name,status,conclusion,head_sha,app:.app.slug}' > security-evidence/checks.ndjson
 
       # Any non-zero exit fails the job before the release is created.
       - name: Security gate
@@ -110,9 +110,9 @@ jobs:
           SHA: ${{ github.sha }}
           TAG: ${{ github.ref_name }}
         run: |
-          bun scripts/security-gate.ts checks --input security-evidence/checks.ndjson --out security-evidence
-          bun scripts/security-gate.ts audit --root . --root plugins/omp-token-opt --out security-evidence
-          bun scripts/security-gate.ts licenses --root . --root plugins/omp-token-opt --out security-evidence
+          bun scripts/security-gate.ts checks --input security-evidence/checks.ndjson --sha "$SHA" --out security-evidence
+          bun scripts/security-gate.ts audit --root . --root plugins/omp-token-opt --sha "$SHA" --out security-evidence
+          bun scripts/security-gate.ts licenses --root . --root plugins/omp-token-opt --sha "$SHA" --out security-evidence
           bun scripts/security-gate.ts report --out security-evidence --sha "$SHA" --tag "$TAG"
 
       - name: Extract release notes

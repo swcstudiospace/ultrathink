@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
-import { buildGenerated } from "./generate.ts";
+import { buildGenerated, writeManifests } from "./generate.ts";
 
 const SOURCE_PATH = fileURLToPath(
 	new URL("../../plugin/source/plugin.source.yaml", import.meta.url),
@@ -96,13 +96,16 @@ describe("manifest drift check (mirrors the CI 'Manifest drift' step)", () => {
 		expect(driftedFiles(committed, regeneratedDir())).toEqual([join("omp", "manifest.json")]);
 	});
 
-	test("a stale manifest for a host that is no longer verified is reported by its path", () => {
+	test("regenerating over a stale host removes it, so the drift is reported by its path", async () => {
 		const committed = committedCopy();
 		mkdirSync(join(committed, "grok-build"));
 		writeFileSync(join(committed, "grok-build", "manifest.json"), "{}\n");
+		// CI regenerates in place over the committed tree, never into an empty directory.
+		const after = join(scratch, "after");
+		cpSync(committed, after, { recursive: true });
+		await writeManifests(buildGenerated(parse(readFileSync(SOURCE_PATH, "utf8"))), after);
 
-		expect(driftedFiles(committed, regeneratedDir())).toEqual([
-			join("grok-build", "manifest.json"),
-		]);
+		expect(driftedFiles(committed, after)).toEqual([join("grok-build", "manifest.json")]);
+		expect(readdirSync(after)).not.toContain("grok-build");
 	});
 });

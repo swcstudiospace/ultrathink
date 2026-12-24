@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Canary `promote` that fails now puts both release links back, restarts the unit on the restored release and reports whether it is healthy.
+- CI gates no longer pass on broken input: conformance requires every declared command to succeed, manifest generation removes manifests of unverified hosts, the core boundary check reads imports with quotes or `;` in comments, the OpenRouter scan keeps code after regex literals, the projection check fails on a missing fragment, and the prose check scans files with spaces or non-ASCII names.
+- The release workflow's security gate binds its evidence to the tagged commit, so a tag can pass it; its installs skip lifecycle scripts and the ancestry gate ignores `.env` and `bunfig.toml` from the checkout.
+- The nightly reconcile job reads the `ULTRATHINK_STATE_DIR` repository variable: unset, it reports the run as skipped instead of reporting no drift over an empty checkout; set to something that is not a directory, it fails.
+- Onboarding writes through a symlinked `config.json` instead of replacing the link.
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
 - `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.
 - The Muse Review workflow runs a pinned reviewer commit rather than the default branch's driver.

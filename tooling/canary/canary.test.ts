@@ -158,7 +158,7 @@ describe("canary console (verify, promote, rollback)", () => {
 		mkdirSync(stubs, { recursive: true });
 		writeFileSync(
 			join(stubs, "systemctl"),
-			'#!/bin/sh\nif [ "$1" = restart ] && [ -n "$SYSTEMCTL_FAIL_RESTART" ]; then echo restart-failed; exit 1; fi\ncat "$SYSTEMCTL_STATE_FILE"\n',
+			'#!/bin/sh\necho "$*" >> "$SYSTEMCTL_STATE_FILE.calls"\nif [ "$1" = restart ] && [ -n "$SYSTEMCTL_FAIL_RESTART" ]; then echo restart-failed; exit 1; fi\ncat "$SYSTEMCTL_STATE_FILE"\n',
 		);
 		chmodSync(join(stubs, "systemctl"), 0o755);
 		tlsDir = join(scratch, "tls");
@@ -363,6 +363,30 @@ describe("canary console (verify, promote, rollback)", () => {
 		}
 	});
 
+	function restarts(stateFile: string): number {
+		return readFileSync(`${stateFile}.calls`, "utf8")
+			.split("\n")
+			.filter((l) => l.startsWith("restart ")).length;
+	}
+
+	test("a failed promote keeps the earlier rollback target and reports an unhealthy restore", async () => {
+		const { dir, stateFile } = root("promote-fail-older");
+		const relA = writeRelease(dir, "aaa");
+		const older = writeRelease(dir, "older");
+		const opts = promoteOpts(dir, relA, stateFile);
+		symlinkSync(older, opts.previousLink);
+		writeRelease(dir, "next");
+		const server = serveFlaky(2);
+		try {
+			await expect(promoteCanary({ ...opts, port: server.port })).rejects.toThrow("NOT healthy");
+			expect(realpathSync(opts.currentLink)).toBe(realpathSync(relA));
+			expect(realpathSync(opts.previousLink)).toBe(realpathSync(older));
+			expect(restarts(stateFile)).toBe(2);
+		} finally {
+			server.stop();
+		}
+	});
+
 	test("promote restores previous and reports on probe failure", async () => {
 		const { dir, stateFile } = root("promote-fail");
 		const relA = writeRelease(dir, "aaa");
@@ -376,7 +400,8 @@ describe("canary console (verify, promote, rollback)", () => {
 				"previous restored",
 			);
 			expect(realpathSync(opts.currentLink)).toBe(realpathSync(relA));
-			expect(realpathSync(opts.previousLink)).toBe(realpathSync(join(dir, "next")));
+			expect(existsSync(opts.previousLink)).toBe(false);
+			expect(restarts(stateFile)).toBe(2);
 			expect(readFileSync(opts.auditLog, "utf8")).toContain("action=promote");
 		} finally {
 			server.stop();
@@ -397,7 +422,8 @@ describe("canary console (verify, promote, rollback)", () => {
 				}),
 			).rejects.toThrow("previous restored");
 			expect(realpathSync(opts.currentLink)).toBe(realpathSync(relA));
-			expect(realpathSync(opts.previousLink)).toBe(realpathSync(join(dir, "next")));
+			expect(existsSync(opts.previousLink)).toBe(false);
+			expect(restarts(stateFile)).toBe(2);
 		} finally {
 			server.stop();
 		}

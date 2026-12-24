@@ -229,8 +229,12 @@ describe.skipIf(!hasPython)("preflightClassify with a stub signal_detector (real
 		expect(await preflightClassify("what is this?", { swarmRoot: root })).toEqual({ kind: "skip" });
 	});
 
-	test("a root without the swarm package is unknown (import failure), never skip or sdlc", async () => {
-		const verdict = await preflightClassify("build x", { swarmRoot: tmpRoot() });
+	test("a root whose swarm package lacks the detector is unknown (import failure), never skip or sdlc", async () => {
+		// The root's own package shadows any swarm installed on this host: the cwd comes first on sys.path.
+		const root = tmpRoot();
+		mkdirSync(join(root, "swarm"));
+		writeFileSync(join(root, "swarm", "__init__.py"), "");
+		const verdict = await preflightClassify("build x", { swarmRoot: root });
 		expect(verdict.kind).toBe("unknown");
 		if (verdict.kind === "unknown") expect(verdict.reason).toContain("import failed");
 	});

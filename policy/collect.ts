@@ -290,16 +290,21 @@ const TEST_FILE = /\.test\.tsx?$/;
 // member (`#url = "https://openrouter.ai/..."`), so a `#` line is never dropped there; JSON has no comments at all.
 const C_STYLE_EXTENSIONS = [".ts", ".tsx", ".js", ".mjs", ".cjs"];
 const HASH_COMMENT_LINE = /^\s*#/;
+// A regex literal, classes included, so `/\/*$/` or `/[/*]/` does not open a comment; only tried where an operator
+// (not `<`, which closes a JSX tag) or `return` precedes it, or nothing does.
+const REGEX_LITERAL = /\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^\\/[])+\//y;
+const REGEX_MAY_FOLLOW = /(?:^|[-(,=:[!&|?{};+*%>~^]|\breturn)\s*$/;
 
 /**
  * Drops trailing `//` comments and `/* ... *\/` blocks, including multi-line ones. Quotes are tracked so the `//` in
  * "https://openrouter.ai" stays code. A quote left open at a line end is dropped, except a template literal, which
- * spans lines; a regex literal holding a quote can therefore leave a comment unstripped, which only over-reports.
+ * spans lines. Regex literals are kept whole. A file that ends inside a block comment was misread, so it is scanned raw:
+ * every mistake left over-reports.
  */
 function stripCStyleComments(lines: string[]): string[] {
 	let inBlock = false;
 	let quote = "";
-	return lines.map((line) => {
+	const stripped = lines.map((line) => {
 		let kept = "";
 		let i = 0;
 		while (i < line.length) {
@@ -330,6 +335,20 @@ function stripCStyleComments(lines: string[]): string[] {
 				i += 2;
 				continue;
 			}
+			if (char === "\\") {
+				kept += char + line.charAt(i + 1);
+				i += 2;
+				continue;
+			}
+			if (char === "/" && REGEX_MAY_FOLLOW.test(kept)) {
+				REGEX_LITERAL.lastIndex = i;
+				const regex = REGEX_LITERAL.exec(line)?.[0];
+				if (regex !== undefined) {
+					kept += regex;
+					i += regex.length;
+					continue;
+				}
+			}
 			if (char === '"' || char === "'" || char === "`") quote = char;
 			kept += char;
 			i += 1;
@@ -337,6 +356,7 @@ function stripCStyleComments(lines: string[]): string[] {
 		if (quote !== "`") quote = "";
 		return kept;
 	});
+	return inBlock ? lines : stripped;
 }
 
 function stripComments(text: string, extension: string): string {

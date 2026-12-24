@@ -3,11 +3,14 @@
 import { describe, expect, test } from "bun:test";
 import {
 	existsSync,
+	lstatSync,
 	mkdtempSync,
 	mkdirSync,
 	readFileSync,
 	readdirSync,
+	rmSync,
 	statSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1461,5 +1464,25 @@ describe("idempotency", () => {
 		expect(second.verifyPieces).toEqual(first.verifyPieces);
 		expect(second.green).toBe(first.green);
 		expect(first.green).toBe(true);
+	});
+});
+
+describe("writeFeatureSelection", () => {
+	test("updates the target of a symlinked config and keeps the link", () => {
+		const dir = mkdtempSync(join(tmpdir(), "onboard-link-"));
+		const target = join(dir, "dotfiles.json");
+		const link = join(dir, "config.json");
+		writeFileSync(target, '{"keep":1}\n');
+		symlinkSync(target, link);
+		writeFeatureSelection(link, {
+			trackEnabled: false,
+			reviewer: "greptile",
+			mcpMode: "local",
+			mcpUrl: "",
+			agents: [],
+		});
+		expect(lstatSync(link).isSymbolicLink()).toBe(true);
+		expect(JSON.parse(readFileSync(target, "utf8"))).toMatchObject({ keep: 1, agents: [] });
+		rmSync(dir, { recursive: true, force: true });
 	});
 });

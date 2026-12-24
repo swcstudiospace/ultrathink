@@ -164,9 +164,10 @@ export function parseAddedLines(diffText: string): Map<string, Set<number>> {
 	let path: string | undefined;
 	let line = 0;
 	for (const raw of diffText.split("\n")) {
-		const fileMatch = /^\+{3} b\/(.*)$/.exec(raw);
+		// git ends a name holding a space with a tab, and C-quotes one holding a quote, backslash or control character.
+		const fileMatch = /^\+{3} (?:b\/([^\t]*)\t?|("b\/.*"))$/.exec(raw);
 		if (fileMatch !== null) {
-			path = fileMatch[1];
+			path = fileMatch[1] ?? (JSON.parse(fileMatch[2] ?? '""') as string).slice(2);
 			if (path !== undefined && !added.has(path)) added.set(path, new Set());
 			continue;
 		}
@@ -200,7 +201,13 @@ if (import.meta.main) {
 		range = hasParent.success ? ["HEAD~1", "HEAD"] : [await getEmptyTree(), "HEAD"];
 	}
 	const globs = TEXT_EXTENSIONS.map((ext) => `*.${ext}`);
-	const diffProc = Bun.spawnSync(["git", "diff", "-U0", "--no-color", ...range, "--", ...globs]);
+	// quotepath off: a non-ASCII name must reach parseAddedLines as itself, not as octal escapes.
+	const diffProc = Bun.spawnSync([
+		...["git", "-c", "core.quotepath=false", "diff", "-U0", "--no-color"],
+		...range,
+		"--",
+		...globs,
+	]);
 	if (!diffProc.success) {
 		console.error("check-deslop FAIL: could not diff changed files");
 		process.exit(1);

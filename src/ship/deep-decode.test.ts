@@ -51,7 +51,8 @@ describe("findDeepSecret", () => {
 		const buried = layers.reduce((text, encode) => encode(text), CREDENTIAL);
 		const text = `${SOURCE}\nconst key = "${buried}";\n`;
 		expect(await findDeepSecret(text, [CREDENTIAL], soon())).toBe("leak");
-	});
+		// CPU-bound for several seconds; a preload's default budget only reaches the first file.
+	}, 30_000);
 
 	test("finds a credential split into pieces that are encoded differently", async () => {
 		const pieces = [

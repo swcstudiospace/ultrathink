@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ALLOWLISTED_PATHS, checkDeslop, parseAddedLines } from "./check-deslop.ts";
 
 describe("checkDeslop", () => {
@@ -108,5 +111,38 @@ describe("parseAddedLines", () => {
 		const added = parseAddedLines("diff --git a/y.md b/y.md\n");
 		expect(added.get("y.md")).toBeUndefined();
 		expect(added.get("never.md") ?? new Set()).toEqual(new Set());
+	});
+});
+
+describe("check-deslop CLI", () => {
+	test("scans changed files whose names hold spaces or non-ASCII characters", () => {
+		const dir = mkdtempSync(join(tmpdir(), "deslop-names-"));
+		try {
+			const git = (...args: string[]) => {
+				const run = Bun.spawnSync(
+					["git", "-c", "user.name=t", "-c", "user.email=t@t.invalid", ...args],
+					{ cwd: dir },
+				);
+				expect(run.exitCode).toBe(0);
+			};
+			git("init", "--quiet");
+			git("commit", "--quiet", "--allow-empty", "-m", "base");
+			for (const name of ["my notes.md", "caf\u00e9.md"])
+				writeFileSync(join(dir, name), "a \u2014 b\n");
+			git("add", ".");
+			git("commit", "--quiet", "-m", "change");
+			const env = { ...process.env, GITHUB_EVENT_NAME: "push" };
+			const run = Bun.spawnSync([process.execPath, join(import.meta.dir, "check-deslop.ts")], {
+				cwd: dir,
+				env,
+				stderr: "pipe",
+			});
+			expect(run.exitCode).toBe(1);
+			const errors = run.stderr.toString();
+			expect(errors).toContain("my notes.md:1 [long-dash]");
+			expect(errors).toContain("caf\u00e9.md:1 [long-dash]");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

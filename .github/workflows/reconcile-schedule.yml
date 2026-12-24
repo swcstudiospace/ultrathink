@@ -59,9 +59,21 @@ jobs:
       # 0 clean, 1 needs attention, 2 broken.
       - name: Run read-only reconcile over active loops
         id: reconcile
+        env:
+          ULTRATHINK_STATE_DIR: ${{ vars.ULTRATHINK_STATE_DIR }}
         run: |
+          # The checkout holds no loop records: scanning it would always report no drift.
+          if [ -z "$ULTRATHINK_STATE_DIR" ]; then
+            echo "::notice::reconcile: skipped, no ULTRATHINK_STATE_DIR repository variable"
+            echo "drift=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ ! -d "$ULTRATHINK_STATE_DIR" ]; then
+            echo "::error::reconcile: ULTRATHINK_STATE_DIR is not a directory on the runner" >&2
+            exit 2
+          fi
           set +e
-          bun src/workflow/reconcile.ts --all >"$RUNNER_TEMP/reconcile-report.txt" 2>"$RUNNER_TEMP/reconcile-err.txt"
+          bun src/workflow/reconcile.ts --all --state-dir "$ULTRATHINK_STATE_DIR" >"$RUNNER_TEMP/reconcile-report.txt" 2>"$RUNNER_TEMP/reconcile-err.txt"
           code=$?
           set -e
           if [ "$code" -eq 2 ]; then
