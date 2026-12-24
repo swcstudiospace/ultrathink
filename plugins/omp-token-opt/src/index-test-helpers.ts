@@ -22,15 +22,23 @@ export function tempDir(prefix: string): string {
 	return dir;
 }
 
-/** Point HOME at a fresh directory for the test. An unset HOME is deleted on restore, never set to "undefined". */
+/** Set or (undefined) unset an env var for the test. An unset one is deleted on restore, never set to "undefined". */
+export function useEnv(name: string, value: string | undefined): void {
+	const previous = process.env[name];
+	const set = (next: string | undefined) => {
+		if (next === undefined) delete process.env[name];
+		else process.env[name] = next;
+	};
+	set(value);
+	cleanups.push(() => set(previous));
+}
+
+/** Point HOME at a fresh directory for the test, with none of omp's directory overrides. */
 export function useHome(): string {
 	const home = tempDir("token-opt-home-");
-	const previous = process.env.HOME;
-	process.env.HOME = home;
-	cleanups.push(() => {
-		if (previous === undefined) delete process.env.HOME;
-		else process.env.HOME = previous;
-	});
+	useEnv("HOME", home);
+	for (const name of ["OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR"])
+		useEnv(name, undefined);
 	return home;
 }
 
