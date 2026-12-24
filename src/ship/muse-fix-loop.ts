@@ -24,6 +24,8 @@ import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
 import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
 import { normaliseFindingPath } from "./findings.ts";
+import type { CollapseMode, CollapseRecord } from "./fix-collapse.ts";
+import { createFixLoop, type FixLoopDriver, runLoop } from "./fix-loop-rules.ts";
 import { SAFE_DIFF_FLAGS } from "./git-safe-diff.ts";
 import { MUSE_REVIEW_MODEL } from "./muse-review.ts";
 import { defaultRun } from "./run.ts";
@@ -464,6 +466,10 @@ export interface MuseFixLoopInput {
 	 * This is a convergence bound like the cycle checks, never a round cap.
 	 */
 	stop?: () => string | undefined;
+	/** Drives the steps; defaults to the dependency-free loop. The CI driver passes the statechart. */
+	drive?: FixLoopDriver;
+	/** The progress collapse asked before each fix, after `stop`. Off unless given. */
+	collapse?: { mode: CollapseMode; onCollapse?: (record: CollapseRecord) => void };
 }
 
 export interface MuseFixLoopOutcome {
@@ -479,45 +485,12 @@ export interface MuseFixLoopOutcome {
 	reason?: string;
 }
 
-/** Deadline for the two cheap git reads that fingerprint a head. */
-const FINGERPRINT_TIMEOUT_MS = 30_000;
-
 /**
- * A reviewed head's content fingerprint: its tree (what the files hold, whatever commit carries them)
- * and its author, sanitised because it is untrusted text that reaches the verdict. Undefined when git
- * cannot answer, so the guard fails open to the commit-SHA check instead of stopping a healthy loop.
- */
-function headFingerprint(
-	run: Run,
-	cwd: string,
-	sha: string,
-): { tree: string; author: string } | undefined {
-	const shown = run(["git", "show", "-s", "--format=%T%n%an", sha], {
-		cwd,
-		timeoutMs: FINGERPRINT_TIMEOUT_MS,
-	});
-	if (shown.exitCode !== 0) return undefined;
-	const [tree = "", name = ""] = shown.stdout.split("\n");
-	if (!/^[0-9a-f]{40,64}$/.test(tree.trim())) return undefined;
-	const author = name
-		.replace(/[^\p{L}\p{N} ._@[\]-]/gu, "")
-		.trim()
-		.slice(0, 60);
-	return { tree: tree.trim(), author: author || "unknown" };
-}
-
-/**
- * Runs the review->fix->review loop to its end: the first passing round stops it; a
- * fixer that fails, commits nothing, or returns to an already-reviewed head stops it
- * with needs-fixes (convergence - nothing left to iterate on). A head is "already
- * reviewed" by commit SHA or by tree: two actors alternating the same change produce a
- * new commit every round but repeat a tree, and that is cycling too, reported with both
- * authors. Failed or timed-out reviews carry no findings, so the fixer never runs on
- * them. Every round records one ShipAttempt for the audit trail.
+ * Runs the review->fix->review cycle to its end: the rules are in fix-loop-rules.ts, and
+ * `input.drive` chooses what moves between them.
  */
 export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLoopOutcome> {
 	const run = input.run ?? defaultRun;
-	const now = input.now ?? Date.now;
 	const fix: MuseFix =
 		input.fix ??
 		((findings, headSha, round) =>
@@ -530,116 +503,5 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 				...(input.author !== undefined ? { author: input.author } : {}),
 				timeoutMs: input.timeoutMs ?? MUSE_FIX_TIMEOUT_MS,
 			}));
-	const rounds: ReviewResult[] = [];
-	const attempts: ShipAttempt[] = [];
-	let head = input.headSha;
-	const record = (result: ReviewResult): void => {
-		rounds.push(result);
-		const detail = input.detail === undefined ? result.error : input.detail(result);
-		attempts.push({
-			at: now(),
-			step: "review",
-			headSha: head,
-			outcome:
-				result.status === "failed" || result.status === "timeout"
-					? result.status
-					: input.passes(result)
-						? "passed"
-						: "needs-fixes",
-			score: result.score,
-			...(detail === undefined ? {} : { detail }),
-		});
-	};
-	record(input.initial);
-	const seenHeads = new Set<string>([head]);
-	const seenTrees = new Map<string, { head: string; author: string }>();
-	// Reviewed heads in order, so a repeated tree can name every actor in the cycle, not just its endpoints.
-	const lineage: { head: string; author: string }[] = [];
-	const first = headFingerprint(run, input.cwd, head);
-	if (first) {
-		seenTrees.set(first.tree, { head, author: first.author });
-		lineage.push({ head, author: first.author });
-	}
-	let current = input.initial;
-	for (;;) {
-		if (current.status === "completed" && input.passes(current)) {
-			return { rounds, attempts, headSha: head, status: "passed" };
-		}
-		if (current.status === "blocked") {
-			return {
-				rounds,
-				attempts,
-				headSha: head,
-				status: "blocked",
-				reason: current.error ?? "review blocked",
-			};
-		}
-		if (current.status !== "completed") {
-			return {
-				rounds,
-				attempts,
-				headSha: head,
-				status: "needs-fixes",
-				reason: current.error ?? `review ${current.status}`,
-			};
-		}
-		if (current.comments.length === 0) {
-			return {
-				rounds,
-				attempts,
-				headSha: head,
-				status: "needs-fixes",
-				reason: "review did not list a finding to fix",
-			};
-		}
-		const stopped = input.stop?.();
-		if (stopped !== undefined) {
-			return { rounds, attempts, headSha: head, status: "needs-fixes", reason: stopped };
-		}
-		const fixed = await fix(current.comments, head, rounds.length);
-		if (!fixed.ok) {
-			return { rounds, attempts, headSha: head, status: "needs-fixes", reason: fixed.error };
-		}
-		if (!fixed.committed || fixed.headSha === head) {
-			return {
-				rounds,
-				attempts,
-				headSha: head,
-				status: "needs-fixes",
-				reason: `fixer committed no changes for round ${rounds.length}`,
-			};
-		}
-		if (seenHeads.has(fixed.headSha)) {
-			return {
-				rounds,
-				attempts,
-				headSha: head,
-				status: "needs-fixes",
-				reason: `fixer returned to already-reviewed head ${fixed.headSha}: the loop is cycling without converging`,
-			};
-		}
-		const fingerprint = headFingerprint(run, input.cwd, fixed.headSha);
-		const repeated = fingerprint ? seenTrees.get(fingerprint.tree) : undefined;
-		if (fingerprint && repeated) {
-			const from = lineage.findIndex((entry) => entry.head === repeated.head);
-			const actors = [
-				...new Set([...lineage.slice(Math.max(from, 0)).map((e) => e.author), fingerprint.author]),
-			];
-			return {
-				rounds,
-				attempts,
-				headSha: head,
-				status: "needs-fixes",
-				reason: `head ${fixed.headSha.slice(0, 8)} has the same tree as already-reviewed head ${repeated.head.slice(0, 8)}: the loop is cycling without converging; actors in the cycle: ${actors.join(", ")}`,
-			};
-		}
-		if (fingerprint) {
-			seenTrees.set(fingerprint.tree, { head: fixed.headSha, author: fingerprint.author });
-			lineage.push({ head: fixed.headSha, author: fingerprint.author });
-		}
-		seenHeads.add(fixed.headSha);
-		head = fixed.headSha;
-		current = await input.review(head);
-		record(current);
-	}
+	return (input.drive ?? runLoop)(createFixLoop(input, { run, now: input.now ?? Date.now, fix }));
 }
