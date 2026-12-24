@@ -283,8 +283,19 @@ describe("an audit file that cannot be stat'd", () => {
 		expect(() => chainIdentity(path)).toThrow("cannot stat the audit file");
 		expect(verifyObserved({ path, activeBytes: 0, activeIno: 0, identity: "0\n" })).toMatchObject({
 			ok: false,
+			io: true,
 			reason: expect.stringContaining("cannot stat the audit file"),
 		});
+	});
+
+	test("a chain file that cannot be read is marked as I/O, a damaged one is not", () => {
+		const dir = tempDir();
+		expect(verifyAuditFile(dir)).toMatchObject({ ok: false, io: true });
+		const path = join(dir, "audit.jsonl");
+		writeFileSync(path, "not a record\n");
+		const damaged = verifyAuditFile(path);
+		expect(damaged.ok).toBe(false);
+		expect(damaged).not.toHaveProperty("io");
 	});
 
 	test("a missing active file keeps the absent-file identity", () => {

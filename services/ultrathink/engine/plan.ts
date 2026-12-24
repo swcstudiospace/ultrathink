@@ -61,6 +61,11 @@ export class PlanCompleterError extends Error {
 }
 
 export interface PlanCallHooks {
+	/**
+	 * Runs once the call has its concurrency slot, right before anything reaches a model; every backend must run it,
+	 * and the planner refuses an answer from a call that did not. What it throws is rethrown unchanged and nothing is sent.
+	 */
+	beforeSend?: () => void;
 	/** Output-token cap for this call, passed to every completer that supports one. */
 	maxOutputTokens?: number;
 	/** Fires once per attempt that reported tokens (a failed Claude attempt, then Grok). */
@@ -274,9 +279,12 @@ export function createPlanBackend(opts: PlanBackendOptions): PlanBackend {
 		async complete(system, user, signal, hooks = {}) {
 			await semaphore.acquire(signal);
 			try {
-				return await callHooks.run(hooks, () => run(system, user, signal));
-			} catch (error) {
-				throw toPlanError(error);
+				hooks.beforeSend?.();
+				try {
+					return await callHooks.run(hooks, () => run(system, user, signal));
+				} catch (error) {
+					throw toPlanError(error);
+				}
 			} finally {
 				semaphore.release();
 			}
