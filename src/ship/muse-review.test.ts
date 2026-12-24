@@ -2,6 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { MUSE_OAUTH_TOKEN_ENV } from "../muse/complete.ts";
 import { claudeReviewPrompt, MAX_DIFF_BYTES } from "./claude-review.ts";
 import {
@@ -49,14 +50,16 @@ function fakeRun(
 		stdin?: string;
 		prompt?: string;
 		env?: Record<string, string | undefined>;
+		cwd?: string;
 	}[] = [];
 	const run: Run = (argv, opts) => {
 		if (argv[0] === "muse") {
 			const file = argv[argv.indexOf("--prompt-file") + 1] ?? "";
 			try {
-				calls.push({ argv, prompt: file ? readFileSync(file, "utf8") : "", env: opts?.env });
+				const prompt = file ? readFileSync(file, "utf8") : "";
+				calls.push({ argv, prompt, env: opts?.env, cwd: opts?.cwd });
 			} catch {
-				calls.push({ argv, prompt: "", env: opts?.env });
+				calls.push({ argv, prompt: "", env: opts?.env, cwd: opts?.cwd });
 			}
 			return { exitCode: 0, stdout: "", stderr: "", ...muse };
 		}
@@ -135,6 +138,8 @@ describe("reviewWithMuse", () => {
 			MUSE_REVIEW_EFFORT,
 			"--prompt-file",
 		]);
+		// The child runs beside its prompt file, never in the PR tree (its project config is PR-controlled).
+		expect(calls[3]?.cwd).toBe(dirname(calls[3]?.argv.at(-1) ?? ""));
 		// The token reaches the child through the env map, never argv (argv is world-visible in the process list).
 		// Beyond the token, only allowlisted parent variables reach the child: a reviewer
 		// of an untrusted diff must not inherit this process's secrets.

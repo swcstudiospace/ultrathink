@@ -22,18 +22,21 @@ describe("defaultRun", () => {
 	});
 
 	test("a child inherits no review-leg key, and gets one only when its caller passes it", () => {
-		const names = ["ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "OPENROUTER_API_KEY"];
-		const saved = names.map((name) => [name, process.env[name]] as const);
-		const printed = [
-			"sh",
-			"-c",
-			`printf "%s|%s|%s" "$ANTHROPIC_API_KEY" "$DEEPSEEK_API_KEY" "$OPENROUTER_API_KEY"`,
+		const names = [
+			"ANTHROPIC_API_KEY",
+			"DEEPSEEK_API_KEY",
+			"OPENROUTER_API_KEY",
+			"ULTRATHINK_OPENROUTER_KEY",
+			"AI_GATEWAY_API_KEY",
+			"MUSE_PANEL_SECRET",
 		];
+		const saved = names.map((name) => [name, process.env[name]] as const);
+		const printed = ["sh", "-c", `printf "%s|" ${names.map((name) => `"$${name}"`).join(" ")}`];
 		try {
 			for (const name of names) process.env[name] = `parent-${name}`;
-			expect(defaultRun(printed).stdout).toBe("||");
+			expect(defaultRun(printed).stdout).toBe("||||||");
 			expect(defaultRun(printed, { env: { OPENROUTER_API_KEY: "leg-key" } }).stdout).toBe(
-				"||leg-key",
+				"||leg-key||||",
 			);
 		} finally {
 			for (const [name, value] of saved) {

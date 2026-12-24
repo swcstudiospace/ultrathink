@@ -175,7 +175,8 @@ export async function reviewWithMuse(input: {
 				promptFile,
 			],
 			{
-				cwd: input.cwd,
+				// The scratch dir, so the PR tree's project config never loads with the token.
+				cwd: dir,
 				timeoutMs: input.timeoutMs,
 				// Allowlisted: a reviewer of an untrusted diff gets none of this process's secrets.
 				env: { ...buildMuseChildEnv(process.env), [MUSE_OAUTH_TOKEN_ENV]: token },

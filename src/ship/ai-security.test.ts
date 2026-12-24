@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
+import { dirname } from "node:path";
 import {
 	aiSecurityPrompt,
 	deterministicRefs,
@@ -175,6 +176,8 @@ describe("runAiSecurityStage", () => {
 	test("runs the child, enforces the ceiling, and reports the adjustments", async () => {
 		const fakeRun: Run = (argv, opts) => {
 			expect(argv.slice(0, 2)).toEqual(["muse", "exec"]);
+			// Never the PR tree: its project config is PR-controlled.
+			expect(opts?.cwd).toBe(dirname(argv[argv.indexOf("--prompt-file") + 1] ?? ""));
 			expect(opts?.env).toMatchObject({
 				ULTRATHINK_CHILD: "1",
 				MUSE_OAUTH_TOKEN: "test-token",
