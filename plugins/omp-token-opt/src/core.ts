@@ -1384,8 +1384,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	): Promise<
 		{ command: string; requiresApproval: boolean } | { failed: true; dangerous?: boolean } | null
 	> {
-		// Already-rtk-prefixed calls always fail closed (ask/block on the original), never pass through under an `rtk *` allow rule.
-		// A prefix on disk (`rtkExtensionPresent`) cannot prove this session's extension rewrote this call: it may be stale/not intercepting, or a user/model-typed `rtk recall ...`, so it must not downgrade the failure on a cannot-ask host.
+		// Already-rtk-prefixed calls fail closed (ask/block on the original), never pass through under an `rtk *` allow rule.
 		if (isRtkCommand(command)) return { failed: true, dangerous: true };
 		// Suppressed/missing rewrites are not dangerous: a host that cannot ask gets no reply and its own approval flow sees the original (never blocked merely because rtk is absent/broken).
 		if (rtkExtensionPresent(cwd)) return { failed: true };
@@ -1816,6 +1815,32 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		return ledger.snapshot()?.sessionId ?? "default";
 	}
 
+	/** The line to send in place of a long result this session still has in context, or null (and the result is remembered) the first time. */
+	function repeatPointer(toolName: string, text: string, subject: string): string | null {
+		if (text.length <= DEDUPE_MIN_CHARS) return null;
+		const sessionId = activeSession();
+		let seen = seenResults.get(sessionId);
+		if (!seen) {
+			seen = new BoundedSet(SEEN_MAX_ENTRIES);
+			seenResults.set(sessionId, seen);
+		}
+		const hash = createHash("sha256")
+			.update(sessionId)
+			.update("\0")
+			.update(toolName)
+			.update("\0")
+			.update(text)
+			.digest("hex");
+		if (!seen.has(hash)) {
+			seen.add(hash);
+			return null;
+		}
+		// Name the call so the model can re-run it after the original result left its context.
+		const named = flags.normalizeOutput ? normalizeBounded(subject, capNow()) : subject;
+		const slice = graphemeSafeSlice(named, 80);
+		return `token-opt: repeated ${toolName} result omitted (${text.length} chars)${named.length > 0 ? ` for ${slice}` : ""}`;
+	}
+
 	async function runGraph(args: string[], call: ToolCall): Promise<ToolOutput> {
 		if (args[0] === "extract") {
 			return {
@@ -1919,12 +1944,27 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const checkedSpan = flags.normalizeOutput ? normalizeCheckedBounded(text, spanCap) : null;
 				const normalized = checkedSpan ? checkedSpan.text : text;
 				const cappedLines = normalized.split("\n").slice(0, 200).join("\n");
+				// headTail adds its omitted-chars marker on top of the length it is given, so leave room for it.
+				const cutCap = spanCap - 64;
 				const shrunkSpan =
-					cappedLines.length > spanCap ? shrinkToolText(cappedLines, spanCap).text : cappedLines;
+					cappedLines.length > spanCap ? shrinkToolText(cappedLines, cutCap).text : cappedLines;
 				// shrinkToolText can return its input unchanged (e.g. editable-source/diff/hashline spans) and the finalize pass is a no-op when normalizeOutput is off, so enforce the cap directly: a long-line span must never bypass the tool-result cap just because it skips the tool_result pipeline.
-				const hardCapped = shrunkSpan.length > spanCap ? headTail(shrunkSpan, spanCap) : shrunkSpan;
+				const hardCapped = shrunkSpan.length > spanCap ? headTail(shrunkSpan, cutCap) : shrunkSpan;
 				const finalized = finalizeAlreadyNormalized(hardCapped, spanCap);
-				const capped = finalized.length > spanCap ? headTail(finalized, spanCap) : finalized;
+				const capped = finalized.length > spanCap ? headTail(finalized, cutCap) : finalized;
+				// A span still in context is not sent again: without this, a loop of identical read_span calls re-emits elided output each time.
+				const pointer = repeatPointer("read_span", capped, path);
+				if (pointer !== null) {
+					const gated = flags.normalizeOutput
+						? finalizeNormalized(normalizeBounded(pointer, spanCap), spanCap)
+						: pointer;
+					try {
+						compressRecord(estimateTokens(capped), estimateTokens(gated), gated);
+					} catch {
+						trySpendBudget(gated);
+					}
+					return { content: [{ type: "text", text: gated }] };
+				}
 				// Book exactly once (F-2): repeated spans charge the emitted tokens through the same
 				// telescoping contract as tool results, so capNow() tiers actually tighten.
 				try {
@@ -2189,35 +2229,15 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				else spendBudget(gated.text);
 				return gated;
 			}
-			if (joined.length > DEDUPE_MIN_CHARS) {
-				const sessionId = activeSession();
-				let seen = seenResults.get(sessionId);
-				if (!seen) {
-					seen = new BoundedSet(SEEN_MAX_ENTRIES);
-					seenResults.set(sessionId, seen);
-				}
-				const hash = createHash("sha256")
-					.update(sessionId)
-					.update("\0")
-					.update(toolName)
-					.update("\0")
-					.update(joined)
-					.digest("hex");
-				if (seen.has(hash)) {
-					// Name the call so the model can re-run it after the original result left its context.
-					const rawSubject = str(event.input?.path) || str(event.input?.command);
-					const subject = flags.normalizeOutput
-						? normalizeBounded(rawSubject, capNow())
-						: rawSubject;
-					const subjectSlice = graphemeSafeSlice(subject, 80);
-					const pointer = `token-opt: repeated ${toolName} result omitted (${joined.length} chars)${subject.length > 0 ? ` for ${subjectSlice}` : ""}`;
-					const gated = rewrite(pointer);
-					const baseline = estimateTokens(joined);
-					const current = estimateTokens(gated.text);
-					compressRecord(baseline, current, gated.text);
-					return gated;
-				}
-				seen.add(hash);
+			const repeat = repeatPointer(
+				toolName,
+				joined,
+				str(event.input?.path) || str(event.input?.command),
+			);
+			if (repeat !== null) {
+				const gated = rewrite(repeat);
+				compressRecord(estimateTokens(joined), estimateTokens(gated.text), gated.text);
+				return gated;
 			}
 			if (event.toolName === "bash" && isRtkCommand(String(event.input?.command ?? ""))) {
 				// rtk already rewrote the command, so no shrink here; normalize-on still strips escapes from its

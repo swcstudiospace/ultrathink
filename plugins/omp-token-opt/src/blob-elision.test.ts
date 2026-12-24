@@ -49,6 +49,25 @@ describe("blobElision through the core", () => {
 		expect(host.savings().at(-1)?.savedTokens).toBeGreaterThan(800);
 	});
 
+	test("a repeated read_span is omitted until compaction drops the first one", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "blob-repeat" });
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [dump] });
+		const m = /read_span path=(blob:[0-9a-f]{12}) start=(\d+) end=(\d+)\]/.exec(reply?.text ?? "");
+		const read = async () =>
+			(
+				await host.callTool("read_span", {
+					path: m?.[1],
+					start: Number(m?.[2]),
+					end: Number(m?.[3]),
+				})
+			).content[0]?.text;
+		expect(await read()).toBe(blob);
+		expect(await read()).not.toContain(blob.slice(0, 200));
+		await host.emit("sessionCompact");
+		expect(await read()).toBe(blob);
+	});
+
 	test("read_span output is not recompressed, repeated or charged twice", async () => {
 		const previous = process.env.TOKEN_OPT_SESSION_TOKEN_BUDGET;
 		process.env.TOKEN_OPT_SESSION_TOKEN_BUDGET = "100000";

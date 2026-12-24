@@ -240,8 +240,8 @@ describe("omp binding", () => {
 			content: [{ type: "text", text: body }],
 		});
 		const span = async () =>
-			(await tools.get("read_span")?.execute("1", { path: "src/a.ts", start: 1, end: 1 }))?.content[0]
-				?.text;
+			(await tools.get("read_span")?.execute("1", { path: "src/a.ts", start: 1, end: 1 }))
+				?.content[0]?.text;
 		expect(await span()).toContain("export function kept");
 		// session_tree maps to sessionCompact, which only clears seen-results: the archive survives.
 		handlers.get("session_tree")?.({});

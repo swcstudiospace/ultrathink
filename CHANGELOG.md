@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Token-opt no longer refuses the commands omp's own rtk extension rewrites (or `rtk recall`) on a host that cannot ask; without that extension an `rtk` command is still refused.
+- Token-opt: asking `read_span` for the same span again now returns a one-line "repeated result omitted" note until compaction, `/tree` or `/branch` drops the first copy.
 - Token-opt: a subagent session no longer wipes or evicts the parent session's `read_span` archive.
 - Token-opt: `read_span` output is no longer elided, omitted as repeated or charged to the session budget a second time.
 - Token-opt: a graph query whose output hits the size cap is returned as a success with a truncation line, not reported as failed.
