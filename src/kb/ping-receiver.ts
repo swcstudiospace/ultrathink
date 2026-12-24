@@ -215,6 +215,8 @@ export function startPingReceiver(opts: PingReceiverOptions): PingReceiverHandle
 	const server = Bun.serve({
 		hostname: opts.hostname ?? "127.0.0.1",
 		port: opts.port ?? Number(process.env.ULTRATHINK_KB_PING_PORT ?? KB_PING_DEFAULT_PORT),
+		// Refused before buffering; above the app cap so near-cap bodies keep the JSON 413.
+		maxRequestBodySize: 2 * KB_PING_MAX_BODY_BYTES,
 		fetch: createPingFetchHandler(opts),
 	});
 	return { port: server.port ?? 0, stop: () => server.stop(true) };

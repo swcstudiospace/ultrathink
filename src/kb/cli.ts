@@ -1730,6 +1730,10 @@ async function runDaemon(deps: KbCliDeps, args: ParsedArgs, dir: string): Promis
 		daemon = new Daemon({
 			dir,
 			...(presync !== undefined ? { presync } : {}),
+			drain: {
+				manifestPath: resolve(deps.cwd ?? process.cwd(), args.manifest ?? join("kb", "repos.json")),
+				env: deps.env,
+			},
 			build: () =>
 				defaultDaemonBuild(dir, {
 					repoRoot: deps.cwd ?? process.cwd(),

@@ -176,7 +176,10 @@ function buildMoment(
 
 /** `fresh` is a repeat of `old`: count it, refresh it, keep the better text, never lower the status. */
 function mergeMoments(old: TeachableMoment, fresh: TeachableMoment): TeachableMoment {
-	const better = fresh.confidence >= old.confidence;
+	// An unreviewed candidate never rewrites the text of a reviewed lesson.
+	const better =
+		fresh.confidence >= old.confidence &&
+		(fresh.status !== "candidate" || old.status === "candidate");
 	const status =
 		old.status === "superseded" || STATUS_RANK[fresh.status] <= STATUS_RANK[old.status]
 			? old.status

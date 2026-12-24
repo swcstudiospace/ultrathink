@@ -39,10 +39,13 @@ import {
 	kbPingSignatureHeader,
 } from "./ping-envelope.ts";
 import { startPingReceiver } from "./ping-receiver.ts";
+import { bootstrapGenerations, readGenerationPointer } from "./generations.ts";
+import type { EmbedClient } from "./embed.ts";
 import { enqueuePing, loadQueue, pingQueuePaths } from "./ping-queue.ts";
 import {
 	defaultGitRunner,
 	drainPings,
+	drainPingsIfWired,
 	gitRangeChanges,
 	type PingApplyOptions,
 	type PingApplyResult,
@@ -176,7 +179,7 @@ function makeStubStack(
 				gitRangeChanges(defaultGitRunner, opts.repoRoot, opts.baseSha, opts.headSha) ??
 				[];
 			const result: PingApplyResult = {
-				generation: current.generation + 1,
+				generation: current.currentGeneration + 1,
 				dbSha256: `db-${opts.headSha.slice(0, 8)}`,
 				counts: { changed: changed.length, unchangedReused: 3 },
 			};
@@ -187,7 +190,11 @@ function makeStubStack(
 				dbSha256: result.dbSha256 ?? "",
 				changedSet: changed,
 			});
-			writePointer({ generation: result.generation, headSha: opts.headSha });
+			writePointer({
+				repo: opts.repo,
+				currentGeneration: result.generation,
+				headSha: opts.headSha,
+			});
 			return result;
 		},
 	};
@@ -218,7 +225,11 @@ describe("tracer end-to-end (§10 T1)", () => {
 		// tick (simulated by draining here, per design) consumes and applies.
 		const dir = freshKbDir();
 		const stack = makeStubStack(dir);
-		stack.setPointer({ generation: 0, headSha: fixture.shas.seed as string });
+		stack.setPointer({
+			repo: "acme/widget",
+			currentGeneration: 0,
+			headSha: fixture.shas.seed as string,
+		});
 		const receiver = startPingReceiver({ dir, secret: "tracer-secret", port: 0 });
 		try {
 			const env = mergeEnvelope(fixture.shas.merge as string, {
@@ -254,7 +265,11 @@ describe("tracer end-to-end (§10 T1)", () => {
 		const dir = freshKbDir();
 		const stack = makeStubStack(dir);
 		// Gen 0 at the seed commit.
-		stack.setPointer({ generation: 0, headSha: fixture.shas.seed as string });
+		stack.setPointer({
+			repo: "acme/widget",
+			currentGeneration: 0,
+			headSha: fixture.shas.seed as string,
+		});
 		const queued = enqueuePing(
 			dir,
 			mergeEnvelope(fixture.shas.merge as string),
@@ -273,7 +288,7 @@ describe("tracer end-to-end (§10 T1)", () => {
 		expect(git(mirror, "rev-parse", "HEAD")).toBe(fixture.shas.merge);
 		// Pointer advanced to merge SHA; provenance names it (SC1 offline).
 		expect(stack.readGenerationPointer(dir)?.headSha).toBe(fixture.shas.merge);
-		expect(stack.readGenerationPointer(dir)?.generation).toBe(1);
+		expect(stack.readGenerationPointer(dir)?.currentGeneration).toBe(1);
 		// The apply saw exactly the seed→merge changed set derived from git
 		// (ping carried null paths).
 		const gen = stack.generations[0] as StubGen;
@@ -297,7 +312,11 @@ describe("tracer end-to-end (§10 T1)", () => {
 	test("replay after success is a verifiable no-op: re-enqueue refuses, drain emits nothing (SC2)", async () => {
 		const dir = freshKbDir();
 		const stack = makeStubStack(dir);
-		stack.setPointer({ generation: 0, headSha: fixture.shas.seed as string });
+		stack.setPointer({
+			repo: "acme/widget",
+			currentGeneration: 0,
+			headSha: fixture.shas.seed as string,
+		});
 		enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "t0");
 		const mirror = join(dir, ".kb-pings", "mirrors", "acme--widget");
 		const deps = {
@@ -323,7 +342,11 @@ describe("tracer end-to-end (§10 T1)", () => {
 	test("coalescing: N queued merges → ONE apply onto the newest, intermediates coalesced (SC3)", async () => {
 		const dir = freshKbDir();
 		const stack = makeStubStack(dir);
-		stack.setPointer({ generation: 0, headSha: fixture.shas.seed as string });
+		stack.setPointer({
+			repo: "acme/widget",
+			currentGeneration: 0,
+			headSha: fixture.shas.seed as string,
+		});
 		enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "t1");
 		enqueuePing(dir, mergeEnvelope(fixture.shas.later as string), "t2");
 		const mirror = join(dir, ".kb-pings", "mirrors", "acme--widget");
@@ -345,7 +368,11 @@ describe("tracer end-to-end (§10 T1)", () => {
 	test("changedSet cross-check: matching ping paths are trusted; a lying list falls back to git-derive (§3.3)", async () => {
 		const dir = freshKbDir();
 		const stack = makeStubStack(dir);
-		stack.setPointer({ generation: 0, headSha: fixture.shas.seed as string });
+		stack.setPointer({
+			repo: "acme/widget",
+			currentGeneration: 0,
+			headSha: fixture.shas.seed as string,
+		});
 		// A ping that lies about changed paths (extra file) must not poison the set.
 		enqueuePing(
 			dir,
@@ -377,7 +404,11 @@ describe("failure semantics (§5, offline equivalents)", () => {
 	test("failed apply leaves last-known generation + pointer byte-identical, writes incident with the diff, record stays queued for retry", async () => {
 		const dir = freshKbDir();
 		const stack = makeStubStack(dir, { failAlways: true });
-		stack.setPointer({ generation: 7, headSha: fixture.shas.seed as string });
+		stack.setPointer({
+			repo: "acme/widget",
+			currentGeneration: 7,
+			headSha: fixture.shas.seed as string,
+		});
 		enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "t0");
 		const pointerBefore = readFileSync(join(dir, "generations", "pointer.json"));
 		const logs: { event: string; repo: string; error: string }[] = [];
@@ -392,7 +423,7 @@ describe("failure semantics (§5, offline equivalents)", () => {
 		expect(outcome.status).toBe("drained");
 		// Pointer untouched - the serving generation is the old one.
 		expect(readFileSync(join(dir, "generations", "pointer.json")).equals(pointerBefore)).toBe(true);
-		expect(stack.readGenerationPointer(dir)?.generation).toBe(7);
+		expect(stack.readGenerationPointer(dir)?.currentGeneration).toBe(7);
 		// Record stays queued (retry next tick), not failed-terminal.
 		expect(loadQueue(dir).find("acme/widget", fixture.shas.merge as string)?.status).toBe("queued");
 		expect(logs.some((event) => event.event === "ping-apply-fail")).toBe(true);
@@ -438,7 +469,11 @@ describe("failure semantics (§5, offline equivalents)", () => {
 		const dir = freshKbDir();
 		const stack = makeStubStack(dir);
 		// Pointer is at the LATER commit; a ping for the earlier merge is behind.
-		stack.setPointer({ generation: 5, headSha: fixture.shas.later as string });
+		stack.setPointer({
+			repo: "acme/widget",
+			currentGeneration: 5,
+			headSha: fixture.shas.later as string,
+		});
 		enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "t0");
 		const mirror = join(dir, ".kb-pings", "mirrors", "acme--widget");
 		const outcome = await drainPings(dir, stack, {
@@ -471,7 +506,11 @@ describe("failure semantics (§5, offline equivalents)", () => {
 	test("wrong-base recovery: diverged pointer re-chains onto the live pointer next tick, never forces", async () => {
 		const dir = freshKbDir();
 		const baseStack = makeStubStack(dir);
-		baseStack.setPointer({ generation: 0, headSha: fixture.shas.seed as string });
+		baseStack.setPointer({
+			repo: "acme/widget",
+			currentGeneration: 0,
+			headSha: fixture.shas.seed as string,
+		});
 		enqueuePing(dir, mergeEnvelope(fixture.shas.later as string), "t0");
 		// Simulate a lost ping raced by a manual `gen apply` MID-APPLY: the first
 		// apply sees the chain diverged (pointer moved to `merge`), throws
@@ -482,7 +521,11 @@ describe("failure semantics (§5, offline equivalents)", () => {
 			async applyGeneration(target, opts) {
 				if (!tripped) {
 					tripped = true;
-					baseStack.setPointer({ generation: 1, headSha: fixture.shas.merge as string });
+					baseStack.setPointer({
+						repo: "acme/widget",
+						currentGeneration: 1,
+						headSha: fixture.shas.merge as string,
+					});
 					const error = new Error("chain diverged") as Error & { name: string };
 					error.name = "WrongBaseError";
 					throw error;
@@ -511,14 +554,51 @@ describe("failure semantics (§5, offline equivalents)", () => {
 			"applied",
 		);
 	});
+});
 
-	test("drainPings with no stack wired leaves the queue untouched (T4 gate)", async () => {
+describe("drainPingsIfWired with the real generation stack", () => {
+	const embed: EmbedClient = {
+		config: { url: "http://mini:5265", model: "mini-1" },
+		embedBatch: async (texts: string[]) => ({
+			vectors: texts.map((_, i) => [i + 0.5, i + 1.5, i + 2.5, i + 3.5]),
+			model: "mini-1",
+			attempts: 1,
+		}),
+	};
+
+	test("publishes the pinged merge SHA from the manifest clone URL; other repos stay queued", async () => {
 		const dir = freshKbDir();
-		enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "t0");
-		const ledgerBefore = readFileSync(pingQueuePaths(dir).queueFile);
-		const outcome = await drainPings(dir, null, { log: () => undefined });
-		expect(outcome.status).toBe("unwired");
-		expect(outcome.status === "unwired" && outcome.reposWithQueue).toEqual(["acme/widget"]);
-		expect(readFileSync(pingQueuePaths(dir).queueFile).equals(ledgerBefore)).toBe(true);
+		const checkout = join(mkdtempSync(join(tmpdir(), "kb-ping-boot-")), "checkout");
+		git(workspace, "clone", "-q", fixture.root, checkout);
+		git(checkout, "checkout", "-q", "--detach", fixture.shas.seed);
+		await bootstrapGenerations(dir, checkout, { embed, repo: "acme/widget" });
+		const manifestPath = join(dir, "repos.json");
+		writeFileSync(
+			manifestPath,
+			JSON.stringify({
+				repos: [
+					{ repo: "acme/widget", url: fixture.root },
+					{ repo: "acme/other", url: fixture.root },
+				],
+			}),
+		);
+		enqueuePing(dir, mergeEnvelope(fixture.shas.merge), "t0");
+		enqueuePing(dir, mergeEnvelope(fixture.shas.later, { repo: "acme/other" }), "t1");
+
+		const logs: unknown[] = [];
+		const outcome = await drainPingsIfWired(dir, {
+			log: (event) => logs.push(event),
+			manifestPath,
+			embed,
+		});
+
+		// The tiny fixture trips the oversize escalation (an incident), never a failure.
+		expect(logs).not.toContainEqual(expect.objectContaining({ event: "ping-apply-fail" }));
+		expect(outcome).toEqual({
+			status: "drained",
+			applied: [{ repo: "acme/widget", mergeSha: fixture.shas.merge, generation: 1 }],
+			skipped: ["acme/other"],
+		});
+		expect(readGenerationPointer(dir)?.headSha).toBe(fixture.shas.merge);
 	});
 });

@@ -27,6 +27,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The KB daemon now applies queued merge pings (clone URLs come from `--manifest`, else `kb/repos.json` in its working directory), and a stalled git command times out instead of freezing it.
+- A trigger that arrives while the KB daemon is building now runs a follow-up build.
+- KB sync deletes only documents an earlier sync wrote, not other markdown or directories in the KB folder.
+- An unreviewed lesson candidate no longer rewrites the text of a confirmed lesson.
+- The alert for repeated KB apply failures is now accepted by Linear.
+- Long failed tool output without path separators no longer freezes the host.
+- A partly failed `sync --all` is reported stale, not fresh.
+- The KB ping receiver refuses oversized request bodies before buffering them.
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
 - `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.
 - The Muse Review workflow runs a pinned reviewer commit rather than the default branch's driver.

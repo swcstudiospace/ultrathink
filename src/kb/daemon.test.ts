@@ -508,3 +508,25 @@ describe("daemon presync", () => {
 		expect(readDaemonState(dir)?.lastRun?.ok).toBe(true);
 	});
 });
+
+describe("Daemon coalescing", () => {
+	test("a trigger during a build runs one follow-up and keeps the real outcome", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "kb-daemon-coalesce-"));
+		const gate = Promise.withResolvers<void>();
+		let builds = 0;
+		const daemon = new Daemon({
+			dir,
+			build: async () => {
+				builds += 1;
+				if (builds === 1) await gate.promise;
+				return { buildSha: SHA, model: "m", chunkCount: 0, docCount: 0 };
+			},
+			log: () => undefined,
+		});
+		const first = daemon.runOnce();
+		expect(await daemon.runOnce()).toEqual({ outcome: "coalesced" });
+		gate.resolve();
+		expect((await first).outcome).toBe("ok");
+		expect(builds).toBe(2);
+	});
+});

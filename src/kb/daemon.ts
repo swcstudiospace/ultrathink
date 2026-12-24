@@ -45,7 +45,7 @@ import { dirname, join, resolve } from "node:path";
 import { buildUnifiedIndex } from "./code-index.ts";
 import { createEmbedClient, resolveEmbedConfig } from "./embed.ts";
 import { formatProvenance, indexDbPath, readIndexState } from "./lifecycle.ts";
-import { drainPingsIfWired } from "./ping-consumer.ts";
+import { drainPingsIfWired, type DrainDeps } from "./ping-consumer.ts";
 
 /** A lock older than this (by heartbeat) is stale and reclaimed on start. */
 const DAEMON_STALE_AFTER_MS = 5 * 60 * 1000;
@@ -574,6 +574,8 @@ interface DaemonOptions {
 	build: DaemonBuild;
 	/** Optional pre-build sync (manifest repos); runs before every build cycle, fail-open. */
 	presync?: () => Promise<{ changedDocs: number }>;
+	/** Ping drain inputs (clone-URL manifest, env for embed and alerts). */
+	drain?: Omit<DrainDeps, "log">;
 	intervalMs?: number;
 	staleAfterMs?: number;
 	maxRetries?: number;
@@ -603,6 +605,7 @@ export class Daemon {
 	private readonly dir: string;
 	private readonly build: DaemonBuild;
 	private readonly presync: DaemonOptions["presync"];
+	private readonly drain: DaemonOptions["drain"];
 	private readonly intervalMs: number;
 	private readonly staleAfterMs: number;
 	private readonly maxRetries: number;
@@ -628,6 +631,7 @@ export class Daemon {
 		this.dir = resolve(opts.dir);
 		this.build = opts.build;
 		this.presync = opts.presync;
+		this.drain = opts.drain;
 		this.intervalMs = opts.intervalMs ?? DAEMON_DEFAULT_INTERVAL_MS;
 		this.staleAfterMs = opts.staleAfterMs ?? DAEMON_STALE_AFTER_MS;
 		this.maxRetries = opts.maxRetries ?? DAEMON_DEFAULT_MAX_RETRIES;
@@ -713,6 +717,7 @@ export class Daemon {
 			clearInterval(this.pollTimer);
 			this.pollTimer = null;
 		}
+		this.pending = false;
 		for (const timer of this.deferred) clearTimeout(timer);
 		this.deferred = [];
 		this.stopHeartbeat();
@@ -783,9 +788,9 @@ export class Daemon {
 		if (state.parked) {
 			return { outcome: "parked", reason: state.parkedReason };
 		}
+		let outcome: DaemonRunOutcome;
 		this.inFlight = true;
 		try {
-			let outcome: DaemonRunOutcome;
 			const startedMs = this.now().getTime();
 			const attempt = state.consecutiveFailures + 1;
 			this.log({ event: "run-start", dir: this.dir, attempt });
@@ -797,11 +802,9 @@ export class Daemon {
 				}
 			}
 			// Phase 191 (KB-42-02): drain `.kb-pings` through this single-flight
-			// funnel. The consumer is unwired-safe (no generations.ts before #508 -
-			// it leaves the queue untouched) and never throws, so ping handling can
-			// never take the build loop down; a failed apply keeps the last-known
-			// generation serving.
-			await drainPingsIfWired(this.dir, { log: (event) => this.log(event) });
+			// funnel. The consumer never throws, so ping handling can never take the
+			// build loop down; a failed apply keeps the last-known generation serving.
+			await drainPingsIfWired(this.dir, { ...this.drain, log: (event) => this.log(event) });
 			try {
 				const result = await this.build();
 				const durationMs = Math.max(0, this.now().getTime() - startedMs);
@@ -907,19 +910,16 @@ export class Daemon {
 					}
 				}
 			}
-			if (this.pending && outcome.outcome !== "failed") {
-				this.pending = false;
-				return this.runOnce();
-			}
-			if (this.pending && outcome.outcome === "failed") {
-				const parked = readDaemonState(this.dir)?.parked ?? false;
-				this.pending = false;
-				if (!parked) return this.runOnce();
-			}
-			return outcome;
 		} finally {
 			this.inFlight = false;
 		}
+		// Only after `inFlight` is cleared, or the follow-up would coalesce into itself.
+		if (this.pending) {
+			this.pending = false;
+			const parked = outcome.outcome === "failed" && (readDaemonState(this.dir)?.parked ?? false);
+			if (!parked) return this.runOnce();
+		}
+		return outcome;
 	}
 
 	/** Live status: lock presence from this instance when started, else from disk. */

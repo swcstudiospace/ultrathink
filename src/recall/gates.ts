@@ -147,9 +147,10 @@ function normalizeScopePath(path: string): string {
 }
 
 /** A path: an optional drive, then segments joined by `/` or `\`, with at least one separator. Lowercased input. */
-const PATH_PATTERN = /(?:[a-z]:)?[\w.@~+-]*[\\/][\w.@~+\\/-]*/g;
+// The lookbehinds only let a match start where a run starts, which keeps a long separator-free run linear.
+const PATH_PATTERN = /(?<![\w.@~+-])(?:[a-z]:)?[\w.@~+-]*[\\/][\w.@~+\\/-]*/g;
 /** A bare file name with a source, config or document extension, as it appears in a compiler or test message. */
-const FILE_PATTERN = /\b[\w-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|sh|json|ya?ml|toml|md)\b/g;
+const FILE_PATTERN = /(?<![\w-])[\w-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|sh|json|ya?ml|toml|md)\b/g;
 /** A hexadecimal address with its `0x` prefix. */
 const PREFIXED_ADDRESS_PATTERN = /\b0x[0-9a-f]+\b/g;
 /** A bare hexadecimal address: eight or more hex digits holding at least one letter and one digit. */

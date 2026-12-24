@@ -48,6 +48,8 @@ export interface KbRepoState {
 export interface KbRegistryState {
 	docCount: number;
 	repos: KbRepoState[];
+	/** Repos the last `syncAllKb` run could not sync; absent when all succeeded. */
+	failed?: string[];
 }
 
 /** `kb-state.json` at the KB dir root: the sync that produced the dir. */
@@ -80,6 +82,8 @@ export interface KbState {
 	 * (top-level repo fields are then "" - never invented). Absent for single-repo syncs.
 	 */
 	repos?: KbRepoState[];
+	/** Registry only: repos the last multi-repo sync could not sync. */
+	failed?: string[];
 }
 
 /** Dir states: missing (no state file), empty (state but no docs), stale (HEAD moved), fresh. */
@@ -209,7 +213,10 @@ function parseRegistry(parsed: { [key: string]: unknown }): KbRegistryState | nu
 		typeof parsed.docCount === "number" && Number.isFinite(parsed.docCount)
 			? parsed.docCount
 			: repos.reduce((total, entry) => total + entry.docCount, 0);
-	return { docCount, repos };
+	const failed = Array.isArray(parsed.failed)
+		? parsed.failed.filter((repo): repo is string => typeof repo === "string")
+		: [];
+	return { docCount, repos, ...(failed.length > 0 ? { failed } : {}) };
 }
 
 /**
@@ -261,6 +268,7 @@ export function readState(dir: string): KbState | null {
 				embedModel: "",
 				chunkCount: registry.docCount,
 				repos: registry.repos,
+				...(registry.failed !== undefined ? { failed: registry.failed } : {}),
 			};
 		}
 		// New provenance fields are optional: pre-index state files predate them.
@@ -325,7 +333,9 @@ export function computeStatus(dir: string, git: GitInfo | null): KbStatus {
 	if (state === null) return "missing";
 	if (listLocalDocs(dir).length === 0) return "empty";
 	if (state.repos !== undefined) {
-		// Multi-repo registry: fresh when HEAD matches any synced repo entry.
+		// Multi-repo registry: stale while any repo failed to sync, else fresh
+		// when HEAD matches any synced repo entry.
+		if (state.failed !== undefined) return "stale";
 		if (git === null || git.headSha === "") return "stale";
 		if (state.headSha !== "" && state.headSha === git.headSha) return "fresh";
 		return state.repos.some((entry) => entry.headSha !== "" && entry.headSha === git.headSha)
@@ -560,7 +570,7 @@ export interface SyncKbResult {
 	alreadyCurrent: boolean;
 	/** Local paths actually written this sync (changed or new); empty when alreadyCurrent. */
 	changedDocs: string[];
-	/** Local paths deleted this sync because the catalog no longer lists them. */
+	/** Local paths deleted this sync: written by an earlier sync, no longer in the catalog. */
 	removedDocs: string[];
 }
 
@@ -685,7 +695,14 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 			if (onDisk !== content) changed.push({ entry, content });
 		});
 		const newLocalPaths = new Set(entries.map((entry) => entry.localPath));
-		const removedDocs = listLocalDocs(dir).filter((rel) => !newLocalPaths.has(rel));
+		// Only docs a previous sync wrote are ours to delete. A state file from
+		// before `docHashes` cannot say which, so all its markdown counts.
+		const owned = existingState?.docHashes;
+		const legacy =
+			existingState !== null && existingState.repos === undefined && owned === undefined;
+		const removedDocs = listLocalDocs(dir).filter(
+			(rel) => !newLocalPaths.has(rel) && (legacy || (owned !== undefined && rel in owned)),
+		);
 		let indexDiffers = true;
 		try {
 			indexDiffers = readFileSync(join(dir, KB_INDEX_FILE), "utf8") !== indexContent;
@@ -940,6 +957,8 @@ export async function syncAllKb(deps: SyncAllKbDeps) {
 			if (!entry.isDirectory()) continue;
 			if (!/^[A-Za-z0-9_.-]+--[A-Za-z0-9_.-]+$/.test(entry.name)) continue;
 			if (retainedSubdirs.has(entry.name)) continue;
+			// Without a state file it is not a dir a sync created.
+			if (!existsSync(join(baseDir, entry.name, KB_STATE_FILE))) continue;
 			orphanSubdirs.add(entry.name);
 		}
 	} catch {
@@ -980,6 +999,7 @@ export async function syncAllKb(deps: SyncAllKbDeps) {
 				headSha: success.headSha,
 				docCount: success.docCount,
 			})),
+			...(failed.length > 0 ? { failed: failed.map((entry) => entry.repo) } : {}),
 		},
 		null,
 		"\t",

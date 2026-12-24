@@ -6,15 +6,10 @@
  * the changed-only publish that satisfies KB-42-02 without ever calling
  * bootstrap or a full ingestion (SC3).
  *
- * T4 gate: the atomic generation publish lives in `src/kb/generations.ts`
- * (`applyGeneration` / `readGenerationPointer` / `ChangedFile`), which is open
- * PR #508 - NOT on main yet. This module therefore consumes that API through
- * the injectable seam below (mirroring #508's frozen contract exactly), and
- * `drainPingsIfWired` - the daemon's single call site - is a deliberate no-op
- * until `generations.ts` exists on the host. Nothing here fakes a publish: an
- * unwired drain leaves the queue untouched so the ping is consumed the moment
- * #508 lands and the daemon ticks again. The T1 tracer test injects a stub
- * apply through the same seam (flagged in its header).
+ * The publish itself is `applyGeneration` from `./generations.ts`;
+ * `drainPings` takes it through the `PingGenerationStack` seam so tests can
+ * drive failures, and `drainPingsIfWired` - the daemon's single call site -
+ * binds the real module.
  *
  * Failure semantics (§5): a failed apply leaves the queue record `queued` for
  * retry (first failure), writes the incident JSON via `ping-alert.ts`, and on
@@ -25,7 +20,9 @@
  * Phase 191, KB-42-02.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { createEmbedClient, resolveEmbedConfig, type EmbedClient } from "./embed.ts";
+import { applyGeneration, readGenerationPointer } from "./generations.ts";
 import type { PingChangedPath } from "./ping-envelope.ts";
 import {
 	loadQueue,
@@ -36,14 +33,14 @@ import {
 } from "./ping-queue.ts";
 import { recordApplyFailure, writeIncident } from "./ping-alert.ts";
 
-/** #508 frozen contract mirror: one changed file for `applyGeneration`. */
+/** One changed file for `applyGeneration`. */
 export interface PingChangedFile {
 	path: string;
 	status: "A" | "M" | "D" | "R";
 	oldPath?: string;
 }
 
-/** #508 frozen contract mirror: `ApplyGenerationOptions` (the subset driven here). */
+/** `ApplyGenerationOptions`, the subset driven here. */
 export interface PingApplyOptions {
 	repo: string;
 	repoRoot: string;
@@ -62,26 +59,15 @@ export interface PingApplyResult {
 	escalatedToFullBuild?: boolean;
 }
 
-/** #508's typed "chain diverged" error, mirrored for the seam. */
-class PingWrongBaseError extends Error {
-	constructor(
-		readonly expectedBaseSha: string,
-		readonly actualHeadSha: string,
-	) {
-		super(
-			`generation base ${expectedBaseSha.slice(0, 7)} diverged (pointer at ${actualHeadSha.slice(0, 7)})`,
-		);
-		this.name = "WrongBaseError";
-	}
-}
-
-/** Pointer shape this phase reads (never writes outside `applyGeneration`). */
+/** Pointer fields this module reads (never writes outside `applyGeneration`). */
 export interface PingPointer {
-	generation: number;
+	/** `org/name` the generation chain belongs to; pings for other repos are skipped. */
+	repo: string;
+	currentGeneration: number;
 	headSha: string;
 }
 
-/** Injectable generation stack (stub in the tracer; real module post-#508). */
+/** Injectable generation stack; `drainPingsIfWired` binds `./generations.ts`. */
 export interface PingGenerationStack {
 	applyGeneration: (dir: string, opts: PingApplyOptions) => Promise<PingApplyResult>;
 	readGenerationPointer: (dir: string) => PingPointer | null;
@@ -101,14 +87,18 @@ export interface DrainDeps {
 	/** Overrides the mirror location for a repo (tests); default: the managed mirror below. */
 	repoRootFor?: (repo: string) => string | null;
 	git?: PingGitRunner;
-	/** Clone source for the managed mirror (`<dir>/.kb-pings/mirrors/<slug>`); default from `kb/repos.json`. */
+	/** Clone source for the managed mirror (`<dir>/.kb-pings/mirrors/<slug>`); default from the manifest. */
 	repoUrlFor?: (repo: string) => string | null;
+	/** Repos manifest holding clone URLs; defaults to `kb/repos.json` under the working directory. */
+	manifestPath?: string;
+	/** Embed client for the real generation stack; default built from `env`. */
+	embed?: EmbedClient;
 }
 
-/** Clone source lookup: the `kb/repos.json` manifest shape already on main (§3.1). */
-function repoUrlFromManifest(dir: string, repo: string): string | null {
+/** Clone source lookup in the `kb/repos.json` manifest shape (§3.1). */
+function repoUrlFromManifest(manifestPath: string, repo: string): string | null {
 	try {
-		const raw = JSON.parse(readFileSync(join(dir, "kb", "repos.json"), "utf8")) as {
+		const raw = JSON.parse(readFileSync(manifestPath, "utf8")) as {
 			repos?: unknown;
 		};
 		const entries = Array.isArray(raw?.repos) ? raw.repos : Array.isArray(raw) ? raw : [];
@@ -127,12 +117,14 @@ function repoUrlFromManifest(dir: string, repo: string): string | null {
 
 export type DrainOutcome =
 	| { status: "empty" }
-	| { status: "unwired"; reposWithQueue: string[] }
+	| { status: "failed" }
 	| {
 			status: "drained";
 			applied: { repo: string; mergeSha: string; generation: number }[];
 			skipped: string[];
 	  };
+
+const GIT_TIMEOUT_MS = 120_000;
 
 /** Default git runner: real `git` via Bun.spawnSync (never a shell). */
 export const defaultGitRunner: PingGitRunner = {
@@ -141,6 +133,9 @@ export const defaultGitRunner: PingGitRunner = {
 			cmd: ["git", "-C", cwd, ...args],
 			stdout: "pipe",
 			stderr: "pipe",
+			// A stalled clone or fetch would freeze the daemon, heartbeat included.
+			timeout: GIT_TIMEOUT_MS,
+			env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
 		});
 		if (proc.exitCode !== 0) {
 			throw new Error(`git ${args.join(" ")} failed: ${proc.stderr.toString().trim()}`);
@@ -267,12 +262,10 @@ function writeCounters(dir: string, counters: FailureCounters): void {
 
 /**
  * Drain the queue for every repo with a single coalesced apply each (§2/§3).
- * `stack` absent = T4 gate not open: the ledger stays untouched, no failures
- * recorded (an unwired host is not an apply failure).
  */
 export async function drainPings(
 	dir: string,
-	stack: PingGenerationStack | null,
+	stack: PingGenerationStack,
 	deps: DrainDeps = { log: () => undefined },
 ): Promise<DrainOutcome> {
 	const queue = loadQueue(dir);
@@ -285,7 +278,6 @@ export async function drainPings(
 		),
 	];
 	if (repos.length === 0) return { status: "empty" };
-	if (stack === null) return { status: "unwired", reposWithQueue: repos };
 	const now = deps.now ?? (() => new Date());
 	const git = deps.git ?? defaultGitRunner;
 	const applied: { repo: string; mergeSha: string; generation: number }[] = [];
@@ -294,31 +286,37 @@ export async function drainPings(
 	for (const repo of repos) {
 		const plan = planDrain(queue, repo);
 		if (plan === null) continue;
+		const pointer = stack.readGenerationPointer(dir);
+		if (pointer === null || pointer.repo !== repo) {
+			// No generation chain for this repo. Bootstrapping is out of scope
+			// here (SC3 - pings never trigger a first full build); leave queued.
+			skipped.push(repo);
+			continue;
+		}
+		const base = pointer.headSha;
 		let repoRoot = deps.repoRootFor?.(repo) ?? null;
 		if (repoRoot === null || !existsSync(repoRoot)) {
 			// §3.1: maintain the managed bare mirror + worktree, clone-on-first-use
 			// from the repos manifest. No manifest URL (private repo not wired) →
 			// leave queued; pings never force an ingestion path.
-			const url = deps.repoUrlFor?.(repo) ?? repoUrlFromManifest(dir, repo);
+			const url =
+				deps.repoUrlFor?.(repo) ??
+				repoUrlFromManifest(deps.manifestPath ?? resolve("kb", "repos.json"), repo);
 			if (url === null) {
 				skipped.push(repo);
 				continue;
 			}
 			try {
 				repoRoot = ensureRepoMirror(dir, repo, url, plan.target.mergeSha, git);
-			} catch {
+			} catch (error) {
+				deps.log({
+					event: "ping-apply-fail",
+					repo,
+					error: error instanceof Error ? error.message : String(error),
+				});
 				skipped.push(repo);
 				continue;
 			}
-		}
-		const pointer = stack.readGenerationPointer(dir);
-		const lastApplied = queue.lastApplied(repo);
-		const base = pointer?.headSha ?? lastApplied?.lastAppliedSha ?? null;
-		if (base === null) {
-			// No generation exists to chain onto. Bootstrapping is out of scope
-			// here (SC3 - pings never trigger a first full build); leave queued.
-			skipped.push(repo);
-			continue;
 		}
 		if (base === plan.target.mergeSha) {
 			// Pointer already at target (manual apply / earlier success): terminal no-op.
@@ -327,7 +325,7 @@ export async function drainPings(
 					repo,
 					mergeSha: plan.target.mergeSha,
 					status: "applied",
-					acceptedGeneration: pointer?.generation ?? lastApplied?.generation ?? 0,
+					acceptedGeneration: pointer.currentGeneration,
 				},
 				...plan.coalesce.map((record) => ({
 					repo,
@@ -335,7 +333,7 @@ export async function drainPings(
 					status: "coalesced" as const,
 				})),
 			]);
-			applied.push({ repo, mergeSha: plan.target.mergeSha, generation: pointer?.generation ?? 0 });
+			applied.push({ repo, mergeSha: plan.target.mergeSha, generation: pointer.currentGeneration });
 			continue;
 		}
 		if (isAncestor(git, repoRoot, plan.target.mergeSha, base)) {
@@ -399,16 +397,13 @@ export async function drainPings(
 					git,
 					failedAt: now().toISOString(),
 					mirrorRoot: repoRoot,
-					lastGoodGeneration: pointer?.generation ?? null,
+					lastGoodGeneration: pointer.currentGeneration,
 				});
 				deps.log({ event: "ping-incident", repo, error: incidentPath });
 			}
 			applied.push({ repo, mergeSha: plan.target.mergeSha, generation: result.generation });
 		} catch (error) {
-			if (
-				error instanceof PingWrongBaseError ||
-				(error instanceof Error && error.name === "WrongBaseError")
-			) {
+			if (error instanceof Error && error.name === "WrongBaseError") {
 				// Chain diverged: re-drain next tick against the live pointer - the
 				// newest-queued target still ahead covers the missed commits (§3.5).
 				skipped.push(repo);
@@ -424,7 +419,7 @@ export async function drainPings(
 				git,
 				failedAt: now().toISOString(),
 				mirrorRoot: repoRoot,
-				lastGoodGeneration: pointer?.generation ?? null,
+				lastGoodGeneration: pointer.currentGeneration,
 			});
 			deps.log({ event: "ping-apply-fail", repo, error: message });
 			const previous = counters[repo];
@@ -438,10 +433,17 @@ export async function drainPings(
 			writeCounters(dir, counters);
 			if (count >= 2) {
 				// Second consecutive failure: env-gated Linear sub-issue (§5).
-				await recordApplyFailure(
+				const alert = await recordApplyFailure(
 					{ repo, mergeSha: plan.target.mergeSha, incidentFile: incidentPath },
 					deps.env ?? process.env,
 				);
+				if (alert.degraded !== null && alert.degraded !== "linear-env-unset") {
+					deps.log({
+						event: "ping-incident",
+						repo,
+						error: `linear alert not raised: ${alert.degraded}`,
+					});
+				}
 			}
 			// Record stays `queued` - first failure retries next tick (§5).
 		}
@@ -451,43 +453,32 @@ export async function drainPings(
 }
 
 /**
- * The daemon's single call site: dynamic-import the generation stack so the
- * daemon runs unchanged without #508's `generations.ts`; drain only when both
- * the stack and a non-empty queue exist. Never throws - ping consumption must
- * not take the build loop down.
+ * The daemon's single call site: drain with the real generation stack. Never
+ * throws - ping consumption must not take the build loop down.
  */
 export async function drainPingsIfWired(
 	dir: string,
 	deps: DrainDeps = { log: () => undefined },
 ): Promise<DrainOutcome> {
 	try {
-		// Dynamic import is load-bearing: `./generations.ts` exists only after PR
-		// #508 merges (the T4 gate), so a static import would not compile on main.
-		// The runtime-selected string specifier is exactly that selection.
-		const generationsFile = join(import.meta.dirname, "generations.ts");
-		if (!existsSync(generationsFile)) {
-			const queue = loadQueue(dir);
-			const repos = [
-				...new Set(
-					queue
-						.all()
-						.filter((record) => record.status === "queued")
-						.map((record) => record.repo),
-				),
-			];
-			return repos.length === 0
-				? { status: "empty" }
-				: { status: "unwired", reposWithQueue: repos };
-		}
-		const specifier: string = new URL(generationsFile).href;
-		const gen = (await import(specifier)) as unknown as PingGenerationStack;
-		return await drainPings(dir, gen, deps);
+		return await drainPings(
+			dir,
+			{
+				readGenerationPointer,
+				// The embed client is built per apply so an idle queue never needs one.
+				applyGeneration: async (target, opts) =>
+					applyGeneration(target, opts, {
+						embed: deps.embed ?? createEmbedClient(resolveEmbedConfig(deps.env ?? process.env)),
+					}),
+			},
+			deps,
+		);
 	} catch (error) {
 		deps.log({
 			event: "ping-apply-fail",
 			repo: "*",
 			error: error instanceof Error ? error.message : String(error),
 		});
-		return { status: "unwired", reposWithQueue: [] };
+		return { status: "failed" };
 	}
 }

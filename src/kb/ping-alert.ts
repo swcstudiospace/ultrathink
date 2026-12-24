@@ -203,7 +203,7 @@ export async function raiseLinearApplyFailure(
 		// repo+sha exists): filter on the parent's children by title text.
 		const search = await call(
 			`query KbPingDedupe($parentId: ID!, $text: String!) {
-				issues(filter: { parentId: { eq: $parentId }, title: { contains: $text }, state: { type: { neq: completed } } }, first: 5) {
+				issues(filter: { parent: { id: { eq: $parentId } }, title: { contains: $text }, state: { type: { neq: "completed" } } }, first: 5) {
 					nodes { id title }
 				}
 			}`,
@@ -217,10 +217,15 @@ export async function raiseLinearApplyFailure(
 		if (openMatch !== undefined) {
 			return { raised: false, degraded: null, issueId: openMatch.id, deduped: true };
 		}
+		const parent = await call(`query KbPingTeam($id: String!) { issue(id: $id) { team { id } } }`, {
+			id: parentId,
+		});
+		const teamId = (parent.issue as { team?: { id?: string } } | undefined)?.team?.id;
 		const created = await call(
 			`mutation KbPingCreate($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id title } } }`,
 			{
 				input: {
+					teamId,
 					parentId,
 					title,
 					description: `KB ping apply failed twice consecutively.\n\n- repo: ${input.repo}\n- mergeSha: ${input.mergeSha}\n- incident: \`${input.incidentFile}\`\n- error: ${(input.error ?? "").slice(0, INCIDENT_ERROR_CAP)}\n- failedAt: ${input.failedAt ?? new Date().toISOString()}\n\nLast-known generation continues serving (Phase 191, KB-42-02).`,

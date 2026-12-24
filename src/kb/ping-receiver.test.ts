@@ -273,3 +273,23 @@ describe("ping receiver on 127.0.0.1 (port 0)", () => {
 		}
 	});
 });
+
+test("a body far over the cap is refused before the handler buffers it", async () => {
+	const events: unknown[] = [];
+	const receiver = startPingReceiver({
+		dir: mkdtempSync(join(tmpdir(), "kb-ping-huge-")),
+		secret: "s",
+		port: 0,
+		log: (event) => events.push(event),
+	});
+	try {
+		const response = await fetch(`http://127.0.0.1:${receiver.port}/kb/ping`, {
+			method: "POST",
+			body: "y".repeat(1024 * 1024),
+		});
+		expect(response.status).toBe(413);
+		expect(events).toEqual([]);
+	} finally {
+		receiver.stop();
+	}
+});
