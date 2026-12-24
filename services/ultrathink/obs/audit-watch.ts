@@ -30,6 +30,8 @@ type ScanOutcome =
 			readonly records: number;
 			readonly brokenAt: number;
 			readonly reason: string;
+			/** The chain could not be read, so nothing was verified: not evidence of tampering. */
+			readonly io?: true;
 	  };
 
 /** A scan's verdict on the observed state, or `raced` when the chain changed under the scan and nothing can be concluded. */
@@ -37,11 +39,12 @@ export type ScanReply = ScanOutcome | "raced";
 
 /**
  * `chain_broken` and `head_mismatch` are tamper conditions (severity `critical`): the chain was verified and does not
- * match. `verifier_unavailable` (severity `warn`) says the verifier could not run, a timeout or a worker failure, so the
- * chain is unchecked rather than known to be broken.
+ * match. `verifier_unavailable` (severity `warn`) says the verifier could not run, a timeout, a worker failure or a read
+ * error, so the chain is unchecked rather than known to be broken. `chain_unreadable` (severity `critical`) says the read
+ * errors persisted: whoever keeps the chain unreadable must not stay below the tamper alerts.
  */
 export interface WatchAlert {
-	readonly kind: "chain_broken" | "head_mismatch" | "verifier_unavailable";
+	readonly kind: "chain_broken" | "head_mismatch" | "verifier_unavailable" | "chain_unreadable";
 	readonly severity: "critical" | "warn";
 	readonly reason: string;
 }
@@ -87,6 +90,8 @@ export interface AuditWatch {
 const MIN_INTERVAL_MS = 100;
 const MAX_INTERVAL_MS = 1000;
 const DEFAULT_FULL_SCAN_TICKS = 60;
+/** Consecutive scans that could not read the chain before the condition stops passing for a transient I/O fault. */
+const UNREADABLE_CRITICAL_SCANS = 10;
 
 function sameFingerprint(a: Fingerprint | undefined, b: Fingerprint | undefined): boolean {
 	return (
@@ -103,7 +108,23 @@ function sameFingerprint(a: Fingerprint | undefined, b: Fingerprint | undefined)
  * is compared by hash only: the hash commits to the record's seq, while the retained record count stops equalling the
  * global seq once a prune has removed segments.
  */
-function judge(outcome: ScanOutcome, ack: Acknowledged): WatchAlert | undefined {
+function judge(
+	outcome: ScanOutcome,
+	ack: Acknowledged,
+	unreadableScans: number,
+): WatchAlert | undefined {
+	if (!outcome.ok && outcome.io)
+		return unreadableScans < UNREADABLE_CRITICAL_SCANS
+			? {
+					kind: "verifier_unavailable",
+					severity: "warn",
+					reason: `verifier could not read the chain: ${outcome.reason}`,
+				}
+			: {
+					kind: "chain_unreadable",
+					severity: "critical",
+					reason: `chain unreadable for ${UNREADABLE_CRITICAL_SCANS} or more scans in a row: ${outcome.reason}`,
+				};
 	if (!outcome.ok)
 		return {
 			kind: "chain_broken",
@@ -147,6 +168,8 @@ export function createAuditWatch(options: AuditWatchOptions): AuditWatch {
 	let epoch = 0;
 	/** A full scan fell due while another scan was in flight; the next tick that can start one runs it. */
 	let fullScanOwed = false;
+	/** Scans in a row that could not read the chain; only a scan that reads it resets the run. */
+	let unreadableScans = 0;
 
 	// Alerts once per distinct reason. A cleared condition fires onRecover once.
 	const apply = (condition: WatchAlert | undefined): void => {
@@ -180,7 +203,14 @@ export function createAuditWatch(options: AuditWatchOptions): AuditWatch {
 						if (full) fullScanOwed = true;
 						return;
 					}
-					apply(judge(reply, ack));
+					if (!reply.ok && reply.io) {
+						// Nothing was verified, so every next tick scans again until the chain reads, even once the log's own
+						// writes make the fingerprint match.
+						fullScanOwed = true;
+						decided = undefined;
+						unreadableScans += 1;
+					} else unreadableScans = 0;
+					apply(judge(reply, ack, unreadableScans));
 				},
 				(error: unknown) => {
 					if (started !== epoch) return;
