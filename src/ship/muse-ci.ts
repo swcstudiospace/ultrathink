@@ -97,6 +97,8 @@ import {
 	type MuseFixAuthor,
 	type MuseFixLoopOutcome,
 } from "./muse-fix-loop.ts";
+import { collapseMode, describeCollapse } from "./fix-collapse.ts";
+import { runFixMachine } from "./muse-fix-machine.ts";
 import { MUSE_REVIEW_TIMEOUT_MS, reviewWithMuse } from "./muse-review.ts";
 import {
 	createCiSuitesSession,
@@ -2418,6 +2420,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 	};
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
+		drive: runFixMachine,
+		// Shadow by default: the decision is logged each round and stops nothing until it is enforced.
+		collapse: {
+			mode: collapseMode(env, "shadow"),
+			onCollapse: (record) => console.log(`muse-ci: ${describeCollapse(record)}`),
+		},
 		run,
 		cwd: input.cwd,
 		initial,

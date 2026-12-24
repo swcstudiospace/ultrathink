@@ -213,6 +213,23 @@ Phases 101-108 (107 verified; 108 closed as accepted tech debt), 30 requirements
   - Merge at 5/5 with green CI; move the reviewer pins of adopted repositories
   - Muse and Duet watch their wave labels; one real PR waves out and lands
 
+## Planned Milestone: v1.44 Statechart loops and probabilistic collapse
+
+**Goal**: Replace Ultrathink's hand-written control loops with statecharts and actors, and choose between next steps by collapsing weighted branches on evidence. Stacks on v1.43.
+
+- [ ] **Phase 205: Fix loop as a statechart** (wave 1) - SC-44-01
+  - Rules apart from drivers; XState chart with fixer and reviewer actors in CI; plain driver for local ship
+  - Both drivers give the same outcomes under test; no round cap
+- [ ] **Phase 206: Progress collapse** (wave 1) - SC-44-02
+  - Superposition core (exact weights, deterministic collapse); `fix` against `hand_off` from round history; shadow by default
+- [ ] **Phase 207: Jev evidence** (wave 2) - SC-44-03
+  - A typed `progress` decision point; its probability is one more piece of evidence; fails open
+  - Compare shadow decisions on real PRs before anyone enforces them
+- [ ] **Phase 208: Review job lifecycle chart** (wave 2) - SC-44-04
+  - Guarded transitions for the review-app job states, which any caller can set today
+- [ ] **Phase 209: Ship phase chart** (wave 3) - SC-44-05
+  - One stop policy for the ship CLI: the uncapped fix loop's rounds no longer count against `maxRounds`
+
 ## Next Milestone
 **v1.13 vendored.** Plugin source is `plugins/omp-token-opt`, commit `40f34b9`, finished in `1392f75`, with fixes in `5f2281b` and `bbef5f6`, linked as `omp-token-opt`.
 

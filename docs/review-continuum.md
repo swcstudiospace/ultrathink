@@ -81,6 +81,34 @@ queues nothing.
   maintainer, posted while no surface holds the PR.
 - The `muse:no-fix` label stops both the CI fixer and new waves.
 
+## The fix loop as a statechart
+
+The CI driver runs the review -> fix -> review cycle as an XState statechart
+(`src/ship/muse-fix-machine.ts`) with the fixer and the reviewer as actors. The local ship
+CLI drives the same rules (`src/ship/fix-loop-rules.ts`) with a plain loop, so a plugin
+install still needs no `bun install`.
+
+```text
+judging -> fixing -> checking -> reviewing -> judging
+                              any stop -> settled
+```
+
+## The progress collapse
+
+Before each fix, two branches are weighed: `fix` (another round) and `hand_off`. They start
+at 3 to 1 in favour of fixing. The rounds so far are the evidence: the change in findings
+and score, and how many rounds in a row set neither a new best score nor a new low finding
+count. The heavier branch wins, a tie goes to `fix`, and the same rounds always give the
+same answer. The job log carries one line per decision:
+
+```text
+muse-ci: round 5 collapsed to hand_off (fix 43%, hand_off 57%; stalled; shadow)
+```
+
+In `shadow` (the CI default) nothing changes. With `ULTRATHINK_COLLAPSE=enforce` a
+`hand_off` ends the fix loop, and the PR escalates as any other convergence stop does. It is
+not a round cap: a new best resets the count.
+
 ## Settings (reviewer workflow environment)
 
 | Variable | Default | Effect |
@@ -88,6 +116,7 @@ queues nothing.
 | `ULTRATHINK_WAVE_SURFACES` | `muse,duet` | surface order; `off` disables waves and ends an open one; waivers posted while it was held stay ignored |
 | `ULTRATHINK_WAVE_STALL_ROUNDS` | `3` | reviews without a new best before waving |
 | `ULTRATHINK_REVIEW_CONTINUUM` | on | `off` disables the trace and waves |
+| `ULTRATHINK_COLLAPSE` | `shadow` | `enforce` lets a `hand_off` collapse stop the fix loop; `off` asks nothing |
 
 ## What changes for a pinned repository
 
