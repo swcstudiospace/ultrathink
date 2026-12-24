@@ -353,12 +353,12 @@ function completerForLeg(
 	if (seam) return seam;
 	if (leg === "claude") return createClaudeReviewCompleter({ model, env });
 	if (leg === "deepseek") return createDeepseekReviewCompleter({ model, env });
+	// No cwd for these two: each runs in its own empty directory, away from the PR tree's config.
 	if (leg === "qwen") {
 		return createQwenCompleter({
 			model,
 			reasoningEffort: QWEN_REVIEW_EFFORT,
 			env,
-			cwd: input.cwd,
 			timeoutMs: input.timeoutMs,
 			run,
 		});
@@ -367,7 +367,6 @@ function completerForLeg(
 		model,
 		thinking: "max",
 		env,
-		cwd: input.cwd,
 		timeoutMs: input.timeoutMs,
 		run,
 	});
