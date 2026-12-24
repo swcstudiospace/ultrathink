@@ -1519,6 +1519,13 @@ export function createSandboxRunner(
 				let termSignal: string | null = null;
 				let signalReport = "";
 				const reportPipe = child.stdio[SIGNAL_REPORTER_FD] as Readable | null | undefined;
+				// Bun opens a pipe past stderr as a socket, and a failed open arrives
+				// later as an "error" event, which unhandled ends the whole process
+				// (seen on Bun 1.2: ENOENT "Failed to connect"). The report is then
+				// lost and a signal death stays its exit code, as without Perl.
+				reportPipe?.on("error", () => {
+					// The report is lost with its pipe; the child's exit code stands.
+				});
 				let grace: ReturnType<typeof setTimeout> | undefined;
 				const killGroup = (): void => {
 					if (killSent) return;
