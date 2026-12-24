@@ -693,8 +693,13 @@ describe("runControl", () => {
 
 		test("disabled Grok status projects Claude's fallback model without adopting the host selector", async () => {
 			const sentinel = "EXAMPLE_SENTINEL";
+			// Only a user layer may turn Grok off.
+			mkdirSync(join(dir, "xdg", "ultrathink"), { recursive: true });
+			writeFileSync(
+				join(dir, "xdg", "ultrathink", "config.json"),
+				JSON.stringify({ grok: { enabled: false } }),
+			);
 			projectConfig({
-				grok: { home: join(dir, "grok"), enabled: false },
 				claude: { model: `https://model.invalid/path?token=${sentinel}` },
 				models: { hosts: { "grok-build": { model: `ignored-${sentinel}` } } },
 			});
