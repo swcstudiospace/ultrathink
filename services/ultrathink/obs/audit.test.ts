@@ -620,6 +620,51 @@ describe("quarantine on open", () => {
 		expect(readdirSync(join(path, ".."))).toEqual(["audit.jsonl"]);
 	});
 
+	test("a transient read error is retried and the chain verifies", () => {
+		const { log, path, now } = filled(2);
+		log.close();
+		let failures = 0;
+		const fs: AuditFs = {
+			...nodeFs,
+			openSync: (file, flags, mode) => {
+				if (flags === "r" && failures > 0) {
+					failures -= 1;
+					throw Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" });
+				}
+				return nodeFs.openSync(file, flags, mode);
+			},
+		};
+		const reopened = createAuditLog({ path, now, fs });
+		failures = 2;
+		expect(reopened.verify()).toMatchObject({ ok: true, records: 2 });
+		expect(failures).toBe(0);
+	});
+
+	test("a read that keeps failing transiently stops after a few attempts and fails verification", () => {
+		const { log, path, now } = filled(2);
+		log.close();
+		let attempts = 0;
+		let failing = false;
+		const fs: AuditFs = {
+			...nodeFs,
+			openSync: (file, flags, mode) => {
+				if (flags === "r" && failing) {
+					attempts += 1;
+					throw Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" });
+				}
+				return nodeFs.openSync(file, flags, mode);
+			},
+		};
+		const reopened = createAuditLog({ path, now, fs });
+		failing = true;
+		expect(reopened.verify()).toMatchObject({
+			ok: false,
+			brokenAt: 0,
+			reason: expect.stringContaining("cannot open: EMFILE"),
+		});
+		expect(attempts).toBe(3);
+	});
+
 	test("a broken file that cannot be quarantined fails at construction", () => {
 		const { log, path, now } = filled(2);
 		log.close();

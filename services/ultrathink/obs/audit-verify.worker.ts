@@ -22,7 +22,6 @@ self.onmessage = (event) => {
 			records: 0,
 			brokenAt: 0,
 			reason: `verifier failed: ${error instanceof Error ? error.message : String(error)}`,
-			io: true,
 		};
 	}
 	self.postMessage(reply);

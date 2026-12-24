@@ -240,6 +240,19 @@ describe("sweepStateDir", () => {
 		);
 	});
 
+	test("an old spec beside a record that is not a file is swept as an orphan", () => {
+		const stateDir = tmp();
+		const id = randomUUID();
+		mkdirSync(join(stateDir, "sessions", `${id}.json`), { recursive: true });
+		const spec = join(stateDir, "sessions", `${id}.xml`);
+		writeFileSync(spec, "<spec/>\n");
+		touch(spec, OLD);
+
+		sweepStateDir({ stateDir, ...RETENTION });
+
+		expect(existsSync(spec)).toBe(false);
+	});
+
 	test("retentionDays 0 is disabled and touches nothing", () => {
 		const stateDir = tmp();
 		const id = randomUUID();

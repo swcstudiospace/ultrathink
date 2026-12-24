@@ -576,52 +576,6 @@ describe("verifier failures", () => {
 		expect(alerts.map((alert) => alert.kind)).not.toContain("chain_broken");
 	});
 
-	test("a chain that could not be read is verifier_unavailable, and is read again on the next tick", async () => {
-		const h = harness();
-		h.world.disk = fp(120, 2_000);
-		h.world.outcome = { ok: false, records: 0, brokenAt: 0, reason: "cannot read: EIO", io: true };
-		await h.tickMany(2);
-		expect(h.alerts.map((alert) => [alert.kind, alert.severity])).toEqual([
-			["verifier_unavailable", "warn"],
-		]);
-		expect(h.world.scans).toBe(2);
-
-		// Without the I/O flag the same record number is a verdict: a pruned prefix that cannot be verified.
-		h.world.outcome = { ok: false, records: 0, brokenAt: 0, reason: "no valid frontier" };
-		await h.watch.tick();
-		expect(h.alerts.at(-1)).toMatchObject({ kind: "chain_broken", severity: "critical" });
-	});
-
-	test("a chain that stays unreadable escalates to critical once, and a read in between starts over", async () => {
-		const h = harness();
-		// The fingerprint matches the acknowledged one again after the first failure, as after the log's own write.
-		h.world.disk = fp(120, 2_000);
-		const unreadable: ScanReply = {
-			ok: false,
-			records: 0,
-			brokenAt: 0,
-			reason: "cannot read: EACCES",
-			io: true,
-		};
-		h.world.outcome = unreadable;
-		await h.watch.tick();
-		h.world.disk = fp(100, 1_000);
-		await h.tickMany(8);
-		h.world.outcome = { ok: true, records: 5, lastHash: HEAD_HASH };
-		await h.watch.tick();
-		expect(h.alerts.map((alert) => alert.severity)).toEqual(["warn"]);
-		expect(h.recovers()).toBe(1);
-
-		h.world.disk = fp(130, 3_000);
-		h.world.outcome = unreadable;
-		await h.tickMany(9);
-		expect(h.alerts.map((alert) => alert.severity)).toEqual(["warn", "warn"]);
-		await h.tickMany(5);
-		expect(h.alerts.slice(2).map((alert) => [alert.kind, alert.severity])).toEqual([
-			["chain_unreadable", "critical"],
-		]);
-	});
-
 	test("a verified break after a verifier failure is chain_broken at critical severity", async () => {
 		const alerts: WatchAlert[] = [];
 		let reply: "throw" | ScanReply = "throw";

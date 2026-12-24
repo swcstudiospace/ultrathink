@@ -830,8 +830,6 @@ bun services/ultrathink/obs/audit-cli.ts verify /var/lib/ultrathink/audit.jsonl 
 
 The watch ticks every `ULTRATHINK_AUDIT_WATCH_MS` (default 1000 ms). Each tick stats the file. If size, mtime and inode match the fingerprint the log wrote itself, nothing is scanned, so the service's own appends never alert. A different fingerprint triggers a full scan across the segments. A broken chain raises `chain_broken`. A disk head (seq, hash) that differs from the head the process acknowledged raises `head_mismatch`, as does a missing file while records exist. Every 60 ticks a full scan runs even when the stat matches. The scan runs in a worker thread, so it does not pause requests. A full scan due while another is still running is owed to the next tick that can start one. A scan that fails or does not answer within 120 seconds is logged as an error and gives no verdict; the next tick scans again.
 
-A chain that cannot be read is logged as `audit_verifier_unavailable` at warn level and read again on every tick. After 10 failed reads in a row it raises `chain_unreadable`, which is a tamper alert.
-
 **Limit.** An in-place edit that keeps size and mtime (for example `touch -r`) is caught by the 60-tick scan: up to 60 seconds at the default interval, not within 1 second. A rewrite made while the service is stopped has no acknowledged head to compare against, and the service accepts the file it finds at start. Only off-host pairs catch that (B5).
 
 A tamper alert is logged as `audit_tamper_detected` at error level, counted in `ultrathink_audit_tamper_alerts_total`, and sent to the sinks as an alert envelope. It is not appended to the chain, because the chain is what is broken. Each reason alerts once until it clears; `audit_tamper_cleared` is then logged.
