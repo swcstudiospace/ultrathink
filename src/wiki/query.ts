@@ -295,6 +295,74 @@ export function scorePage(page: WikiPageData, terms: readonly string[]): number 
 	return score;
 }
 
+/**
+ * Corpus-aware scoring: a term that appears in a large share of the
+ * wiki's pages (configuration, table, the) carries little signal, so it
+ * is weighted down; a term rare in the corpus is what makes a match a
+ * match. `strong` marks a module-path or covered-file hit.
+ */
+export function termWeights(
+	pages: readonly WikiPageData[],
+	terms: readonly string[],
+): Map<string, number> {
+	const weights = new Map<string, number>();
+	const commonBar = Math.max(2, Math.ceil(pages.length * 0.1));
+	for (const term of terms) {
+		let df = 0;
+		for (const page of pages) {
+			const hay = `${page.module} ${page.sources.join(" ")} ${page.body}`.toLowerCase();
+			if (hay.includes(term)) df++;
+		}
+		weights.set(term, df <= commonBar ? 1 : 0.25);
+	}
+	return weights;
+}
+
+export function scorePageWeighted(
+	page: WikiPageData,
+	terms: readonly string[],
+	weights: Map<string, number>,
+): { score: number; strong: boolean; matched: string[] } {
+	let score = 0;
+	let strong = false;
+	const matched: string[] = [];
+	const module = page.module.toLowerCase();
+	const body = page.body.toLowerCase();
+	for (const term of terms) {
+		const weight = weights.get(term) ?? 1;
+		const inModule = module.includes(term);
+		const inSources = page.sources.some((s) => s.toLowerCase().includes(term));
+		let hits = 0;
+		let at = body.indexOf(term);
+		while (at >= 0 && hits < 5) {
+			hits++;
+			at = body.indexOf(term, at + term.length);
+		}
+		if (inModule || inSources || hits > 0) matched.push(term);
+		if (inModule || inSources) strong = true;
+		score += weight * ((inModule ? 5 : 0) + (inSources ? 3 : 0) + hits);
+	}
+	return { score, strong, matched };
+}
+
+/** Terms rare enough in this corpus to discriminate: 1..5% of pages. */
+export function specificTerms(
+	pages: readonly WikiPageData[],
+	terms: readonly string[],
+): Set<string> {
+	const bar = Math.max(2, Math.ceil(pages.length * 0.05));
+	const out = new Set<string>();
+	for (const term of terms) {
+		let df = 0;
+		for (const page of pages) {
+			const hay = `${page.module} ${page.sources.join(" ")} ${page.body}`.toLowerCase();
+			if (hay.includes(term)) df++;
+		}
+		if (df >= 1 && df <= bar) out.add(term);
+	}
+	return out;
+}
+
 function summaryLine(body: string): string {
 	const line = body
 		.split("\n")
@@ -395,8 +463,9 @@ async function cmdSearch(ctx: Ctx): Promise<number> {
 	return withWiki(ctx, async (wiki) => {
 		const { args, env, print } = ctx;
 		const terms = topicTerms(args.rest.join(" "));
+		const weights = termWeights(wiki.pages, terms);
 		const scored = wiki.pages
-			.map((page) => ({ page, score: scorePage(page, terms) }))
+			.map((page) => ({ page, score: scorePageWeighted(page, terms, weights).score }))
 			.filter((entry) => entry.score > 0)
 			.sort((a, b) => b.score - a.score)
 			.slice(0, 10);
@@ -654,24 +723,37 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 			return 4;
 		}
 		const terms = topicTerms(topic);
-		const scored = wiki.pages
-			.map((page) => ({ page, score: scorePage(page, terms) }))
+		const weights = termWeights(wiki.pages, terms);
+		const specific = specificTerms(wiki.pages, terms);
+		const ranked = wiki.pages
+			.map((page) => ({ page, ...scorePageWeighted(page, terms, weights) }))
 			.filter((entry) => entry.score > 0)
-			.sort((a, b) => b.score - a.score)
-			.slice(0, args.maxPages);
-		if (scored.length === 0) {
+			.sort((a, b) => b.score - a.score);
+		// A consultation may only cite a page that matches on a term rare
+		// enough to discriminate, at a real score. Anything weaker is a
+		// miss: generic-word overlap (catalog, configuration) must never
+		// dress itself up as cited context.
+		const top = ranked[0];
+		const citable =
+			top !== undefined && top.score >= 5 && top.matched.some((term) => specific.has(term));
+		if (!citable) {
 			await emitWikiEvent(
 				{
 					kind: "miss",
 					repo: wiki.repo,
 					caller: args.caller,
-					detail: { command: "consult", reason: "no-match", topic: topic.slice(0, 200) },
+					detail: {
+						command: "consult",
+						reason: top === undefined ? "no-match" : "below-relevance-bar",
+						topic: topic.slice(0, 200),
+					},
 				},
 				env,
 			);
-			print(`openwiki-query: MISS — the ${wiki.repo} wiki has nothing on: ${topic}`);
+			print(`openwiki-query: MISS — the ${wiki.repo} wiki has nothing citable on: ${topic}`);
 			return 4;
 		}
+		const scored = ranked.slice(0, args.maxPages);
 		await emitWikiEvent(
 			{
 				kind: "hit",
