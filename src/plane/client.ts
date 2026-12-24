@@ -266,7 +266,8 @@ export function createPlaneClient(options: PlaneClientOptions): PlaneClient {
 			const reason = error instanceof Error ? error.message : String(error);
 			throw new PlaneApiError(safe(`${label}: no response (${reason})`));
 		}
-		if (!read.complete) throw new PlaneApiError(`${label}: response too large`, { permanent: true });
+		if (!read.complete)
+			throw new PlaneApiError(`${label}: response too large`, { permanent: true });
 		const raw = read.text;
 		let body: unknown = raw;
 		try {
