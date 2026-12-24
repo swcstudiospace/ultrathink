@@ -42,7 +42,7 @@ export function useHome(): string {
 	return home;
 }
 
-export function mount() {
+export function mount(entry: typeof tokenOpt = tokenOpt) {
 	const handlers = new Map<string, Handler>();
 	const tools = new Map<string, Tool>();
 	const commands = new Map<string, Command>();
@@ -62,7 +62,7 @@ export function mount() {
 		},
 		events: { emit() {} },
 	};
-	tokenOpt(pi as unknown as Parameters<typeof tokenOpt>[0]);
+	entry(pi as unknown as Parameters<typeof tokenOpt>[0]);
 	return { handlers, tools, commands, events };
 }
 

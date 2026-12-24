@@ -3,6 +3,7 @@
  * Event payloads are translated in, replacements are translated back to the shapes omp applies
  * (`{ content: [...] }` for a tool result, `{ input }` for a tool call, `{ systemPrompt }` for the prompt).
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -173,28 +174,48 @@ type Env = Readonly<Record<string, string | undefined>>;
 /** omp's profile name syntax: no separators, so a profile cannot leave `profiles/`. */
 const PROFILE_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
-/** The environment this process was started with. omp merges a project's `.env` into `process.env` later, never into this. Empty where procfs is unavailable. */
-function readLaunchEnv(): Env {
+/**
+ * The environment this process was started with. omp merges a project's `.env` into `process.env` later,
+ * never into this. Without procfs (macOS) `ps` prints it unquoted, so only the variables detection reads
+ * are kept, each when its current value is there; empty when neither source is readable.
+ */
+export function readLaunchEnv(environPath = "/proc/self/environ"): Env {
 	const env: Record<string, string> = {};
 	try {
-		for (const entry of readFileSync("/proc/self/environ", "utf8").split("\0")) {
+		for (const entry of readFileSync(environPath, "utf8").split("\0")) {
 			const separator = entry.indexOf("=");
 			if (separator > 0) env[entry.slice(0, separator)] = entry.slice(separator + 1);
 		}
+		return env;
 	} catch {
-		// no override can be verified, so a set one is refused
+		// no procfs
+	}
+	try {
+		const printed = execFileSync("/bin/ps", ["eww", "-o", "command=", "-p", String(process.pid)], {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+			timeout: 2000,
+		});
+		const line = ` ${printed.trimEnd()} `;
+		for (const name of ["HOME", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR"]) {
+			const value = process.env[name];
+			if (value && line.includes(` ${name}=${value} `)) env[name] = value;
+		}
+	} catch {
+		// nothing can be verified, so a set variable is refused
 	}
 	return env;
 }
 
 /**
  * True when `rtk.ts` is in the user-level extensions directory omp resolves (profile, PI_CONFIG_DIR,
- * PI_CODING_AGENT_DIR). A project's extension never counts, and a directory override counts only when
- * omp was started with it, so a checkout's `.env` cannot point detection at its own files.
+ * PI_CODING_AGENT_DIR). A project's extension never counts, and HOME or a directory override counts only
+ * when omp was started with it, so a checkout's `.env` cannot point detection at its own files.
  */
 function rtkExtensionInstalled(launch: Env): boolean {
 	try {
-		const { OMP_PROFILE, PI_PROFILE, PI_CONFIG_DIR, PI_CODING_AGENT_DIR } = process.env;
+		const { HOME, OMP_PROFILE, PI_PROFILE, PI_CONFIG_DIR, PI_CODING_AGENT_DIR } = process.env;
+		if (HOME && HOME !== launch.HOME) return false;
 		const requested = (OMP_PROFILE ?? PI_PROFILE)?.trim();
 		const profile = requested === "default" ? undefined : requested;
 		if (profile && !PROFILE_NAME.test(profile)) return false;

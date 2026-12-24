@@ -2,7 +2,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { setGraphifyBinForTests } from "./graph.ts";
-import { ompCoreDeps } from "./host/omp.ts";
+import { createTokenOpt } from "./core.ts";
+import { createOmpHost, ompCoreDeps, readLaunchEnv } from "./host/omp.ts";
 import {
 	cleanups,
 	drainCleanups,
@@ -594,7 +595,10 @@ describe("rtk-prefixed commands and the omp rtk extension", () => {
 		writeFileSync(join(...dir, "extensions", "rtk.ts"), "export {};\n");
 	};
 	const call = (cwd: string, command: string, toolName = "bash") =>
-		mount().handlers.get("tool_call")?.({ toolName, cwd, input: { command } });
+		mount((pi) =>
+			// The scratch HOME stands in for the one omp was started with.
+			createTokenOpt(createOmpHost(pi), ompCoreDeps({ HOME: process.env.HOME })),
+		).handlers.get("tool_call")?.({ toolName, cwd, input: { command } });
 
 	test("blocked without the extension, left to omp's approval once the user installs it", async () => {
 		const home = useHome();
@@ -637,7 +641,7 @@ describe("rtk-prefixed commands and the omp rtk extension", () => {
 		install(custom);
 		useEnv("PI_CODING_AGENT_DIR", custom);
 		const installed = (launch: Record<string, string>) =>
-			ompCoreDeps(launch).rtkExtensionInstalled?.();
+			ompCoreDeps({ HOME: home, ...launch }).rtkExtensionInstalled?.();
 		// Set only in process.env, as a project `.env` would: refused even beside a real user install.
 		install(home, ".omp", "agent");
 		expect(installed({})).toBe(false);
@@ -648,13 +652,46 @@ describe("rtk-prefixed commands and the omp rtk extension", () => {
 		install(home, ".other", "agent");
 		expect(installed({})).toBe(false);
 		expect(installed({ PI_CONFIG_DIR: ".other" })).toBe(true);
+		// omp joins PI_CONFIG_DIR under home even when it is absolute, so detection does too.
+		useEnv("PI_CONFIG_DIR", "/abs");
+		install(home, "abs", "agent");
+		expect(installed({ PI_CONFIG_DIR: "/abs" })).toBe(true);
 	});
+
+	test("a HOME omp was not started with, as a project `.env` would set, is refused", () => {
+		const home = useHome();
+		install(home, ".omp", "agent");
+		const installed = (launch: Record<string, string>) =>
+			ompCoreDeps(launch).rtkExtensionInstalled?.();
+		expect(installed({})).toBe(false);
+		expect(installed({ HOME: "/elsewhere" })).toBe(false);
+		expect(installed({ HOME: home })).toBe(true);
+	});
+
+	test.skipIf(process.platform === "win32")(
+		"without procfs the launch environment comes from ps, not from later process.env writes",
+		() => {
+			const script = `
+				import { readLaunchEnv } from ${JSON.stringify(join(import.meta.dir, "host", "omp.ts"))};
+				process.env.PI_CONFIG_DIR = "injected-later";
+				console.log(JSON.stringify(readLaunchEnv("/nonexistent")));
+			`;
+			const child = Bun.spawnSync([process.execPath, "-e", script], {
+				env: { HOME: "/home/a b", PI_CODING_AGENT_DIR: "/custom/agent" },
+			});
+			expect(JSON.parse(child.stdout.toString())).toEqual({
+				HOME: "/home/a b",
+				PI_CODING_AGENT_DIR: "/custom/agent",
+			});
+			expect(readLaunchEnv().PATH).toBeDefined();
+		},
+	);
 
 	test("a named profile reads its own extensions, never the default profile's", () => {
 		const home = useHome();
 		install(home, ".omp", "agent");
 		useEnv("OMP_PROFILE", "work");
-		const installed = () => ompCoreDeps({}).rtkExtensionInstalled?.();
+		const installed = () => ompCoreDeps({ HOME: home }).rtkExtensionInstalled?.();
 		expect(installed()).toBe(false);
 		install(home, ".omp", "profiles", "work", "agent");
 		expect(installed()).toBe(true);
