@@ -281,6 +281,7 @@ export function createOmpOpenRouterCompleter(opts: OmpOpenRouterCompleterOptions
 					cwd: opts.cwd,
 					timeoutMs,
 					env: childEnv,
+					exactEnv: true,
 				});
 			} catch (error) {
 				throw new Error(

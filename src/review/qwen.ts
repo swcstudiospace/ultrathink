@@ -254,6 +254,7 @@ export function createQwenCompleter(opts: QwenCompleterOptions = {}): MuseComple
 					cwd: opts.cwd,
 					timeoutMs,
 					env,
+					exactEnv: true,
 					stdin: buildMusePrompt(system, user),
 				});
 			} catch (error) {
