@@ -11,11 +11,16 @@
  *
  * Atomicity mirrors `syncKb` in `./lifecycle.ts`: the build assembles a
  * sibling temp DB and swaps it into place; any failure deletes the temp DB
- * and leaves the existing index byte-untouched (last-known-good). A
- * `<dbPath>.lock` file (O_EXCL) serializes builders. Embed failures propagate
+ * and leaves the existing index byte-untouched (last-known-good). An
+ * exclusive SQLite transaction on a guard file serializes builders. Embed failures propagate
  * as the client's typed errors, never converted or swallowed.
  */
-import { Database, type SQLQueryBindings, type Statement } from "bun:sqlite";
+import {
+	Database,
+	constants as sqliteConstants,
+	type SQLQueryBindings,
+	type Statement,
+} from "bun:sqlite";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -36,7 +41,6 @@ import {
 	statSync,
 	type Stats,
 	writeFileSync,
-	writeSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { EmbedClient } from "./embed.ts";
@@ -2009,6 +2013,115 @@ export interface BuildUnifiedIndexResult {
 }
 
 /**
+ * One guard per index directory, so builds of any index in it take turns: a
+ * guard per index would leave one behind for every scratch index a generation
+ * builds. It is never deleted, as unlinking it would let two builders lock two
+ * different files.
+ */
+const GUARD_FILE = ".index-build.guard";
+
+/** Best-effort lock content: who holds it, or "" when there is no plain file to read. */
+function readLockHolder(lockPath: string): string {
+	let fd: number | undefined;
+	try {
+		// A symlink is not our note, and its target must not reach errors or logs.
+		if (!lstatSync(lockPath).isFile()) return "";
+		// The path can be swapped after that check: open without following a
+		// symlink or waiting on a pipe, then check the file actually opened.
+		fd = openSync(
+			lockPath,
+			constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+		);
+		if (!fstatSync(fd).isFile()) return "";
+		return readFileSync(fd, "utf8").trim().replace(/\s+/g, " ").slice(0, 200);
+	} catch {
+		return "";
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+}
+
+/**
+ * Takes the build lock for `dbPath` and returns its release.
+ *
+ * The lock is an exclusive SQLite transaction on a guard file beside the index.
+ * The kernel drops it when its process dies, so a killed build never blocks the
+ * next one and nothing has to guess whether a holder is still alive.
+ * `<dbPath>.lock` only names the holder, for operators and skip messages: one
+ * found while the guard is free was left behind, and is replaced. A live holder
+ * throws `CodeIndexLockError`.
+ */
+function takeBuildLock(dbPath: string, holder: string): () => void {
+	const lockPath = `${dbPath}.lock`;
+	const guardPath = join(dirname(dbPath), GUARD_FILE);
+	// SQLite follows symlinks: a planted one would lock some other file.
+	if (lstatSync(guardPath, { throwIfNoEntry: false })?.isFile() === false) {
+		throw new Error(`ultrathink-kb: index guard ${guardPath} is not a regular file; remove it`);
+	}
+	let guard: Database | undefined;
+	try {
+		// NOFOLLOW covers a symlink planted after the check above. SQLite applies
+		// it to every component, so the directory is resolved first.
+		guard = new Database(
+			join(repoRealpathSync(dirname(dbPath)), GUARD_FILE),
+			sqliteConstants.SQLITE_OPEN_READWRITE |
+				sqliteConstants.SQLITE_OPEN_CREATE |
+				sqliteConstants.SQLITE_OPEN_NOFOLLOW,
+		);
+		guard.exec("PRAGMA busy_timeout = 0");
+		// A new file is in the rollback journal, where this takes the file lock at
+		// once; the kill test in code-index.test.ts depends on it.
+		guard.exec("BEGIN EXCLUSIVE");
+	} catch (error) {
+		guard?.close();
+		const code = error instanceof Error && "code" in error ? String(error.code) : "";
+		// Extended codes (SQLITE_BUSY_RECOVERY and so on) are a held lock too.
+		if (code.startsWith("SQLITE_BUSY")) {
+			throw new CodeIndexLockError(lockPath, readLockHolder(lockPath));
+		}
+		throw new Error(
+			`ultrathink-kb: cannot lock index guard ${guardPath}: ${error instanceof Error ? error.message : String(error)}`,
+			{ cause: error },
+		);
+	}
+	if (existsSync(lockPath)) {
+		process.stderr.write(
+			`ultrathink-kb: replacing leftover index lock ${lockPath} (${readLockHolder(lockPath) || "no holder recorded"})\n`,
+		);
+	}
+	let recorded = false;
+	try {
+		// Remove first, then create exclusively: never write through a symlink.
+		rmSync(lockPath, { force: true });
+		writeFileSync(lockPath, `${holder}\n`, { flag: "wx" });
+		recorded = true;
+	} catch (error) {
+		// The note is for people; the guard is already held.
+		process.stderr.write(
+			`ultrathink-kb: could not record the index lock holder at ${lockPath}: ${error instanceof Error ? error.message : String(error)}\n`,
+		);
+	}
+	return () => {
+		try {
+			// Only our own note: anything else at that path is not ours to remove.
+			if (recorded) rmSync(lockPath, { force: true });
+		} catch (error) {
+			// Release runs in a finally: a note left behind must not fail the build or hide its error.
+			process.stderr.write(
+				`ultrathink-kb: could not remove the index lock holder at ${lockPath}: ${error instanceof Error ? error.message : String(error)}\n`,
+			);
+		} finally {
+			try {
+				// close() may defer, so end the transaction that holds the lock first.
+				guard.exec("ROLLBACK");
+			} finally {
+				guard.close();
+			}
+		}
+	};
+}
+
+/**
  * Builds the unified index: walks, chunks, embeds via the 182 client, and
  * swaps one sqlite DB into place. Budget overruns throw `OverBudgetError`
  * naming the reason; embed failures propagate typed; either way the temp DB
@@ -2060,30 +2173,8 @@ export async function buildUnifiedIndex(
 	const pid = deps.pid ?? process.pid;
 
 	mkdirSync(dirname(dbPath), { recursive: true });
-	const lockPath = `${dbPath}.lock`;
-	let lockFd: number;
+	const releaseBuildLock = takeBuildLock(dbPath, `pid=${pid} startedAt=${now().toISOString()}`);
 	try {
-		lockFd = openSync(lockPath, "wx");
-	} catch (error) {
-		const errnoCode = error instanceof Error && "code" in error ? error.code : undefined;
-		if (errnoCode === "EEXIST") {
-			let holder = "";
-			try {
-				holder = readFileSync(lockPath, "utf8").trim().replace(/\s+/g, " ");
-			} catch {
-				holder = "";
-			}
-			throw new CodeIndexLockError(lockPath, holder.slice(0, 200));
-		}
-		throw error;
-	}
-	try {
-		try {
-			writeSync(lockFd, `pid=${pid} startedAt=${now().toISOString()}\n`);
-		} catch {
-			// Lock is held regardless; holder info is best-effort.
-		}
-
 		const tmpDb = `${dbPath}.tmp-${pid}`;
 		const oldDb = `${dbPath}.old`;
 		try {
@@ -2761,12 +2852,7 @@ export async function buildUnifiedIndex(
 			throw error;
 		}
 	} finally {
-		try {
-			closeSync(lockFd);
-		} catch {
-			// Already closed; still try to unlink below.
-		}
-		rmSync(lockPath, { force: true });
+		releaseBuildLock();
 	}
 }
 
