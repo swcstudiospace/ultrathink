@@ -23,6 +23,18 @@ Pages follow directories. A directory too big for one page gets a page per
 sizeable subdirectory, and a file too big for one page is split across several;
 nothing is cut off.
 
+## Reviews
+
+With `ULTRATHINK_WIKI_CONTEXT=on`, the CI reviewer gets the pages written from
+the files a pull request changes: at most 6, each cut at 6,000 characters, after
+the diff and fenced as untrusted data. They are read from the `openwiki` branch
+on origin, never from the pull request's tree. The verdict comment names the
+pages given, or says why none were. A missing branch or a failed read leaves the
+review as it was. A file added by the pull request has no page yet.
+
+The review job runs the driver pinned in `.github/workflows/muse-review.yml`, so
+this takes effect only once that pin includes it.
+
 ## Cost and limits
 
 Pages are written by the pinned Muse CLI on the subscription in the
