@@ -578,7 +578,9 @@ if (import.meta.main) {
 				if (typeof record.runtimeId !== "string") throw new Error("not a phase-loop record");
 				if (!byRuntime.has(record.runtimeId)) byRuntime.set(record.runtimeId, record);
 			} catch (error) {
-				console.error(`${name}: skipped (${error instanceof Error ? error.message : String(error)})`);
+				console.error(
+					`${name}: skipped (${error instanceof Error ? error.message : String(error)})`,
+				);
 			}
 		}
 	}
