@@ -22,7 +22,7 @@ import {
 	type SessionRecord,
 	withLastLock,
 } from "../claude/state.ts";
-import { applyAnswers } from "../hitl/answers.ts";
+import { applyAnswers, UNVERIFIED_ANSWERS_NOTICE } from "../hitl/answers.ts";
 import { injectClarificationsXml } from "../hitl/format.ts";
 import type { Clarification } from "../hitl/types.ts";
 
@@ -59,7 +59,14 @@ export function recordAnswers(
 	now = Date.now(),
 	lock?: LockOptions,
 	lastLock?: LastLockOptions,
-): { matched: Clarification[]; unknownIds: string[]; list: Clarification[]; warning?: string } {
+): {
+	matched: Clarification[];
+	unknownIds: string[];
+	list: Clarification[];
+	warning?: string;
+	/** Set when nothing was recorded because the record's seal does not verify. */
+	refused?: string;
+} {
 	return withFileLock(
 		statePath,
 		() => {
@@ -77,6 +84,12 @@ export function recordAnswers(
 				else byQuestion[key] = value;
 			}
 			if (unknownIds.length > 0) return { matched: [], unknownIds, list: existing };
+			const stem = stemOfPath(statePath);
+			const anchorKey = anchorKeyForStateDir(dirname(dirname(statePath)));
+			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
+			// An unverified record under a key is left as it is (parity with hooks/answers.ts).
+			if (!verified && anchorKey !== null)
+				return { matched: [], unknownIds, list: existing, refused: UNVERIFIED_ANSWERS_NOTICE };
 			const { list, matched } = applyAnswers(
 				existing,
 				undefined,
@@ -84,19 +97,14 @@ export function recordAnswers(
 				now,
 			);
 			const xmlPath = statePath.replace(/\.json$/, ".xml");
-			const stem = stemOfPath(statePath);
-			const anchorKey = anchorKeyForStateDir(dirname(dirname(statePath)));
-			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
-			// The seal does not cover the companion file, so a record about to be resealed never takes its content.
-			const currentXml =
-				!verified && existsSync(xmlPath) ? readFileSync(xmlPath, "utf8") : record.result.xml;
-			const xml = injectClarificationsXml(currentXml, list).trimEnd();
+			// The seal does not cover the companion file, so its content is never taken.
+			const xml = injectClarificationsXml(record.result.xml, list).trimEnd();
 			const next: SessionRecord = {
 				...record,
 				result: { ...record.result, xml },
 				clarifications: list,
 			};
-			// Re-stamp only over a record that verified; anything else is written unsealed.
+			// Re-stamp over a record that verified; with no key it is written unsealed.
 			if (verified) next.originSeal = sealForRecordWithKey(anchorKey, next, stem);
 			else delete next.originSeal;
 			writeFileAtomic(statePath, `${JSON.stringify(next, null, 2)}\n`);

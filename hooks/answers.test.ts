@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureAnchorKey, sessionsLexical, withOriginSeal } from "../src/claude/origin-seal.ts";
-import { readSession, sessionPath, type SessionRecord, writeSession } from "../src/claude/state.ts";
+import { sessionPath, type SessionRecord, writeSession } from "../src/claude/state.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-test("answering keeps the spec and earlier answers of a record whose seal no longer verifies", async () => {
+test("answering leaves a record whose seal no longer verifies untouched and says why", async () => {
 	const root = mkdtempSync(join(tmpdir(), "ut-answers-"));
 	dirs.push(root);
 	const stateDir = join(root, "state");
@@ -47,6 +47,11 @@ test("answering keeps the spec and earlier answers of a record whose seal no lon
 		],
 	});
 
+	const statePath = sessionPath(stateDir, "s1");
+	const before = readFileSync(statePath, "utf8");
+	const xmlPath = statePath.replace(/\.json$/, ".xml");
+	writeFileSync(xmlPath, "<KEPT/>\n");
+
 	const proc = Bun.spawn([process.execPath, join(import.meta.dir, "answers.ts")], {
 		cwd: root,
 		env: { PATH: process.env.PATH, HOME: root, ULTRATHINK_STATE_DIR: stateDir },
@@ -58,15 +63,13 @@ test("answering keeps the spec and earlier answers of a record whose seal no lon
 				tool_response: { answers: { "Which database?": "Postgres" } },
 			}),
 		),
-		stdout: "ignore",
+		stdout: "pipe",
 		stderr: "ignore",
 	});
+	const printed = await new Response(proc.stdout).text();
 	expect(await proc.exited).toBe(0);
 
-	const xml = readFileSync(sessionPath(stateDir, "s1").replace(/\.json$/, ".xml"), "utf8");
-	expect(xml).toContain("tracked scope");
-	expect(xml).toContain("Postgres");
-	const saved = readSession(stateDir, "s1");
-	expect(saved?.clarifications?.map((c) => c.answer)).toEqual(["none", "Postgres"]);
-	expect(saved?.originSeal).toBeUndefined();
+	expect(printed).toContain("answers not recorded");
+	expect(readFileSync(statePath, "utf8")).toBe(before);
+	expect(readFileSync(xmlPath, "utf8")).toBe("<KEPT/>\n");
 });

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { resealVerified, stemOfPath } from "../claude/origin-seal.ts";
 import { createInterface } from "node:readline";
 import { claudeConfigPaths, loadConfig, type UltrathinkConfig, userConfigPath } from "../config.ts";
 import {
@@ -388,7 +389,8 @@ async function trackComplete(args: string[], seams: CliSeams): Promise<number> {
 				return undefined;
 			}
 			const xml = injectTrackingXml(current.result.xml, plan, tracking);
-			return { ...current, tracking, result: { ...current.result, xml } };
+			const next = { ...current, tracking, result: { ...current.result, xml } };
+			return resealVerified(current, next, stemOfPath(statePath), dirname(dirname(statePath)));
 		},
 		(next) => next.result.xml,
 	);

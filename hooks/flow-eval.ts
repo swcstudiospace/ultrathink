@@ -76,8 +76,10 @@ export async function evaluateFlowHook(input: HookInput, deps: FlowHookDeps): Pr
 	// A shell tool answers with an object: score what the command printed, not the JSON around it.
 	const shell = input.tool_response as { stdout?: unknown; stderr?: unknown } | null | undefined;
 	const output =
-		typeof shell?.stdout === "string" && typeof shell.stderr === "string"
-			? [shell.stdout, shell.stderr].filter(Boolean).join("\n")
+		typeof shell?.stdout === "string" || typeof shell?.stderr === "string"
+			? [shell.stdout, shell.stderr]
+					.filter((v): v is string => typeof v === "string" && v !== "")
+					.join("\n")
 			: responseText(input.tool_response);
 	const subject = `${input.session_id ?? "unknown"}:${command}`;
 	const logPath = join(deps.stateDir, "flow-decisions.jsonl");

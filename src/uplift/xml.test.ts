@@ -262,6 +262,13 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(checked.ok).toBe(true);
 	});
 
+	test("a self-closing root mention does not hide the complete root after it", () => {
+		const root = `<BUILD_PROMPT>${FULL_CHILDREN}</BUILD_PROMPT>`;
+		const checked = checkUpliftXml(`Reply with <BUILD_PROMPT/>.\n${root}`, "o");
+		expect(checked).toEqual(checkUpliftXml(root, "o"));
+		expect(checked.ok).toBe(true);
+	});
+
 	test("a cut-off root holding a complete nested root stays unclosed_root", () => {
 		const reply = `<BUILD_PROMPT><CONTEXT>c</CONTEXT><BUILD_PROMPT>${FULL_CHILDREN}</BUILD_PROMPT>`;
 		expect(checkUpliftXml(reply, "o")).toEqual({ ok: false, reason: "unclosed_root" });

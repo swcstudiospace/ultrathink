@@ -1614,16 +1614,19 @@ describe("grok-bot answers", () => {
 		expect(saved.result.xml).toContain("JSON lines");
 		expect(saved.result.xml).not.toContain("PLANTED");
 
-		// A spec changed without re-stamping is kept, and the stale seal is dropped.
-		writeFileSync(
-			statePath,
-			JSON.stringify({ ...saved, result: { ...saved.result, xml: "<TRACKED/>" } }),
-		);
-		writeFileSync(xmlPath, "<TRACKED/>\n");
-		recordAnswers(statePath, parseAnswersInput({ q1: "JSONL" }));
-		const unverified = JSON.parse(readFileSync(statePath, "utf8")) as SessionRecord;
-		expect(unverified.originSeal).toBeUndefined();
-		expect(unverified.result.xml).toContain("<TRACKED/>");
+		// Tracking rows rewrite the spec; a verified record stays verified, so later answers still record.
+		recordRefs(statePath, {});
+		expect(recordAnswers(statePath, parseAnswersInput({ q1: "CSV" })).refused).toBeUndefined();
+
+		// A spec changed without re-stamping is left exactly as it is.
+		const edited = JSON.stringify({ ...saved, result: { ...saved.result, xml: "<EDITED/>" } });
+		writeFileSync(statePath, edited);
+		writeFileSync(xmlPath, "<PLANTED/>\n");
+		const outcome = recordAnswers(statePath, parseAnswersInput({ q1: "JSONL" }));
+		expect(outcome.refused).toContain("answers not recorded");
+		expect(outcome.matched).toEqual([]);
+		expect(readFileSync(statePath, "utf8")).toBe(edited);
+		expect(readFileSync(xmlPath, "utf8")).toBe("<PLANTED/>\n");
 	}, 30000);
 
 	test("folds Ming's replies into the clarifications, the spec and later prompts", async () => {

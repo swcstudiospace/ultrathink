@@ -21,6 +21,7 @@ import {
 	applyAnswers,
 	type AskUserQuestionInput,
 	type AskUserQuestionResponse,
+	UNVERIFIED_ANSWERS_NOTICE,
 } from "../src/hitl/answers.ts";
 import { injectClarificationsXml } from "../src/hitl/format.ts";
 import type { Clarification } from "../src/hitl/types.ts";
@@ -45,6 +46,7 @@ async function main(): Promise<void> {
 
 	const stateDir = defaultStateDir();
 	let matched: Clarification[] = [];
+	let refused = false;
 	// One locked read-apply-write, so a concurrent writer of this session record (ship, kickoff marks) is not overwritten.
 	// The XML is resolved from the record path the update reads and writes, under the same lock, so the pair never splits.
 	const updated = updateSession(
@@ -54,6 +56,13 @@ async function main(): Promise<void> {
 			const xmlPath = recordPath.replace(/\.json$/, ".xml");
 			const stem = stemOfPath(recordPath);
 			const anchorKey = anchorKeyForStateDir(stateDir);
+			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
+			// With a key (or a corrupt one) an unverified record is left exactly as it is: pruning would
+			// destroy the spec, and folding answers in would carry unverified content forward.
+			if (!verified && anchorKey !== null) {
+				refused = true;
+				return undefined;
+			}
 			const existing: Clarification[] = Array.isArray(record.clarifications)
 				? record.clarifications
 				: [];
@@ -66,10 +75,8 @@ async function main(): Promise<void> {
 			writeFileAtomic(xmlPath, `${xml}\n`);
 			const next = { ...record, result: { ...record.result, xml }, clarifications: applied.list };
 			// F-7: clarifications are MAC-covered, so re-stamp over the new
-			// answers only when the prior seal verifies. An unverified record keeps
-			// its plan and earlier answers and is written unsealed: dropping them
-			// would protect no seal and only destroy the spec.
-			if (!verifyOriginSealWithKey(anchorKey, record, stem)) {
+			// answers. With no key there is nothing to stamp: written unsealed.
+			if (!verified) {
 				const { originSeal: _droppedSeal, ...preserved } = record;
 				return { ...preserved, result: next.result, clarifications: applied.list };
 			}
@@ -78,14 +85,13 @@ async function main(): Promise<void> {
 		},
 		HOOK_LOCK,
 	); // a hook entrypoint in its own process: wait up to 15 s, then the logged unlocked fallback
-	if (!updated) return;
 
-	if (matched.length > 0) {
-		await Bun.write(
-			Bun.stdout,
-			`${JSON.stringify({ systemMessage: `HITL · ${matched.length} answer(s) recorded` })}\n`,
-		);
-	}
+	const message = refused
+		? `HITL · ${UNVERIFIED_ANSWERS_NOTICE}`
+		: updated && matched.length > 0
+			? `HITL · ${matched.length} answer(s) recorded`
+			: undefined;
+	if (message) await Bun.write(Bun.stdout, `${JSON.stringify({ systemMessage: message })}\n`);
 }
 
 installChildReaper({ signals: true });

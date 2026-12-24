@@ -14,6 +14,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+	ensureAnchorKey,
+	sessionsLexical,
+	verifyOriginSeal,
+	withOriginSeal,
+} from "../claude/origin-seal.ts";
 import type { SessionRecord } from "../claude/state.ts";
 import { resolveOpenRouterKey } from "../decisions/gate.ts";
 import { appendAttempts, writeShip } from "../ship/state.ts";
@@ -205,6 +211,17 @@ describe("track complete", () => {
 		expect(stderr).toContain("--state");
 		expect(readFileSync(path, "utf8")).toBe(JSON.stringify(record));
 		expect(existsSync(join(stateDir, "sessions", "s1.xml"))).toBe(false);
+	}, 60_000);
+
+	test("a sealed record stays verified once the tracking rows are written into its spec", async () => {
+		const path = session(undefined, { linear: { team: "Acme" } });
+		const stateDir = join(root, "state");
+		ensureAnchorKey(sessionsLexical(stateDir), false);
+		writeFileSync(path, JSON.stringify(withOriginSeal(record, "s1", stateDir)));
+		await inProcess(path, async () => ({ ...refsFor("n1"), status: "complete" }));
+		const saved = JSON.parse(readFileSync(path, "utf8")) as SessionRecord;
+		expect(saved.result.xml).not.toBe(record.result.xml);
+		expect(verifyOriginSeal(saved, "s1", stateDir)).toBe(true);
 	}, 60_000);
 
 	test("no linear.team or notion.dataSourceUrl exits 0 and names the config file and notion init", async () => {
