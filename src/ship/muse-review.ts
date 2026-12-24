@@ -9,7 +9,12 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MUSE_OAUTH_TOKEN_ENV, parseMuseJsonl, resolveMuseOAuthToken } from "../muse/complete.ts";
+import {
+	buildMuseChildEnv,
+	MUSE_OAUTH_TOKEN_ENV,
+	parseMuseJsonl,
+	resolveMuseOAuthToken,
+} from "../muse/complete.ts";
 import { redactSecrets } from "../redact.ts";
 import {
 	baseBranch,
@@ -172,9 +177,12 @@ export async function reviewWithMuse(input: {
 				promptFile,
 			],
 			{
-				cwd: input.cwd,
+				// The scratch dir, so the PR tree's project config never loads with the token.
+				cwd: dir,
 				timeoutMs: input.timeoutMs,
-				env: { ULTRATHINK_CHILD: "1", [MUSE_OAUTH_TOKEN_ENV]: token },
+				// Allowlisted: a reviewer of an untrusted diff gets none of this process's secrets.
+				env: { ...buildMuseChildEnv(process.env), [MUSE_OAUTH_TOKEN_ENV]: token },
+				exactEnv: true,
 			},
 		);
 	} finally {
