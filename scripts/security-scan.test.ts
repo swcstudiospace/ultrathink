@@ -164,10 +164,17 @@ describe("security-scan gates on a hostile pull request checkout", () => {
 					}
 
 					let gated = false;
-					for (const step of jobs[job]?.steps ?? []) {
-						if (step.run?.includes("git worktree add")) {
+					const steps = jobs[job]?.steps ?? [];
+					// The trusted copy is made after every install, so no install can touch it.
+					const trustedCopy = steps.findIndex((step) => step.run?.includes("git worktree add"));
+					expect(trustedCopy).toBeGreaterThanOrEqual(0);
+					expect(steps.slice(trustedCopy).some((step) => step.run?.includes(" install "))).toBe(
+						false,
+					);
+					for (const [index, step] of steps.entries()) {
+						if (index === trustedCopy) {
 							symlinkSync(REPO_ROOT, join(runnerTemp, "trusted-main"));
-						} else if (step.run?.includes("bun")) {
+						} else if (step.run?.startsWith("bun ")) {
 							const cwd = join(checkout, step["working-directory"] ?? ".");
 							const result = await sh(step.run, cwd, env);
 							expect(result.code, result.output).toBe(0);

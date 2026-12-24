@@ -39,7 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A repository can no longer run code inside ultrathink through a `bunfig.toml` `preload` or a `BUN_OPTIONS` preload in its `.env`: `bin/run-bun`, which starts every hook and CLI, and the Windows connector launch ignore both files, on Bun 1.2.x too.
 - The GitHub App host no longer dispatches the review workflow, which holds your secrets, for pull requests from forks.
-- The GitHub App host refuses unsigned webhook bodies before parsing them and bodies over 25 MB before reading them whole. A request with no signature is not read at all, and past 100 MB of bodies held at once a delivery is answered 503.
+- The GitHub App host refuses unsigned webhook bodies before parsing them and bodies over 25 MB before reading them whole. A request with no signature is not read at all, and past 100 MB of bodies still arriving the oldest one is answered 503.
 - The dependency audit, license policy and secret scan gates ignore the pull request's `.env` and `bunfig.toml`, and their installs run no package scripts.
 
 ## [1.21.2] - 2026-11-08

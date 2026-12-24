@@ -135,6 +135,33 @@ describe("createWebhookHandler", () => {
 		}
 	});
 
+	test("a lookup that names no head is a failed dispatch, not a fork", async () => {
+		const handle = createWebhookHandler({
+			secret: SECRET,
+			log: () => {
+				// reason: the failure line is asserted elsewhere
+			},
+			dispatch: createGithubDispatch({
+				token: async () => "t",
+				fetch: (async () => Response.json({ head: {} })) as unknown as typeof fetch,
+			}),
+		});
+		expect((await handle(post(opened, "pull_request"))).status).toBe(502);
+	});
+
+	test("the signature is verified over the received bytes, valid UTF-8 or not", async () => {
+		const body = Buffer.concat([Buffer.from('{"zen":"'), Buffer.from([0xff]), Buffer.from('"}')]);
+		const signature = `sha256=${createHmac("sha256", SECRET).update(body).digest("hex")}`;
+		const response = await createHostFetch(handler([]))(
+			new Request("http://host/webhooks/github", {
+				method: "POST",
+				headers: { "x-hub-signature-256": signature, "x-github-event": "ping" },
+				body,
+			}),
+		);
+		expect(response.status).toBe(200);
+	});
+
 	test("a same-repository pull request is dispatched once per delivery, whatever the name's case", async () => {
 		const github = fakeGithub("Acme/App");
 		const handle = createWebhookHandler({
@@ -183,7 +210,10 @@ describe("createHostFetch", () => {
 			headers: signature ? { "x-hub-signature-256": signature } : {},
 			body,
 		});
-	const echo = async (request: { body: string }) => ({ status: 200, body: request.body });
+	const echo = async (request: { body: string | Buffer }) => ({
+		status: 200,
+		body: String(request.body),
+	});
 
 	test("an unsigned delivery is answered without reading its body", async () => {
 		const request = delivery("unread");
@@ -192,28 +222,39 @@ describe("createHostFetch", () => {
 		expect(request.bodyUsed).toBe(false);
 	});
 
-	test("refuses deliveries past the total held, and accepts them again once it is released", async () => {
+	test("a body over the cap is refused and its upload cancelled", async () => {
+		let cancelled = false;
+		const endless = new ReadableStream({
+			pull: (controller) => controller.enqueue(new Uint8Array(8)),
+			cancel: () => {
+				cancelled = true;
+			},
+		});
+		const host = createHostFetch(echo, { body: 10, buffered: 100 });
+		expect((await host(delivery(endless, "sha256=x"))).status).toBe(413);
+		expect(cancelled).toBe(true);
+	});
+
+	test("past the total held, the oldest slow body is dropped and a new delivery is served", async () => {
 		const host = createHostFetch(echo, { body: 8, buffered: 10 });
 		// With no read-ahead, the second pull means the host took the first chunk and wants more.
 		const taken = Promise.withResolvers<void>();
-		const release = Promise.withResolvers<void>();
 		let pulls = 0;
 		const slow = new ReadableStream(
 			{
 				async pull(controller) {
 					if (pulls++ === 0) return controller.enqueue(new Uint8Array(8));
 					taken.resolve();
-					await release.promise;
-					controller.close();
+					await Promise.withResolvers<never>().promise; // no more bytes ever arrive
 				},
 			},
 			{ highWaterMark: 0 },
 		);
 		const first = host(delivery(slow, "sha256=x"));
 		await taken.promise;
-		expect((await host(delivery("abc", "sha256=x"))).status).toBe(503);
-		release.resolve();
-		expect((await first).status).toBe(200);
+		expect((await host(delivery("abc", "sha256=x"))).status).toBe(200);
+		expect((await first).status).toBe(503);
+		// Nothing of either is still counted.
 		expect((await host(delivery("abcdefgh", "sha256=x"))).status).toBe(200);
 	});
 });
@@ -240,7 +281,7 @@ describe("createGithubDispatch", () => {
 		);
 		expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({
 			ref: "main",
-			inputs: { pr_number: "7", head_ref: "feat/current" },
+			inputs: { pr_number: "7", head_ref: "feat/current", head_sha: "def" },
 		});
 	});
 });

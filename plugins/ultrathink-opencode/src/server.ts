@@ -156,6 +156,8 @@ export default Plugin.define({
 
 		// The creation is cached, not the caller, so calls that arrive while a server starts share it.
 		let caller: Promise<McpCaller> | undefined;
+		// Disposal is final: a later call must not start a server that nothing would stop.
+		let disposed = false;
 		const startCaller = (): Promise<McpCaller> => {
 			const starting =
 				target.kind === "remote" ? createRemoteCaller(target.url) : createLocalCaller(target.command, target.cwd);
@@ -173,6 +175,7 @@ export default Plugin.define({
 				// A closed server is dropped once, by the first call that sees it.
 				if (caller === cached) caller = undefined;
 			}
+			if (disposed) throw new Error("the ultrathink plugin is disposed");
 			caller ??= startCaller();
 			return caller;
 		};
@@ -257,6 +260,7 @@ export default Plugin.define({
 		});
 
 		return async () => {
+			disposed = true;
 			await hookRegistration.dispose();
 			// Not awaited: a server still starting is disposed once it is up.
 			void caller?.then(

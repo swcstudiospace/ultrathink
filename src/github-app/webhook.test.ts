@@ -192,7 +192,7 @@ describe("review target and dispatch", () => {
 				headSha: "abc123",
 				headRef: "feat/x",
 			}).inputs,
-		).toEqual({ pr_number: "7", head_ref: "feat/x" });
+		).toEqual({ pr_number: "7", head_ref: "feat/x", head_sha: "abc123" });
 	});
 });
 

@@ -1515,7 +1515,7 @@ async function defaultRunMcp(repoRoot: string, args: string[]): Promise<number> 
 	// The working directory may be a project whose bunfig.toml preloads code.
 	const cli = join(repoRoot, "src/mcp/cli.ts");
 	const isolate = ["--no-env-file", `--env-file=${devNull}`, `--config=${devNull}`];
-	const proc = Bun.spawn(["bun", ...isolate, cli, ...args], {
+	const proc = Bun.spawn([process.execPath, ...isolate, cli, ...args], {
 		stdin: "inherit",
 		stdout: "inherit",
 		stderr: "inherit",

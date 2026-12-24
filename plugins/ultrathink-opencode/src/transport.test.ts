@@ -217,6 +217,21 @@ process.stdin.on("data", (chunk) => {
 		expect((await mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" })).result).toBe("last words");
 	}, 10_000);
 
+	test("a failed write closes the server and says so", async () => {
+		const mcp = StdioMcp.launch([process.execPath, "-e", "process.stdin.resume()"]);
+		// The pipe itself cannot be made to throw on demand, so the child is stood in for.
+		const holder = mcp as unknown as { child: { stdin: unknown; kill(): void } };
+		const real = holder.child;
+		const write = () => {
+			throw new Error("EPIPE");
+		};
+		holder.child = { stdin: { write }, kill: () => real.kill() };
+		await expect(mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" })).rejects.toThrow(
+			/could not be written to: EPIPE/,
+		);
+		expect(mcp.running).toBe(false);
+	}, 10_000);
+
 	test("a server that leaves a request unanswered is killed, closed and its late reply dropped", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "ultrathink-hung-"));
 		const pidFile = join(dir, "pid");

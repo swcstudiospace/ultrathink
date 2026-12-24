@@ -173,7 +173,15 @@ export class StdioMcp {
 			this.shutdown(new Error(`MCP stdio server did not answer ${payload.method} within ${this.timeoutMs} ms`));
 		}, this.timeoutMs);
 		try {
-			stdin.write(`${JSON.stringify(payload)}\n`);
+			try {
+				stdin.write(`${JSON.stringify(payload)}\n`);
+			} catch (error) {
+				this.shutdown(
+					new Error(
+						`MCP stdio server could not be written to: ${error instanceof Error ? error.message : String(error)}`,
+					),
+				);
+			}
 			return await promise;
 		} finally {
 			clearTimeout(timer);

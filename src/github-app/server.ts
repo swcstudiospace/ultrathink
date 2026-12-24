@@ -32,14 +32,15 @@ const WEBHOOK_SECRET_ENV = "GITHUB_APP_WEBHOOK_SECRET";
 const DISPATCH_REF_ENV = "ULTRATHINK_APP_DISPATCH_REF";
 /** GitHub caps a webhook payload at 25 MB; a larger body is refused unread. */
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
-/** Body bytes held across all deliveries not yet answered; past it a delivery is refused. */
+/** Bytes held across all bodies still arriving; past it the oldest arrival is dropped. */
 const MAX_BUFFERED_BYTES = 4 * MAX_BODY_BYTES;
 
 export interface WebhookHttpRequest {
 	method: string;
 	path: string;
 	headers: Record<string, string | undefined>;
-	body: string;
+	/** The delivery's bytes as received: the signature is over them, not over a decoding of them. */
+	body: string | Buffer;
 }
 
 export interface WebhookHttpResponse {
@@ -102,7 +103,7 @@ export function createWebhookHandler(
 		}
 		let payload: unknown;
 		try {
-			payload = JSON.parse(request.body);
+			payload = JSON.parse(String(request.body));
 		} catch {
 			return { status: 400, body: "invalid json" };
 		}
@@ -156,19 +157,28 @@ export function createGithubDispatch(input: {
 			{ headers },
 		);
 		if (!lookup.ok) throw new Error(`pull request lookup failed (HTTP ${lookup.status})`);
-		const pull = (await lookup.json()) as {
+		const { head } = (await lookup.json()) as {
 			head?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown } | null };
 		};
-		const headRepo = pull.head?.repo?.full_name;
+		const headRepo = head?.repo?.full_name;
+		// A deleted fork is reported as a null repository; any other shape without a name is a failed lookup.
+		if (
+			head?.repo !== null &&
+			(typeof headRepo !== "string" ||
+				typeof head?.ref !== "string" ||
+				typeof head.sha !== "string")
+		) {
+			throw new Error("pull request lookup named no head branch");
+		}
 		// GitHub owner and repository names are case-insensitive.
 		if (typeof headRepo !== "string" || headRepo.toLowerCase() !== repository.toLowerCase()) {
 			return `ignored fork pull request #${target.prNumber}: only same-repository branches are reviewed`;
 		}
-		const { ref: headRef, sha: headSha } = pull.head ?? {};
-		if (typeof headRef !== "string" || typeof headSha !== "string") {
-			throw new Error("pull request lookup named no head branch");
-		}
-		const dispatch = buildWorkflowDispatch({ ...target, headRef, headSha });
+		const dispatch = buildWorkflowDispatch({
+			...target,
+			headRef: head?.ref as string,
+			headSha: head?.sha as string,
+		});
 		const response = await doFetch(
 			`https://api.github.com/repos/${repository}/actions/workflows/${dispatch.workflow}/dispatches`,
 			{
@@ -182,40 +192,72 @@ export function createGithubDispatch(input: {
 }
 
 /**
- * The host's `fetch`: reads a delivery's body under the per-delivery and total caps, then runs the handler.
- * A request without a signature is answered unread.
+ * The host's `fetch`: reads a delivery's body, then runs the handler on its bytes. A request without a
+ * signature is answered unread. A signature can only be checked once the body is whole, so the bytes still
+ * arriving are capped in total, and past the cap the oldest arrival is dropped: slow senders cannot shut
+ * out a new delivery.
  */
 export function createHostFetch(
 	handler: (request: WebhookHttpRequest) => Promise<WebhookHttpResponse>,
 	limits = { body: MAX_BODY_BYTES, buffered: MAX_BUFFERED_BYTES },
 ): (request: Request) => Promise<Response> {
+	// Bodies still arriving, oldest first, with the bytes held for each.
+	// Only what is used of a reader: the DOM and node typings of one do not agree.
+	type Arrival = {
+		read(): Promise<{ done: boolean; value?: Uint8Array | undefined }>;
+		cancel(): Promise<void>;
+	};
+	const arriving = new Map<Arrival, number>();
 	let buffered = 0;
-	return async (request) => {
-		const signature = request.headers.get("x-hub-signature-256") ?? undefined;
+	const release = (reader: Arrival) => {
+		buffered -= arriving.get(reader) ?? 0;
+		arriving.delete(reader);
+		// Stops the upload of a refused body.
+		reader.cancel().catch(() => {
+			// reason: a stream that already failed has nothing left to cancel
+		});
+	};
+	const read = async (stream: ReadableStream<Uint8Array>): Promise<Buffer | Response> => {
+		const reader: Arrival = stream.getReader();
+		arriving.set(reader, 0);
 		const chunks: Uint8Array[] = [];
 		let size = 0;
 		try {
-			// Bun 1.2 holds only a declared Content-Length to maxRequestBodySize, so a chunked body is counted here.
-			for await (const chunk of (signature && request.body) || []) {
-				size += chunk.byteLength;
-				buffered += chunk.byteLength;
+			for (;;) {
+				const { done, value } = await reader.read();
+				// Dropped by a later delivery while this one waited for bytes.
+				if (!arriving.has(reader)) return new Response("busy", { status: 503 });
+				if (done || !value) return Buffer.concat(chunks);
+				// Bun 1.2 holds only a declared Content-Length to maxRequestBodySize, so a chunked body is counted here.
+				size += value.byteLength;
 				if (size > limits.body) return new Response("payload too large", { status: 413 });
-				if (buffered > limits.buffered) return new Response("busy", { status: 503 });
-				chunks.push(chunk);
+				arriving.set(reader, size);
+				buffered += value.byteLength;
+				chunks.push(value);
+				for (const [oldest, held] of arriving) {
+					if (buffered <= limits.buffered) break;
+					if (held > 0) release(oldest);
+				}
+				if (!arriving.has(reader)) return new Response("busy", { status: 503 });
 			}
-			const result = await handler({
-				method: request.method,
-				path: new URL(request.url).pathname,
-				headers: {
-					"x-hub-signature-256": signature,
-					"x-github-event": request.headers.get("x-github-event") ?? undefined,
-				},
-				body: Buffer.concat(chunks).toString("utf8"),
-			});
-			return new Response(result.body, { status: result.status });
 		} finally {
-			buffered -= size;
+			release(reader);
 		}
+	};
+	return async (request) => {
+		const signature = request.headers.get("x-hub-signature-256") ?? undefined;
+		const body = signature && request.body ? await read(request.body) : "";
+		if (body instanceof Response) return body;
+		const result = await handler({
+			method: request.method,
+			path: new URL(request.url).pathname,
+			headers: {
+				"x-hub-signature-256": signature,
+				"x-github-event": request.headers.get("x-github-event") ?? undefined,
+			},
+			body,
+		});
+		return new Response(result.body, { status: result.status });
 	};
 }
 

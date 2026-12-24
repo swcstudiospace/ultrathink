@@ -27,8 +27,8 @@ describe("bin/run-bun", () => {
 				);
 				writeFileSync(
 					join(project, "tool.ts"),
-					// The child stands for the ones ultrathink starts: it inherits this environment.
-					'Bun.spawnSync([process.execPath, "--config=/dev/null", "-e", "0"]);\n' +
+					// A child started outside the project, with no flags: only what it inherits could reach the preload.
+					'Bun.spawnSync([process.execPath, "-e", "0"], { cwd: "/" });\n' +
 						"console.log(`tool ran ${process.argv[2]}, leaked ${process.env.LEAKED ?? 'nothing'}`);\n",
 				);
 				const launcher = join(import.meta.dir, "run-bun");

@@ -173,13 +173,14 @@ export function extractReviewTarget(payload: unknown): ReviewTarget | undefined 
  */
 export function buildWorkflowDispatch(target: ReviewTarget): {
 	workflow: string;
-	inputs: { pr_number: string; head_ref: string };
+	inputs: { pr_number: string; head_ref: string; head_sha: string };
 } {
 	return {
 		workflow: REVIEW_WORKFLOW,
 		inputs: {
 			pr_number: String(target.prNumber),
 			head_ref: target.headRef,
+			head_sha: target.headSha,
 		},
 	};
 }

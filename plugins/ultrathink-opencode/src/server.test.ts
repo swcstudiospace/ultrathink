@@ -90,6 +90,22 @@ describe("local MCP mode", () => {
 		}
 	}, 30_000);
 
+	test("a call after disposal starts no server", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "ultrathink-opencode-disposed-"));
+		const stub = join(dir, "stub.mjs");
+		const pids = join(dir, "pids");
+		writeFileSync(stub, STUB);
+		const { status, dispose } = await setupLocal([process.execPath, stub, pids]);
+		try {
+			await dispose();
+			await expect(status({})).rejects.toThrow(/disposed/);
+			// Only the server that listed the tools.
+			expect(readFileSync(pids, "utf8").trim().split("\n")).toHaveLength(1);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}, 30_000);
+
 	test("concurrent calls share one server, and a crashed server is replaced on the next call", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "ultrathink-opencode-server-"));
 		const stub = join(dir, "stub.mjs");
