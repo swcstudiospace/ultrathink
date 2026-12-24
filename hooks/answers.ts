@@ -52,81 +52,28 @@ async function main(): Promise<void> {
 		input.session_id,
 		(record, recordPath) => {
 			const xmlPath = recordPath.replace(/\.json$/, ".xml");
-			const stem0 = stemOfPath(recordPath);
-			const anchorKey0 = anchorKeyForStateDir(stateDir);
-			// F-5/F-8: uniform strip-detection - unverified in a key-present dir
-			// (or present-invalid seal) prunes: prior clarifications/XML are not
-			// carried into a fresh seal; only answers to live questions are.
-			// F-55: a seal-absent record in a key-present/corrupt-key dir is
-			// indistinguishable from a stripped seal and prunes; only a
-			// seal-absent record with no key (null) carries, unsealed.
-			const prunePrior = !verifyOriginSealWithKey(anchorKey0, record, stem0) && anchorKey0 !== null;
-			const existing: Clarification[] = prunePrior
-				? []
-				: Array.isArray(record.clarifications)
-					? record.clarifications
-					: [];
+			const stem = stemOfPath(recordPath);
+			const anchorKey = anchorKeyForStateDir(stateDir);
+			const existing: Clarification[] = Array.isArray(record.clarifications)
+				? record.clarifications
+				: [];
 			const applied = applyAnswers(existing, input.tool_input, input.tool_response, Date.now());
 			matched = applied.matched;
 			// F-11: the seal covers result.xml in the JSON record, not the
 			// unauthenticated companion file; never carry companion content
 			// into a resealed record. The companion is written back below.
-			const currentXml = prunePrior ? "" : (record.result?.xml ?? "");
-			const xml = injectClarificationsXml(currentXml, applied.list).trimEnd();
+			const xml = injectClarificationsXml(record.result?.xml ?? "", applied.list).trimEnd();
 			writeFileAtomic(xmlPath, `${xml}\n`);
 			const next = { ...record, result: { ...record.result, xml }, clarifications: applied.list };
 			// F-7: clarifications are MAC-covered, so re-stamp over the new
-			// answers only when the prior seal verifies; otherwise write unsealed.
-			const stem = stemOfPath(recordPath);
-			// F-7/F-8: reuse the single key captured for prunePrior above, so a
-			// key appearing between the prune check and the stamp cannot turn a
-			// seal-absent+key-present tampered prior into a legacy stamp.
-			const anchorKey = anchorKey0;
+			// answers only when the prior seal verifies. An unverified record keeps
+			// its plan and earlier answers and is written unsealed: dropping them
+			// would protect no seal and only destroy the spec.
 			if (!verifyOriginSealWithKey(anchorKey, record, stem)) {
-				// F-4/F-7: only a present-but-invalid seal is tampered; a
-				// seal-absent legacy record carries and is stamped with the
-				// captured key (honestly unsealed when no key exists).
-				// F-8: key-present stripped = tampered (prunePrior above), not legacy.
-				const tampered = prunePrior;
-				if (!tampered) {
-					// Seal-absent legacy record with no key: carries unsealed.
-					// (With a key this branch is unreachable: prunePrior above
-					// is true exactly then, so no fresh seal is ever stamped
-					// over an unverified prior.)
-					const { originSeal: _seal, ...rest } = next;
-					return rest;
-				}
-				// F-8: rebuild from a trusted template, never spread the
-				// tampered record: attacker-planted top-level fields
-				// beside the known stripped ones must not survive.
-				// F-7: stamp the rebuilt template (built only from the
-				// trusted live answers and dropped tampered fields) when a
-				// key is present, exactly like the fresh-record path above;
-				// left unsealed it would satisfy prunePrior again next time
-				// (unverified && keyPresent) and discard this answer's
-				// clarifications/XML on every subsequent answer.
-				// F-8: identity/timestamp come from the live hook input and
-				// clock, never the tampered record; never stamp an
-				// unverified prior - write honestly unsealed like omp/state.
-				// F-9: preserve the unverified original fields (with only
-				// the live answers folded in) stripped of any seal, instead
-				// of pruning to a minimal template and stamping a fresh
-				// verifying seal over it - that silently destroyed
-				// plan/ship/result provenance with no tamper evidence.
-				const { originSeal: _droppedSeal, ...preserved } = record as typeof next;
-				return {
-					...preserved,
-					result: { ...(record.result ?? {}), xml },
-					clarifications: applied.list,
-				} as unknown as typeof next;
+				const { originSeal: _droppedSeal, ...preserved } = record;
+				return { ...preserved, result: next.result, clarifications: applied.list };
 			}
-			const seal = verifyOriginSealWithKey(anchorKey, record, stem)
-				? sealForRecordWithKey(anchorKey, next, stem)
-				: undefined;
-			if (seal === undefined) {
-				const { originSeal: _seal, ...rest } = next;
-				return rest;
-			}
+			const seal = sealForRecordWithKey(anchorKey, next, stem);
 			return { ...next, originSeal: seal };
 		},
 		HOOK_LOCK,
