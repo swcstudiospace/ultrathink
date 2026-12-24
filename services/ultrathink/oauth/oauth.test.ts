@@ -1984,20 +1984,24 @@ describe("OAuth state file", () => {
 		expect(savedKeys(h, "tokens")).toEqual([]);
 	});
 
-	test("hourly refresh rotation does not accumulate spent tokens", async () => {
-		const h = await makeHarness();
-		const clientId = await registered(h);
-		let current = await grant(h, clientId);
-		for (let i = 0; i < 50; i += 1) {
-			h.clock.now += HOUR_MS;
-			current = await rotate(h, clientId, current.refresh);
-		}
-		expect(savedKeys(h, "tokens").length).toBeLessThanOrEqual(3);
-		h.clock.now += 5 * 60 * 1000 + 1;
-		// Registration prunes and writes the store.
+	test("a grant keeps a bounded number of spent refresh tokens, dropping the oldest", async () => {
+		const first = await makeHarness();
+		const clientId = await registered(first);
+		const tokens = await grant(first, clientId);
+		const state = JSON.parse(readFileSync(first.statePath, "utf8")) as {
+			tokens: Record<string, { kind: string; used: boolean }>;
+		};
+		const live = Object.values(state.tokens).find((record) => record.kind === "refresh");
+		const spent = Array.from({ length: 720 }, (_, i) => [`spent-${i}`, { ...live, used: true }]);
+		state.tokens = { ...Object.fromEntries(spent), ...state.tokens };
+		writeFileSync(first.statePath, JSON.stringify(state));
+		const h = await makeHarness({}, first);
+		await rotate(h, clientId, tokens.refresh);
+		// Registration writes the store.
 		await registered(h);
-		expect(savedKeys(h, "tokens")).toHaveLength(2);
-		expect(h.oauth.verifyAccessToken(current.access)).toBe(true);
+		const kept = savedKeys(h, "tokens").filter((key) => key.startsWith("spent-"));
+		expect(kept).toHaveLength(719);
+		expect(kept).not.toContain("spent-0");
 	});
 
 	for (const [label, content] of [
@@ -2657,5 +2661,81 @@ describe("OAuth consent under load and in request bodies", () => {
 		expect((await bodyOf(response)).error).toBe("invalid_client_metadata");
 		// 64 KiB would be read whole; the 8 KiB cap stops the read after a few chunks.
 		expect(pulled).toBeLessThan(64);
+	});
+});
+
+describe("token lifecycle regressions", () => {
+	test("a spent refresh token revokes the grant long after it was rotated", async () => {
+		const events: string[] = [];
+		const h = await makeHarness({ audit: (event) => events.push(event) });
+		const clientId = await registered(h);
+		const tokens = await grant(h, clientId);
+		const rotated = await tokenCall(h, {
+			grant_type: "refresh_token",
+			refresh_token: tokens.refresh,
+			client_id: clientId,
+		});
+		expect(rotated.status).toBe(200);
+		const access = (await bodyOf(rotated)).access_token;
+		if (typeof access !== "string") throw new Error("token response has no access token");
+		h.clock.now += 6 * 60 * 1000;
+		const otherClientId = await registered(h);
+		// Neither a made-up token nor the spent one named by another client touches the grant.
+		for (const [refresh_token, client_id] of [
+			[`${tokens.refresh}x`, clientId],
+			[tokens.refresh, otherClientId],
+		] as const) {
+			const refused = await tokenCall(h, {
+				grant_type: "refresh_token",
+				refresh_token,
+				client_id,
+			});
+			expect(refused.status).toBe(400);
+		}
+		expect(h.oauth.verifyAccessToken(access)).toBe(true);
+		const replayed = await tokenCall(h, {
+			grant_type: "refresh_token",
+			refresh_token: tokens.refresh,
+			client_id: clientId,
+		});
+		expect(replayed.status).toBe(400);
+		expect(h.oauth.verifyAccessToken(access)).toBe(false);
+		expect(events).toContain("refresh_reuse_detected");
+	});
+
+	test("a retried revocation succeeds only once the revocation is on disk", async () => {
+		const h = await makeHarness();
+		const clientId = await registered(h);
+		const tokens = await grant(h, clientId);
+		chmodSync(h.dir, 0o500);
+		try {
+			await expect(revokeCall(h, { token: tokens.refresh })).rejects.toThrow();
+			// The grant is gone from memory, but the retry must not report success while the file still holds it.
+			await expect(revokeCall(h, { token: tokens.refresh })).rejects.toThrow();
+		} finally {
+			chmodSync(h.dir, 0o700);
+		}
+		expect((await revokeCall(h, { token: tokens.refresh })).status).toBe(200);
+		const reopened = await makeHarness({}, h);
+		expect(reopened.oauth.verifyAccessToken(tokens.access)).toBe(false);
+	});
+
+	test("the consent page for an IPv6 loopback client allows the redirect by scheme", async () => {
+		const redirect = "http://[::1]:8080/cb";
+		const h = await makeHarness();
+		const clientId = await registered(h, { redirect_uris: [redirect] });
+		const consent = await authorizeCall(h, clientId, pkcePair().challenge, {
+			redirect_uri: redirect,
+		});
+		expect(consent.status).toBe(200);
+		expect(formAction(consent)).toBe("'self' http:");
+
+		const tls = await makeHarness({ redirectOrigins: ["https://[::1]:8443"] });
+		const secure = "https://[::1]:8443/cb";
+		const tlsClient = await registered(tls, { redirect_uris: [secure] });
+		const tlsConsent = await authorizeCall(tls, tlsClient, pkcePair().challenge, {
+			redirect_uri: secure,
+		});
+		expect(formAction(tlsConsent)).toBe("'self' https:");
 	});
 });
