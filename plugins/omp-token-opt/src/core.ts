@@ -1475,8 +1475,20 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	function beginSession(event: SessionStartEvent): void {
 		prefixHash = null;
 		toolsHash = null;
-		// Drop only this session's dedupe set (F-9): switching back to an earlier session keeps its own.
-		seenResults.delete(sessionIdOf(event));
+		// Drop this session's dedupe set, keyed as repeatPointer keys it: by the active
+		// (ledger snapshot) session before the switch and by the target after it (F-2).
+		// An event with no parseable id cannot name its set, so drop every set, as the
+		// old clear() did; a parseable id drops target + previously active.
+		const parseable =
+			typeof event.sessionId === "string" && isValidSessionId(event.sessionId);
+		if (!parseable) seenResults.clear();
+		else {
+			seenResults.delete(sessionIdOf(event));
+			seenResults.delete(activeSession());
+		}
+		// Provenance is per-session: an earlier session's emission must not make a
+		// later foreign/replayed read_span result skip processing here (F-3).
+		ownSpanEmissions.clear();
 		skimArchive.clear();
 		budget = openBudget();
 		try {
@@ -1852,7 +1864,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			.update(hashText ?? text)
 			.digest("hex");
 		if (!seen.has(hash)) {
-			seen.add(hash);
+			// Small generic results are never recorded (F-8): recording them would fill
+			// the bounded set and evict hashes of large results. read_span (hashText)
+			// keeps recording at any size for loop protection.
+			if (hashText !== undefined || text.length > DEDUPE_MIN_CHARS) seen.add(hash);
 			return null;
 		}
 		if (text.length <= DEDUPE_MIN_CHARS && hashText === undefined) return null;
@@ -2129,6 +2144,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	host.on("sessionCompact", () => {
 		// Only the active session lost results from context (F-9); other sessions keep their sets.
 		seenResults.delete(activeSession());
+		// Compaction also ends emission provenance: a replayed span after compaction is
+		// new context and must be processed (and booked), not silently skipped (F-3).
+		ownSpanEmissions.clear();
 	});
 
 	host.on("turnStart", () => {

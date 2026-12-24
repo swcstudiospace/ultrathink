@@ -103,8 +103,13 @@ function sessionIdFrom(event: unknown, ctx: unknown): string | undefined {
 		// F-7: only explicit session-id spellings count. A bare `id` is accepted solely directly
 		// under an explicit session object (session/newSession) - never under result/target/branch,
 		// whose ids are tool/entry ids and must not trigger a spurious sessionStart wipe.
-		const pushFields = (obj: unknown, allowBareId = false) => {
-			if (!obj || typeof obj !== "object") return;
+		// F-5: host session objects commonly back-reference themselves
+		// (session.sessionManager.session ...). Guard with a visited set and a
+		// depth limit so a cyclic event/ctx cannot overflow the stack here.
+		const visited = new Set<object>();
+		const pushFields = (obj: unknown, allowBareId = false, depth = 0) => {
+			if (!obj || typeof obj !== "object" || depth > 4 || visited.has(obj as object)) return;
+			visited.add(obj as object);
 			const rec = obj as Record<string, unknown>;
 			for (const key of [
 				"sessionId",
@@ -119,7 +124,7 @@ function sessionIdFrom(event: unknown, ctx: unknown): string | undefined {
 				if (key in rec) candidates.push(rec[key]);
 			}
 			for (const key of ["session", "newSession"]) {
-				if (key in rec) pushFields(rec[key], true);
+				if (key in rec) pushFields(rec[key], true, depth + 1);
 			}
 		};
 		pushFields(event);
@@ -204,24 +209,40 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 	// F-7: a branch may fire before sessionCompact/sessionStart registration; queue it and replay.
 	let pendingBranch: { sessionId?: string } | null = null;
 	let branchRegistered = false;
+	// Whether compactHandler already ran for the queued id-branch (F-4): an
+	// id-branch arriving before sessionStart registration must clear dedupe via
+	// compactHandler at once, not only when sessionStart later flushes it.
+	let pendingCompactDone = false;
 	const dispatchBranch = (sessionId?: string) => {
 		if (sessionId !== undefined) {
-			if (startHandler) startHandler({ sessionId });
-			else pendingBranch = { sessionId };
+			if (compactHandler) {
+				compactHandler();
+				pendingCompactDone = true;
+			}
+			if (startHandler) {
+				pendingBranch = null;
+				pendingCompactDone = false;
+				startHandler({ sessionId });
+			} else pendingBranch = { sessionId };
 		} else if (compactHandler) compactHandler();
 		else pendingBranch = {};
 	};
-	// F-8: replay whichever half of a queued branch the newly registered handler can take,
+	// F-8/F-4: replay whichever half of a queued branch the newly registered handler can take,
 	// in either registration order. An id-branch clears dedupe via compactHandler when only
-	// it is registered, and is kept for the later sessionStart replay.
+	// it is registered (at dispatch or at flush), and is kept for the later sessionStart replay.
 	const flushPendingBranch = () => {
 		if (pendingBranch === null) return;
 		if (pendingBranch.sessionId !== undefined) {
+			if (!pendingCompactDone && compactHandler) {
+				compactHandler();
+				pendingCompactDone = true;
+			}
 			if (startHandler) {
 				const { sessionId } = pendingBranch;
 				pendingBranch = null;
+				pendingCompactDone = false;
 				startHandler({ sessionId });
-			} else if (compactHandler) compactHandler();
+			}
 		} else if (compactHandler) {
 			pendingBranch = null;
 			compactHandler();

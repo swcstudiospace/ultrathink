@@ -57,13 +57,20 @@ describe("shrinkToolText", () => {
 			expect(out.saved).toBe(0);
 		});
 
-		test.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53])(
+		test.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53])(
 			"invalid cap %p falls back to the default",
 			(cap) => {
 				const text = varied(300);
 				expect(shrinkToolText(text, cap)).toEqual(shrinkToolText(text));
 			},
 		);
+
+		test("fractional cap floors instead of falling back (F-7)", () => {
+			const text = varied(300);
+			const out = shrinkToolText(text, 500.9);
+			expect(out.text.length).toBeLessThanOrEqual(500);
+			expect(out.text).toContain("… omitted");
+		});
 	});
 
 	test("isolate-heavy text stays within cap at head and tail cuts (F-1)", () => {
@@ -114,6 +121,18 @@ describe("shrinkToolText", () => {
 		expect(headTail(text, -1)).toBe("");
 		expect(headTail(text, 5)).toBe("xxxxx");
 		expect(headTail(text, 5).length).toBeLessThanOrEqual(5);
+	});
+
+	test("headTail floors fractional caps and keeps a marker below the full-marker length (F-7)", () => {
+		const text = "x".repeat(10000);
+		const fractional = headTail(text, 100.9);
+		expect(fractional.length).toBeLessThanOrEqual(100);
+		expect(fractional).toContain("… omitted");
+		// Cap 20 is below the full marker (23 chars for a 5-digit count) but fits the compact one.
+		const small = headTail(text, 20);
+		expect(small.length).toBeLessThanOrEqual(20);
+		expect(small).toContain("… omitted");
+		expect(headTail(text, 0.5)).toBe("");
 	});
 
 	test("headTail output never exceeds cap for marker-sized caps (F-2)", () => {

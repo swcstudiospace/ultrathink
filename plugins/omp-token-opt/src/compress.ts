@@ -148,12 +148,29 @@ function collapseDuplicateLines(text: string): string {
 }
 
 export function headTail(text: string, cap: number): string {
-	// F-4: a non-positive or tiny cap must never emit the marker on top of the cap.
-	const safeCap = Number.isSafeInteger(cap) && cap > 0 ? cap : 0;
+	// F-4/F-7: a non-positive cap returns ""; a fractional cap (e.g. capNow-derived)
+	// floors to a usable bound instead of being rejected as non-integer.
+	const safeCap =
+		typeof cap === "number" && Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 0;
 	if (safeCap === 0) return "";
 	if (text.length <= safeCap) return text;
-	const markerLen = `\n… omitted ${text.length} chars …\n`.length;
-	if (safeCap < markerLen) return text.slice(0, safeCap);
+	// Marker tiers (F-7): full marker when it fits; below its length, a compact
+	// marker keeping the omitted count (then the word) inside the cap, so a small
+	// cap still gets a bounded head/tail with a marker instead of a silent cut.
+	// Only a cap too small for even the shortest marker falls back to a plain slice.
+	let markerTier: 0 | 1 | 2 = 0;
+	let markerLen = `\n… omitted ${text.length} chars …\n`.length;
+	if (safeCap < markerLen) {
+		const compactLen = `\n… omitted ${text.length} …\n`.length;
+		const tinyLen = `\n… ${text.length} …\n`.length;
+		if (safeCap >= compactLen) {
+			markerLen = compactLen;
+			markerTier = 1;
+		} else if (safeCap >= tinyLen) {
+			markerLen = tinyLen;
+			markerTier = 2;
+		} else return text.slice(0, safeCap);
+	}
 	// The marker is part of the cap (F-2): head+tail get only what remains after it.
 	// markerLen is sized with the full text length, an upper bound on the omitted digit count.
 	const payload = safeCap - markerLen;
@@ -311,12 +328,22 @@ export function headTail(text: string, cap: number): string {
 	// not counted as omitted; only chars neither retained side covered are.
 	const tailRetained = Math.max(0, tailInfo.retainedInput - tailOpeners.length);
 	const omitted = Math.max(0, text.length - headInfo.retainedInput - tailRetained);
-	return `${headInfo.text}\n… omitted ${omitted} chars …\n${tailInfo.text}`;
+	const marker =
+		markerTier === 0
+			? `\n… omitted ${omitted} chars …\n`
+			: markerTier === 1
+				? `\n… omitted ${omitted} …\n`
+				: `\n… ${omitted} …\n`;
+	return `${headInfo.text}${marker}${tailInfo.text}`;
 }
 
 /** Shrink tool text. Never throws. saved === baseline - current, or the original text. */
 export function shrinkToolText(text: string, cap: number = DEFAULT_CAP): ShrinkResult {
-	const limit = Number.isSafeInteger(cap) && cap > 0 ? cap : DEFAULT_CAP;
+	// F-7: fractional caps floor to a usable bound; only non-finite, non-positive or
+	// beyond-safe-integer caps fall back to the default.
+	const floored = typeof cap === "number" && Number.isFinite(cap) ? Math.floor(cap) : 0;
+	const limit =
+		floored > 0 && floored <= Number.MAX_SAFE_INTEGER ? floored : DEFAULT_CAP;
 	try {
 		if (typeof text !== "string" || text.length === 0) return unchanged("");
 		// A tighter session-budget cap must also apply to results shorter than NOOP_UNDER.

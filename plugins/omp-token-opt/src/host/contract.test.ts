@@ -253,4 +253,38 @@ describe("omp binding", () => {
 		handlers.get("session_branch")?.({ sessionId: "sess-branched" }, {});
 		expect(await span()).toBe("token-opt: path not in skim archive");
 	});
+
+	test("cyclic session objects do not overflow, and a branch before sessionStart clears via compact (F-4/F-5)", () => {
+		const handlers = new Map<string, NativeHandler>();
+		const pi = {
+			setLabel() {},
+			zod: { object: (shape: Record<string, unknown>) => shape, string: () => "string" },
+			registerTool() {},
+			registerCommand() {},
+			on(event: string, handler: NativeHandler) {
+				handlers.set(event, handler);
+			},
+			events: { emit() {} },
+		};
+		const host = createOmpHost(pi as unknown as PiLike);
+		let compactCalls = 0;
+		const starts: unknown[] = [];
+		host.on("sessionCompact", () => {
+			compactCalls += 1;
+		});
+		// Id-branch while only compact is registered: dedupe clears now, start replays later.
+		handlers.get("session_branch")?.({ sessionId: "sess-branch" }, {});
+		expect(compactCalls).toBe(1);
+		host.on("sessionStart", (event) => {
+			starts.push(event.sessionId);
+		});
+		expect(starts).toEqual(["sess-branch"]);
+		expect(compactCalls).toBe(1);
+		// A self-referencing session object must not overflow sessionIdFrom.
+		const session: Record<string, unknown> = { sessionId: "sess-cycle" };
+		session.session = session;
+		session.sessionManager = { session };
+		handlers.get("session_start")?.({ session }, { session });
+		expect(starts).toEqual(["sess-branch", "sess-cycle"]);
+	});
 });

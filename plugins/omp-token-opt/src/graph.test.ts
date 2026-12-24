@@ -96,7 +96,7 @@ describe("runGraphify", () => {
 		}
 	});
 
-	test("combined stdout+stderr over CAP with neither capped is not truncated (F-6)", async () => {
+	test("combined stdout+stderr over CAP with neither capped is bounded by CAP (F-6)", async () => {
 		const root = mkdtempSync(join(tmpdir(), "graphify-combined-"));
 		const binDir = join(root, "bin");
 		mkdirSync(binDir);
@@ -110,8 +110,8 @@ describe("runGraphify", () => {
 			setGraphifyBinForTests(script);
 			const result = await runGraphify(root, ["explain", "both"]);
 			expect(result.exitCode).toBe(0);
-			expect(result.text).not.toContain("[graphify: output truncated]");
-			expect(result.text.length).toBe(10001);
+			expect(result.text).toContain("[graphify: output truncated]");
+			expect(result.text.length).toBeLessThanOrEqual(8000);
 		} finally {
 			setGraphifyBinForTests(null);
 		}

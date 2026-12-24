@@ -333,8 +333,11 @@ export async function runGraphify(
 			stopKind === "stdout" && !signal?.aborted ? 0 : exited;
 		const combined =
 			stderr.length > 0 ? `${stdout}${stdout.length > 0 ? "\n" : ""}${stderr}` : stdout;
-		// F-6: truncated only when a per-stream cap actually latched, never from the stdout+stderr sum.
-		const truncated = capReason !== null;
+		// F-6: the combined text is bounded by CAP too. Two uncapped streams can each
+		// hold CAP bytes and sum past it; that over-cap text is truncated (which also
+		// keeps it out of the cache via the !truncated guard below) instead of being
+		// returned and cached at up to 2*CAP.
+		const truncated = capReason !== null || combined.length > CAP;
 		const suffix = "\n[graphify: output truncated]";
 		let text = combined;
 		if (truncated) {
