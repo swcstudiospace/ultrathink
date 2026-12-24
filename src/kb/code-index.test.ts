@@ -609,10 +609,23 @@ describe("buildUnifiedIndex", () => {
 });
 
 describe("buildUnifiedIndex lock recovery", () => {
-	/** A pid that has exited and been reaped, so signal 0 answers ESRCH. */
+	/** A pid verified dead (signal 0 answers ESRCH), retrying past instant reuse. */
 	function deadPid(): number {
-		const child = Bun.spawnSync(["true"]);
-		return child.pid;
+		for (let attempt = 0; attempt < 5; attempt++) {
+			const pid = Bun.spawnSync(["true"]).pid;
+			try {
+				process.kill(pid, 0);
+			} catch (error) {
+				if (error instanceof Error && "code" in error && error.code === "ESRCH") return pid;
+				throw error;
+			}
+			// Reused before we could check it; spawn another candidate.
+		}
+		throw new Error("could not obtain a provably dead pid");
+	}
+
+	function assertAlive(pid: number): void {
+		expect(() => process.kill(pid, 0)).not.toThrow();
 	}
 
 	function lockedIndex(content: string): { root: string; dbPath: string; lockPath: string } {
@@ -638,7 +651,7 @@ describe("buildUnifiedIndex lock recovery", () => {
 			`pid=${deadPid()} startedAt=2026-12-06T17:17:55.493Z\n`,
 		);
 		// A claim orphaned by a crashed reclaimer is swept once aged out.
-		const orphan = `${lockPath}.reclaim-999-deadbeef`;
+		const orphan = `${lockPath}.reclaim-${deadPid()}-deadbeef`;
 		writeFileSync(orphan, "pid=999\n");
 		const aged = new Date(Date.now() - 5 * 60_000);
 		utimesSync(orphan, aged, aged);
@@ -718,6 +731,45 @@ describe("buildUnifiedIndex lock recovery", () => {
 	test("refuses a fresh lock with no pid and reclaims it once it has aged out", async () => {
 		const { root, dbPath, lockPath } = lockedIndex("");
 		await expect(build(root, dbPath)).rejects.toThrow("already in progress");
+		const old = new Date(Date.now() - 5 * 60_000);
+		utimesSync(lockPath, old, old);
+		expect(await build(root, dbPath)).toBeGreaterThan(0);
+	});
+
+	test("does not reclaim a live holder from a crafted huge uptimeMs", async () => {
+		const holder = Bun.spawn(["sleep", "30"]);
+		try {
+			assertAlive(holder.pid);
+			const content = `pid=${holder.pid} startedAt=2000-01-01T00:00:00.000Z uptimeMs=999999999999999999999\n`;
+			const { root, dbPath, lockPath } = lockedIndex(content);
+			await expect(build(root, dbPath)).rejects.toThrow("already in progress");
+			expect(readFileSync(lockPath, "utf8")).toBe(content);
+		} finally {
+			holder.kill();
+			await holder.exited;
+		}
+	});
+
+	test("does not age-reclaim a no-pid lock carrying monotonic uptime evidence", async () => {
+		const { root, dbPath, lockPath } = lockedIndex("uptimeMs=0\n");
+		const old = new Date(Date.now() - 5 * 60_000);
+		utimesSync(lockPath, old, old);
+		await expect(build(root, dbPath)).rejects.toThrow("already in progress");
+	});
+
+	test("reclaims an aged legacy lock with a live-looking pid but no boot evidence", async () => {
+		const { root, dbPath, lockPath } = lockedIndex(
+			"pid=1 startedAt=2000-01-01T00:00:00.000Z\n",
+		);
+		const old = new Date(Date.now() - 5 * 60_000);
+		utimesSync(lockPath, old, old);
+		expect(await build(root, dbPath)).toBeGreaterThan(0);
+	});
+
+	test("reclaims an aged lock with an oversized pid that cannot exist", async () => {
+		const { root, dbPath, lockPath } = lockedIndex(
+			"pid=9999999999 startedAt=2000-01-01T00:00:00.000Z\n",
+		);
 		const old = new Date(Date.now() - 5 * 60_000);
 		utimesSync(lockPath, old, old);
 		expect(await build(root, dbPath)).toBeGreaterThan(0);

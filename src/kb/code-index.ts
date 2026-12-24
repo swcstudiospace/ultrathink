@@ -1986,7 +1986,12 @@ export interface BuildUnifiedIndexDeps {
 	pinnedHeadSymlinkPaths?: ReadonlySet<string>;
 	/** Overrides the clock (tests plant a fixed time). */
 	now?: () => Date;
-	/** Lock-holder label, defaulting to `process.pid`. */
+	/**
+	 * @deprecated Label for the temp DB name only (`<dbPath>.tmp-<pid>`),
+	 * defaulting to `process.pid`. Lock identity is always the real
+	 * `process.pid`: an injected pid must not impersonate another holder
+	 * or disguise this process's own lock, so it never affects locking.
+	 */
 	pid?: number;
 	/**
 	 * Remote docs from the fetch-only GitHub source (`./github-source.ts`,
@@ -2049,7 +2054,19 @@ function lockBootFields(): string {
 	return `${bootId !== null ? ` bootId=${bootId}` : ""} uptimeMs=${Math.round(uptime() * 1000)}`;
 }
 
-/** Removes aged `.reclaim-` claim orphans a crashed reclaimer left beside the lock; fresh claims stay untouched. */
+/** Bounded non-negative int from lock digits, or null when malformed/huge (never Infinity). */
+function parseBoundedLockInt(digits: string | null | undefined): number | null {
+	if (digits === undefined || digits === null || digits.length > 15) return null;
+	const value = Number(digits);
+	return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/**
+ * Removes `.reclaim-` orphans whose reclaimer pid is provably gone — never
+ * by wall-clock age, so a forward clock step cannot delete a live
+ * reclaimer's claim. A live/reused/unknown pid keeps the orphan (a stray
+ * hardlink name beside the lock is harmless; the lock path itself stays).
+ */
 function sweepStaleReclaimOrphans(lockPath: string): void {
 	const dir = dirname(resolve(lockPath));
 	const prefix = `${basename(lockPath)}.reclaim-`;
@@ -2061,12 +2078,18 @@ function sweepStaleReclaimOrphans(lockPath: string): void {
 	}
 	for (const name of names) {
 		if (!name.startsWith(prefix)) continue;
-		const orphan = join(dir, name);
+		const pid = parseBoundedLockInt(/(?:^|-)(\d+)-/.exec(name.slice(prefix.length))?.[1]);
+		if (pid === null || pid === process.pid) continue;
 		try {
-			if (Date.now() - statSync(orphan).mtimeMs > UNREADABLE_LOCK_STALE_MS)
-				rmSync(orphan, { force: true });
-		} catch {
-			// Raced removal; nothing to sweep.
+			process.kill(pid, 0);
+		} catch (error) {
+			const code = error instanceof Error && "code" in error ? String(error.code) : "";
+			if (code === "ESRCH" || code === "EINVAL" || code === "ERR_OUT_OF_RANGE")
+				try {
+					rmSync(join(dir, name), { force: true });
+				} catch {
+					// Raced removal; nothing to sweep.
+				}
 		}
 	}
 }
@@ -2102,32 +2125,52 @@ function isAbandonedBuildLock(path: string, lock: BuildLockSnapshot, ownPid: num
 	// boot evidence get no standalone boot rule: only a dead/absent holder frees them.
 	const bootIdMatch = /(?:^| )bootId=([0-9A-Za-z-]{8,})(?: |$)/.exec(lock.raw);
 	const uptimeMatch = /(?:^| )uptimeMs=(\d+)(?: |$)/.exec(lock.raw);
-	const recordedUptimeMs = uptimeMatch !== null ? Number(uptimeMatch[1]) : null;
+	// Bounded parse: a crafted 21-digit field is malformed evidence (null),
+	// never Infinity, so it cannot by itself force reclaim of a live holder.
+	const recordedUptimeMs = parseBoundedLockInt(uptimeMatch?.[1]);
+	const hasBootEvidence = bootIdMatch !== null || recordedUptimeMs !== null;
 	const currentUptimeMs = uptime() * 1000;
 	const currentBootIdNow = currentBootId();
 	if (bootIdMatch !== null && currentBootIdNow !== null) {
 		if (bootIdMatch[1] !== currentBootIdNow) return true;
 	} else if (
 		recordedUptimeMs !== null &&
-		recordedUptimeMs - currentUptimeMs > BOOT_TIME_SLACK_MS
+		recordedUptimeMs - currentUptimeMs > BOOT_TIME_SLACK_MS &&
+		// Previous-boot uptime-ahead counts only with a pre-boot mtime: a
+		// just-written live lock (fresh mtime, crafted huge uptime) refuses.
+		lock.mtimeMs < Date.now() - currentUptimeMs - BOOT_TIME_SLACK_MS
 	) {
 		return true;
 	}
-	const match = /(?:^| )pid=([1-9]\d*)(?: |$)/.exec(lock.raw);
-	if (match === null) {
-		return recordedUptimeMs !== null
-			? currentUptimeMs - recordedUptimeMs > UNREADABLE_LOCK_STALE_MS
-			: Date.now() - lock.mtimeMs > UNREADABLE_LOCK_STALE_MS;
+	const match = /(?:^| )pid=(\d+)(?: |$)/.exec(lock.raw);
+	const holderRaw = parseBoundedLockInt(match?.[1]);
+	const holder =
+		holderRaw !== null && holderRaw >= 1 && holderRaw <= 2_147_483_647 ? holderRaw : null;
+	if (holder === null) {
+		// pid=0 / oversized pid is provably no valid holder: age by mtime.
+		if (match !== null) return Date.now() - lock.mtimeMs > UNREADABLE_LOCK_STALE_MS;
+		// No pid but valid monotonic evidence: never age-reclaim on uptime
+		// alone (a live writer that recorded no pid may build for minutes).
+		// Only a legacy empty lock (no uptime field) ages out by mtime.
+		return recordedUptimeMs === null
+			? Date.now() - lock.mtimeMs > UNREADABLE_LOCK_STALE_MS
+			: false;
 	}
-	const holder = Number(match[1]);
 	if (holder === ownPid) return !buildLocksHeldHere.has(canonicalBuildLockPath(path));
+	let alive = true;
 	try {
 		process.kill(holder, 0);
-		return false;
 	} catch (error) {
-		// EPERM means the process exists under another user; only ESRCH proves it is gone.
-		return error instanceof Error && "code" in error && error.code === "ESRCH";
+		const code = error instanceof Error && "code" in error ? String(error.code) : "";
+		// Only ESRCH proves gone; EINVAL/ERR_OUT_OF_RANGE pids cannot exist.
+		// EPERM means the process exists under another user.
+		if (code === "ESRCH" || code === "EINVAL" || code === "ERR_OUT_OF_RANGE") return true;
 	}
+	// Legacy fallback: a live-looking pid (e.g. recycled to pid 1) with no
+	// boot evidence at all frees after mtime age. Locks carrying same-boot
+	// evidence never take this path, so a clock step cannot free them.
+	if (!hasBootEvidence && Date.now() - lock.mtimeMs > UNREADABLE_LOCK_STALE_MS) return true;
+	return !alive ? true : false;
 }
 
 /**
@@ -2137,24 +2180,36 @@ function isAbandonedBuildLock(path: string, lock: BuildLockSnapshot, ownPid: num
  */
 function reclaimBuildLock(path: string, seen: BuildLockSnapshot, ownPid: number): void {
 	const claim = `${path}.reclaim-${ownPid}-${randomUUID()}`;
+	// Link-first, never rename-first: `path` stays present while the claim
+	// is verified, so no writer ever sees a lock-free gap in which a
+	// competing lock can be created. Only after claim and path both still
+	// name the seen inode is this one verified name unlinked.
 	try {
-		renameSync(path, claim);
+		linkSync(path, claim);
 	} catch {
 		return;
 	}
-	const claimed = readBuildLock(claim);
-	if (claimed === null || claimed.ino !== seen.ino || claimed.raw !== seen.raw) {
-		try {
-			linkSync(claim, path);
-		} catch {
-			// A newer lock already sits at `path`; leave it alone.
-		}
-	} else {
+	try {
+		const claimed = readBuildLock(claim);
+		if (claimed === null || claimed.ino !== seen.ino || claimed.raw !== seen.raw) return;
+		const current = readBuildLock(path);
+		if (current === null || current.ino !== seen.ino || current.raw !== seen.raw) return;
+		rmSync(path, { force: true });
 		process.stderr.write(
 			`ultrathink-kb: reclaimed abandoned index lock ${path} (${seen.raw.slice(0, 200) || "no holder recorded"})\n`,
 		);
+	} finally {
+		rmSync(claim, { force: true });
 	}
-	rmSync(claim, { force: true });
+}
+
+/** Unlinks `path` only while it still names `ino` — never a successor's lock. */
+function unlinkBuildLockIfInode(path: string, ino: number): void {
+	try {
+		if (statSync(path).ino === ino) rmSync(path, { force: true });
+	} catch {
+		// Already gone; nothing to unlink.
+	}
 }
 
 /**
@@ -2171,16 +2226,38 @@ function takeBuildLock(lockPath: string, ownPid: number, content: string): numbe
 	for (let attempt = 0; attempt < MAX_LOCK_RECLAIM_ATTEMPTS; attempt++) {
 		try {
 			const fd = openSync(lockPath, "wx");
+			const fdIno = fstatSync(fd).ino;
 			try {
-				writeSync(fd, content);
+				const bytes = Buffer.from(content);
+				for (let written = 0; written < bytes.length; ) {
+					const n = writeSync(fd, bytes, written, bytes.length - written);
+					if (n <= 0) throw new Error("short write on index lock");
+					written += n;
+				}
 			} catch (error) {
 				try {
 					closeSync(fd);
 				} catch {
 					// Still unlink below.
 				}
-				rmSync(lockPath, { force: true });
+				unlinkBuildLockIfInode(lockPath, fdIno);
 				throw error;
+			}
+			// A reclaimer racing our creation may have unlinked this inode;
+			// only the lock still named at `lockPath` is really ours.
+			let stillOurs = false;
+			try {
+				stillOurs = statSync(lockPath).ino === fdIno;
+			} catch {
+				stillOurs = false;
+			}
+			if (!stillOurs) {
+				try {
+					closeSync(fd);
+				} catch {
+					// Retry below.
+				}
+				continue;
 			}
 			buildLocksHeldHere.add(canonicalBuildLockPath(lockPath));
 			return fd;
@@ -2248,7 +2325,9 @@ export async function buildUnifiedIndex(
 	const now = deps.now ?? (() => new Date());
 	// Lock identity is always this process: an injected pid would let a caller
 	// impersonate another holder (or disguise its own lock as its holder's).
+	// `deps.pid` keeps only its temp-DB naming effect (see the dep doc).
 	const pid = process.pid;
+	const tmpLabel = deps.pid ?? pid;
 
 	mkdirSync(dirname(dbPath), { recursive: true });
 	const lockPath = `${dbPath}.lock`;
@@ -2259,7 +2338,7 @@ export async function buildUnifiedIndex(
 	);
 	try {
 
-		const tmpDb = `${dbPath}.tmp-${pid}`;
+		const tmpDb = `${dbPath}.tmp-${tmpLabel}`;
 		const oldDb = `${dbPath}.old`;
 		try {
 			// Remote GitHub-source docs (ADR-0026): already allowlisted,
@@ -2936,12 +3015,18 @@ export async function buildUnifiedIndex(
 			throw error;
 		}
 	} finally {
+		let lockIno: number | null = null;
+		try {
+			lockIno = fstatSync(lockFd).ino;
+		} catch {
+			// Still close below; without an inode, never unlink blindly.
+		}
 		try {
 			closeSync(lockFd);
 		} catch {
 			// Already closed; still try to unlink below.
 		}
-		rmSync(lockPath, { force: true });
+		if (lockIno !== null) unlinkBuildLockIfInode(lockPath, lockIno);
 		buildLocksHeldHere.delete(canonicalBuildLockPath(lockPath));
 	}
 }
