@@ -17,7 +17,7 @@
  * production behaviour is unchanged by default. Mirror failures NEVER
  * throw into the phase loop: they are appended to
  * `<stateDir>/continuum-outbox.jsonl` and warned on the console;
- * the next run replays them when the adapter first initialises.
+ * `flushOutbox()` replays them; nothing calls it automatically.
  *
  * The adapter dual-writes NEW transitions only. Existing phase-loop
  * records are never backfilled or migrated by this module.
@@ -166,18 +166,7 @@ function defaultConfig(stateDir?: string): AdapterConfig {
  */
 export function initContinuumAdapter(stateDir?: string): boolean {
 	if (!continuumEnabled()) return false;
-	const first = config === undefined;
 	config = defaultConfig(stateDir);
-	// Replay mirrors an earlier run queued; once per process keeps a down plane cheap.
-	if (first) {
-		try {
-			flushOutbox();
-		} catch (error) {
-			console.warn(
-				`[continuum-adapter] outbox replay failed: ${error instanceof Error ? error.message : String(error)}`,
-			);
-		}
-	}
 	return true;
 }
 
@@ -586,7 +575,7 @@ export function mirrorRecordDiff(
  * the driver; seedReceipt ops re-seed). Entries that fail again stay in
  * the outbox. Returns how many flushed and how many remain.
  */
-function flushOutbox(): { flushed: number; remaining: number } {
+export function flushOutbox(): { flushed: number; remaining: number } {
 	if (!config) return { flushed: 0, remaining: 0 };
 	const cfg = config;
 	let lines: string[] = [];

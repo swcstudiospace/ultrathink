@@ -10,6 +10,7 @@ import {
 	currentPhaseOf,
 	deriveGraphId,
 	deriveNodeId,
+	flushOutbox,
 	initContinuumAdapter,
 	mirrorEvent,
 	mirrorPhaseStart,
@@ -143,7 +144,7 @@ describe.skipIf(!smoke)("continuum adapter integration smoke (plane)", () => {
 });
 
 describe("continuum adapter outbox replay", () => {
-	test("a write queued by an earlier run is replayed on the next run's first init", () => {
+	test("flushOutbox replays a write queued by an earlier run and empties the outbox", () => {
 		const dir = mkdtempSync(join(tmpdir(), "continuum-replay-"));
 		const log = join(dir, "argv.log");
 		const script = (name: string, body: string) => {
@@ -158,28 +159,24 @@ describe("continuum adapter outbox replay", () => {
 			outbox,
 			`${JSON.stringify({ op: "seedReceipt", args: { id: "r-1", tool: "t", outcome: "ok", detail: "d" } })}\n`,
 		);
+		const env = {
+			CONTINUUM_ADAPTER: "on",
+			CONTINUUM_BENDSQL: script("bendsql", `printf '%s\\n' "$*" >> '${log}'`),
+			CONTINUUM_PYTHON: script("python", "echo seq=1"),
+			CONTINUUM_PASS_FILE: join(dir, "pass"),
+		};
+		const before = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+		Object.assign(process.env, env);
 		try {
-			const adapter = join(import.meta.dir, "continuum-adapter.ts");
-			const child = Bun.spawnSync(
-				[
-					process.execPath,
-					"-e",
-					`const { initContinuumAdapter } = await import(${JSON.stringify(adapter)}); initContinuumAdapter(${JSON.stringify(dir)});`,
-				],
-				{
-					env: {
-						...process.env,
-						CONTINUUM_ADAPTER: "on",
-						CONTINUUM_BENDSQL: script("bendsql", `printf '%s\\n' "$*" >> '${log}'`),
-						CONTINUUM_PYTHON: script("python", "echo seq=1"),
-						CONTINUUM_PASS_FILE: join(dir, "pass"),
-					},
-				},
-			);
-			expect(child.exitCode).toBe(0);
+			expect(initContinuumAdapter(dir)).toBe(true);
+			expect(flushOutbox()).toEqual({ flushed: 1, remaining: 0 });
 			expect(readFileSync(log, "utf8")).toContain("INSERT INTO continuum_receipts");
 			expect(readFileSync(outbox, "utf8")).toBe("");
 		} finally {
+			for (const [key, value] of Object.entries(before)) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
