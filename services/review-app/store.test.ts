@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -208,6 +209,34 @@ describe("review store", () => {
 		} finally {
 			s.close();
 		}
+	});
+
+	test("opening an old database while another process migrates it succeeds", async () => {
+		const path = join(mkdtempSync(join(tmpdir(), "review-store-")), "review.db");
+		openReviewStore(path).close();
+		const old = new Database(path);
+		old.exec("ALTER TABLE review_jobs DROP COLUMN held_until");
+		old.exec("ALTER TABLE review_jobs DROP COLUMN attempt_stage");
+		old.close();
+		// openReviewStore blocks this thread, so the competing migration needs its own process,
+		// which holds the write lock for a real delay while this one is already waiting on it.
+		const other = Bun.spawn(
+			[
+				process.execPath,
+				"-e",
+				`const { Database } = require("bun:sqlite");
+				const db = new Database(process.env.DB_PATH);
+				db.exec("BEGIN IMMEDIATE");
+				db.exec("ALTER TABLE review_jobs ADD COLUMN held_until INTEGER");
+				db.exec("ALTER TABLE review_jobs ADD COLUMN attempt_stage TEXT");
+				process.stdout.write("locked");
+				setTimeout(() => db.exec("COMMIT"), 500);`,
+			],
+			{ env: { ...process.env, DB_PATH: path }, stdout: "pipe" },
+		);
+		await other.stdout.getReader().read();
+		openReviewStore(path).close();
+		expect(await other.exited).toBe(0);
 	});
 
 	test("a held job is not claimed before it is due", () => {

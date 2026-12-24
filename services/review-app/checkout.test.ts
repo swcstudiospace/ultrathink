@@ -63,11 +63,26 @@ describe("prepareCheckout", () => {
 	});
 
 	test("a hung git command is stopped together with its child processes", async () => {
-		const result = await createGitRunner(200)(["-c", "alias.hang=!sleep 30", "hang"], {
+		// The grandchild ignores SIGTERM and holds no pipe, so only a group SIGKILL reaches it.
+		const alias = `alias.hang=!(trap "" TERM; exec sleep 30) >/dev/null 2>&1 & echo $!; wait`;
+		const result = await createGitRunner(1000)(["-c", alias, "hang"], {
 			env: { ...process.env },
 		});
 		expect(result.exitCode).toBeNull();
 		expect(result.stderr).toContain("timed out");
+		const pid = Number(result.stdout.trim());
+		expect(pid).toBeGreaterThan(0);
+		const alive = (): boolean => {
+			try {
+				process.kill(pid, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		// The killed orphan stays signalable until init reaps it; only the real clock sees that.
+		for (let i = 0; i < 100 && alive(); i += 1) await Bun.sleep(10);
+		expect(alive()).toBe(false);
 	});
 
 	test("gitAuthEnv carries the credential as a basic extraheader only", () => {

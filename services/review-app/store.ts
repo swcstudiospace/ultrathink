@@ -128,8 +128,8 @@ CREATE TABLE IF NOT EXISTS kb_pack_emissions (
  * `attempts` is counting, so each stage gets its own retry bound.
  */
 const ADDED_JOB_COLUMNS = [
-	["held_until", "INTEGER"],
-	["attempt_stage", "TEXT"],
+	["held_until", "ALTER TABLE review_jobs ADD COLUMN held_until INTEGER"],
+	["attempt_stage", "ALTER TABLE review_jobs ADD COLUMN attempt_stage TEXT"],
 ] as const;
 
 /** The claim stages; each has its own `attempts` count. */
@@ -1213,15 +1213,19 @@ export function openReviewStore(dbPath: string): ReviewStore {
 		const check = quickCheck(db);
 		if (!check.ok) throw new QuickCheckError(`sqlite quick_check failed: ${check.detail}`);
 		db.exec(MIGRATIONS);
-		const columns = new Set(
-			db
-				.query<{ name: string }, []>("PRAGMA table_info(review_jobs)")
-				.all()
-				.map((column) => column.name),
-		);
-		for (const [name, type] of ADDED_JOB_COLUMNS) {
-			if (!columns.has(name)) db.exec(`ALTER TABLE review_jobs ADD COLUMN ${name} ${type}`);
-		}
+		// The server and the reconciler may open an old database at once: the write lock is taken
+		// before the columns are read, so the second opener sees what the first one added.
+		db.transaction(() => {
+			const columns = new Set(
+				db
+					.query<{ name: string }, []>("PRAGMA table_info(review_jobs)")
+					.all()
+					.map((column) => column.name),
+			);
+			for (const [name, statement] of ADDED_JOB_COLUMNS) {
+				if (!columns.has(name)) db.exec(statement);
+			}
+		}).immediate();
 	} catch (error) {
 		db.close();
 		if (error instanceof QuickCheckError) throw error;

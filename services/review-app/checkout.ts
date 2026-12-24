@@ -75,13 +75,16 @@ export function createGitRunner(timeoutMs: number = GIT_TIMEOUT_MS): GitRunner {
 		child.on("error", (error) =>
 			settle({ exitCode: null, stdout, stderr: `${stderr}${error.message}` }),
 		);
-		child.on("close", (code) =>
+		child.on("close", (code) => {
+			// A group member that ignores SIGTERM and holds no pipe outlives git: kill it now,
+			// before settle() drops the pending SIGKILL.
+			if (timedOut) signalGroup("SIGKILL");
 			settle(
 				timedOut
 					? { exitCode: null, stdout, stderr: `timed out after ${timeoutMs}ms ${stderr}` }
 					: { exitCode: code, stdout, stderr },
-			),
-		);
+			);
+		});
 		return promise;
 	};
 }
