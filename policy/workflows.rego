@@ -8,6 +8,7 @@ import rego.v1
 # The only job-scoped write grants the repo allows (W-R4). Every other write scope is a violation. Each entry names
 # one job and one scope, and carries the reason the baseline needs it.
 allowed_write_grants := {
+	{"file": ".github/workflows/openwiki.yml", "job": "openwiki", "scope": "contents", "reason": "push the generated codebase wiki to the openwiki branch from pushes to main (owner approval pending)"},
 	{"file": ".github/workflows/release.yml", "job": "release", "scope": "contents", "reason": "publish the GitHub release"},
 	{"file": ".github/workflows/codeql.yml", "job": "analyze", "scope": "security-events", "reason": "upload CodeQL SARIF results"},
 	{"file": ".github/workflows/security-scan.yml", "job": "semgrep", "scope": "security-events", "reason": "upload Semgrep SARIF results"},

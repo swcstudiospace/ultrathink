@@ -1,0 +1,156 @@
+name: OpenWiki
+
+# Keeps the codebase wiki on the `openwiki` branch current with main. Each run
+# rewrites only the pages whose source files changed since they were written,
+# so a skipped or failed run is made up by the next one. Docs: docs/openwiki.md.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      max_pages:
+        description: "Most pages to write in this run"
+        required: false
+        default: "30"
+        type: string
+
+permissions:
+  contents: read
+
+# One writer at a time; a running build finishes before the next starts.
+concurrency:
+  group: openwiki
+  cancel-in-progress: false
+
+jobs:
+  openwiki:
+    name: Update the codebase wiki
+    # The wiki describes main; a dispatch from another branch must not write it.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.CI_REVIEW_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 350
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # History ranks which pages a capped run writes first.
+          fetch-depth: 300
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # Same pinned version and hash as .github/workflows/muse-review.yml; bump both together.
+      - name: Install Muse binary
+        env:
+          MUSE_VERSION: "1.4.18-R8587.1"
+          MUSE_SHA256: "57732db89e25a58196c923b3790aa3e2a85b8d1ad5094492384792260e65b538"
+        run: |
+          set -euo pipefail
+          base="https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=${MUSE_VERSION}&file=manifest.json"
+          curl -fsSL "$base" -o manifest.json
+          python3 - <<'PY'
+          import json, os, sys, urllib.request
+          from pathlib import Path
+          manifest = json.loads(Path("manifest.json").read_text())
+          def candidates(node):
+              if isinstance(node, dict):
+                  yield node
+                  for value in node.values():
+                      yield from candidates(value)
+              elif isinstance(node, list):
+                  for value in node:
+                      yield from candidates(value)
+          pick = None
+          for node in candidates(manifest):
+              blob = json.dumps(node).lower()
+              if "linux" in blob and ("x86" in blob or "x64" in blob):
+                  url = next((node[k] for k in ("url", "download_url", "downloadUrl") if k in node and isinstance(node[k], str)), None)
+                  sha = next((node[k] for k in ("sha256", "sha_256", "hash", "checksum") if k in node and isinstance(node[k], str)), None)
+                  if url and sha:
+                      pick = (url, sha)
+                      break
+          if not pick:
+              print("::error::muse manifest has no linux x86 artifact with url+sha256", file=sys.stderr)
+              print(f"manifest keys: {list(manifest) if isinstance(manifest, dict) else type(manifest)}", file=sys.stderr)
+              sys.exit(1)
+          pinned = os.environ["MUSE_SHA256"]
+          if pick[1].lower() != pinned.lower():
+              print(f"::error::muse manifest sha256 {pick[1]} does not match pinned MUSE_SHA256", file=sys.stderr)
+              sys.exit(1)
+          print("muse manifest sha256 matches pin; downloading artifact", file=sys.stderr)
+          Path("muse-download").write_bytes(urllib.request.urlopen(pick[0]).read())
+          Path("muse-sha.txt").write_text(pick[1])
+          PY
+          sha256sum -c <<< "$(cat muse-sha.txt)  muse-download"
+          mkdir -p "$RUNNER_TEMP/bin"
+          install -m0755 muse-download "$RUNNER_TEMP/bin/muse"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/muse" --version
+
+      - name: Install Muse credentials
+        env:
+          MUSE_AUTH_JSON: ${{ secrets.MUSE_AUTH_JSON }}
+        run: |
+          set -euo pipefail
+          if [ -z "$MUSE_AUTH_JSON" ]; then
+            echo "::error::no Muse credentials: the MUSE_AUTH_JSON secret is not available to this run"
+            exit 1
+          fi
+          mkdir -p "$HOME/.config/muse"
+          (umask 077 && printf '%s' "$MUSE_AUTH_JSON" > "$HOME/.config/muse/auth.json")
+          if ! "$RUNNER_TEMP/bin/muse" usage >/dev/null 2>&1; then
+            echo "::error::muse preflight failed: the enrolled credentials did not authenticate"
+            exit 1
+          fi
+
+      - name: Load the wiki branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git init -q "$RUNNER_TEMP/wiki"
+          cd "$RUNNER_TEMP/wiki"
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          found=0
+          git -c http.extraheader="$auth" ls-remote --exit-code --heads origin openwiki >/dev/null || found=$?
+          if [ "$found" -eq 0 ]; then
+            git -c http.extraheader="$auth" fetch -q --depth=1 origin openwiki
+            git checkout -q -b openwiki FETCH_HEAD
+          elif [ "$found" -eq 2 ]; then
+            git checkout -q --orphan openwiki
+          else
+            echo "::error::could not ask origin about the openwiki branch"
+            exit "$found"
+          fi
+
+      - name: Write changed pages
+        id: build
+        env:
+          MAX_PAGES: ${{ inputs.max_pages || '30' }}
+        run: bun src/wiki/cli.ts --repo "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/wiki" --max-pages "$MAX_PAGES"
+
+      # Also after a partly failed build: the pages that did succeed are kept.
+      - name: Publish the wiki branch
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/wiki"
+          git add -A -- index.md pages 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "No page changed."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "wiki: update from ${GITHUB_SHA}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" push -q origin openwiki
