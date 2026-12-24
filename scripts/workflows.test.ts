@@ -52,7 +52,11 @@ describe("release.yml", () => {
 		const run = runStep(script, { bun: 'echo "$*" >> calls' }, { SHA, TAG: "v1.0.0" });
 		expect(run.code).toBe(0);
 		const calls = readFileSync(join(run.cwd, "calls"), "utf8").trim().split("\n");
-		const parsed = calls.map((line) => parseArgs(line.split(" ").slice(1)));
+		// Everything after the script path is what the gate itself parses.
+		const parsed = calls.map((line) => {
+			const argv = line.split(" ");
+			return parseArgs(argv.slice(argv.findIndex((arg) => arg.endsWith("security-gate.ts")) + 1));
+		});
 		expect(parsed.map((call) => [call.mode, call.options.sha])).toEqual(
 			["checks", "audit", "licenses", "report"].map((mode) => [mode, SHA]),
 		);
@@ -82,6 +86,21 @@ describe("release.yml", () => {
 			expect(latestChecks(ndjson, CI_CHECK_APP).get("Semgrep")?.headSha).toBe(SHA);
 		},
 	);
+
+	test("the security gate runs the origin/main copy, past a preload and a gate script in the tagged checkout", () => {
+		const temp = mkdtempSync(join(scratch, "runner-temp-"));
+		mkdirSync(join(temp, "trusted-main/scripts"), { recursive: true });
+		writeFileSync(join(temp, "trusted-main/scripts/security-gate.ts"), "process.exit(7);\n");
+		const tagged = [
+			`printf 'preload = ["./preload.ts"]\\n' > bunfig.toml`,
+			`printf 'process.exit(0);\\n' > preload.ts`,
+			"mkdir scripts",
+			`printf 'process.exit(0);\\n' > scripts/security-gate.ts`,
+		].join("\n");
+		const script = stepScript("release.yml", "verify", "Security gate");
+		const run = runStep(`${tagged}\n${script}`, {}, { SHA, TAG: "v1.0.0", RUNNER_TEMP: temp });
+		expect(run.code).toBe(7);
+	});
 
 	test("the ancestry gate ignores a bunfig.toml preload from the tagged checkout", () => {
 		const step = stepScript(

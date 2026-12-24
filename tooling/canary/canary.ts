@@ -460,9 +460,11 @@ export async function promoteCanary(options: {
 	const who = options.who ?? process.env.USER ?? "operator";
 	const stamp = new Date().toISOString();
 	const previous = existsSync(options.currentLink) ? realpathSync(options.currentLink) : null;
-	const priorPrevious = lstatSync(options.previousLink, { throwIfNoEntry: false })
-		? readlinkSync(options.previousLink)
-		: null;
+	const previousEntry = lstatSync(options.previousLink, { throwIfNoEntry: false });
+	if (previousEntry && !previousEntry.isSymbolicLink()) {
+		throw new Error(`refusing promote: ${options.previousLink} is not a symlink`);
+	}
+	const priorPrevious = previousEntry ? readlinkSync(options.previousLink) : null;
 	atomicSymlink(options.currentLink, options.releaseDir);
 	if (previous !== null) {
 		atomicSymlink(options.previousLink, previous);

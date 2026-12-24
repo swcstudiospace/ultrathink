@@ -387,6 +387,22 @@ describe("canary console (verify, promote, rollback)", () => {
 		}
 	});
 
+	test("promote refuses a previous link that is not a symlink and swaps nothing", async () => {
+		const { dir, stateFile } = root("promote-previous-file");
+		const relA = writeRelease(dir, "aaa");
+		const opts = promoteOpts(dir, relA, stateFile);
+		writeFileSync(opts.previousLink, "not a link\n");
+		writeRelease(dir, "next");
+		const server = serveFlaky(2);
+		try {
+			await expect(promoteCanary({ ...opts, port: server.port })).rejects.toThrow("not a symlink");
+			expect(realpathSync(opts.currentLink)).toBe(realpathSync(relA));
+			expect(readFileSync(opts.previousLink, "utf8")).toBe("not a link\n");
+		} finally {
+			server.stop();
+		}
+	});
+
 	test("a failed first promote leaves no current release and stops the unit", async () => {
 		const { dir, stateFile } = root("promote-fail-first");
 		const relA = writeRelease(dir, "aaa");
