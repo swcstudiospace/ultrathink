@@ -298,7 +298,7 @@ describe("reviewWithClaude", () => {
 		const result = await reviewWithClaude({ ...input, run });
 		expect(result).toMatchObject({ status: "failed", score: null });
 		expect(result.error).toContain(`over ${MAX_DIFF_BYTES}`);
-		expect(calls.map((c) => c.argv[0])).toEqual(["gh", "git", "git"]);
+		expect(calls.map((c) => c.argv[0])).toEqual(["gh", "git", "git", "git"]);
 	});
 
 	test("the reviewer child is isolated: login only, no tools, no settings sources, no extended thinking", async () => {

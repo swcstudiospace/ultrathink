@@ -56,6 +56,7 @@ import {
 } from "./calibration/certificate.ts";
 import { runCalibration } from "./calibration/harness.ts";
 import { buildCiUpliftPrefix, isCiUpliftEnabled } from "./ci-uplift.ts";
+import { gitReviewDiff } from "./claude-review.ts";
 import {
 	closeCiSession as closeSubstrateSession,
 	registerCiSession as registerSubstrateSession,
@@ -158,7 +159,7 @@ export interface CiSuitesSeams {
 	kbBuilder?: (diff: string) => Promise<KbPackResult>;
 	fetchDiff?: (input: {
 		headSha: string;
-	}) => Promise<{ diff: string; base: string }> | { diff: string; base: string };
+	}) => Promise<FetchedPrDiff> | FetchedPrDiff;
 	buildCertificate?: () => CalibrationCertificate;
 	writeArtifact?: (name: string, data: unknown) => void;
 	registerCiSession?: (input: CiSessionContext) => unknown | Promise<unknown>;
@@ -345,6 +346,7 @@ function emberAdapterWithKb(
 		async run(ctx) {
 			const output = await runEmberReview({
 				diff: ctx.diff,
+				deletedContentsOmitted: ctx.deletedContentsOmitted,
 				headSha: ctx.headSha,
 				repo: ctx.brief.repo,
 				base: ctx.brief.base,
@@ -365,6 +367,12 @@ function emberAdapterWithKb(
 	};
 }
 
+interface FetchedPrDiff {
+	diff: string;
+	base: string;
+	deletedContentsOmitted?: boolean;
+}
+
 /** Default PR diff + base fetch, mirroring the incumbent review's git reads. Fail-open to an empty diff. */
 function fetchPrDiff(input: {
 	run: Run;
@@ -372,7 +380,7 @@ function fetchPrDiff(input: {
 	prNumber: number;
 	headSha: string;
 	timeoutMs: number;
-}): { diff: string; base: string } {
+}): FetchedPrDiff {
 	let base = "main";
 	try {
 		const view = input.run(
@@ -389,11 +397,15 @@ function fetchPrDiff(input: {
 		// A failed fetch surfaces as an empty/failed diff below.
 	}
 	try {
-		const diffRun = input.run(["git", "diff", `origin/${base}...${input.headSha}`], {
+		const diffRun = gitReviewDiff(input.run, `origin/${base}...${input.headSha}`, {
 			cwd: input.cwd,
 			timeoutMs: input.timeoutMs,
 		});
-		return { diff: diffRun.exitCode === 0 ? diffRun.stdout : "", base };
+		return {
+			diff: diffRun.exitCode === 0 ? diffRun.stdout : "",
+			base,
+			deletedContentsOmitted: diffRun.deletedContentsOmitted,
+		};
 	} catch {
 		return { diff: "", base };
 	}
@@ -708,6 +720,7 @@ export async function createCiSuitesSession(
 									round: input.round,
 									enforcement,
 									cwd,
+									deletedContentsOmitted: fetched.deletedContentsOmitted,
 									timeoutMs: options.timeoutMs,
 									env,
 									stages: options.stages,

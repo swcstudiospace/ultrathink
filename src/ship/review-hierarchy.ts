@@ -33,6 +33,7 @@ import {
 	baseBranch,
 	claudeReviewPrompt,
 	fenceDiff,
+	gitReviewDiff,
 	MAX_DIFF_BYTES,
 	parseReview,
 } from "./claude-review.ts";
@@ -190,7 +191,7 @@ type LegOutcome =
 function acquireDiff(
 	input: HierarchyReviewInput,
 	run: Run,
-): { ok: true; diff: string } | { ok: false; error: string } {
+): { ok: true; diff: string; deletedContentsOmitted: boolean } | { ok: false; error: string } {
 	const view = run(
 		["gh", "pr", "view", String(input.prNumber), "--repo", input.repo, "--json", "baseRefName"],
 		{ cwd: input.cwd, timeoutMs: input.timeoutMs },
@@ -204,7 +205,7 @@ function acquireDiff(
 	});
 	if (fetched.exitCode !== 0) return { ok: false, error: `git fetch failed: ${fetched.stderr}` };
 	// The reviewed commit, not the live PR head: the diff is exactly origin/base...headSha.
-	const diff = run(["git", "diff", `origin/${base}...${input.headSha}`], {
+	const diff = gitReviewDiff(run, `origin/${base}...${input.headSha}`, {
 		cwd: input.cwd,
 		timeoutMs: input.timeoutMs,
 	});
@@ -214,7 +215,7 @@ function acquireDiff(
 	if (diffBytes > MAX_DIFF_BYTES) {
 		return { ok: false, error: `diff is ${diffBytes} bytes, over ${MAX_DIFF_BYTES}` };
 	}
-	return { ok: true, diff: diff.stdout };
+	return { ok: true, diff: diff.stdout, deletedContentsOmitted: diff.deletedContentsOmitted };
 }
 
 /** Drops a leading markdown fence line and a trailing fence line, if present, from a completer reply. */
@@ -289,9 +290,8 @@ async function runCompleterLeg(
 	let text: string;
 	try {
 		const nonce = randomBytes(16).toString("hex");
-		const baseSystem = input.promptPrefix
-			? `${input.promptPrefix}\n\n${claudeReviewPrompt(nonce)}`
-			: claudeReviewPrompt(nonce);
+		const prompt = claudeReviewPrompt(nonce, acquired.deletedContentsOmitted);
+		const baseSystem = input.promptPrefix ? `${input.promptPrefix}\n\n${prompt}` : prompt;
 		const system = `${baseSystem}\n\nReply with ONLY a single JSON object and nothing else: no markdown code fences, no commentary before or after it.`;
 		text = await completer(system, fenceDiff(acquired.diff, nonce));
 	} catch (error) {

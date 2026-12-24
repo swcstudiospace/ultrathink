@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { MUSE_OAUTH_TOKEN_ENV } from "../muse/complete.ts";
+import { DELETED_CONTENTS_NOTE } from "../review/muse-ember.ts";
 import { claudeReviewPrompt, MAX_DIFF_BYTES } from "./claude-review.ts";
 import {
 	MUSE_REVIEW_MAX_MODEL_STEPS,
@@ -254,7 +255,34 @@ describe("reviewWithMuse", () => {
 		const result = await reviewWithMuse({ ...input, run });
 		expect(result).toMatchObject({ status: "failed", score: null });
 		expect(result.error).toContain(`over ${MAX_DIFF_BYTES}`);
-		expect(calls.map((c) => c.argv[0])).toEqual(["gh", "git", "git"]);
+		expect(calls.map((c) => c.argv[0])).toEqual(["gh", "git", "git", "git"]);
+	});
+
+	test("an over-cap diff that fits without deleted-file contents is reviewed and the prompt says so", async () => {
+		const big = `${DIFF}${"-x\n".repeat(MAX_DIFF_BYTES / 2)}`;
+		const compact = "diff --git a/old b/old\ndeleted file mode 100644\n";
+		const { run, calls } = fakeRun(ok(museJsonl('{"score": 5, "comments": []}')));
+		const result = await reviewWithMuse({
+			...input,
+			run: (argv, opts) => {
+				const reply = run(argv, opts);
+				if (argv[1] !== "diff") return reply;
+				return ok(argv.includes("--irreversible-delete") ? compact : big);
+			},
+		});
+		expect(result.status).toBe("completed");
+		expect(calls[3]?.argv).toEqual([
+			"git",
+			"diff",
+			"--irreversible-delete",
+			"origin/master...abc123",
+		]);
+		const prompt = calls[4]?.prompt ?? "";
+		const nonce = fencedNonce(prompt);
+		expect(prompt).toBe(
+			`${claudeReviewPrompt(nonce, true)}\n\n<<<UNTRUSTED_PR_DIFF_BEGIN ${nonce}>>>\n${compact}<<<UNTRUSTED_PR_DIFF_END ${nonce}>>>`,
+		);
+		expect(prompt).toContain(DELETED_CONTENTS_NOTE);
 	});
 
 	test("the reviewer child is isolated: no shell, no writes, no web tools, one step", async () => {

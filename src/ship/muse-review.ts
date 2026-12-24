@@ -15,6 +15,7 @@ import {
 	baseBranch,
 	claudeReviewPrompt,
 	fenceDiff,
+	gitReviewDiff,
 	MAX_DIFF_BYTES,
 	parseReview,
 } from "./claude-review.ts";
@@ -114,7 +115,7 @@ export async function reviewWithMuse(input: {
 	});
 	if (fetched.exitCode !== 0) return failed(`git fetch failed: ${fetched.stderr}`);
 	// The reviewed commit, not the live PR head: the diff is exactly origin/base...headSha.
-	const diff = run(["git", "diff", `origin/${base}...${input.headSha}`], {
+	const diff = gitReviewDiff(run, `origin/${base}...${input.headSha}`, {
 		cwd: input.cwd,
 		timeoutMs: input.timeoutMs,
 	});
@@ -135,7 +136,7 @@ export async function reviewWithMuse(input: {
 	try {
 		writeFileSync(
 			promptFile,
-			`${input.promptPrefix ? `${input.promptPrefix}\n\n` : ""}${claudeReviewPrompt(nonce)}\n\n${fenceDiff(diff.stdout, nonce)}`,
+			`${input.promptPrefix ? `${input.promptPrefix}\n\n` : ""}${claudeReviewPrompt(nonce, diff.deletedContentsOmitted)}\n\n${fenceDiff(diff.stdout, nonce)}`,
 			{
 				encoding: "utf8",
 				mode: 0o600,

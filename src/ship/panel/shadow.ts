@@ -91,6 +91,7 @@ export interface ShadowOptions {
 	/** Per-stage enforcement decision passed to synthesis; omitted keeps the historical gate rule. */
 	enforcement?: EnforcementDecision;
 	cost?: { ledger: CostLedger; runId: string; phase?: string };
+	deletedContentsOmitted?: boolean;
 }
 
 const SHADOW_PHASE = "panel-shadow";
@@ -181,6 +182,7 @@ export async function runShadow(
 			timeoutMs,
 			env: options.env,
 			stages: options.stages,
+			deletedContentsOmitted: options.deletedContentsOmitted,
 		});
 		let incumbentRun: ShadowIncumbent;
 		try {

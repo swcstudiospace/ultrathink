@@ -29,6 +29,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MUSE_OAUTH_TOKEN_ENV, parseMuseJsonl, resolveMuseOAuthToken } from "../muse/complete.ts";
 import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
+import { DELETED_CONTENTS_NOTE } from "../review/muse-ember.ts";
 import { fenceDiff, MAX_DIFF_BYTES } from "./claude-review.ts";
 import type { FindingKind, FindingSeverity, RawFinding, StageRun } from "./findings.ts";
 import { normaliseSeverity } from "./findings.ts";
@@ -193,6 +194,7 @@ export function parseAiReply(
 export function aiSecurityPrompt(input: {
 	nonce: string;
 	diff: string;
+	deletedContentsOmitted?: boolean;
 	deterministic: readonly DeterministicRef[];
 	kbPackPresent: boolean;
 }): string {
@@ -222,6 +224,7 @@ export function aiSecurityPrompt(input: {
 		'{"findings": [{"body": string, "path": string (optional), "line": number (optional), "severity": "blocker"|"major"|"minor"|"nit", "chain": string (the exploit chain, step by step), "corroborated_by": string (a D-ref, "kb-pack", or a description of a second independent signal)}]}',
 		"An empty findings array is a valid, respected answer when no chain exists.",
 		"",
+		...(input.deletedContentsOmitted ? [DELETED_CONTENTS_NOTE, ""] : []),
 		fenceDiff(input.diff, input.nonce),
 	].join("\n");
 }
@@ -270,6 +273,7 @@ export function runAiSecurityStage(input: {
 			aiSecurityPrompt({
 				nonce,
 				diff: input.diff.diff,
+				deletedContentsOmitted: input.diff.deletedContentsOmitted,
 				deterministic: refs,
 				kbPackPresent: input.kbPackPresent,
 			}),

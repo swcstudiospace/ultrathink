@@ -24,6 +24,8 @@ export const WAVE_B: readonly PanelLens[] = ["adversary"];
 export interface LensContext {
 	brief: PanelBrief;
 	diff: string;
+	/** True when deleted-file contents were left out of `diff` to fit the review cap. */
+	deletedContentsOmitted?: boolean;
 	changedFiles: readonly string[];
 	headSha: string;
 	cwd: string;
@@ -133,6 +135,7 @@ export interface RunPanelOptions {
 	timeoutMs?: number;
 	env?: Record<string, string | undefined>;
 	stages?: ShipStageToggles;
+	deletedContentsOmitted?: boolean;
 }
 
 const DEFAULT_PANEL_TIMEOUT_MS = 600_000;
@@ -179,6 +182,7 @@ export async function runPanel(
 	const ctx: LensContext = {
 		brief,
 		diff,
+		deletedContentsOmitted: options.deletedContentsOmitted,
 		changedFiles,
 		headSha: brief.headSha,
 		cwd: options.cwd ?? process.cwd(),

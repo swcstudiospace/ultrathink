@@ -24,6 +24,10 @@ const EMBER_REVIEW_MODEL = MUSE_MODEL_DEFAULT || "session-default";
 /** Largest diff sent to the model; bigger diffs fail. Mirrors the Claude reviewer's cap (claude-review.ts). */
 export const MAX_EMBER_DIFF_BYTES = 512 * 1024;
 
+/** Trusted prompt line for a diff read with `git diff --irreversible-delete` because the full one exceeded the cap. */
+export const DELETED_CONTENTS_NOTE =
+	"The full diff exceeded the review size cap, so the contents of deleted files were omitted from the diff below; each deleted file still has its header lines.";
+
 /** Delimiter word for the diff fence; each call adds its own nonce to the BEGIN and END lines. */
 const DIFF_FENCE = "UNTRUSTED_PR_DIFF";
 
@@ -60,6 +64,8 @@ export interface EmberKbContext {
 export interface EmberReviewInput {
 	/** Unified diff text (`origin/<base>...<headSha>`). */
 	diff: string;
+	/** True when deleted-file contents were left out of `diff` to fit the cap; the prompt says so. */
+	deletedContentsOmitted?: boolean;
 	/** owner/repo, when known. */
 	repo?: string;
 	/** Reviewed commit; the output echoes it and a mismatched `headSha` reply is rejected. */
@@ -182,7 +188,8 @@ export function fenceEmberKbContext(kb: EmberKbContext, nonce: string): string |
 export function buildEmberUserPrompt(input: EmberReviewInput, nonce: string): string {
 	const head = `Review head ${input.headSha}${input.repo ? ` of ${input.repo}` : ""}${input.base ? ` against ${input.base}` : ""}.`;
 	const kb = input.kb ? fenceEmberKbContext(input.kb, nonce) : null;
-	return [head, fenceEmberDiff(input.diff, nonce), ...(kb ? [kb] : [])].join("\n\n");
+	const note = input.deletedContentsOmitted ? [DELETED_CONTENTS_NOTE] : [];
+	return [head, ...note, fenceEmberDiff(input.diff, nonce), ...(kb ? [kb] : [])].join("\n\n");
 }
 
 /** Full single-text prompt (system then user), for tests and stdin-style transports. */

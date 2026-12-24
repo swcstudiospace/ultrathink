@@ -20,7 +20,7 @@
  * malformed env values fail closed as a failed stage run.
  */
 import { AI_SECURITY_STAGE, runAiSecurityStage } from "./ai-security.ts";
-import { baseBranch } from "./claude-review.ts";
+import { baseBranch, gitReviewDiff } from "./claude-review.ts";
 import type { RawFinding, StageRun } from "./findings.ts";
 import { OPENGREP_STAGE, runOpengrepStage } from "./opengrep.ts";
 import { runScaStage, SCA_STAGE, type ScaWaiver } from "./sca.ts";
@@ -47,6 +47,8 @@ export function securityStageEnabled(env: StageToggleEnv, envVar: string): boole
 export interface PrDiff {
 	base: string;
 	diff: string;
+	/** True when deleted-file contents were left out of `diff` to fit the review cap. */
+	deletedContentsOmitted?: boolean;
 	changedFiles: string[];
 	/** New-file line numbers the diff adds, per path (RIGHT side). */
 	addedLines: Map<string, Set<number>>;
@@ -129,7 +131,7 @@ function getPrDiff(input: {
 	});
 	if (fetched.exitCode !== 0)
 		return { error: `git fetch failed: ${fetched.stderr.trim().slice(0, 160)}` };
-	const diff = run(["git", "diff", `origin/${base}...${input.headSha}`], {
+	const diff = gitReviewDiff(run, `origin/${base}...${input.headSha}`, {
 		cwd: input.cwd,
 		timeoutMs: input.timeoutMs,
 	});
@@ -137,6 +139,7 @@ function getPrDiff(input: {
 	return {
 		base,
 		diff: diff.stdout,
+		deletedContentsOmitted: diff.deletedContentsOmitted,
 		changedFiles: parseDiffChangedFiles(diff.stdout),
 		addedLines: parseDiffAddedLines(diff.stdout),
 	};

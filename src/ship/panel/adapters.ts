@@ -59,6 +59,7 @@ export function emberAdapter(
 		async run(ctx: LensContext): Promise<LensRun> {
 			const output = await runEmberReview({
 				diff: ctx.diff,
+				deletedContentsOmitted: ctx.deletedContentsOmitted,
 				headSha: ctx.headSha,
 				repo: ctx.brief.repo,
 				base: ctx.brief.base,
@@ -119,6 +120,7 @@ export function securityAdapter(
 				diff: {
 					base: ctx.brief.base,
 					diff: ctx.diff,
+					deletedContentsOmitted: ctx.deletedContentsOmitted,
 					changedFiles: [...ctx.changedFiles],
 					addedLines: parseDiffAddedLines(ctx.diff),
 				},
