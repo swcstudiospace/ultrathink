@@ -119,8 +119,13 @@ jobs:
         with:
           node-version: "22.x"
 
+      # The PR tree is data here: no lifecycle script of it may run (one could
+      # rewrite GITHUB_PATH or GITHUB_ENV for the steps that hold secrets), and
+      # its bunfig.toml is replaced by an empty one.
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: |
+          : > "$RUNNER_TEMP/bunfig.toml"
+          bun install --config="$RUNNER_TEMP/bunfig.toml" --frozen-lockfile --ignore-scripts
 
       # Fail closed: the reviewer runs headless with subscription OAuth auth only.
       # The token is read from the step env (never echoed) and the job stops here when unset.
@@ -144,7 +149,8 @@ jobs:
           set -euo pipefail
           base="https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=${MUSE_VERSION}&file=manifest.json"
           curl -fsSL "$base" -o manifest.json
-          python3 - <<'PY'
+          # -I keeps the working directory (the PR tree) off Python's import path.
+          python3 -I - <<'PY'
           import json, os, sys, urllib.request
           from pathlib import Path
           manifest = json.loads(Path("manifest.json").read_text())
@@ -296,7 +302,15 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           MUSE_PANEL_SECRET: ${{ secrets.MUSE_PANEL_SECRET }}
-        run: bun "$GITHUB_WORKSPACE/.trusted-driver/src/ship/muse-ci.ts"
+        run: |
+          set -euo pipefail
+          # cwd is the PR tree. Without these flags Bun takes that tree's config into this step:
+          # bunfig.toml (a `preload` entry would run with every secret above), .env files and
+          # tsconfig.json (whose `paths` could redirect the driver's imports).
+          : > "$RUNNER_TEMP/bunfig.toml"
+          bun --config="$RUNNER_TEMP/bunfig.toml" --env-file=/dev/null --no-install \
+            --tsconfig-override="$GITHUB_WORKSPACE/.trusted-driver/tsconfig.json" \
+            "$GITHUB_WORKSPACE/.trusted-driver/src/ship/muse-ci.ts"
 
   # SPK-42-01 bounded shadow experiment (EVALUATION.md §6). Default OFF: this
   # job only exists for `workflow_dispatch` runs with hosted_swarm=on — a PR
