@@ -28,7 +28,8 @@ jobs:
       - name: Refuse a committed user.bazelrc
         run: |
           set -euo pipefail
-          if [ -n "$(git ls-files | awk 'tolower($0) == "user.bazelrc"')" ]; then
+          # Windows drops trailing dots and spaces and ignores case, so all of those spellings open as user.bazelrc.
+          if [ -n "$(git ls-files | awk '{ n = tolower($0); sub(/[. ]+$/, "", n); if (n == "user.bazelrc") print }')" ]; then
             echo "::error file=user.bazelrc::user.bazelrc is personal and must not be committed; .bazelrc try-imports it."
             exit 1
           fi

@@ -1,6 +1,13 @@
 # Directories Bazel never loads. See docs/bazel.md.
+# Bazel takes literal root-relative paths only, with no globs. Each nested install root is listed by name.
 node_modules
 .git
 dist
 .venv
 __pycache__
+adapters/pstack/skills/poteto-mode/scripts/node_modules
+kb/docs/node_modules
+kb/web/node_modules
+plugins/omp-token-opt/node_modules
+plugins/ultrathink-opencode/node_modules
+hosts/prime-agent/.venv
