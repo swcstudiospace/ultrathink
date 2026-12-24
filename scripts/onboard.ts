@@ -31,9 +31,17 @@
  * or `--mcp-url` was passed) the MCP target is always asked for and must be
  * explicitly confirmed; an empty/abort answer leaves MCP unconfigured.
  */
-import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	readFileSync,
+	readlinkSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { writeFileAtomic } from "../src/claude/atomic.ts";
 import { loadConfig, userConfigPath } from "../src/config.ts";
 import { checkOne } from "../src/mcp/cli.ts";
@@ -351,13 +359,12 @@ export function writeFeatureSelection(path: string, selection: FeatureSelection)
 		agents: [...selection.agents],
 	};
 	// Write through a symlinked config (dotfile managers); the atomic rename would otherwise replace the link.
-	writeFileAtomic(
-		existsSync(path) ? realpathSync(path) : path,
-		`${JSON.stringify(next, null, 2)}\n`,
-		{
-			mode: 0o600,
-		},
-	);
+	let target = path;
+	if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+		// A dangling link has no real path yet: write the file it names.
+		target = existsSync(path) ? realpathSync(path) : resolve(dirname(path), readlinkSync(path));
+	}
+	writeFileAtomic(target, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
 }
 
 /** Agents visible to the installer, via the injected dep or the real registry listing. */

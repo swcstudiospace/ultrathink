@@ -7,7 +7,7 @@
 
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
@@ -131,7 +131,8 @@ export function requireMaps(verifiedIds: readonly string[], mapped: ReadonlySet<
 // so a failure there removes the temp files and leaves every existing manifest untouched. Phase two
 // renames each temp file over its target, which replaces a file in one step and never leaves it torn.
 // A rename failure can still leave earlier hosts regenerated, since each rename commits one file.
-// Last, host directories that were not generated are removed, so the CI drift step reports them.
+// Last, the directories of known hosts that were not generated are removed, so the CI drift step reports them.
+// Anything else under generatedDir is left alone.
 export async function writeManifests(
 	generated: ReadonlyMap<string, string>,
 	generatedDir: string,
@@ -149,10 +150,8 @@ export async function writeManifests(
 		for (const { target, temp } of staged) {
 			await rename(temp, target);
 		}
-		for (const entry of await readdir(generatedDir, { withFileTypes: true })) {
-			if (entry.isDirectory() && !generated.has(entry.name)) {
-				await rm(join(generatedDir, entry.name), { recursive: true });
-			}
+		for (const id of HOST_IDS) {
+			if (!generated.has(id)) await rm(join(generatedDir, id), { recursive: true, force: true });
 		}
 	} catch (error) {
 		await Promise.allSettled(staged.map(({ temp }) => rm(temp, { force: true })));

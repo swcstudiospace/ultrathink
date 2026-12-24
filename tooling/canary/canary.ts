@@ -419,7 +419,8 @@ export interface PromoteResult {
  * Operator-gated promotion. Refuses without explicit confirm (never automatic).
  * Verifies first, audits the attempt, swaps current at target (saving previous),
  * restarts the prod unit and probes. On any failure it puts both links back as they
- * were, restarts the unit on the restored release, probes it and reports.
+ * were, restarts the unit on the restored release, probes it and reports. With no
+ * previous release it removes the current link and stops the unit.
  * All paths are explicit parameters (temp roots in tests); only the defaults
  * point at /opt (see defaultProdPaths).
  */
@@ -481,7 +482,13 @@ export async function promoteCanary(options: {
 	const promoted = await restartAndProbe();
 	if (promoted.healthy) return { swapped: true, restored: false, auditLine };
 	const failure = `promote failed after swap (restart exit ${promoted.exitCode})`;
-	if (previous === null) throw new Error(`${failure}; no previous release to restore`);
+	if (previous === null) {
+		await rm(options.currentLink, { force: true });
+		const { exitCode } = await runSystemctl(["stop", options.unit], options.env);
+		throw new Error(
+			`${failure}; no previous release to restore, current link removed, unit ${exitCode === 0 ? "stopped" : `NOT stopped, stop exit ${exitCode}`}`,
+		);
+	}
 	atomicSymlink(options.currentLink, previous);
 	if (priorPrevious === null) await rm(options.previousLink, { force: true });
 	else atomicSymlink(options.previousLink, priorPrevious);

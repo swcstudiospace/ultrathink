@@ -387,6 +387,22 @@ describe("canary console (verify, promote, rollback)", () => {
 		}
 	});
 
+	test("a failed first promote leaves no current release and stops the unit", async () => {
+		const { dir, stateFile } = root("promote-fail-first");
+		const relA = writeRelease(dir, "aaa");
+		const opts = promoteOpts(dir, relA, stateFile);
+		rmSync(opts.currentLink);
+		writeRelease(dir, "next");
+		const server = serveFlaky(2);
+		try {
+			await expect(promoteCanary({ ...opts, port: server.port })).rejects.toThrow("unit stopped");
+			expect(existsSync(opts.currentLink)).toBe(false);
+			expect(readFileSync(`${stateFile}.calls`, "utf8")).toContain("stop ultrathink-web");
+		} finally {
+			server.stop();
+		}
+	});
+
 	test("promote restores previous and reports on probe failure", async () => {
 		const { dir, stateFile } = root("promote-fail");
 		const relA = writeRelease(dir, "aaa");

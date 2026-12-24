@@ -326,6 +326,19 @@ describe("OpenRouter source scan", () => {
 		]);
 	});
 
+	test("a regex literal after a keyword does not open a comment", async () => {
+		const call = `fetch("https://openrouter.ai/api")`;
+		const root = scanRoot({
+			"src/else.ts": `if (a) b();\nelse /[/*]/.test(u) && ${call}; /* note */\n`,
+			"src/throw.ts": `throw /[/*]/.exec(u) ?? ${call}; /* note */\n`,
+			"src/bang.ts": `const half = total! / 2; /* openrouter.ai / */\n`,
+		});
+		expect((await collect({ root })).sources).toEqual([
+			{ file: "src/else.ts", refs: ["host"] },
+			{ file: "src/throw.ts", refs: ["host"] },
+		]);
+	});
+
 	test("reports every kind found in a file, in a fixed order, and sorts files", async () => {
 		const root = scanRoot({
 			"src/z.ts": "const k = process.env.OPENROUTER_API_KEY;\n",

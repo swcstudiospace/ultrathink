@@ -291,9 +291,11 @@ const TEST_FILE = /\.test\.tsx?$/;
 const C_STYLE_EXTENSIONS = [".ts", ".tsx", ".js", ".mjs", ".cjs"];
 const HASH_COMMENT_LINE = /^\s*#/;
 // A regex literal, classes included, so `/\/*$/` or `/[/*]/` does not open a comment; only tried where an operator
-// (not `<`, which closes a JSX tag) or `return` precedes it, or nothing does.
+// (not `<`, which closes a JSX tag, nor `++`, `--` or a non-null `!`) or an expression keyword precedes it, or
+// nothing does.
 const REGEX_LITERAL = /\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^\\/[])+\//y;
-const REGEX_MAY_FOLLOW = /(?:^|[-(,=:[!&|?{};+*%>~^]|\breturn)\s*$/;
+const REGEX_MAY_FOLLOW =
+	/(?:^|(?<!\+)\+|(?<!-)-|(?<![\w$)\]])!|[(,=:[&|?{};*%>~^]|\b(?:return|else|throw|case|yield|await|typeof|void|delete|in|of|instanceof|new|do))\s*$/;
 
 /**
  * Drops trailing `//` comments and `/* ... *\/` blocks, including multi-line ones. Quotes are tracked so the `//` in

@@ -94,13 +94,14 @@ describe("release.yml", () => {
 		if (invocation === undefined) throw new Error("no gate invocation");
 		const temp = mkdtempSync(join(scratch, "runner-temp-"));
 		mkdirSync(join(temp, "trusted-main/scripts"), { recursive: true });
-		writeFileSync(join(temp, "trusted-main/scripts/security-gate.ts"), "process.exit(1);\n");
+		// An exit code Bun never uses itself, so a rejected flag cannot pass for the gate running.
+		writeFileSync(join(temp, "trusted-main/scripts/security-gate.ts"), "process.exit(7);\n");
 		const run = runStep(
 			`printf 'preload = ["./preload.ts"]\\n' > bunfig.toml\nprintf 'process.exit(0);\\n' > preload.ts\n${invocation}`,
 			{},
 			{ SHA, RUNNER_TEMP: temp },
 		);
-		expect(run.code).toBe(1);
+		expect(run.code).toBe(7);
 	});
 });
 

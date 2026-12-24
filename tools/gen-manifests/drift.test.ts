@@ -100,6 +100,8 @@ describe("manifest drift check (mirrors the CI 'Manifest drift' step)", () => {
 		const committed = committedCopy();
 		mkdirSync(join(committed, "grok-build"));
 		writeFileSync(join(committed, "grok-build", "manifest.json"), "{}\n");
+		mkdirSync(join(committed, "backup"));
+		writeFileSync(join(committed, "backup", "notes.txt"), "keep\n");
 		// CI regenerates in place over the committed tree, never into an empty directory.
 		const after = join(scratch, "after");
 		cpSync(committed, after, { recursive: true });
@@ -107,5 +109,6 @@ describe("manifest drift check (mirrors the CI 'Manifest drift' step)", () => {
 
 		expect(driftedFiles(committed, after)).toEqual([join("grok-build", "manifest.json")]);
 		expect(readdirSync(after)).not.toContain("grok-build");
+		expect(readFileSync(join(after, "backup", "notes.txt"), "utf8")).toBe("keep\n");
 	});
 });

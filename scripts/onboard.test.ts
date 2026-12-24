@@ -1468,6 +1468,24 @@ describe("idempotency", () => {
 });
 
 describe("writeFeatureSelection", () => {
+	test("creates the missing target of a dangling symlinked config and keeps the link", () => {
+		const dir = mkdtempSync(join(tmpdir(), "onboard-dangling-"));
+		const link = join(dir, "config.json");
+		symlinkSync("dotfiles.json", link);
+		writeFeatureSelection(link, {
+			trackEnabled: false,
+			reviewer: "greptile",
+			mcpMode: "local",
+			mcpUrl: "",
+			agents: [],
+		});
+		expect(lstatSync(link).isSymbolicLink()).toBe(true);
+		expect(JSON.parse(readFileSync(join(dir, "dotfiles.json"), "utf8"))).toMatchObject({
+			agents: [],
+		});
+		rmSync(dir, { recursive: true, force: true });
+	});
+
 	test("updates the target of a symlinked config and keeps the link", () => {
 		const dir = mkdtempSync(join(tmpdir(), "onboard-link-"));
 		const target = join(dir, "dotfiles.json");
