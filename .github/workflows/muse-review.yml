@@ -93,6 +93,13 @@ jobs:
             echo "unresolved PR coordinates: number, ref, sha and author must all be non-empty" >&2
             exit 1
           fi
+          # A dispatch can name any PR, a fork's included, and the job-level fork guard reads only
+          # the pull_request payload.
+          cross="$(gh pr view "$pr" --json isCrossRepository --jq .isCrossRepository)"
+          if [ "$cross" != "false" ]; then
+            echo "PR #$pr comes from a fork: it is not reviewed beside this job's secrets" >&2
+            exit 1
+          fi
           echo "number=$pr" >> "$GITHUB_OUTPUT"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
