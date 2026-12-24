@@ -41,16 +41,7 @@ import {
 import { assessTrainProof, type TrainProof } from "./train-proof.ts";
 
 export { FsmError } from "./fsm-strict.ts";
-import {
-	continuumEnabled,
-	currentPhaseOf,
-	initContinuumAdapter,
-	mirrorBlocked,
-	mirrorCheckpoint,
-	mirrorRecordDiff,
-	mirrorRestore,
-	mirrorShipClose,
-} from "./continuum-adapter.ts";
+import { continuumEnabled, mirrorRecordDiff } from "./continuum-adapter.ts";
 import type {
 	Checkpoint,
 	CheckpointReason,
@@ -2353,36 +2344,19 @@ function transition(
 	if (!store) {
 		return run(rowFor(runtimeId)).outcome;
 	}
-	// Continuum adapter (Wave 3 strangler seam): snapshot the record before
-	// the commit so an accepted commit can be diffed and mirrored. Entirely
-	// no-op unless CONTINUUM_ADAPTER enables the adapter; mirror failures
-	// never throw into the loop (they land in the adapter outbox).
+	// Continuum adapter (Wave 3 strangler seam): keep the row the commit was
+	// built from, so exactly this mutation is diffed and mirrored. No-op unless
+	// CONTINUUM_ADAPTER enables the adapter; mirroring never throws into the loop.
 	const mirror = continuumEnabled();
 	let beforeState: PhaseLoopState | undefined;
-	if (mirror) {
-		initContinuumAdapter();
-		try {
-			const prior = store.load(runtimeId);
-			beforeState = prior.status === "found" ? snapshot(prior.record) : emptyState(runtimeId);
-		} catch {
-			beforeState = undefined;
-		}
-	}
 	const outcome = commitStoreMutation(runtimeId, store, log?.event ?? "transition", (row) => {
+		if (mirror) beforeState = snapshot(row);
 		const result = run(row);
 		return { value: result.outcome, shouldCommit: result.outcome.accepted || result.recorded };
 	});
-	if (mirror && outcome.accepted && beforeState !== undefined) {
+	if (beforeState !== undefined && outcome.accepted) {
 		try {
-			const after = store.load(runtimeId);
-			if (after.status === "found") {
-				mirrorRecordDiff(
-					runtimeId,
-					beforeState,
-					snapshot(after.record),
-					log?.event ?? "transition",
-				);
-			}
+			mirrorRecordDiff(runtimeId, beforeState, outcome.state);
 		} catch {
 			// Mirroring is dual-write only; the loop's own commit already landed.
 		}
@@ -2505,11 +2479,6 @@ export function confirmShip(
 			strict: opts?.strict,
 		},
 	);
-	// Continuum adapter: an accepted close lands the ship node (receipt
-	// seeded from the closing audit). No-op unless the adapter is enabled.
-	if (outcome.accepted && store !== undefined && continuumEnabled()) {
-		mirrorShipClose(runtimeId, input.audit, outcome.state.closedBy);
-	}
 	return outcome;
 }
 
@@ -3336,19 +3305,6 @@ export function checkpointPhaseLoop(
 			record: { ...row, schemaVersion: FSM_SCHEMA_VERSION, checkpoint: { reason, at: now } },
 		};
 	});
-	// Continuum adapter: a checkpoint pause/kill holds the current phase node.
-	if (continuumEnabled()) {
-		initContinuumAdapter();
-		try {
-			const after = store.load(runtimeId);
-			if (after.status === "found") {
-				const phase = currentPhaseOf(snapshot(after.record));
-				if (phase !== undefined) mirrorCheckpoint(runtimeId, phase, reason);
-			}
-		} catch {
-			// Dual-write only; the checkpoint commit already landed.
-		}
-	}
 }
 
 /**
@@ -3373,17 +3329,6 @@ export function restorePhaseLoop(
 	if (outcome.status === "found") {
 		const state = snapshot(outcome.record);
 		const lifecycle = lifecycleFor(state, outcome.record.checkpoint);
-		// Continuum adapter: restoring a checkpointed loop resumes its held
-		// node; a stale-pointer (blocked) resume blocks the current node.
-		if (continuumEnabled()) {
-			initContinuumAdapter();
-			const phase = currentPhaseOf(state);
-			if (phase !== undefined && lifecycle === "blocked") {
-				mirrorBlocked(runtimeId, phase, "stale graph pointer on resume");
-			} else if (phase !== undefined && outcome.record.checkpoint !== undefined) {
-				mirrorRestore(runtimeId, phase);
-			}
-		}
 		return {
 			restored: true,
 			quarantined: false,
