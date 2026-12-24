@@ -5,9 +5,15 @@
  * comment naming the files it was written from, so staleness and "which pages
  * cover this diff" are answered without reading prose.
  */
+import { createHash } from "node:crypto";
+import { codeName, textName } from "./sanitize.ts";
 
 const HEADER_PREFIX = "<!-- openwiki:v1 ";
 const HEADER_SUFFIX = " -->";
+const PROVENANCE =
+	"> Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.";
+/** Ends the model's text. A sanitized body cannot contain it. */
+const GENERATED = "<!-- openwiki:generated -->";
 
 interface WikiPageHeader {
 	module: string;
@@ -20,11 +26,17 @@ interface WikiPageHeader {
 
 /** File name of a module's page. */
 export function pageFileName(moduleKey: string): string {
-	const slug = moduleKey === "(root)" ? "_root" : moduleKey.replace(/\//g, "--");
-	// A leading dot would hide the page from globs and file listings.
-	return `${slug.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\./, "_")}.md`;
+	const slug = (moduleKey === "(root)" ? "_root" : moduleKey.replace(/\//g, "--"))
+		.replace(/[^A-Za-z0-9._-]/g, "_")
+		// A leading dot would hide the page from globs and file listings.
+		.replace(/^\./, "_")
+		.slice(0, 120);
+	// The slug is lossy; the digest keeps two modules from sharing a file.
+	const digest = createHash("sha256").update(moduleKey).digest("hex").slice(0, 8);
+	return `${slug}-${digest}.md`;
 }
 
+/** `body` must already be sanitized; names are made safe here. */
 export function renderPage(
 	header: WikiPageHeader,
 	body: string,
@@ -33,12 +45,10 @@ export function renderPage(
 	// No `>` inside the comment, so nothing in a path can end it early (`-->` or
 	// `--!>`); JSON reads \u003e back.
 	const json = JSON.stringify(header).replace(/>/g, "\\u003e");
-	const usedBy =
-		importers.length === 0
-			? ""
-			: `\n\n## Used by\n\n${importers.map((p) => `- \`${p}\``).join("\n")}`;
-	const files = header.sources.map((path) => `- \`${path}\``).join("\n");
-	return `${HEADER_PREFIX}${json}${HEADER_SUFFIX}\n# ${header.module}\n\n${body.trim()}${usedBy}\n\n## Files\n\n${files}\n`;
+	const list = (paths: readonly string[]): string =>
+		paths.map((path) => `- \`${codeName(path)}\``).join("\n");
+	const usedBy = importers.length === 0 ? "" : `\n\n## Used by\n\n${list(importers)}`;
+	return `${HEADER_PREFIX}${json}${HEADER_SUFFIX}\n# ${textName(header.module)}\n\n${PROVENANCE}\n\n${body.trim()}\n\n${GENERATED}${usedBy}\n\n## Files\n\n${list(header.sources)}\n`;
 }
 
 /** The header of a rendered page, or null when the text is not a wiki page. */
@@ -58,21 +68,29 @@ export function parsePageHeader(page: string): WikiPageHeader | null {
 	}
 }
 
+/** A rendered page split back into its header and the model's text. */
+export function parsePage(page: string): { header: WikiPageHeader; body: string } | null {
+	const header = parsePageHeader(page);
+	const start = page.indexOf(PROVENANCE);
+	const end = page.lastIndexOf(`\n\n${GENERATED}`);
+	if (header === null || start < 0 || end < start) return null;
+	return { header, body: page.slice(start + PROVENANCE.length, end).trim() };
+}
+
 /** First prose line of a page body, for the index. */
-function summaryLine(page: string): string {
-	const line = page
+function summaryLine(body: string): string {
+	const line = body
 		.split("\n")
-		.slice(1)
 		.find((text) => text.trim() !== "" && !/^\s*(?:#|-|\*|\||```|>)/.test(text));
 	const text = (line ?? "").trim();
 	return text.length > 160 ? `${text.slice(0, 157)}...` : text;
 }
 
 /** `index.md`: every page with its first sentence. */
-export function renderIndex(pages: ReadonlyArray<{ module: string; page: string }>): string {
-	const rows = pages.map(({ module, page }) => {
-		const summary = summaryLine(page);
-		return `- [${module}](pages/${pageFileName(module)})${summary ? `: ${summary}` : ""}`;
+export function renderIndex(pages: ReadonlyArray<{ module: string; body: string }>): string {
+	const rows = pages.map(({ module, body }) => {
+		const summary = summaryLine(body);
+		return `- [${textName(module)}](pages/${pageFileName(module)})${summary ? `: ${summary}` : ""}`;
 	});
 	return `# Codebase wiki\n\n${rows.join("\n")}\n`;
 }

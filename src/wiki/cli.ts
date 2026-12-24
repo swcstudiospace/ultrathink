@@ -85,7 +85,7 @@ export async function runWikiCli(
 	}
 	const verb = args.dryRun ? "would write" : "wrote";
 	print(
-		`openwiki: ${verb} ${report.written.length}, unchanged ${report.unchanged.length}, removed ${report.removed.length}, deferred ${report.deferred.length}, failed ${report.failed.length}`,
+		`openwiki: ${verb} ${report.written.length}, refreshed ${report.refreshed.length}, unchanged ${report.unchanged.length}, removed ${report.removed.length}, deferred ${report.deferred.length}, failed ${report.failed.length}`,
 	);
 	for (const key of report.written) print(`  ${verb} ${key}`);
 	for (const { module, error } of report.failed) print(`  failed ${module}: ${error}`);

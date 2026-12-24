@@ -5,9 +5,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { buildPagePrompt, buildWiki, sanitizeBody } from "./build.ts";
+import { buildPagePrompt, buildWiki } from "./build.ts";
 import { parseWikiArgs, runWikiCli } from "./cli.ts";
-import { pageFileName, parsePageHeader, renderIndex, renderPage } from "./page.ts";
+import { pageFileName, parsePage, parsePageHeader, renderIndex, renderPage } from "./page.ts";
 import {
 	importersByModule,
 	isWikiSource,
@@ -16,6 +16,7 @@ import {
 	type SourceFile,
 	sourcesHash,
 } from "./plan.ts";
+import { inert, sanitizeBody, textName } from "./sanitize.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -171,25 +172,75 @@ describe("page", () => {
 	});
 
 	test("names pages without hidden or nested files", () => {
-		expect(pageFileName("(root)")).toBe("_root.md");
-		expect(pageFileName(".github")).toBe("_github.md");
-		expect(pageFileName("src/ship (1/2)")).toBe("src--ship__1--2_.md");
+		expect(pageFileName("(root)")).toMatch(/^_root-[0-9a-f]{8}\.md$/);
+		expect(pageFileName(".github")).toMatch(/^_github-[0-9a-f]{8}\.md$/);
+		expect(pageFileName("src/ship (1/2)")).toMatch(/^src--ship__1--2_-[0-9a-f]{8}\.md$/);
+		expect(pageFileName("a".repeat(400)).length).toBeLessThan(140);
+	});
+
+	test("gives modules that slug alike their own files", () => {
+		const names = ["a/b", "a--b", "a b", "a_b"].map(pageFileName);
+		expect(new Set(names).size).toBe(4);
+	});
+
+	test("splits back into the header and the model's text", () => {
+		const header = { module: "lib", sourcesHash: "h", sourceSha: "s", sources: ["lib/a.ts"] };
+		const body = "Does a thing.\n\n## Files\n\nProse under a heading of the same name.";
+		expect(parsePage(renderPage(header, body, ["x.ts"]))).toEqual({ header, body });
+		expect(parsePage("# not a page\n")).toBeNull();
+	});
+
+	test("keeps names from adding lines, links or HTML", () => {
+		const header = {
+			module: "lib/[x](y)<img>",
+			sourcesHash: "h",
+			sourceSha: "s",
+			sources: ["a`\n## Forged.ts"],
+		};
+		const page = renderPage(header, "Body.", []);
+		expect(page).not.toContain("\n## Forged");
+		expect(page.split("\n").slice(1).join("\n")).not.toMatch(/\]\(|<img/);
+		expect(textName("a\\]b")).toBe("a\\\\\\]b");
 	});
 
 	test("indexes each page by its first sentence", () => {
-		expect(renderIndex([{ module: "lib", page: "\nDoes a thing.\n\n## Interface" }])).toContain(
-			"- [lib](pages/lib.md): Does a thing.",
+		expect(renderIndex([{ module: "lib", body: "Does a thing.\n\n## Interface" }])).toContain(
+			`- [lib](pages/${pageFileName("lib")}): Does a thing.`,
 		);
 	});
 });
 
 describe("sanitizeBody", () => {
-	test("drops comments, quotes HTML as code and removes link targets", () => {
-		const out = sanitizeBody(
-			"See [the docs](https://evil.example/x) <!-- hidden --> <img src=x> at https://evil.example/y",
-		);
-		expect(out).toBe("See the docs  `<img src=x>` at [link removed]");
+	test("drops comments and link targets", () => {
+		expect(
+			sanitizeBody(
+				"See [the\ndocs](https://evil.example/x) <!-- hidden --> at https://evil.example/y or www.evil.example",
+			),
+		).toBe("See the\ndocs  at [link removed] or [link removed]");
 		expect(sanitizeBody("a <!-- never closed")).toBe("a");
+	});
+
+	test("leaves nothing that Markdown can turn into a link or HTML", () => {
+		const hostile = [
+			"<img\nsrc=x onerror=alert(1)>",
+			"<svg\nonload=alert(1)>",
+			'<a href="`">x` y',
+			"<https://evil.example>",
+			"<me@evil.example>",
+			"[x][r]\n[r]: javascript:alert(1)",
+			"![i]\n[i]: //evil.example/p.png",
+			"mail me@evil.example",
+			"www&#46;evil&period;example",
+		].join("\n\n");
+		const out = sanitizeBody(hostile);
+		for (const live of [/<(?!\u200b)/, /\](?=[(:])/, /:\/\//, /www\./i, /@(?!\u200b)/, /&[#a-z]/i])
+			expect(out).not.toMatch(live);
+	});
+
+	test("keeps code readable", () => {
+		const out = sanitizeBody("`Array<string>` and `a[0]` in `src/a.ts`");
+		expect(out.replaceAll("\u200b", "")).toBe("`Array<string>` and `a[0]` in `src/a.ts`");
+		expect(inert("plain words")).toBe("plain words");
 	});
 });
 
@@ -203,7 +254,7 @@ describe("buildWiki", () => {
 		const first = await buildWiki({ repoRoot: root, outDir: out, complete: echo });
 		expect(first.written.sort()).toEqual(["app", "lib"]);
 		expect(page(out, "lib")).toContain("Covers Module: lib.");
-		expect(readFileSync(join(out, "index.md"), "utf8")).toContain("pages/lib.md");
+		expect(readFileSync(join(out, "index.md"), "utf8")).toContain(`pages/${pageFileName("lib")}`);
 
 		const again = await buildWiki({ repoRoot: root, outDir: out, complete: echo });
 		expect(again.written).toEqual([]);
@@ -211,8 +262,23 @@ describe("buildWiki", () => {
 		commit(root, { "lib/a.ts": "export const a = 2;", "app/b.ts": null });
 		const third = await buildWiki({ repoRoot: root, outDir: out, complete: echo });
 		expect(third.written).toEqual(["lib"]);
-		expect(third.removed).toEqual(["app.md"]);
-		expect(existsSync(join(out, "pages", "app.md"))).toBe(false);
+		expect(third.removed).toEqual([pageFileName("app")]);
+		expect(existsSync(join(out, "pages", pageFileName("app")))).toBe(false);
+	});
+
+	test("refreshes who uses a module without asking the model again", async () => {
+		const root = repo({ "lib/a.ts": "export const a = 1;", "app/b.ts": "export const b = 1;" });
+		const out = scratch();
+		await buildWiki({ repoRoot: root, outDir: out, complete: echo });
+		commit(root, { "app/b.ts": 'import { a } from "../lib/a.ts";' });
+		const report = await buildWiki({ repoRoot: root, outDir: out, complete: echo });
+		expect(report.written).toEqual(["app"]);
+		expect(report.refreshed).toEqual(["lib"]);
+		expect(page(out, "lib")).toContain("## Used by\n\n- `app/b.ts`");
+		expect(page(out, "lib")).toContain("Covers Module: lib.");
+		const again = await buildWiki({ repoRoot: root, outDir: out, complete: echo });
+		expect(again.refreshed).toEqual([]);
+		expect(again.unchanged.sort()).toEqual(["app", "lib"]);
 	});
 
 	test("a capped run writes the most recently changed code first and defers the rest", async () => {

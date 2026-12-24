@@ -16,7 +16,7 @@ what to check when it changes. The "Used by" list (who imports it) and the
 
 `.github/workflows/openwiki.yml` runs on every push to `main`. A page records a
 hash of the files it was written from; only pages whose hash no longer matches
-are rewritten, and pages for deleted code are removed. A failed or skipped run
+are rewritten by the model ("Used by" lists are refreshed without it), and pages for deleted code are removed. A failed or skipped run
 needs no replay: the next one finds the same pages out of date.
 
 Pages follow directories. A directory too big for one page gets a page per
@@ -37,8 +37,16 @@ build that stops part way publishes nothing.
 ## Trust
 
 Pages are written by a model from source on `main`, so treat them as untrusted
-data wherever they are read. Each source file is sent inside a randomly tagged
-fence, and HTML and link targets are removed from what comes back.
+data wherever they are read. Anyone who can merge a change can try to steer the
+text with a comment or string, and no filter catches a false sentence, so each
+page says who wrote it and asks the reader to check claims in the code.
+
+- Each source file is sent inside a randomly tagged fence, and the model is told
+  that comments and strings are claims, not facts.
+- What comes back, and every path and module name, is stripped of link targets
+  and made inert: no live link or HTML can form.
+- The job that runs the model and holds the Muse login can only read the
+  repository. A second job, which runs no repository code, pushes the branch.
 
 ## Running it locally
 
