@@ -707,22 +707,20 @@ function createStore(db: Database): ReviewStore {
 	const selectInstallations = db.query<InstallationRow, []>(
 		"SELECT * FROM installations ORDER BY id",
 	);
-	// A stage reclaims expired leases from its own stage (attempt_stage), regardless of which
-	// owner identity held them, so a restarted holder with a new owner cannot strand the job.
-	// Legacy rows without attempt_stage fall back to the exact owner they were claimed under.
-	const candidateFor = (ready: JobState, stage: ClaimStage) =>
-		db.query<JobRow, [string, number, string, number, string, string]>(
+	// A stage reclaims only the leases it took itself: an expired dispatch or merger lease must
+	// never be pulled back into an earlier stage.
+	const candidateFor = (ready: JobState) =>
+		db.query<JobRow, [string, number, string, number, string]>(
 			`SELECT * FROM review_jobs
 			 WHERE ((state = ? AND (held_until IS NULL OR held_until <= ?))
-					OR (state = 'leased' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?
-						AND (attempt_stage = ? OR (attempt_stage IS NULL AND lease_owner = ?))))
+					OR (state = 'leased' AND lease_owner = ? AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?))
 				AND id NOT IN (SELECT value FROM json_each(?))
 			 ORDER BY created_at, rowid LIMIT 1`,
 		);
 	const selectCandidate = {
-		ingestion: candidateFor("queued", "ingestion"),
-		dispatch: candidateFor("reviewing", "dispatch"),
-		merge: candidateFor("gate_ready", "merge"),
+		ingestion: candidateFor("queued"),
+		dispatch: candidateFor("reviewing"),
+		merge: candidateFor("gate_ready"),
 	};
 	const selectJobsByState = db.query<JobRow, [string]>(
 		"SELECT * FROM review_jobs WHERE state = ? ORDER BY created_at, rowid",
@@ -736,7 +734,7 @@ function createStore(db: Database): ReviewStore {
 		"SELECT id FROM review_jobs WHERE head_sha = ? AND state = 'awaiting_ci'",
 	);
 	const requeueAwaitingCiRow = db.query(
-		`UPDATE review_jobs SET state = 'reviewing', attempt_stage = 'dispatch', held_until = NULL, updated_at = ?
+		`UPDATE review_jobs SET state = 'reviewing', attempts = 0, held_until = NULL, updated_at = ?
 		 WHERE id = ? AND state = 'awaiting_ci'`,
 	);
 	const claimJobRow = db.query(
@@ -747,11 +745,11 @@ function createStore(db: Database): ReviewStore {
 	);
 	const heartbeatJobRow = db.query(
 		`UPDATE review_jobs SET lease_expires_at = ?, updated_at = ?
-		 WHERE id = ? AND state = 'leased' AND lease_owner = ? AND lease_expires_at > ?`,
+		 WHERE id = ? AND state = 'leased' AND lease_owner = ?`,
 	);
 	const heartbeatJobTokenRow = db.query(
 		`UPDATE review_jobs SET lease_expires_at = ?, updated_at = ?
-		 WHERE id = ? AND state = 'leased' AND lease_owner = ? AND lease_token IS ? AND lease_expires_at > ?`,
+		 WHERE id = ? AND state = 'leased' AND lease_owner = ? AND lease_token IS ?`,
 	);
 	const transitionJobRow = db.query(
 		`UPDATE review_jobs SET state = ?, terminal_reason = ?, lease_owner = NULL, lease_token = NULL,
@@ -789,9 +787,8 @@ function createStore(db: Database): ReviewStore {
 				const candidate = selectCandidate[stage].get(
 					stage === "ingestion" ? "queued" : stage === "dispatch" ? "reviewing" : "gate_ready",
 					now,
-					now,
-					stage,
 					owner,
+					now,
 					JSON.stringify(excludeIds),
 				);
 				if (!candidate) return null;
@@ -1205,8 +1202,8 @@ function createStore(db: Database): ReviewStore {
 		},
 		heartbeatJob(jobId, owner, leaseMs, now, leaseToken?): boolean {
 			if (leaseToken !== undefined)
-				return heartbeatJobTokenRow.run(now + leaseMs, now, jobId, owner, leaseToken, now).changes === 1;
-			return heartbeatJobRow.run(now + leaseMs, now, jobId, owner, now).changes === 1;
+				return heartbeatJobTokenRow.run(now + leaseMs, now, jobId, owner, leaseToken).changes === 1;
+			return heartbeatJobRow.run(now + leaseMs, now, jobId, owner).changes === 1;
 		},
 		transitionJob(jobId, state, opts): void {
 			db.transaction(() => {
@@ -1295,20 +1292,6 @@ export function openReviewStore(dbPath: string): ReviewStore {
 		for (const [name, type] of ADDED_JOB_COLUMNS) {
 			if (!columns.has(name)) db.exec(`ALTER TABLE review_jobs ADD COLUMN ${name} ${type}`);
 		}
-		// Backfill attempt_stage for pre-migration rows so their first post-upgrade claim
-		// continues the existing attempt count instead of resetting it to 1.
-		db.exec(
-			`UPDATE review_jobs SET attempt_stage = CASE
-				WHEN state = 'leased' THEN CASE lease_owner
-					WHEN 'dispatch-main' THEN 'dispatch'
-					WHEN 'merge-main' THEN 'merge'
-					ELSE 'ingestion' END
-				WHEN state IN ('reviewing', 'fixing', 'awaiting_ci') THEN 'dispatch'
-				WHEN state IN ('gate_ready', 'merging') THEN 'merge'
-				WHEN state = 'queued' THEN 'ingestion'
-				ELSE attempt_stage END
-			 WHERE attempt_stage IS NULL AND state IN ('queued', 'leased', 'reviewing', 'fixing', 'awaiting_ci', 'gate_ready', 'merging')`,
-		);
 	} catch (error) {
 		db.close();
 		if (error instanceof QuickCheckError) throw error;

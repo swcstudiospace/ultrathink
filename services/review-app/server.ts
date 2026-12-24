@@ -189,7 +189,7 @@ if (import.meta.main) {
 	if (broker) {
 		const github = createGitHubClient();
 		const ingestion = createIngestionService({ config, store, broker, github });
-		every(5000, "ingestion failed", (signal) => ingestion.runOnce(undefined, signal));
+		every(5000, "ingestion failed", () => ingestion.runOnce());
 		const dispatch = createDispatchService({
 			config,
 			store,
@@ -215,9 +215,7 @@ if (import.meta.main) {
 						);
 						return;
 					}
-					every(15000, "merge failed", (signal) =>
-						signal.aborted ? undefined : merge.runOnce(),
-					);
+					every(15000, "merge failed", () => merge.runOnce());
 				})
 				.catch((error: unknown) => {
 					process.stderr.write(
@@ -239,9 +237,7 @@ if (import.meta.main) {
 					process.stderr.write(`${message}\n`);
 				},
 			});
-			every(15000, "work-orders: tick failed", (signal) =>
-				signal.aborted ? undefined : workOrders.runOnce(),
-			);
+			every(15000, "work-orders: tick failed", () => workOrders.runOnce());
 			// KB context packs (Greptile-Parity Phase 3): the pack service
 			// scans the same stored deliveries on its own tick and watermark,
 			// assembles Substrate packs onto PRs, emits merge index-refresh
@@ -254,31 +250,18 @@ if (import.meta.main) {
 					process.stderr.write(`${message}\n`);
 				},
 			});
-			every(15000, "kb-packs: tick failed", (signal) =>
-				signal.aborted ? undefined : kbPacks.runOnce(),
-			);
+			every(15000, "kb-packs: tick failed", () => kbPacks.runOnce());
 		}
 	}
 	const stop = (): void => {
 		if (stopping) return;
 		stopping = true;
-		const drained = Promise.all(schedules.map((schedule) => schedule.stop())).then(() => true);
-		const closed = server.stop().then(() => true);
-		const all = Promise.all([drained, closed]).then(() => true);
-		void (async () => {
-			const finished = await Promise.race([
-				all,
-				Bun.sleep(DRAIN_TIMEOUT_MS).then(() => false),
-			]);
-			if (!finished) {
-				process.stderr.write(
-					"ultrathink-review drain timed out; awaiting signal-aborted in-flight ticks before exit\n",
-				);
-				await all;
-			}
+		const drained = Promise.all(schedules.map((schedule) => schedule.stop()));
+		const closed = server.stop();
+		void Promise.race([Promise.all([drained, closed]), Bun.sleep(DRAIN_TIMEOUT_MS)]).finally(() => {
 			app.close();
 			process.exit(0);
-		})();
+		});
 	};
 	process.on("SIGTERM", stop);
 	process.on("SIGINT", stop);

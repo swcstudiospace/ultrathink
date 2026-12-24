@@ -15,8 +15,6 @@ import { redactSecrets } from "../../src/redact.ts";
 const GIT_TIMEOUT_MS = 10 * 60 * 1000;
 /** Time git gets after SIGTERM to remove its lock files before it is killed. */
 const GIT_KILL_GRACE_MS = 5000;
-/** Per-stream capture cap; the timeout alone does not bound memory on a chatty git child. */
-const GIT_MAX_CAPTURE_BYTES = 1024 * 1024;
 
 class CheckoutError extends Error {
 	constructor(message: string) {
@@ -68,22 +66,15 @@ export function createGitRunner(timeoutMs: number = GIT_TIMEOUT_MS): GitRunner {
 			clearTimeout(killTimer);
 			resolve(result);
 		};
-		child.unref();
-		const appendCapped = (current: string, chunk: Buffer): string =>
-			current.length >= GIT_MAX_CAPTURE_BYTES
-				? current
-				: (current + chunk.toString("utf8")).slice(0, GIT_MAX_CAPTURE_BYTES);
 		child.stdout.on("data", (chunk: Buffer) => {
-			stdout = appendCapped(stdout, chunk);
+			stdout += chunk.toString("utf8");
 		});
 		child.stderr.on("data", (chunk: Buffer) => {
-			stderr = appendCapped(stderr, chunk);
+			stderr += chunk.toString("utf8");
 		});
-		child.on("error", (error) => {
-			signalGroup("SIGTERM");
-			killTimer = setTimeout(() => signalGroup("SIGKILL"), GIT_KILL_GRACE_MS);
-			settle({ exitCode: null, stdout, stderr: `${stderr}${error.message}` });
-		});
+		child.on("error", (error) =>
+			settle({ exitCode: null, stdout, stderr: `${stderr}${error.message}` }),
+		);
 		child.on("close", (code) =>
 			settle(
 				timedOut

@@ -39,9 +39,7 @@ export function scheduleTick(
 	const controller = new AbortController();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let inFlight: Promise<void> = Promise.resolve();
-	let stopped = false;
 	const run = async (): Promise<void> => {
-		if (stopped || controller.signal.aborted) return;
 		try {
 			await tick(controller.signal);
 		} catch (error) {
@@ -51,12 +49,10 @@ export function scheduleTick(
 				// reason: a faulty error handler must not kill the schedule.
 			}
 		}
-		if (!stopped && !controller.signal.aborted) arm();
+		if (!controller.signal.aborted) arm();
 	};
 	const arm = (): void => {
-		if (stopped) return;
 		timer = setTimeout(() => {
-			if (stopped || controller.signal.aborted) return;
 			inFlight = run();
 		}, intervalMs);
 		timer.unref();
@@ -64,7 +60,6 @@ export function scheduleTick(
 	arm();
 	return {
 		stop(): Promise<void> {
-			stopped = true;
 			controller.abort();
 			clearTimeout(timer);
 			return inFlight;
