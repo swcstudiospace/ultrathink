@@ -18,7 +18,11 @@ import {
 	kbPingSignatureHeader,
 	type PingEnvelope,
 } from "./ping-envelope.ts";
-import { startPingReceiver, type PingReceiverHandle } from "./ping-receiver.ts";
+import {
+	KB_PING_MAX_CONCURRENT_BODIES,
+	startPingReceiver,
+	type PingReceiverHandle,
+} from "./ping-receiver.ts";
 import { loadQueue, pingQueuePaths } from "./ping-queue.ts";
 
 const SECRET = "receiver-test-secret";
@@ -272,6 +276,37 @@ describe("ping receiver on 127.0.0.1 (port 0)", () => {
 			stop();
 		}
 	});
+});
+
+test("bodies past the concurrent read limit are refused until a slot frees", async () => {
+	const receiver = startPingReceiver({ dir: freshDir(), secret: SECRET, port: 0 });
+	const url = `http://127.0.0.1:${receiver.port}/kb/ping`;
+	const held: ReadableStreamDefaultController<Uint8Array>[] = [];
+	try {
+		const stalled = Array.from({ length: KB_PING_MAX_CONCURRENT_BODIES }, () =>
+			fetch(url, {
+				method: "POST",
+				body: new ReadableStream<Uint8Array>({
+					start(controller) {
+						controller.enqueue(new Uint8Array(1));
+						held.push(controller);
+					},
+				}),
+				duplex: "half",
+			} as RequestInit),
+		);
+		// The stalled requests reach the server asynchronously; probe until they hold every slot.
+		let status = 0;
+		for (let attempt = 0; attempt < 200 && status !== 503; attempt += 1) {
+			status = (await fetch(url, { method: "POST", body: "{}" })).status;
+		}
+		expect(status).toBe(503);
+		for (const controller of held) controller.close();
+		await Promise.all(stalled);
+		expect((await fetch(url, { method: "POST", body: "{}" })).status).not.toBe(503);
+	} finally {
+		receiver.stop();
+	}
 });
 
 test("a chunked body over the cap is refused by the bounded reader before buffering", async () => {

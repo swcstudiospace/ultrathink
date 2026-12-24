@@ -20,7 +20,7 @@
  * Phase 191, KB-42-02.
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createEmbedClient, resolveEmbedConfig, type EmbedClient } from "./embed.ts";
 import { applyGeneration, readGenerationPointer } from "./generations.ts";
 import type { PingChangedPath } from "./ping-envelope.ts";
@@ -80,7 +80,11 @@ export interface PingGitRunner {
 }
 
 export interface DrainDeps {
-	log: (event: { event: "ping-apply-fail" | "ping-incident"; repo: string; error: string }) => void;
+	log: (event: {
+		event: "ping-apply-fail" | "ping-incident" | "ping-unwired";
+		repo: string;
+		error: string;
+	}) => void;
 	now?: () => Date;
 	/** Env for the Linear alert path (§5); defaults to `process.env`. */
 	env?: NodeJS.ProcessEnv;
@@ -89,7 +93,7 @@ export interface DrainDeps {
 	git?: PingGitRunner;
 	/** Clone source for the managed mirror (`<dir>/.kb-pings/mirrors/<slug>`); default from the manifest. */
 	repoUrlFor?: (repo: string) => string | null;
-	/** Repos manifest holding clone URLs; defaults to `kb/repos.json` under the KB dir. */
+	/** Repos manifest holding clone URLs; defaults to `kb/repos.json` under the working directory. */
 	manifestPath?: string;
 	/** Embed client for the real generation stack; default built from `env`. */
 	embed?: EmbedClient;
@@ -135,7 +139,13 @@ export const defaultGitRunner: PingGitRunner = {
 			stderr: "pipe",
 			// A stalled clone or fetch would freeze the daemon, heartbeat included.
 			timeout: GIT_TIMEOUT_MS,
-			env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+			// Manifest clone URLs are data: built-in transports only, so no config can enable
+			// `ext::` or another remote helper that runs a command.
+			env: {
+				...process.env,
+				GIT_TERMINAL_PROMPT: "0",
+				GIT_ALLOW_PROTOCOL: "file:git:http:https:ssh",
+			},
 		});
 		if (proc.exitCode === null) {
 			throw new Error(`git ${args.join(" ")} timed out after ${GIT_TIMEOUT_MS}ms`);
@@ -349,7 +359,7 @@ export async function drainPings(
 		if (repoRoot === null || !existsSync(repoRoot)) {
 			const url =
 				deps.repoUrlFor?.(repo) ??
-				repoUrlFromManifest(deps.manifestPath ?? join(dir, "kb", "repos.json"), repo);
+				repoUrlFromManifest(deps.manifestPath ?? resolve("kb", "repos.json"), repo);
 			if (url === null) {
 				skipped.push(repo);
 				continue;
@@ -433,15 +443,9 @@ export async function drainPings(
 			}
 			applied.push({ repo, mergeSha: plan.target.mergeSha, generation: result.generation });
 		} catch (error) {
-			if (
-				error instanceof Error &&
-				(error.name === "PingEmbedUnwiredError" || error.name === "EmbedConfigError")
-			) {
-				// Embed unwired/unconfigured at apply time - whether thrown by the
-				// wrapper's ensureEmbed or lazily by the embed client at its first
-				// embedBatch inside applyGeneration (a ping enqueued after the
-				// snapshot may reach apply before any pre-invoke): unwired-safe
-				// skip - record stays queued, no incident/counter/log failure.
+			if (error instanceof Error && error.name === "EmbedConfigError") {
+				// Embed unconfigured is not an apply failure: the record stays
+				// queued, with no incident or counter.
 				skipped.push(repo);
 				continue;
 			}
@@ -506,37 +510,23 @@ export async function drainPingsIfWired(
 	deps: DrainDeps = { log: () => undefined },
 ): Promise<DrainOutcome> {
 	try {
-		// Build the embed client once, only when queued work exists, so an idle
-		// queue never needs one. A config failure here is an unwired-safe skip
-		// (log + failed, records stay queued) - never a per-repo apply failure
-		// that would write incidents/counters.
-		let embed = deps.embed ?? null;
-		let embedFailure: string | null = null;
-		const ensureEmbed = (): EmbedClient => {
-			if (embed !== null) return embed;
-			if (embedFailure !== null) {
-				const error = new Error(embedFailure);
-				error.name = "PingEmbedUnwiredError";
-				throw error;
-			}
+		// The embed client is built only when queued work exists, so an idle queue
+		// never needs one. An unconfigured endpoint is reported, not an apply failure.
+		let embed = deps.embed;
+		if (
+			embed === undefined &&
+			loadQueue(dir)
+				.all()
+				.some((record) => record.status === "queued")
+		) {
 			try {
 				embed = createEmbedClient(resolveEmbedConfig(deps.env ?? process.env));
-				return embed;
 			} catch (error) {
-				embedFailure =
-					error instanceof Error ? error.message : String(error);
-				// No ping-apply-fail log here: an unwired embed is not an apply
-				// failure (monitors keyed on that event would incident on it).
-				// The {status:"failed"} outcome is the signal; records stay queued.
-				const unwired = new Error(embedFailure);
-				unwired.name = "PingEmbedUnwiredError";
-				throw unwired;
-			}
-		};
-		if (embed === null && loadQueue(dir).all().some((record) => record.status === "queued")) {
-			try {
-				ensureEmbed();
-			} catch {
+				deps.log({
+					event: "ping-unwired",
+					repo: "*",
+					error: error instanceof Error ? error.message : String(error),
+				});
 				return { status: "failed" };
 			}
 		}
@@ -544,8 +534,11 @@ export async function drainPingsIfWired(
 			dir,
 			{
 				readGenerationPointer,
+				// A ping enqueued after the check above builds its client at apply time.
 				applyGeneration: async (target, opts) =>
-					applyGeneration(target, opts, { embed: ensureEmbed() }),
+					applyGeneration(target, opts, {
+						embed: embed ?? createEmbedClient(resolveEmbedConfig(deps.env ?? process.env)),
+					}),
 			},
 			deps,
 		);

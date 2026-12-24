@@ -529,4 +529,32 @@ describe("Daemon coalescing", () => {
 		expect((await first).outcome).toBe("ok");
 		expect(builds).toBe(2);
 	});
+
+	test("a kick during the build that parks the daemon still gets its run", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "kb-daemon-park-kick-"));
+		const gate = Promise.withResolvers<void>();
+		const followUp = Promise.withResolvers<void>();
+		let builds = 0;
+		const daemon = new Daemon({
+			dir,
+			maxRetries: 1,
+			build: async () => {
+				builds += 1;
+				if (builds === 1) {
+					await gate.promise;
+					throw new Error("boom");
+				}
+				followUp.resolve();
+				return { buildSha: SHA, model: "m", chunkCount: 0, docCount: 0 };
+			},
+			log: () => undefined,
+		});
+		const first = daemon.runOnce();
+		daemon.kick();
+		gate.resolve();
+		expect((await first).outcome).toBe("failed");
+		await followUp.promise;
+		daemon.stop();
+		expect(builds).toBe(2);
+	});
 });
