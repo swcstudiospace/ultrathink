@@ -306,6 +306,15 @@ describe("reviewWithMuse", () => {
 		expect(calls[3]?.env).toMatchObject({ ULTRATHINK_CHILD: "1" });
 	});
 
+	test("reference text follows the fenced diff in the prompt", async () => {
+		const { run, calls } = fakeRun(ok(museJsonl('{"score": 5, "comments": []}')));
+		await reviewWithMuse({ ...input, run, reference: "WIKI PAGES" });
+		const prompt = calls[3]?.prompt ?? "";
+		expect(
+			prompt.endsWith(`<<<UNTRUSTED_PR_DIFF_END ${fencedNonce(prompt)}>>>\n\nWIKI PAGES`),
+		).toBe(true);
+	});
+
 	test("each call fences the diff with a fresh nonce and cleans up the prompt file", async () => {
 		const first = fakeRun(ok(museJsonl('{"score": 5, "comments": []}')));
 		const second = fakeRun(ok(museJsonl('{"score": 5, "comments": []}')));
