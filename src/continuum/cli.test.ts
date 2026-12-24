@@ -78,13 +78,13 @@ describe("ultrathink-wave", () => {
 		const run: Run = () => ({
 			exitCode: 0,
 			stdout: JSON.stringify([
-				{ repository: { nameWithOwner: "o/r" }, number: 7, title: "a\u001b[2Jb" },
+				{ repository: { nameWithOwner: "o/r" }, number: 7, title: "a\u001b[2Jb\nforged" },
 			]),
 			stderr: "",
 		});
 		const lines: string[] = [];
 		runWaveCli(["list"], { run, env: {}, now: () => AT, out: (line) => lines.push(line) });
-		expect(lines.join("\n")).toContain("a[2Jb");
+		expect(lines.join("\n")).toContain("a[2Jb forged");
 		expect(lines.join("\n")).not.toContain("\u001b");
 		expect(plain("a\u202eb\u2028c\u2066d")).toBe("abcd");
 	});

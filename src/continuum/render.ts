@@ -13,6 +13,11 @@ export function plain(text: string): string {
 	return text.replace(TERMINAL_CONTROLS, "");
 }
 
+/** For a value printed inside one line, where a newline would forge the next one. */
+export function oneLine(text: string): string {
+	return plain(text).replace(/\s+/g, " ");
+}
+
 /** Model and reviewer text reaches these lines: strip what could forge a comment block. */
 function inert(text: string): string {
 	return plain(text)

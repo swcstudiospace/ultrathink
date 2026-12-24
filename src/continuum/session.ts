@@ -139,6 +139,8 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 		at: at(),
 		...fork,
 	});
+	// A fresh log replaces the unreadable one, so it has to remember what is refused now.
+	if (unreadable) continuum.heldUpTo = continuum.seen ?? 0;
 	// Waves off means nobody holds the PR, including through a wave opened earlier.
 	if (order.length === 0) withdrawWave(continuum, at());
 	let latest: ReviewRecord | undefined;

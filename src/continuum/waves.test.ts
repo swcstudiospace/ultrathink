@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import { createContinuum, foldContinuum, type ReviewContinuum } from "./log.ts";
+import { createContinuum, foldContinuum, type ReviewContinuum, continuumBlock } from "./log.ts";
 import { continuumSection, renderTrace } from "./render.ts";
 import { createContinuumSession } from "./session.ts";
 import {
@@ -226,8 +226,22 @@ describe("waves: what a comment can and cannot do", () => {
 			head: "h",
 			now: () => Date.parse(AT),
 			priorBody: "<!-- review-continuum:v1 bm90IGd6aXA= -->",
+			comments: [comment(5, "muse-disposition: F-1 waived no", "teammate")],
 		});
 		expect(session.heldByWave(5)).toBe(true);
+
+		// The next run restores the fresh log: what was refused stays refused.
+		const next = createContinuumSession({
+			repo: "o/r",
+			pr: 7,
+			access: () => "maintainer",
+			env: {},
+			head: "h",
+			now: () => Date.parse(AT),
+			priorBody: continuumBlock(session.continuum),
+		});
+		expect(next.heldByWave(5)).toBe(true);
+		expect(next.heldByWave(6)).toBe(false);
 	});
 
 	test("a release note cannot pass for the owner's cancel", () => {

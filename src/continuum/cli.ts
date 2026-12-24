@@ -31,7 +31,7 @@ import {
 	type WaveAssignee,
 } from "./log.ts";
 import { waveSurfaces } from "./policy.ts";
-import { plain, renderTrace, WAVE_RULES } from "./render.ts";
+import { oneLine, plain, renderTrace, WAVE_RULES } from "./render.ts";
 import { WAVE_LABEL_PREFIX } from "./session.ts";
 import {
 	crossRepositoryQuery,
@@ -259,7 +259,7 @@ function list(deps: CliDeps, flags: Map<string, string>): void {
 		}[];
 		for (const pr of prs) {
 			found++;
-			deps.out(`${assignee}\t${pr.repository.nameWithOwner} ${pr.number}\t${plain(pr.title)}`);
+			deps.out(`${assignee}\t${pr.repository.nameWithOwner} ${pr.number}\t${oneLine(pr.title)}`);
 		}
 	}
 	if (found === 0) deps.out("No open waves.");
@@ -290,7 +290,7 @@ function show(deps: CliDeps, at: Target): void {
 		const where = finding.location
 			? `${finding.location.path}${finding.location.lineStart ? `:${finding.location.lineStart}` : ""}`
 			: "no location";
-		deps.out(`- ${finding.id} [${finding.severity}] ${plain(where)}`);
+		deps.out(`- ${finding.id} [${finding.severity}] ${oneLine(where)}`);
 		for (const line of finding.body.split("\n")) deps.out(`    | ${plain(line)}`);
 	}
 	deps.out("");
