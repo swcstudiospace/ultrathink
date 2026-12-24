@@ -337,6 +337,28 @@ describe("moving rows as work goes on", () => {
 		expect(calls).toEqual(["linear"]);
 	});
 
+	test("an issue stays open while one of its steps has no row yet", async () => {
+		const plane = planeOf(await track());
+		expect(plane.planned).toEqual({ n1: 2, n2: 2 });
+		delete plane.steps["n1.2"];
+		await mover().complete(plane, "n1", 1);
+		expect(bench.plane.titlesIn("completed")).toEqual([expect.stringContaining("Step 1")]);
+	});
+
+	test("a move that cannot move the issue fails as a whole, and succeeds when tried again", async () => {
+		const plane = planeOf(await track());
+		const issue = plane.nodes.n1?.id ?? "";
+		bench.plane.fault = (request) =>
+			request.method === "PATCH" && request.path.includes(issue)
+				? Response.json({ detail: "no" }, { status: 403 })
+				: undefined;
+		expect(mover().start(plane, "n1", 1)).rejects.toThrow("issue n1 not moved");
+		await mover().start(plane, "n2", 1);
+		bench.plane.fault = undefined;
+		await mover().start(plane, "n1", 1);
+		expect(bench.plane.titlesIn("started")).toHaveLength(4);
+	});
+
 	test("an issue stays open while another of its steps cannot be read", async () => {
 		const plane = planeOf(await track());
 		const gone = plane.steps["n1.2"];

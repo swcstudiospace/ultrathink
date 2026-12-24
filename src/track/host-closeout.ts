@@ -45,7 +45,7 @@ export function createHostCloseout(
 	const planeMover = (): StepMover | undefined => {
 		if (!configured.plane || mover) return mover;
 		const resolved = resolvePlane(config.plane, env, { log: deps.log, ...deps.plane });
-		if (resolved.ok) mover = createPlaneStepMover(resolved.service, deps.log);
+		if (resolved.ok) mover = createPlaneStepMover(resolved.service);
 		else deps.log?.(`plane: ${resolved.detail}`);
 		return mover;
 	};

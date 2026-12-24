@@ -870,6 +870,7 @@ export async function createTracking(
 			...(existing?.plane?.project ? { project: existing.plane.project } : {}),
 			nodes: trackingMap(existing?.plane?.nodes),
 			steps: trackingMap(existing?.plane?.steps),
+			...(existing?.plane?.planned ? { planned: { ...existing.plane.planned } } : {}),
 		};
 	// Join-key enforcement (U5): without a graph id no row can carry the join key, so nothing is created.
 	if (!plan.graphId) {

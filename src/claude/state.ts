@@ -656,6 +656,7 @@ function mergeTrackingRefs(prior: TrackingRefs | undefined, live: TrackingRefs):
 						...(planeProject ? { project: planeProject } : {}),
 						nodes: { ...priorPlane?.nodes, ...live.plane?.nodes },
 						steps: { ...priorPlane?.steps, ...live.plane?.steps },
+						planned: { ...prior?.plane?.planned, ...live.plane?.planned },
 					},
 				}
 			: {}),

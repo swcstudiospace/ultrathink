@@ -74,6 +74,10 @@ export function createPlaneTrackProvider(service: PlaneService): TrackProvider {
 		id: "plane",
 		async create({ plan, refs, degraded, correlationId, signal, onRow, fail }) {
 			const { items, rows } = planRows(plan, degraded, correlationId);
+			// Recorded before anything is written, so a row that fails to be created still counts as open work.
+			refs.planned = Object.fromEntries(
+				items.map((item, index) => [plan.linearIssues[index]?.nodeId ?? "", item.subIssues.length]),
+			);
 			const have: Record<string, PlaneItemRef> = Object.create(null);
 			for (const [key, { nodeId, step }] of rows) {
 				const known = step === undefined ? refs.nodes[nodeId] : refs.steps[stepKeyOf(nodeId, step)];
@@ -122,10 +126,7 @@ const FINISHED: Partial<Record<PlaneGroup, true>> = { completed: true, cancelled
  * Moves rows on the board as work goes on. Starting a step also starts its issue. Completing the last open step of an
  * issue completes the issue: nothing else would, because Plane is not told about pull requests.
  */
-export function createPlaneStepMover(
-	service: PlaneService,
-	log: (message: string) => void = () => undefined,
-): StepMover {
+export function createPlaneStepMover(service: PlaneService): StepMover {
 	const rowOf = (
 		refs: ProviderRefs,
 		nodeId: string,
@@ -136,12 +137,16 @@ export function createPlaneStepMover(
 			throw new Error(`no Plane sub-issue recorded for ${stepKeyOf(nodeId, step)}`);
 		return { project: { ...refs.project, name: refs.project.identifier }, row };
 	};
-	/** The issue's own move never fails the step's: the step is what the caller asked for. */
+	/**
+	 * The issue's move is part of the step's: a failure rejects the whole move, so it is reported and tried again rather
+	 * than recorded as done. The step's own move is forward only, so trying again changes nothing there.
+	 */
 	const moveIssue = async (work: () => Promise<unknown>, nodeId: string): Promise<void> => {
 		try {
 			await work();
 		} catch (error) {
-			log(`plane ${nodeId}: ${error instanceof Error ? error.message : String(error)}`);
+			const cause = error instanceof Error ? error.message : String(error);
+			throw new Error(`issue ${nodeId} not moved: ${cause}`, { cause: error });
 		}
 	};
 	return {
@@ -162,12 +167,12 @@ export function createPlaneStepMover(
 			if (parent)
 				await moveIssue(async () => {
 					const prefix = `${nodeId}.`;
-					const others = Object.entries(refs.steps).filter(
-						([key, other]) =>
-							key.startsWith(prefix) &&
-							/^\d+$/.test(key.slice(prefix.length)) &&
-							other.id !== row.id,
+					const mine = Object.entries(refs.steps).filter(
+						([key]) => key.startsWith(prefix) && /^\d+$/.test(key.slice(prefix.length)),
 					);
+					// A step whose row was never written is still open work.
+					if (mine.length < (refs.planned?.[nodeId] ?? 0)) return;
+					const others = mine.filter(([, other]) => other.id !== row.id);
 					// Last step first: work runs in step order, so an open one is usually found with one read.
 					for (const [, other] of others.reverse()) {
 						const item = await service.findItem(project, other.id, signal);

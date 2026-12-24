@@ -79,6 +79,8 @@ export interface ProviderRefs {
 	nodes: Record<string, IssueRef>;
 	/** Keyed like `TrackingRefs.linear.steps`. */
 	steps: Record<string, IssueRef>;
+	/** How many steps each node's plan has, by node id, whether or not their rows were written. */
+	planned?: Record<string, number>;
 }
 
 type TrackingStatus = "complete" | "partial" | "failed";
