@@ -16,7 +16,7 @@ import { readJson } from "../../../src/shared.ts";
 import { isSessionId } from "./journal.ts";
 import { oneLine } from "./text.ts";
 
-type SessionStatus = "running" | "planned" | "failed" | "invalid" | "skipped";
+type SessionStatus = "running" | "planned" | "failed" | "invalid" | "skipped" | "held";
 
 export interface SessionSummary {
 	sessionId: string;
@@ -71,6 +71,7 @@ const JOB_STATUSES: Record<string, true> = {
 	failed: true,
 	invalid: true,
 	skipped: true,
+	held: true,
 };
 const JSON_SUFFIX = ".json";
 

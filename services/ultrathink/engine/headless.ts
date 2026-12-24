@@ -62,7 +62,8 @@ import {
 } from "./plan.ts";
 import type { ChatQuestion } from "./render.ts";
 
-export type JobStatus = "running" | "planned" | "failed" | "invalid" | "skipped";
+/** `held`: the service stopped mid-plan; a start with the same session id and prompt reproposes the job. */
+export type JobStatus = "running" | "planned" | "failed" | "invalid" | "skipped" | "held";
 
 export interface JobUsage {
 	calls: number;
@@ -139,7 +140,7 @@ export interface HeadlessPlanner {
 	cancel?(input: { sessionId: unknown }): JournalResult<StartView>;
 	/** Refuses every new plan (and every queued one) with not_ready; accepted jobs keep running until `shutdown`. */
 	beginDrain?(): void;
-	/** Aborts running jobs, waits up to 5 s, then marks what is left failed with error "interrupted". */
+	/** Aborts running jobs, waits up to 5 s, then holds what was interrupted (status "held", error "interrupted"). */
 	shutdown(): Promise<void>;
 	/** Upstream circuit breaker state and failure count for health reporting; undefined when the planner has no breaker. */
 	upstream(): { state: BreakerState; failures: number } | undefined;
@@ -197,6 +198,8 @@ interface JobFile {
 	promptSha256: string;
 	/** Principal of the admitted request that started the job; absent for an unadmitted start and for older files. */
 	principal?: string;
+	/** Which run of this session the job is, counting from 1; a reproposed held job adds one. Absent in older files. */
+	attempts?: number;
 }
 
 type AbortReason = "timeout" | "shutdown" | "budget_exceeded" | "ledger_unavailable" | "aborted";
@@ -257,6 +260,7 @@ const JOB_STATUSES: Record<string, true> = {
 	failed: true,
 	invalid: true,
 	skipped: true,
+	held: true,
 };
 /** Skips that mean the engine failed rather than that the request was declined. */
 const ENGINE_SKIPS: Record<string, true> = { "uplift-failed": true, "engine-error": true };
@@ -353,13 +357,15 @@ function isJobFile(value: unknown): value is JobFile {
 		typeof file.promptSha256 === "string" &&
 		typeof file.usage === "object" &&
 		file.usage !== null &&
-		(file.principal === undefined || typeof file.principal === "string")
+		(file.principal === undefined || typeof file.principal === "string") &&
+		(file.attempts === undefined || typeof file.attempts === "number")
 	);
 }
 
 /**
  * The job files under `jobsDir`, one `<sessionId>.json` per job, each written atomically so a reader never sees half of
- * one. `recoverInterrupted` fails every job a previous process left running: nothing is left to finish it.
+ * one. `recoverInterrupted` holds every job a previous process left running: nothing is left to finish it until a
+ * caller sends the prompt again (the file keeps only its hash).
  */
 function createJobFiles(options: {
 	jobsDir: string;
@@ -384,6 +390,7 @@ function createJobFiles(options: {
 			usage: { ...file.usage },
 			promptSha256: file.promptSha256,
 			...(file.principal === undefined ? {} : { principal: file.principal }),
+			...(file.attempts === undefined ? {} : { attempts: file.attempts }),
 		};
 		writeAtomic(jobsDir, `${file.sessionId}.json`, `${JSON.stringify(body)}\n`);
 	}
@@ -410,7 +417,7 @@ function createJobFiles(options: {
 			const file = readJobFile(name.slice(0, -".json".length));
 			if (file?.status !== "running") continue;
 			try {
-				persist({ ...file, status: "failed", error: "interrupted", updatedAt: now() });
+				persist({ ...file, status: "held", error: "interrupted", updatedAt: now() });
 			} catch (error) {
 				// reason: the file keeps its running status; the other jobs are still recovered.
 				logger?.error(`recoverInterrupted: ${failureLabel(error)}`);
@@ -811,7 +818,7 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 			case "timeout":
 				return { status: "failed", error: "timeout" };
 			case "shutdown":
-				return { status: "failed", error: "interrupted" };
+				return { status: "held", error: "interrupted" };
 			case "budget_exceeded":
 				return { status: "failed", error: "budget_exceeded" };
 			case "ledger_unavailable":
@@ -1041,8 +1048,11 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 		return signal?.aborted ? { ok: false, code: "aborted" } : undefined;
 	}
 
-	/** What an id's existing owner makes of a start: a conflict, or the job the start joins. */
-	type Claim = { refusal: StartResult } | { join: JobFile; live: Job | undefined };
+	/** What an id's existing owner makes of a start: a conflict, the job the start joins, or a held job it reproposes. */
+	type Claim =
+		| { refusal: StartResult }
+		| { join: JobFile; live: Job | undefined }
+		| { held: JobFile };
 
 	/**
 	 * sessionVisibleTo's rule for a claim: an unadmitted caller and an owner see every claim;
@@ -1068,14 +1078,14 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 			// Another principal's claim reads as absent, as a hidden session does at the guard.
 			if (!claimVisibleTo(existing.principal, admission)) return { refusal: fail("not_found") };
 			if (existing.promptSha256 !== promptSha256) return { refusal: fail("session_conflict") };
-			return { join: existing, live };
+			return existing.status === "held" ? { held: existing } : { join: existing, live };
 		}
 		// The id already belongs to the client-driven loop.
 		if (readMeta(journalDir(stateDir, sessionId))) return { refusal: fail("session_conflict") };
 		return undefined;
 	}
 
-	async function answerClaimed(claim: Claim): Promise<StartResult> {
+	async function answerClaimed(claim: Exclude<Claim, { held: JobFile }>): Promise<StartResult> {
 		if ("refusal" in claim) return claim.refusal;
 		if (claim.live) await waitFor(claim.live, START_WAIT_MS);
 		return { ok: true, data: startView(claim.live ?? claim.join) };
@@ -1115,7 +1125,7 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 
 			const promptSha256 = createHash("sha256").update(prompt).digest("hex");
 			const claimed = sessionClaim(sessionId, promptSha256, admission);
-			if (claimed) return answerClaimed(claimed);
+			if (claimed && !("held" in claimed)) return answerClaimed(claimed);
 			// An open breaker refuses before a run row, a job file or a slot exists.
 			const refused = breakerRefusal();
 			if (refused) return refused;
@@ -1134,10 +1144,13 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 			// Another start of this id may have run while this one waited. Nothing awaits between this check and
 			// jobs.set below, so exactly one start per id creates the job and the others answer from it.
 			const raced = sessionClaim(sessionId, promptSha256, admission);
-			if (raced) {
+			if (raced && !("held" in raced)) {
 				slotRelease();
 				return answerClaimed(raced);
 			}
+			// A held job is reproposed as a new run of the same session; it stays its original principal's.
+			const held = raced?.held;
+			const principal = held ? held.principal : admission?.principal;
 
 			let job: Job;
 			let runId: string | undefined;
@@ -1170,7 +1183,8 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 					updatedAt: at,
 					usage: { calls: 0, inputTokens: 0, outputTokens: 0 },
 					promptSha256,
-					...(admission === undefined ? {} : { principal: admission.principal }),
+					...(principal === undefined ? {} : { principal }),
+					attempts: held ? (held.attempts ?? 1) + 1 : 1,
 					controller: new AbortController(),
 					seq: 0,
 					settled: false,
@@ -1280,7 +1294,7 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 			} finally {
 				wait.abort();
 			}
-			for (const job of running) finalize(job, { status: "failed", error: "interrupted" });
+			for (const job of running) finalize(job, { status: "held", error: "interrupted" });
 		},
 	};
 }

@@ -88,9 +88,8 @@ Resolution (`selectSkillForStage` tightened to fail-closed):
 
 1. Exact-match-first: first listed skill present on disk
    (`listAvailableSkills`) wins.
-2. No exact match → task is `verification-failed`, never silent
-   fallback. (Current pool falls back to `available[0]`/fails open to
-   the poteto dir — the adapter removes both fallbacks.)
+2. No exact match → no skill is selected (refused), never a silent
+   fallback.
 3. Empty skill tree → pool is `blocked` (`createPool` semantics);
    lanes refuse with the reason, never a home-dir path.
 
@@ -113,15 +112,9 @@ Bounds (pool surface, `src/swarm/pool.ts` + `teams.ts`):
 
 - Pool size clamped to `[POOL_MIN_SIZE, POOL_MAX_SIZE]` = `[1, 8]`,
   default 4; lanes per command capped at `TEAMS_MAX_LANES` = 6.
-- Queue waits, never drops: `drainPool` FIFO round-robin;
-  `run → false` retries to `maxAttempts` (default 2), then `degraded`
-  — a task is never skipped.
 - Per-task timeout enforced by the adapter (see A); per-worker
   isolation: one skill dir per worker, `skillPath` fixed at
   `createPool`, scrubbed env (`dropJevKeys`) per lane.
-- Metrics per drain: `queued / running / succeeded / failed`
-  (`degraded`+`blocked` count as failed), plus `attempts` histogram.
-  No metrics, no ship.
 
 ## (E) Round-trip verification (definition)
 

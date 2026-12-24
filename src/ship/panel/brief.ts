@@ -8,8 +8,8 @@
  * review of one PR head. Lenses never execute from an unvalidated brief:
  * every lens assignment is HMAC-signed over the brief hash, the lens, the
  * worker, and the expiry, and verification is constant-time. Secrets are
- * passed per call and never stored. Expiry is clock-injected (the
- * `src/swarm/lease.ts` pattern), so every path is deterministic in tests.
+ * passed per call and never stored. Expiry is clock-injected, so every path
+ * is deterministic in tests.
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { RiskTier } from "../../review/policy.ts";
