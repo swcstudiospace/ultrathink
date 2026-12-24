@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { PhaseLoopState } from "./phase-loop.ts";
-import { projectPhaseLoop, type ProjectionResult } from "./projection.ts";
+import { projectPhaseLoop, staleFragments, type ProjectionResult } from "./projection.ts";
 
 const CLI = resolve(import.meta.dir, "projection.ts");
 const GENERATED_AT = "2026-11-29T00:00:00.000Z";
@@ -46,6 +46,22 @@ function writeFragments(root: string): ProjectionResult {
 	writeFileSync(join(root, "ROADMAP.md"), result.roadmapFragment);
 	return result;
 }
+
+describe("staleFragments", () => {
+	test("is empty for fresh fragments and names a deleted or hand-written one", () => {
+		withRoot((root) => {
+			writeFragments(root);
+			expect(staleFragments(root, RECORD)).toEqual([]);
+			rmSync(join(root, "ROADMAP.md"));
+			writeFileSync(join(root, "STATE.md"), "## hand-written state\n");
+			const lines = staleFragments(root, RECORD);
+			expect(lines).toHaveLength(2);
+			expect(lines[0]).toContain("STATE.md: expected missing-fragment actual ");
+			expect(lines[1]).toContain("ROADMAP: expected ");
+			expect(lines[1]).toEndWith(" actual missing-fragment");
+		});
+	});
+});
 
 describe("projection CLI --check", () => {
 	test("anything but --check --root <dir> is a usage error (exit 2)", () => {
@@ -100,6 +116,16 @@ describe("projection CLI --check", () => {
 			expect(run.exitCode).toBe(1);
 			expect(run.stdout).toContain("ROADMAP.md: expected ");
 			expect(run.stdout).not.toContain("STATE.md");
+		});
+	});
+
+	test("deleted fragments are stale, so an emptied root never checks clean", () => {
+		withRoot((root) => {
+			const run = runCli(["--check", "--root", root]);
+			expect(run.exitCode).toBe(1);
+			expect(run.stdout).toContain("STATE: expected ");
+			expect(run.stdout).toContain("ROADMAP: expected ");
+			expect(run.stdout).toContain(" actual missing-fragment");
 		});
 	});
 
