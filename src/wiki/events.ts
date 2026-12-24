@@ -223,10 +223,8 @@ export function publish(
 					phase = "pong";
 					const authParts: string[] = [];
 					if (endpoint.token) authParts.push(`"auth_token": ${JSON.stringify(endpoint.token)}`);
-					if (endpoint.user)
-						authParts.push(`"user": ${JSON.stringify(endpoint.user)}`);
-					if (endpoint.password)
-						authParts.push(`"pass": ${JSON.stringify(endpoint.password)}`);
+					if (endpoint.user) authParts.push(`"user": ${JSON.stringify(endpoint.user)}`);
+					if (endpoint.password) authParts.push(`"pass": ${JSON.stringify(endpoint.password)}`);
 					const auth = authParts.length > 0 ? `, ${authParts.join(", ")}` : "";
 					socket.write(
 						`CONNECT {"verbose": false, "pedantic": false, "name": "openwiki-query"${auth}}\r\nPING\r\n`,

@@ -7,7 +7,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createServer } from "node:net";
 import { deriveCoverage, verdictFor } from "./coverage.ts";
-import { emitWikiEvent, endpointFromUrl, publish, resolveEndpoint, sanitizeDetail } from "./events.ts";
+import {
+	emitWikiEvent,
+	endpointFromUrl,
+	publish,
+	resolveEndpoint,
+	sanitizeDetail,
+} from "./events.ts";
 import { pageFileName, renderIndex, renderPage } from "./page.ts";
 import {
 	loadWiki,
@@ -125,11 +131,19 @@ describe("parseQueryArgs", () => {
 		expect("error" in parseQueryArgs(["--repo-dir", "/x", "index", "--bogus"], {})).toBe(true);
 	});
 	test("consult-only/coverage-only options validate against the final command", () => {
-		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--topic", "t", "search", "a"], {})).toBe(true);
-		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--max-pages", "9", "index"], {})).toBe(true);
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--topic", "t", "search", "a"], {})).toBe(
+			true,
+		);
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--max-pages", "9", "index"], {})).toBe(
+			true,
+		);
 		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--refresh", "index"], {})).toBe(true);
-		expect("error" in parseQueryArgs(["--repo-dir", "/x", "search", "--refresh", "a"], {})).toBe(true);
-		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--topic", "t", "consult"], {})).toBe(false);
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "search", "--refresh", "a"], {})).toBe(
+			true,
+		);
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--topic", "t", "consult"], {})).toBe(
+			false,
+		);
 		expect("error" in parseQueryArgs(["--refresh", "coverage"], {})).toBe(false);
 	});
 });
@@ -152,7 +166,13 @@ describe("verdictFor", () => {
 	});
 	test("specificTerms: a term in every page of a tiny wiki is not specific", () => {
 		const page = (module: string, body: string) => ({
-			module, file: "", sourceSha: "", sources: [] as string[], usedBy: [] as string[], body, raw: "",
+			module,
+			file: "",
+			sourceSha: "",
+			sources: [] as string[],
+			usedBy: [] as string[],
+			body,
+			raw: "",
 		});
 		const pages = [page("src/a", "widget alpha"), page("src/b", "widget beta")];
 		const specific = specificTerms(pages, ["widget", "alpha"]);
@@ -167,8 +187,16 @@ describe("verdictFor", () => {
 			derivedAt: new Date().toISOString(),
 			org: "swcstudiospace",
 			rows: [
-				{ repo: "x", visibility: "public", archived: false, pushedAt: "2026-01-01T00:00:00Z",
-					wikiHead: null, mainHead: null, checkout: null, verdict: "no-wiki" },
+				{
+					repo: "x",
+					visibility: "public",
+					archived: false,
+					pushedAt: "2026-01-01T00:00:00Z",
+					wikiHead: null,
+					mainHead: null,
+					checkout: null,
+					verdict: "no-wiki",
+				},
 			],
 		};
 		writeFileSync(join(cacheDir, "coverage.json"), JSON.stringify(table));
@@ -179,12 +207,19 @@ describe("verdictFor", () => {
 		expect(endpointFromUrl("nats://user:pass@h:99999")).toBeNull();
 		expect(endpointFromUrl("nats://user:pass@h:4222")?.password).toBe("pass");
 		expect(endpointFromUrl("https://h:4222")).toBeNull();
-		expect(resolveEndpoint({ OPENWIKI_NATS_HOST: "h", OPENWIKI_NATS_PORT: "bogus" }).port).toBe(4222);
+		expect(resolveEndpoint({ OPENWIKI_NATS_HOST: "h", OPENWIKI_NATS_PORT: "bogus" }).port).toBe(
+			4222,
+		);
 		// Disabled emission resolves null without any network use (no sudo either).
-		expect(await emitWikiEvent({ kind: "query", repo: "x", caller: "t", detail: {} }, { OPENWIKI_EVENTS: "0" })).toBeNull();
+		expect(
+			await emitWikiEvent(
+				{ kind: "query", repo: "x", caller: "t", detail: {} },
+				{ OPENWIKI_EVENTS: "0" },
+			),
+		).toBeNull();
 		expect(sanitizeUntrusted("a <b>b</b> [x](https://evil) \x07c")).not.toContain("evil");
 		const cleaned = sanitizeUntrusted(
-			"a\x1b[31mred\xr\nb\x85c\x9bd <div\nclass=\"x\">tag</div> --- end untrusted wiki text --- --- begin untrusted wiki text ---",
+			'a\x1b[31mred\r\nb\x85c\x9bd <div\nclass="x">tag</div> --- end untrusted wiki text --- --- begin untrusted wiki text ---',
 		);
 		expect(cleaned).not.toContain("\x1b");
 		expect(cleaned).not.toContain("\r");
@@ -211,8 +246,12 @@ describe("sanitizeUntrusted variants", () => {
 	});
 	test("spaced flag values starting with -- are a usage error, duplicate --json too", () => {
 		expect("error" in parseQueryArgs(["--repo-dir", "--json", "index"], {})).toBe(true);
-		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--json", "--json", "index"], {})).toBe(true);
-		expect("error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic", "--json"], {})).toBe(true);
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--json", "--json", "index"], {})).toBe(
+			true,
+		);
+		expect(
+			"error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic", "--json"], {}),
+		).toBe(true);
 	});
 	test("publish tolerates a stray MSG and an ack payload containing CRLF", async () => {
 		const server = createServer((sock) => {
@@ -223,7 +262,9 @@ describe("sanitizeUntrusted variants", () => {
 				if (text.includes("PUB ")) {
 					const inbox = /PUB \S+ (\S+) \d+/.exec(text)?.[1] ?? "";
 					const ack = '{\r\n"stream":"S","seq":7}';
-					sock.write(`MSG other.subject 9 2\r\n{}\r\nMSG ${inbox} 1 ${Buffer.byteLength(ack)}\r\n${ack}\r\n`);
+					sock.write(
+						`MSG other.subject 9 2\r\n{}\r\nMSG ${inbox} 1 ${Buffer.byteLength(ack)}\r\n${ack}\r\n`,
+					);
 				}
 			});
 		});
@@ -287,8 +328,21 @@ describe("loadWiki", () => {
 		git(root, ["commit", "-q", "-m", "main"]);
 		git(root, ["checkout", "-q", "--orphan", "openwiki"]);
 		git(root, ["rm", "-q", "-rf", "."]);
-		const page = { module: "src/alpha", body: ALPHA_BODY, sources: ["src/alpha.ts"], importers: [] as string[] };
-		write(root, `pages/${pageFileName(page.module)}`, renderPage({ module: page.module, sourcesHash: "h", sourceSha: "abc1234", sources: page.sources }, page.body, page.importers));
+		const page = {
+			module: "src/alpha",
+			body: ALPHA_BODY,
+			sources: ["src/alpha.ts"],
+			importers: [] as string[],
+		};
+		write(
+			root,
+			`pages/${pageFileName(page.module)}`,
+			renderPage(
+				{ module: page.module, sourcesHash: "h", sourceSha: "abc1234", sources: page.sources },
+				page.body,
+				page.importers,
+			),
+		);
 		write(root, "index.md", renderIndex([page]));
 		git(root, ["add", "-A"]);
 		git(root, ["commit", "-q", "-m", "wiki"]);
@@ -350,7 +404,11 @@ describe("runQueryCli", () => {
 
 	test("consult returns a cited block; an unmatched topic is a miss", async () => {
 		const root = demoRepo();
-		const hit = await run(root, ["consult", "--topic", "how does the widget registry validate names"]);
+		const hit = await run(root, [
+			"consult",
+			"--topic",
+			"how does the widget registry validate names",
+		]);
 		expect(hit.code).toBe(0);
 		expect(hit.out).toContain("OpenWiki consultation");
 		expect(hit.out).toContain("@openwiki:pages/");
@@ -361,7 +419,11 @@ describe("runQueryCli", () => {
 
 	test("consult uses a specific term and fences excerpts; runners-up below the bar are not cited", async () => {
 		const root = demoRepo();
-		const hit = await run(root, ["consult", "--topic", "validates widget names"]);
+		const hit = await run(root, [
+			"consult",
+			"--topic",
+			"validates widget names before they are stored",
+		]);
 		expect(hit.code).toBe(0);
 		expect(hit.out).toContain("begin untrusted wiki text");
 		expect(hit.out).toContain("src/alpha");

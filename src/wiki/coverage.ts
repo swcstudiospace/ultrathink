@@ -137,9 +137,7 @@ export async function fetchCoverageRows(reposRoot: string): Promise<CoverageRow[
 			if (node === null || typeof node.name !== "string" || node.isArchived || node.isFork) {
 				continue;
 			}
-			const headOf = (
-				ref: GhNode["wiki"],
-			): { oid: string; at: string } | null =>
+			const headOf = (ref: GhNode["wiki"]): { oid: string; at: string } | null =>
 				ref?.target != null &&
 				typeof ref.target.oid === "string" &&
 				typeof ref.target.committedDate === "string"
