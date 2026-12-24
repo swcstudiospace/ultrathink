@@ -288,7 +288,8 @@ test("a body far over the cap is refused before the handler buffers it", async (
 			body: "y".repeat(1024 * 1024),
 		});
 		expect(response.status).toBe(413);
-		expect(events).toEqual([]);
+		expect(((await response.json()) as { error: unknown }).error).toBe("body-too-large");
+		expect(events).toEqual([{ event: "ping-reject", repo: "", code: "body-too-large" }]);
 	} finally {
 		receiver.stop();
 	}

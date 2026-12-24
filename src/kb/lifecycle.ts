@@ -579,9 +579,10 @@ export interface SyncKbResult {
 /**
  * Clear `repo` from the parent multi-repo registry's `failed` after a
  * successful single-repo sync. Only mutates the parent when `dir` is the
- * registry's expected subdir for `repo` (`<parent>/org--name`), so a nested
- * single-repo dir cannot clear another context's entry on a repo-string
- * match alone. Missing/corrupt/non-registry parents are a no-op; a write
+ * registry's expected subdir for `repo` (`<parent>/org--name`) AND the
+ * parent registry actually lists `repo` in its `repos` (basename equality
+ * alone does not prove ownership - an unrelated registry may share the
+ * leaf name). Missing/corrupt/non-registry parents are a no-op; a write
  * failure propagates instead of silently leaving computeStatus stale.
  */
 function clearParentRegistryFailed(dir: string, repo: string): void {
@@ -601,6 +602,8 @@ function clearParentRegistryFailed(dir: string, repo: string): void {
 		return;
 	}
 	if (parsed === null || !Array.isArray(parsed.failed) || !parsed.failed.includes(repo)) return;
+	const registryRepos = parseRepoEntries(parsed.repos);
+	if (registryRepos === null || !registryRepos.some((entry) => entry.repo === repo)) return;
 	parsed.failed = parsed.failed.filter(
 		(entry) => !(typeof entry === "string" && entry.trim() === repo),
 	);

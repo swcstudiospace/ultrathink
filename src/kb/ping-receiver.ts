@@ -248,12 +248,21 @@ function createPingFetchHandler(
 /** Boot the receiver: 127.0.0.1 only, single route family (§2). */
 export function startPingReceiver(opts: PingReceiverOptions): PingReceiverHandle {
 	mkdirSync(dirname(pingQueuePaths(opts.dir).queueFile), { recursive: true });
+	const log = opts.log ?? (() => undefined);
 	const server = Bun.serve({
 		hostname: opts.hostname ?? "127.0.0.1",
 		port: opts.port ?? Number(process.env.ULTRATHINK_KB_PING_PORT ?? KB_PING_DEFAULT_PORT),
-		// Bound buffering just above the app cap (small header allowance so
-		// near-cap legit bodies keep the JSON 413 instead of Bun's own).
-		maxRequestBodySize: KB_PING_MAX_BODY_BYTES + 8192,
+		// Admit bodies well past the app cap so the handler's bounded reader
+		// (cancels at the cap) owns the 413 JSON + ping-reject log; the
+		// `error` handler below covers anything past even this ceiling.
+		maxRequestBodySize: KB_PING_MAX_BODY_BYTES + 1024 * 1024,
+		error: (error) => {
+			if (/413|body|too large|exceed|maximum|max.*size/i.test(error.message ?? "")) {
+				log({ event: "ping-reject", repo: "", code: "body-too-large" });
+				return json(413, { error: "body-too-large" });
+			}
+			return undefined;
+		},
 		fetch: createPingFetchHandler(opts),
 	});
 	return { port: server.port ?? 0, stop: () => server.stop(true) };

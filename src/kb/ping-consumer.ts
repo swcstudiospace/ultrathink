@@ -426,6 +426,12 @@ export async function drainPings(
 			}
 			applied.push({ repo, mergeSha: plan.target.mergeSha, generation: result.generation });
 		} catch (error) {
+			if (error instanceof Error && error.name === "PingEmbedUnwiredError") {
+				// Embed not wired at apply time (snapshot raced a fresh enqueue):
+				// unwired-safe skip - record stays queued, no incident/counter.
+				skipped.push(repo);
+				continue;
+			}
 			if (error instanceof Error && error.name === "WrongBaseError") {
 				// Chain diverged: re-drain next tick against the live pointer - the
 				// newest-queued target still ahead covers the missed commits (§3.5).
@@ -489,15 +495,30 @@ export async function drainPingsIfWired(
 		// (log + failed, records stay queued) - never a per-repo apply failure
 		// that would write incidents/counters.
 		let embed = deps.embed ?? null;
-		if (embed === null && loadQueue(dir).all().some((record) => record.status === "queued")) {
+		let embedFailure: string | null = null;
+		const ensureEmbed = (): EmbedClient => {
+			if (embed !== null) return embed;
+			if (embedFailure !== null) {
+				const error = new Error(embedFailure);
+				error.name = "PingEmbedUnwiredError";
+				throw error;
+			}
 			try {
 				embed = createEmbedClient(resolveEmbedConfig(deps.env ?? process.env));
+				return embed;
 			} catch (error) {
-				deps.log({
-					event: "ping-apply-fail",
-					repo: "*",
-					error: error instanceof Error ? error.message : String(error),
-				});
+				embedFailure =
+					error instanceof Error ? error.message : String(error);
+				deps.log({ event: "ping-apply-fail", repo: "*", error: embedFailure });
+				const unwired = new Error(embedFailure);
+				unwired.name = "PingEmbedUnwiredError";
+				throw unwired;
+			}
+		};
+		if (embed === null && loadQueue(dir).all().some((record) => record.status === "queued")) {
+			try {
+				ensureEmbed();
+			} catch {
 				return { status: "failed" };
 			}
 		}
@@ -505,16 +526,8 @@ export async function drainPingsIfWired(
 			dir,
 			{
 				readGenerationPointer,
-				applyGeneration: async (target, opts) => {
-					// Never hand a null cast to the real stack: an apply attempted
-					// without a built/injected client is a clear config error.
-					if (embed === null)
-						throw new Error(
-							"embed client is not configured for ping generation apply (resolveEmbedConfig failed or not wired)",
-						);
-					const embedClient: EmbedClient = embed;
-					return applyGeneration(target, opts, { embed: embedClient });
-				},
+				applyGeneration: async (target, opts) =>
+					applyGeneration(target, opts, { embed: ensureEmbed() }),
 			},
 			deps,
 		);

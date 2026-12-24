@@ -196,7 +196,9 @@ export async function raiseLinearApplyFailure(
 			errors?: unknown[];
 		};
 		if (payload.errors && payload.errors.length > 0) throw new Error("linear graphql errors");
-		return payload.data ?? {};
+		if (payload.data === undefined)
+			throw new Error("linear graphql errors: response carries no data");
+		return payload.data;
 	};
 	try {
 		// Search-first (never re-open while an open sub-issue with the same
@@ -220,9 +222,18 @@ export async function raiseLinearApplyFailure(
 		const parent = await call(`query KbPingTeam($id: String!) { issue(id: $id) { team { id } } }`, {
 			id: parentId,
 		});
-		const teamId = (parent.issue as { team?: { id?: string } } | undefined)?.team?.id;
-		if (teamId === undefined || teamId === "") {
-			// Parent lookup failed (wrong/deleted parentId): never attempt create
+		const parentIssue = parent.issue as { team?: { id?: unknown } } | null | undefined;
+		if (parentIssue === null || parentIssue === undefined || typeof parentIssue !== "object") {
+			return {
+				raised: false,
+				degraded: `linear-parent-lookup-failed: parent ${parentId} not found`,
+				issueId: null,
+				deduped: false,
+			};
+		}
+		const teamId = parentIssue.team?.id;
+		if (typeof teamId !== "string" || teamId === "") {
+			// Parent exists but carries no usable team: never attempt create
 			// with an undefined teamId, which would mask the real cause.
 			return {
 				raised: false,
