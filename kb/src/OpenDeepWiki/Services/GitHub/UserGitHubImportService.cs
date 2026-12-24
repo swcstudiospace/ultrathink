@@ -191,7 +191,7 @@ public class UserGitHubImportService : IUserGitHubImportService
             {
                 Id = Guid.NewGuid().ToString(),
                 RepositoryBranchId = branch.Id,
-                LanguageCode = request.LanguageCode,
+                LanguageCode = OpenDeepWiki.Services.Wiki.WikiLanguageNames.GuardLanguageCode(request.LanguageCode),
                 IsDefault = true
             };
 

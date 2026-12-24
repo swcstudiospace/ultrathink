@@ -163,8 +163,9 @@ public class WikiService(IContext context)
             throw new KeyNotFoundException("仓库语言不存在");
         }
 
-        return languages.FirstOrDefault(l => l.IsDefault)
-               ?? languages.FirstOrDefault(l => string.Equals(l.LanguageCode, DefaultLanguageCode, StringComparison.OrdinalIgnoreCase))
+        // Pinned en-AU wins over a legacy zh IsDefault row on pre-existing repos.
+        return languages.FirstOrDefault(l => string.Equals(l.LanguageCode, DefaultLanguageCode, StringComparison.OrdinalIgnoreCase))
+               ?? languages.FirstOrDefault(l => l.IsDefault)
                ?? languages.OrderBy(l => l.CreatedAt).First();
     }
 

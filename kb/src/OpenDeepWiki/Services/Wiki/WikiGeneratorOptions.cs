@@ -219,6 +219,10 @@ public class WikiGeneratorOptions
         return Languages
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(l => l.ToLowerInvariant())
+            // Pinned en-AU-only deployment: even if WIKI_LANGUAGES/appsettings
+            // is overridden with other codes, the translation worker must never
+            // mint non-en-AU variants.
+            .Where(l => string.Equals(l, WikiLanguageNames.DefaultLanguageCode, StringComparison.OrdinalIgnoreCase))
             .Where(l => !string.Equals(l, primaryLanguage, StringComparison.OrdinalIgnoreCase))
             .Distinct()
             .ToList();

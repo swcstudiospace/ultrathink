@@ -585,27 +585,8 @@ public class RepositoryService(
     // Creation guard (T-06): an absent language choice pins to en-AU; an
     // explicit non-en-AU choice is an override and is rejected, so no other
     // language variant can be created as a repository's primary language.
-    private static string GuardLanguageCode(string? languageCode)
-    {
-        if (string.IsNullOrWhiteSpace(languageCode))
-        {
-            return WikiLanguageNames.DefaultLanguageCode;
-        }
-
-        var normalized = languageCode.Trim().ToLowerInvariant();
-
-        // Known English codes are the previous defaults sent by existing
-        // clients; normalize them to the pinned wiki language instead of
-        // rejecting a previously valid request.
-        if (normalized is "en" or "en-us" or "en-gb" or "en-au")
-        {
-            return WikiLanguageNames.DefaultLanguageCode;
-        }
-
-        throw new ArgumentException(
-            "Unsupported wiki language. This deployment generates wikis in en-AU only.",
-            nameof(languageCode));
-    }
+    private static string GuardLanguageCode(string? languageCode) =>
+        WikiLanguageNames.GuardLanguageCode(languageCode);
 
     private async Task<Repository> CreateRepositoryAsync(
         string currentUserId,

@@ -3501,6 +3501,9 @@ Please start executing the task.";
         string targetLanguageCode,
         CancellationToken cancellationToken = default)
     {
+        // Guard the actual BranchLanguage mint: reject queued/configured
+        // non-en-AU targets instead of creating the variant below.
+        targetLanguageCode = WikiLanguageNames.GuardLanguageCode(targetLanguageCode);
         var stopwatch = Stopwatch.StartNew();
         _logger.LogInformation(
             "Starting wiki translation. Repository: {Org}/{Repo}, SourceLanguage: {SourceLang}, TargetLanguage: {TargetLang}",

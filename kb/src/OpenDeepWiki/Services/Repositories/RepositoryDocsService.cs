@@ -656,6 +656,13 @@ public class RepositoryDocsService(
             }
         }
 
+        // Pinned en-AU wins over a legacy IsDefault row on pre-existing repos.
+        var pinnedLanguage = languages.FirstOrDefault(item => string.Equals(item.LanguageCode, FallbackLanguageCode, StringComparison.OrdinalIgnoreCase));
+        if (pinnedLanguage is not null)
+        {
+            return pinnedLanguage;
+        }
+
         // 优先返回标记为默认的语言
         var defaultLanguage = languages.FirstOrDefault(item => item.IsDefault);
         if (defaultLanguage is not null)

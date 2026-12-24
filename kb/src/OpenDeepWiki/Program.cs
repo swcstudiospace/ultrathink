@@ -387,6 +387,21 @@ try
     var app = builder.Build();
 
     // Configure the HTTP request pipeline.
+    // Map validation ArgumentExceptions (e.g. an explicit non-en-AU wiki
+    // language from an existing API client) to 400 instead of an unhandled 500.
+    app.Use(async (httpContext, next) =>
+    {
+        try
+        {
+            await next();
+        }
+        catch (ArgumentException ex) when (!httpContext.Response.HasStarted)
+        {
+            httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await httpContext.Response.WriteAsJsonAsync(new { error = true, message = ex.Message });
+        }
+    });
+
     app.UseCors("AllowAll");
 
     // 添加静态文件支持（用于 Skill assets 等）

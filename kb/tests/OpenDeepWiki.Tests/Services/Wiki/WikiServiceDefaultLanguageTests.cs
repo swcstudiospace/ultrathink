@@ -26,7 +26,7 @@ public class WikiServiceDefaultLanguageTests
     /// and an en-AU variant created second. Only the en-AU variant has the
     /// "overview" document. Returns the en-AU content marker.
     /// </summary>
-    private static string SeedRepoWithZhAndEnAu(TestDbContext context, bool enAuIsDefault)
+    private static string SeedRepoWithZhAndEnAu(TestDbContext context, bool enAuIsDefault, bool zhIsDefault = false)
     {
         var repositoryId = Guid.NewGuid().ToString();
         var branchId = Guid.NewGuid().ToString();
@@ -59,7 +59,7 @@ public class WikiServiceDefaultLanguageTests
             Id = zhLanguageId,
             RepositoryBranchId = branchId,
             LanguageCode = "zh",
-            IsDefault = false,
+            IsDefault = zhIsDefault,
             CreatedAt = DateTime.UtcNow.AddDays(-2)
         });
 
@@ -109,6 +109,18 @@ public class WikiServiceDefaultLanguageTests
     {
         using var context = CreateTestContext();
         var expected = SeedRepoWithZhAndEnAu(context, enAuIsDefault: false);
+        var service = new WikiService(context);
+
+        var doc = await service.GetDocAsync("testorg", "testrepo", "overview");
+
+        Assert.Equal(expected, doc.Content);
+    }
+
+    [Fact]
+    public async Task GetDocAsync_ShouldServeEnAuVariant_WhenLegacyZhIsMarkedDefault()
+    {
+        using var context = CreateTestContext();
+        var expected = SeedRepoWithZhAndEnAu(context, enAuIsDefault: false, zhIsDefault: true);
         var service = new WikiService(context);
 
         var doc = await service.GetDocAsync("testorg", "testrepo", "overview");

@@ -54,4 +54,16 @@ public class WikiLanguageNamesTests
 
         Assert.Empty(languages);
     }
+
+    [Fact]
+    public void GetTranslationLanguages_WithOverriddenLanguages_ShouldNeverMintNonEnAu()
+    {
+        var options = new WikiGeneratorOptions { Languages = "en-au,zh,ja,ko" };
+
+        Assert.Empty(options.GetTranslationLanguages("en-au"));
+        Assert.Equal(new[] { "en-au" }, options.GetTranslationLanguages("zh"));
+        Assert.Throws<ArgumentException>(() => WikiLanguageNames.GuardLanguageCode("zh"));
+        Assert.Equal("en-au", WikiLanguageNames.GuardLanguageCode("en"));
+        Assert.Equal("en-au", WikiLanguageNames.GuardLanguageCode(null));
+    }
 }
