@@ -247,8 +247,10 @@ async function fetchCoverageRows(reposRoot: string): Promise<CoverageRow[]> {
 		if (!page.pageInfo.hasNextPage) break;
 		if (pageNum === 19) throw new Error("openwiki coverage: too many GraphQL pages");
 		const next = page.pageInfo.endCursor;
-		// A repeated/null cursor with hasNextPage would loop forever.
-		if (!next || next === cursor) {
+		// A repeated/null/invalid cursor with hasNextPage would loop forever
+		// (or send a bogus cursor to gh): validate it now, not only at the
+		// next loop top, so a bad first-page cursor is rejected immediately.
+		if (!next || !isValidCursor(next) || next === cursor) {
 			throw new Error("openwiki coverage: GraphQL pagination cursor did not advance");
 		}
 		cursor = next;

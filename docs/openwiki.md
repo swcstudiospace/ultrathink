@@ -58,8 +58,12 @@ page says who wrote it and asks the reader to check claims in the code.
 - What comes back, and every path and module name, is stripped of link targets
   (inline, reference, image and bare URLs alike), HTML/entities and fence-marker
   variants, and made inert: no live link or HTML can form. Structured fields
-  (module, Files, Used by) are collapsed to a single line, since
-  they are printed in headers outside the fence.
+  (module, Files, Used by) are collapsed to a single line and stripped of
+  protocol-relative/scheme-less host targets, since they are printed in
+  headers outside the fence (dotted paths such as `src/wiki/query.ts` are
+  preserved). Git invocations in a checkout override executable-bearing
+  local config (fsmonitor, sshCommand, credential helpers, hooks, ext
+  transport) so a crafted checkout cannot run helpers during a query.
 - The job that runs the model and holds the Muse login can only read the
   repository. A second job, which runs no repository code, pushes the branch.
 

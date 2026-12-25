@@ -221,6 +221,9 @@ describe("verdictFor", () => {
 		expect(endpointFromUrl("nats://h")?.port).toBe(4222);
 		expect(sanitizeDetail("a".repeat(199) + "\u{1F600}")).toHaveLength(199);
 		expect(sanitizeField("example.com.ts/src/a.ts")).toContain("example.com.ts/src/a.ts");
+		expect(sanitizeField("//evil.example/x")).not.toContain("evil.example");
+		expect(sanitizeField("example.com/evil")).not.toContain("example.com");
+		expect(sanitizeField("src/wiki/query.ts")).toContain("src/wiki/query.ts");
 		// Disabled emission resolves null without any network use (no sudo either).
 		expect(
 			await emitWikiEvent(
@@ -352,8 +355,12 @@ describe("sanitizeUntrusted variants", () => {
 	});
 	test("spaced flag values starting with -- are a usage error, duplicate --json too", () => {
 		expect("error" in parseQueryArgs(["--repo-dir", "--json", "index"], {})).toBe(true);
-		// Single-dash spaced values are values, not flags.
-		expect("error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic", "-foo"], {})).toBe(false);
+		// Spaced single-dash values for --topic/--repo-dir are mistyped flags
+		// (usage error; use = form), while --caller is a free-form label.
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic", "-foo"], {})).toBe(true);
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic", "-h"], {})).toBe(true);
+		expect("error" in parseQueryArgs(["--repo-dir", "-x", "index"], {})).toBe(true);
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic=-foo"], {})).toBe(false);
 		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--caller", "-x", "index"], {})).toBe(false);
 		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--json", "--json", "index"], {})).toBe(
 			true,

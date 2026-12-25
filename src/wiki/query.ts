@@ -157,6 +157,21 @@ export function parseQueryArgs(
 			if (inlineValue === undefined && argv[i + 1]?.startsWith("--")) {
 				return { error: `${flag} needs a value (use ${flag}=<value> for values starting with --)` };
 			}
+			// A spaced single-dash token for --topic/--repo-dir is a mistyped
+			// flag (-h, -something), not a value: reject it as usage (exit 2)
+			// instead of consuming it (a bogus topic, or a bogus path that
+			// later fails as UNAVAILABLE). Use --flag=<v> for dash-prefixed
+			// values. --caller keeps accepting a spaced dash value: it is a
+			// free-form label, never a path/flag position.
+			const spaced = inlineValue === undefined ? argv[i + 1] : undefined;
+			if (
+				(flag === "--topic" || flag === "--repo-dir") &&
+				spaced !== undefined &&
+				spaced.length > 1 &&
+				spaced.startsWith("-")
+			) {
+				return { error: `${flag} needs a value (got ${spaced}; use ${flag}=${spaced} for dash-prefixed values)` };
+			}
 			const value = inlineValue ?? argv[++i];
 			if (value === undefined || value === "") return { error: `${flag} needs a value` };
 			// A --flag-like value for a non-topic option is a usage error
@@ -224,14 +239,34 @@ export function parseQueryArgs(
 // Git access to the wiki ref
 // ---------------------------------------------------------------------------
 
+// The checkout's own git config is untrusted (fsmonitor/sshCommand/
+// credential helper/hooks can execute programs during a nominally
+// read-only query): command-line -c overrides win over local config for
+// these single-valued keys on every git invocation below, credential.helper=
+// resets any accumulated helpers, and ext transport is never allowed.
+const GIT_SAFE_PREFIX = [
+	"-c", "core.fsmonitor=false",
+	"-c", "core.sshCommand=ssh",
+	"-c", "credential.helper=",
+	"-c", "core.gitProxy=",
+	"-c", "core.askPass=true",
+	"-c", "core.pager=cat",
+	"-c", "core.hooksPath=/dev/null",
+	"-c", "gc.auto=0",
+	"-c", "protocol.ext.allow=never",
+	"-c", "protocol.allow=user",
+];
+const GIT_SAFE_ENV = { GIT_ALLOW_PROTOCOL: "https:http:git:ssh:file" };
+
 function git(repoDir: string, args: string[], timeoutMs = 15_000): Promise<string | null> {
 	if (timeoutMs <= 0) return Promise.resolve(null);
 	return new Promise((resolvePromise) => {
 		execFile(
 			"git",
-			args,
+			[...GIT_SAFE_PREFIX, ...args],
 			{
 				cwd: repoDir,
+				env: { ...process.env, ...GIT_SAFE_ENV },
 				timeout: timeoutMs,
 				killSignal: "SIGKILL",
 				encoding: "utf8",
@@ -252,8 +287,14 @@ function gitFetch(
 	return new Promise((resolvePromise) => {
 		execFile(
 			"git",
-			args,
-			{ cwd: repoDir, timeout: timeoutMs, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+			[...GIT_SAFE_PREFIX, ...args],
+			{
+				cwd: repoDir,
+				env: { ...process.env, ...GIT_SAFE_ENV },
+				timeout: timeoutMs,
+				encoding: "utf8",
+				maxBuffer: 16 * 1024 * 1024,
+			},
 			(error, _stdout, stderr) =>
 				resolvePromise(
 					error
@@ -306,11 +347,12 @@ export interface WikiSnapshot {
 function sectionList(raw: string, heading: string): string[] {
 	const GENERATED = "<!-- openwiki:generated -->";
 	// Model-written body precedes the computed sections and may itself
-	// contain a forged generated marker + heading. lastIndexOf would let
-	// a late forged marker win. Instead accept only a marker whose tail
-	// is exactly the rendered tail: optional Used-by list, then Files
-	// heading, then list lines only. A forged marker in body prose fails
-	// that shape (prose/other markers intervene) and yields no lists.
+	// contain a forged generated marker + heading + exact-shaped tail.
+	// Accept only the LAST marker (the one parsePage splits the body at):
+	// a forged marker in body text precedes the real computed tail, so it
+	// can never win, and its tail-to-EOF check would include the real
+	// marker/prose anyway. The accepted tail must be exactly the rendered
+	// tail: optional Used-by list, then Files heading, then list lines only.
 	const listLines = (text: string): string[] | null => {
 		const out: string[] = [];
 		for (const line of text.split("\n")) {
@@ -321,20 +363,22 @@ function sectionList(raw: string, heading: string): string[] {
 		}
 		return out;
 	};
-	for (let at = raw.indexOf(GENERATED); at >= 0; at = raw.indexOf(GENERATED, at + 1)) {
+	{
+		const at = raw.lastIndexOf(GENERATED);
+		if (at < 0) return [];
 		const scoped = raw.slice(at);
 		const filesAt = scoped.indexOf("\n\n## Files\n");
-		if (filesAt < 0) continue;
+		if (filesAt < 0) return [];
 		const head = scoped.slice(GENERATED.length, filesAt);
 		const tail = scoped.slice(filesAt + "\n\n## Files\n".length);
 		const files = listLines(tail);
-		if (files === null) continue;
+		if (files === null) return [];
 		// Head must be empty or exactly the Used-by section.
 		let usedBy: string[] = [];
 		if (head.trim() !== "") {
-			if (!head.startsWith("\n\n## Used by\n")) continue;
+			if (!head.startsWith("\n\n## Used by\n")) return [];
 			const parsed = listLines(head.slice("\n\n## Used by\n".length));
-			if (parsed === null) continue;
+			if (parsed === null) return [];
 			usedBy = parsed;
 		}
 		return heading === "Used by" ? usedBy : files;
@@ -830,7 +874,27 @@ export function sanitizeField(text: string): string {
 		if (next === v) break;
 		v = next;
 	}
-	return v.replace(/\s+/g, " ").trim();
+	// Protocol-relative (//host/...) and scheme-less host (example.com/...)
+	// tokens are live link targets outside the fence: drop them. A token is
+	// a host only when its first segment's FINAL label is a known host TLD,
+	// so dotted paths (example.com.ts/src/a.ts, src/wiki/query.ts) survive.
+	const HOST_TLDS = new Set([
+		"com", "net", "org", "io", "dev", "app", "info", "biz", "xyz", "example", "test",
+		"invalid", "localhost", "local", "gg", "ai", "me", "co",
+	]);
+	return v
+		.replace(/\s+/g, " ")
+		.trim()
+		.split(" ")
+		.filter((token) => {
+			if (token.startsWith("//")) return false;
+			const host = token.split("/")[0]!.replace(/^[([{<]+/, "").split(":")[0]!;
+			const labels = host.split(".");
+			if (labels.length < 2) return true;
+			const tld = labels[labels.length - 1]!.replace(/[^a-z0-9-].*$/i, "").toLowerCase();
+			return !(HOST_TLDS.has(tld) && labels.every((l) => /^[a-z0-9-]+$/i.test(l.replace(/[^a-z0-9-].*$/i, ""))));
+		})
+		.join(" ");
 }
 
 /** Exact match, or a `/`-delimited suffix (bare filenames never suffix-match). */
@@ -896,7 +960,11 @@ async function withWiki(ctx: Ctx, fn: (wiki: WikiSnapshot) => Promise<number>): 
 				kind: "query",
 				repo,
 				caller: args.caller,
-				detail: { command: args.command, result: hasOutcome ? "miss" : "not-a-repo" },
+				detail: {
+					command: args.command,
+					result: hasOutcome ? "miss" : "not-a-repo",
+					reason: "not-a-repo",
+				},
 			},
 			env,
 		);
@@ -1482,16 +1550,14 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 			budget -= block.length;
 		}
 		lines.push("--- end untrusted wiki text ---");
-		// JSON mode shares the text mode total budget (7000 chars of
-		// excerpts), not merely 1400 per page up to maxPages pages.
+		// JSON mode shares the text mode total budget (7000 chars total,
+		// not merely 1400 per page up to maxPages pages): decrement by each
+		// page's full serialized size (skeleton + excerpt), so summary/
+		// citation/sources overhead cannot push total output past budget.
 		let jsonBudget = 7000;
-		const jsonPages = scored.map((e) => {
-			const excerpt = sliceSafe(
-				e.page.body.split("\n").slice(0, 30).join("\n"),
-				Math.min(1400, Math.max(0, jsonBudget)),
-			);
-			jsonBudget -= excerpt.length;
-			return {
+		const jsonPages = scored.flatMap((e) => {
+			if (jsonBudget <= 0) return [];
+			const skeleton = {
 				module: e.page.module,
 				file: e.page.file,
 				citation: `${wiki.repo}@openwiki:${e.page.file}`,
@@ -1499,8 +1565,17 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 				sources: e.page.sources,
 				usedBy: e.page.usedBy,
 				summary: summaryLine(e.page.body),
-				excerpt,
+				excerpt: "",
 			};
+			// +120 allowances pretty-print indentation/separators in output.
+			const overhead = JSON.stringify(skeleton).length + 120;
+			const excerpt = sliceSafe(
+				e.page.body.split("\n").slice(0, 30).join("\n"),
+				Math.min(1400, Math.max(0, jsonBudget - overhead)),
+			);
+			const page = { ...skeleton, excerpt };
+			jsonBudget -= JSON.stringify(page).length + 120;
+			return [page];
 		});
 		if (args.json) {
 			print(

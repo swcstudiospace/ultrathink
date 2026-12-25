@@ -211,6 +211,11 @@ export function publish(
 			clearTimeout(handshakeTimer);
 			if (ackTimer) clearTimeout(ackTimer);
 			try {
+				socket.setTimeout(0);
+			} catch {
+				// Already gone.
+			}
+			try {
 				socket.destroy();
 			} catch {
 				// Already gone.
