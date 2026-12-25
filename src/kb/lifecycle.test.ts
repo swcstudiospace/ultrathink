@@ -3,6 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
+	chmodSync,
 	existsSync,
 	mkdtempSync,
 	mkdirSync,
@@ -321,6 +322,63 @@ describe("computeStatus", () => {
 	});
 });
 
+describe("syncKb parent registry clear", () => {
+	test("trimmed failed membership clears even when parent repos is shape-different (F-3)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "ultrathink-kb-parent-"));
+		const parent = join(root, "kb");
+		const dir = join(parent, "acme--widgets");
+		mkdirSync(parent, { recursive: true });
+		writeFileSync(
+			join(parent, "kb-state.json"),
+			JSON.stringify({ docCount: 0, repos: "shape-different", failed: [" acme/widgets "] }),
+		);
+		await syncKb(syncDeps(dir, fakeFetch().fetch));
+		const cleared = JSON.parse(readFileSync(join(parent, "kb-state.json"), "utf8")) as {
+			failed?: unknown;
+		};
+		expect(cleared.failed).toBeUndefined();
+	});
+
+	test("a registry another writer holds is left alone", async () => {
+		const parent = join(mkdtempSync(join(tmpdir(), "ultrathink-kb-parent-held-")), "kb");
+		mkdirSync(parent, { recursive: true });
+		const registry = JSON.stringify({ docCount: 0, repos: [], failed: ["acme/widgets"] });
+		writeFileSync(join(parent, "kb-state.json"), registry);
+		writeFileSync(join(parent, ".registry.lock"), "");
+		await syncKb(syncDeps(join(parent, "acme--widgets"), fakeFetch().fetch));
+		expect(readFileSync(join(parent, "kb-state.json"), "utf8")).toBe(registry);
+	});
+
+	test("a parent-registry write failure does not fail a completed sync (F-3)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "ultrathink-kb-parent-ro-"));
+		const parent = join(root, "kb");
+		const dir = join(parent, "acme--widgets");
+		mkdirSync(parent, { recursive: true });
+		writeFileSync(
+			join(parent, "kb-state.json"),
+			JSON.stringify({
+				docCount: 1,
+				repos: [{ repo: "acme/widgets", branch: "main", headSha: SHA, docCount: 1 }],
+				failed: ["acme/widgets"],
+			}),
+		);
+		await syncKb(syncDeps(dir, fakeFetch().fetch));
+		// Re-list the failure, make the parent read-only, and sync again
+		// (already-current path): the clear write fails and must be swallowed.
+		writeFileSync(
+			join(parent, "kb-state.json"),
+			JSON.stringify({ docCount: 1, repos: [], failed: ["acme/widgets"] }),
+		);
+		chmodSync(parent, 0o555);
+		try {
+			const again = await syncKb(syncDeps(dir, fakeFetch().fetch));
+			expect(again.alreadyCurrent).toBe(true);
+		} finally {
+			chmodSync(parent, 0o755);
+		}
+	});
+});
+
 describe("localDocPath", () => {
 	test("enforces the .md suffix and rejects traversal", () => {
 		expect(localDocPath("guide/setup")).toBe("guide/setup.md");
@@ -405,6 +463,25 @@ describe("syncKb", () => {
 		expect(statSync(join(dir, "overview.md")).mtimeMs).toBe(past.getTime());
 		expect(statSync(join(dir, "kb-state.json")).mtimeMs).toBe(past.getTime());
 		expect(readState(dir)?.builtAt).toBe(BUILT_AT.toISOString());
+	});
+
+	test("a state without docHashes removes only the dropped docs its index.md linked", async () => {
+		const dir = tmpKbDir();
+		await syncKb(syncDeps(dir, fakeFetch().fetch));
+		const state = readState(dir);
+		delete state?.docHashes;
+		writeFileSync(join(dir, "kb-state.json"), JSON.stringify(state));
+		writeFileSync(join(dir, "notes.md"), "hand written\n");
+
+		const { fetch: fetchFn } = fakeFetch({
+			catalog: catalogBody([
+				{ title: "Overview", path: "overview", order: 0, hasContent: true, children: [] },
+			]),
+		});
+		const result = await syncKb(syncDeps(dir, fetchFn));
+
+		expect(result.removedDocs).toEqual(["guide/setup.md"]);
+		expect(existsSync(join(dir, "notes.md"))).toBe(true);
 	});
 
 	test("an old-format index.md at the same HEAD self-heals instead of reporting alreadyCurrent", async () => {
@@ -931,9 +1008,11 @@ describe("syncAllKb", () => {
 		});
 		expect(partial.failed).toHaveLength(1);
 		expect(partial.docCount).toBe(4);
-		expect(JSON.parse(readFileSync(join(dir, "kb-state.json"), "utf8"))).toEqual(
-			JSON.parse(registry),
-		);
+		const partialRegistry = readFileSync(join(dir, "kb-state.json"), "utf8");
+		expect(JSON.parse(partialRegistry)).toEqual({
+			...JSON.parse(registry),
+			failed: ["acme/gadgets"],
+		});
 		expect(readFileSync(join(dir, "index.md"), "utf8")).toContain("## acme/gadgets (2 docs)");
 
 		// Every repo failing: the root files stay byte-identical, counts preserved.
@@ -950,7 +1029,7 @@ describe("syncAllKb", () => {
 		expect(allFailed.synced).toEqual([]);
 		expect(allFailed.docCount).toBe(4);
 		expect(readFileSync(join(dir, "index.md"), "utf8")).toBe(rootIndex);
-		expect(readFileSync(join(dir, "kb-state.json"), "utf8")).toBe(registry);
+		expect(readFileSync(join(dir, "kb-state.json"), "utf8")).toBe(partialRegistry);
 	});
 
 	test("a repo listed twice in repos syncs once and is counted once", async () => {
@@ -1050,5 +1129,43 @@ describe("syncAllKb", () => {
 			repos: { repo: string }[];
 		};
 		expect(rootState.repos.map((entry) => entry.repo)).toEqual(["acme/widgets"]);
+	});
+});
+
+describe("sync ownership and partial failure", () => {
+	const deps = (dir: string, fetch: KbFetch) => ({
+		fetch,
+		run: fakeRun(),
+		dir,
+		baseUrl: "http://localhost:5265/",
+		env: {},
+		now: () => BUILT_AT,
+	});
+
+	test("never deletes files or directories a sync did not write", async () => {
+		const dir = tmpKbDir();
+		mkdirSync(join(dir, "my--notes"), { recursive: true });
+		writeFileSync(join(dir, "notes.md"), "mine\n");
+		writeFileSync(join(dir, "my--notes", "a.md"), "mine\n");
+		const docs: { [path: string]: string } = { overview: "# O\n", extra: "# E\n" };
+		const first = await syncKb({ ...deps(dir, mutableFetch(docs).fetch), repo: "acme/widgets" });
+		expect(first.removedDocs).toEqual([]);
+		delete docs.extra;
+		const second = await syncKb({ ...deps(dir, mutableFetch(docs).fetch), repo: "acme/widgets" });
+		expect(second.removedDocs).toEqual(["extra.md"]);
+		expect(readFileSync(join(dir, "notes.md"), "utf8")).toBe("mine\n");
+
+		await syncAllKb({ ...deps(dir, fakeFetch().fetch), repos: [{ repo: "acme/widgets" }] });
+		expect(readFileSync(join(dir, "my--notes", "a.md"), "utf8")).toBe("mine\n");
+	});
+
+	test("a partly failed multi-repo sync is stale until every repo syncs", async () => {
+		const dir = tmpKbDir();
+		const repos = [{ repo: "acme/widgets" }, { repo: "acme/broken" }];
+		const git = { branch: "main", headSha: SHA };
+		await syncAllKb({ ...deps(dir, fakeFetch({ failRepo: "acme/broken" }).fetch), git, repos });
+		expect(computeStatus(dir, git)).toBe("stale");
+		await syncAllKb({ ...deps(dir, fakeFetch().fetch), git, repos });
+		expect(computeStatus(dir, git)).toBe("fresh");
 	});
 });

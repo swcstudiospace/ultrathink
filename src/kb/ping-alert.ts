@@ -196,14 +196,16 @@ export async function raiseLinearApplyFailure(
 			errors?: unknown[];
 		};
 		if (payload.errors && payload.errors.length > 0) throw new Error("linear graphql errors");
-		return payload.data ?? {};
+		if (payload.data === undefined)
+			throw new Error("linear graphql errors: response carries no data");
+		return payload.data;
 	};
 	try {
 		// Search-first (never re-open while an open sub-issue with the same
 		// repo+sha exists): filter on the parent's children by title text.
 		const search = await call(
 			`query KbPingDedupe($parentId: ID!, $text: String!) {
-				issues(filter: { parentId: { eq: $parentId }, title: { contains: $text }, state: { type: { neq: completed } } }, first: 5) {
+				issues(filter: { parent: { id: { eq: $parentId } }, title: { contains: $text }, state: { type: { neq: "completed" } } }, first: 5) {
 					nodes { id title }
 				}
 			}`,
@@ -217,10 +219,34 @@ export async function raiseLinearApplyFailure(
 		if (openMatch !== undefined) {
 			return { raised: false, degraded: null, issueId: openMatch.id, deduped: true };
 		}
+		const parent = await call(`query KbPingTeam($id: String!) { issue(id: $id) { team { id } } }`, {
+			id: parentId,
+		});
+		const parentIssue = parent.issue as { team?: { id?: unknown } } | null | undefined;
+		if (parentIssue === null || parentIssue === undefined || typeof parentIssue !== "object") {
+			return {
+				raised: false,
+				degraded: `linear-parent-lookup-failed: parent ${parentId} ${parentIssue === null ? "not found" : "missing from the response"}`,
+				issueId: null,
+				deduped: false,
+			};
+		}
+		const teamId = parentIssue.team?.id;
+		if (typeof teamId !== "string" || teamId === "") {
+			// Parent exists but carries no usable team: never attempt create
+			// with an undefined teamId, which would mask the real cause.
+			return {
+				raised: false,
+				degraded: `linear-parent-lookup-failed: parent ${parentId} has no team`,
+				issueId: null,
+				deduped: false,
+			};
+		}
 		const created = await call(
 			`mutation KbPingCreate($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id title } } }`,
 			{
 				input: {
+					teamId,
 					parentId,
 					title,
 					description: `KB ping apply failed twice consecutively.\n\n- repo: ${input.repo}\n- mergeSha: ${input.mergeSha}\n- incident: \`${input.incidentFile}\`\n- error: ${(input.error ?? "").slice(0, INCIDENT_ERROR_CAP)}\n- failedAt: ${input.failedAt ?? new Date().toISOString()}\n\nLast-known generation continues serving (Phase 191, KB-42-02).`,

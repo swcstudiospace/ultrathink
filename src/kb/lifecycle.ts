@@ -31,7 +31,7 @@ import {
 	writeFileSync,
 	writeSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { userConfigPath } from "../config.ts";
 import type { Run } from "../ship/types.ts";
 
@@ -48,6 +48,8 @@ export interface KbRepoState {
 export interface KbRegistryState {
 	docCount: number;
 	repos: KbRepoState[];
+	/** Repos the last `syncAllKb` run could not sync; absent when all succeeded. */
+	failed?: string[];
 }
 
 /** `kb-state.json` at the KB dir root: the sync that produced the dir. */
@@ -80,6 +82,8 @@ export interface KbState {
 	 * (top-level repo fields are then "" - never invented). Absent for single-repo syncs.
 	 */
 	repos?: KbRepoState[];
+	/** Registry only: repos the last multi-repo sync could not sync. */
+	failed?: string[];
 }
 
 /** Dir states: missing (no state file), empty (state but no docs), stale (HEAD moved), fresh. */
@@ -209,7 +213,10 @@ function parseRegistry(parsed: { [key: string]: unknown }): KbRegistryState | nu
 		typeof parsed.docCount === "number" && Number.isFinite(parsed.docCount)
 			? parsed.docCount
 			: repos.reduce((total, entry) => total + entry.docCount, 0);
-	return { docCount, repos };
+	const failed = Array.isArray(parsed.failed)
+		? parsed.failed.filter((repo): repo is string => typeof repo === "string" && repo.trim() !== "")
+		: [];
+	return { docCount, repos, ...(failed.length > 0 ? { failed } : {}) };
 }
 
 /**
@@ -261,6 +268,7 @@ export function readState(dir: string): KbState | null {
 				embedModel: "",
 				chunkCount: registry.docCount,
 				repos: registry.repos,
+				...(registry.failed !== undefined ? { failed: registry.failed } : {}),
 			};
 		}
 		// New provenance fields are optional: pre-index state files predate them.
@@ -325,7 +333,9 @@ export function computeStatus(dir: string, git: GitInfo | null): KbStatus {
 	if (state === null) return "missing";
 	if (listLocalDocs(dir).length === 0) return "empty";
 	if (state.repos !== undefined) {
-		// Multi-repo registry: fresh when HEAD matches any synced repo entry.
+		// Multi-repo registry: stale while any repo failed to sync, else fresh
+		// when HEAD matches any synced repo entry.
+		if (state.failed !== undefined && state.failed.length > 0) return "stale";
 		if (git === null || git.headSha === "") return "stale";
 		if (state.headSha !== "" && state.headSha === git.headSha) return "fresh";
 		return state.repos.some((entry) => entry.headSha !== "" && entry.headSha === git.headSha)
@@ -560,8 +570,78 @@ export interface SyncKbResult {
 	alreadyCurrent: boolean;
 	/** Local paths actually written this sync (changed or new); empty when alreadyCurrent. */
 	changedDocs: string[];
-	/** Local paths deleted this sync because the catalog no longer lists them. */
+	/** Local paths deleted this sync: written by an earlier sync, no longer in the catalog. */
 	removedDocs: string[];
+}
+
+/** Held around every write of a multi-repo registry, so a clear cannot overwrite a newer one. */
+const REGISTRY_LOCK_FILE = ".registry.lock";
+
+/** Takes the registry lock and returns its release; null while another process holds it. */
+function acquireRegistryLock(baseDir: string): (() => void) | null {
+	const lockPath = join(baseDir, REGISTRY_LOCK_FILE);
+	try {
+		closeSync(openSync(lockPath, "wx"));
+	} catch {
+		return null;
+	}
+	return () => rmSync(lockPath, { force: true });
+}
+
+/**
+ * Clear `repo` from the parent multi-repo registry's `failed` after a
+ * successful single-repo sync. Only mutates the parent when `dir` is the
+ * registry's expected subdir for `repo` (`<parent>/org--name`) AND the
+ * parent's `failed` list names `repo` (basename equality alone does not
+ * prove ownership - an unrelated registry may share the leaf name).
+ * Missing/corrupt/non-registry parents are a no-op. Membership
+ * uses the same trimmed-string rule as `parseRegistry` (which drives
+ * `computeStatus` staleness) and does not require a parseable `repos`
+ * array, so a shape-different registry cannot leave `failed` stale forever.
+ * Best-effort: a held lock or a write failure never fails an already-completed
+ * sync (its own state is already written); the next successful sync retries.
+ */
+function clearParentRegistryFailed(dir: string, repo: string): void {
+	let expected: string;
+	try {
+		expected = kbRepoSubdir(repo);
+	} catch {
+		return;
+	}
+	if (basename(dir) !== expected) return;
+	const registryPath = join(dirname(dir), KB_STATE_FILE);
+	if (!existsSync(registryPath)) return;
+	const release = acquireRegistryLock(dirname(dir));
+	if (release === null) return;
+	try {
+		removeRegistryFailure(registryPath, repo);
+	} finally {
+		release();
+	}
+}
+
+/** The read-modify-write of `clearParentRegistryFailed`; the caller holds the registry lock. */
+function removeRegistryFailure(registryPath: string, repo: string): void {
+	let parsed: Record<string, unknown> | null;
+	try {
+		parsed = asRecord(JSON.parse(readFileSync(registryPath, "utf8")) as unknown);
+	} catch {
+		return;
+	}
+	if (parsed === null || !Array.isArray(parsed.failed)) return;
+	// Same entry rule as `parseRegistry`, so junk entries are dropped too.
+	const failed = parsed.failed.filter(
+		(entry): entry is string => typeof entry === "string" && entry.trim() !== "",
+	);
+	const remaining = failed.filter((entry) => entry.trim() !== repo);
+	if (remaining.length === failed.length) return;
+	if (remaining.length === 0) delete parsed.failed;
+	else parsed.failed = remaining;
+	try {
+		writeFileAtomically(registryPath, `${JSON.stringify(parsed, null, "\t")}\n`);
+	} catch {
+		// Best-effort clear (see header): never fail a completed sync for it.
+	}
 }
 
 /**
@@ -685,13 +765,28 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 			if (onDisk !== content) changed.push({ entry, content });
 		});
 		const newLocalPaths = new Set(entries.map((entry) => entry.localPath));
-		const removedDocs = listLocalDocs(dir).filter((rel) => !newLocalPaths.has(rel));
-		let indexDiffers = true;
+		let previousIndex: string | null = null;
 		try {
-			indexDiffers = readFileSync(join(dir, KB_INDEX_FILE), "utf8") !== indexContent;
+			previousIndex = readFileSync(join(dir, KB_INDEX_FILE), "utf8");
 		} catch {
-			indexDiffers = true;
+			previousIndex = null;
 		}
+		const indexDiffers = previousIndex !== indexContent;
+		// Only docs a previous sync wrote are ours to delete (hand-written markdown in a
+		// shared dir must survive). A single-repo state from before `docHashes` recorded
+		// them only as the links `renderIndex` wrote to index.md.
+		const owned = new Set<string>();
+		if (existingState !== null && existingState.repos === undefined) {
+			if (existingState.docHashes !== undefined) {
+				for (const rel of Object.keys(existingState.docHashes)) owned.add(rel);
+			} else {
+				for (const link of (previousIndex ?? "").matchAll(/ -> \[`([^`]+)`\]\(/g))
+					owned.add(link[1] as string);
+			}
+		}
+		const removedDocs = listLocalDocs(dir).filter(
+			(rel) => !newLocalPaths.has(rel) && owned.has(rel),
+		);
 		if (
 			identityMatches &&
 			existingState !== null &&
@@ -700,6 +795,7 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 			removedDocs.length === 0 &&
 			!indexDiffers
 		) {
+			clearParentRegistryFailed(dir, deps.repo);
 			return {
 				dir,
 				state: existingState,
@@ -740,6 +836,9 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 		};
 		writeFileAtomically(join(dir, KB_INDEX_FILE), indexContent);
 		writeFileAtomically(join(dir, KB_STATE_FILE), `${JSON.stringify(state, null, "\t")}\n`);
+		// A successful single-repo sync clears this repo from a parent multi-repo
+		// registry's `failed` list, so computeStatus does not stay stale forever.
+		clearParentRegistryFailed(dir, deps.repo);
 		return {
 			dir,
 			state,
@@ -940,6 +1039,8 @@ export async function syncAllKb(deps: SyncAllKbDeps) {
 			if (!entry.isDirectory()) continue;
 			if (!/^[A-Za-z0-9_.-]+--[A-Za-z0-9_.-]+$/.test(entry.name)) continue;
 			if (retainedSubdirs.has(entry.name)) continue;
+			// Without a state file it is not a dir a sync created.
+			if (!existsSync(join(baseDir, entry.name, KB_STATE_FILE))) continue;
 			orphanSubdirs.add(entry.name);
 		}
 	} catch {
@@ -980,12 +1081,24 @@ export async function syncAllKb(deps: SyncAllKbDeps) {
 				headSha: success.headSha,
 				docCount: success.docCount,
 			})),
+			...(failed.length > 0 ? { failed: failed.map((entry) => entry.repo) } : {}),
 		},
 		null,
 		"\t",
 	)}\n`;
 	writeFileIfChanged(join(baseDir, KB_INDEX_FILE), mergedIndex);
-	writeFileIfChanged(join(baseDir, KB_STATE_FILE), registryState);
+	// A clear holds the lock for one small read and write; wait it out.
+	let release = acquireRegistryLock(baseDir);
+	for (let attempt = 0; release === null && attempt < 50; attempt += 1) {
+		await Bun.sleep(20);
+		release = acquireRegistryLock(baseDir);
+	}
+	if (release === null) throw new KbLockError(join(baseDir, REGISTRY_LOCK_FILE), "");
+	try {
+		writeFileIfChanged(join(baseDir, KB_STATE_FILE), registryState);
+	} finally {
+		release();
+	}
 	return { dir: baseDir, synced, failed, docCount };
 }
 

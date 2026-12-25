@@ -14,6 +14,7 @@ import { join } from "node:path";
 import type { Run } from "../ship/types.ts";
 import { parseGitRemote, runKbCli, type KbCliDeps } from "./cli.ts";
 import type { KbFetch } from "./lifecycle.ts";
+import { enqueuePing } from "./ping-queue.ts";
 
 const SHA = "abc1234deadbeef";
 const FIXED_NOW = new Date("2026-12-05T00:00:00.000Z");
@@ -546,6 +547,32 @@ describe("runKbCli daemon start --manifest", () => {
 		);
 		expect(existsSync(join(dir, "acme--widgets", "overview.md"))).toBe(true);
 		expect(errors()).toContain('"event":"run-fail"');
+	});
+
+	test("daemon start drains queued pings with the injected embed client", async () => {
+		const { deps, errors, dir } = harness();
+		enqueuePing(
+			dir,
+			{
+				repo: "acme/widgets",
+				mergeSha: "a".repeat(40),
+				baseSha: "b".repeat(40),
+				changedPaths: [],
+				pr: null,
+				runId: "run-1",
+				ts: 0,
+				nonce: "n-1",
+			},
+			"t0",
+		);
+		await runKbCli(["daemon", "start", "--once"], {
+			...deps,
+			embedClient: {
+				config: { url: "http://mini:5265", model: "mini-1" },
+				embedBatch: async () => ({ vectors: [], model: "mini-1", attempts: 1 }),
+			},
+		});
+		expect(errors()).not.toContain('"event":"ping-unwired"');
 	});
 
 	test("daemon start without --manifest never auto-discovers kb/repos.json", async () => {

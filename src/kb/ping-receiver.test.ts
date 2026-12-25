@@ -273,3 +273,96 @@ describe("ping receiver on 127.0.0.1 (port 0)", () => {
 		}
 	});
 });
+
+/** A POST whose body sends one byte and then stalls. */
+function stalledPost(url: string): Promise<Response> {
+	return fetch(url, {
+		method: "POST",
+		body: new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new Uint8Array(1));
+			},
+		}),
+		duplex: "half",
+	} as RequestInit);
+}
+
+test("stalled senders cannot lock a signed ping out", async () => {
+	const receiver = startPingReceiver({
+		dir: freshDir(),
+		secret: SECRET,
+		port: 0,
+		kick: () => undefined,
+		bodyTimeoutMs: 60_000,
+	});
+	const url = `http://127.0.0.1:${receiver.port}/kb/ping`;
+	try {
+		const stalled = Array.from({ length: 32 }, () => stalledPost(url));
+		const ping = envelope();
+		const signed = await fetch(url, {
+			method: "POST",
+			headers: {
+				[KB_PING_SIGNATURE_HEADER]: kbPingSignatureHeader(SECRET, ping),
+				[KB_PING_TIMESTAMP_HEADER]: String(ping.ts),
+				[KB_PING_NONCE_HEADER]: ping.nonce,
+			},
+			body: JSON.stringify(ping),
+		});
+		expect(signed.status).toBe(200);
+		for (const request of stalled) request.catch(() => undefined);
+	} finally {
+		receiver.stop();
+	}
+});
+
+test("a body that never finishes is given up on at the deadline", async () => {
+	// A real, short deadline: the timer under test lives inside the server's request handling.
+	const receiver = startPingReceiver({
+		dir: freshDir(),
+		secret: SECRET,
+		port: 0,
+		bodyTimeoutMs: 20,
+	});
+	try {
+		const response = await stalledPost(`http://127.0.0.1:${receiver.port}/kb/ping`);
+		expect(response.status).toBe(408);
+		expect(await response.json()).toEqual({ error: "body-timeout" });
+	} finally {
+		receiver.stop();
+	}
+});
+
+test("a chunked body over the cap is refused by the bounded reader before buffering", async () => {
+	const events: unknown[] = [];
+	const receiver = startPingReceiver({
+		dir: mkdtempSync(join(tmpdir(), "kb-ping-huge-")),
+		secret: "s",
+		port: 0,
+		log: (event) => events.push(event),
+	});
+	try {
+		// A stream body carries no Content-Length: only the bounded-reader
+		// (cancel-at-cap) path can refuse it, unlike a string body which
+		// fetch sends with a declared length taken by the early reject.
+		const chunk = new TextEncoder().encode("y".repeat(8192));
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				for (let sent = 0; sent < KB_PING_MAX_BODY_BYTES + 8192; sent += chunk.byteLength)
+					controller.enqueue(chunk);
+				controller.close();
+			},
+		});
+		const response = await fetch(`http://127.0.0.1:${receiver.port}/kb/ping`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: stream,
+			// Node's fetch requires duplex for stream bodies; Bun accepts it.
+			duplex: "half",
+		} as RequestInit);
+		expect(response.status).toBe(413);
+		expect(((await response.json()) as { error: unknown }).error).toBe("body-too-large");
+		expect(events).toEqual([{ event: "ping-reject", repo: "", code: "body-too-large" }]);
+	} finally {
+		receiver.stop();
+	}
+});

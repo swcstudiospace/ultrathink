@@ -43,7 +43,10 @@ const NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 const HEX32_RE = /^[0-9a-f]{32}$/;
 const HEX64_RE = /^[0-9a-f]{64}$/;
-const PATH_TOKEN_RE = /(?:[\w.@-]+\/)+[\w.@-]*/g;
+// No lookbehind (support varies across engines and throws at load where
+// unsupported): a consuming `(^|[^\w.@-])` prefix with a replacer that
+// re-emits it gives the same "not preceded by a token char" boundary.
+const PATH_TOKEN_RE = /(^|[^\w.@-])((?:[\w.@-]+\/)+[\w.@-]*)/g;
 const HASH_TOKEN_RE = /\b[0-9a-f]{8,}\b/g;
 const NUMBER_TOKEN_RE = /\b\d+\b/g;
 const NON_WORD_RE = /[^a-z0-9\s]+/g;
@@ -214,7 +217,7 @@ export type AuthorOutcome =
 export function normalizeSignature(text: string): string {
 	return text
 		.toLowerCase()
-		.replace(PATH_TOKEN_RE, " path ")
+		.replace(PATH_TOKEN_RE, (_match, prefix: string) => `${prefix} path `)
 		.replace(HASH_TOKEN_RE, " ")
 		.replace(NUMBER_TOKEN_RE, " ")
 		.replace(NON_WORD_RE, " ")
