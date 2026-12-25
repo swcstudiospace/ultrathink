@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+
+- Failover: a probe rejected for its request (such as HTTP 400) no longer keeps every later call on that candidate, so a recovered primary is tried again.
+- Flow evaluation: a timeout, network error or server error is no longer repeated as a repair, so it stays within `decisions.timeoutMs` and one retry.
+- Server planning: a call still waiting for a plan slot is charged nothing when the plan ends, and is not sent if the circuit breaker has opened meanwhile.
+- Server retention: a session's `sessions/<id>.xml` spec is removed together with its record, and orphaned specs are swept.
+- MCP relay: a failed re-initialize is attempted again on the next request instead of leaving every later request without a session.
+- Audit: a chain read that fails for a passing reason (too many open files, busy, interrupted) is retried before it is reported as a critical tamper alert.
+- MCP relay: each request in a batch now gets an error reply when the upstream fails.
+- Codex install: the hook command is quoted, so a clone path with spaces or shell characters works.
+- Uninstall and reinstall find an existing install even after an earlier default config directory has appeared.
 - Review scores that never reached 5/5: the reviewer is now told what earlier reviews noted. A repeat of a note a maintainer closed no longer counts again, a minor note fixed away from its cited line can be closed by quoting the line added to that file (never for majors, blockers, security findings or scanner hits), and a large findings ledger is stored compressed so the verdict comment can still be written. It takes effect once the pinned reviewer includes it.
 
 ### Added
