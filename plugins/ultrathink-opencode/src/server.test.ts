@@ -78,10 +78,11 @@ describe("local MCP mode", () => {
 		const { status, dispose } = await setupLocal([process.execPath, stub, pids, stuck]);
 		try {
 			writeFileSync(stuck, "");
-			const waiting = [status({}), status({})];
-			await Promise.all(
-				waiting.map((call) => expect(call).rejects.toThrow(/did not answer initialize/)),
-			);
+			// Settled together: Bun 1.2's `rejects` blocks, which would leave the second rejection unhandled.
+			const waiting = [status({}), status({})].map((call) => call.catch((error: Error) => error.message));
+			for (const message of await Promise.all(waiting)) {
+				expect(message).toMatch(/did not answer initialize/);
+			}
 			rmSync(stuck);
 			const first = await status({});
 			// The deadline is private and fixed at launch; this server had to start under the long one.
@@ -98,17 +99,19 @@ describe("local MCP mode", () => {
 		}
 	}, 30_000);
 
-	test("a call after disposal starts no server", async () => {
+	test("disposal fails the call waiting on a start, and a later call starts no server", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "ultrathink-opencode-disposed-"));
 		const stub = join(dir, "stub.mjs");
 		const pids = join(dir, "pids");
 		writeFileSync(stub, STUB);
 		const { status, dispose } = await setupLocal([process.execPath, stub, pids]);
 		try {
+			const starting = status({}).catch((error: Error) => error.message);
 			await dispose();
+			expect(await starting).toMatch(/disposed/);
 			await expect(status({})).rejects.toThrow(/disposed/);
-			// Only the server that listed the tools.
-			expect(readFileSync(pids, "utf8").trim().split("\n")).toHaveLength(1);
+			// The server that listed the tools and the one that was starting.
+			expect(readFileSync(pids, "utf8").trim().split("\n")).toHaveLength(2);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

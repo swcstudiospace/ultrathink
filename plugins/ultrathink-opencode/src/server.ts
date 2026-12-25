@@ -170,17 +170,24 @@ export default Plugin.define({
 			});
 			return starting;
 		};
+		const refuseDisposed = () => {
+			if (disposed) throw new Error("the ultrathink plugin is disposed");
+		};
 		const getCaller = async (): Promise<McpCaller> => {
 			const cached = caller;
 			if (cached) {
 				const live = await cached;
+				refuseDisposed();
 				if (live.running) return live;
 				// A closed server is dropped once, by the first call that sees it.
 				if (caller === cached) caller = undefined;
 			}
-			if (disposed) throw new Error("the ultrathink plugin is disposed");
+			refuseDisposed();
 			caller ??= startCaller();
-			return caller;
+			const started = await caller;
+			// Disposal may have happened while the server started.
+			refuseDisposed();
+			return started;
 		};
 
 		await ctx.tool.transform((editor) => {

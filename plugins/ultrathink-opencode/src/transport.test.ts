@@ -263,9 +263,11 @@ process.stdin.on("data", () => setTimeout(() => process.stdout.write('{"jsonrpc"
 		try {
 			const first = mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" });
 			const second = mcp.request({ jsonrpc: "2.0", id: 2, method: "tools/call" });
-			await Promise.all([
-				expect(first).rejects.toThrow(/did not answer tools\/list within 1000 ms/),
-				expect(second).rejects.toThrow(/closed after tools\/list went unanswered/),
+			// Settled together: Bun 1.2's `rejects` blocks, which would leave the second rejection unhandled.
+			const messages = [first, second].map((call) => call.catch((error: Error) => error.message));
+			expect(await Promise.all(messages)).toEqual([
+				"MCP stdio server did not answer tools/list within 1000 ms",
+				"MCP stdio server closed after tools/list went unanswered",
 			]);
 			expect(mcp.running).toBe(false);
 			await expect(mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" })).rejects.toThrow(/closed/);
