@@ -82,7 +82,7 @@ export interface PiLike {
 		event: "session_start" | "session_switch",
 		handler: (event: unknown, ctx: unknown) => unknown,
 	): void;
-	on(event: "session_compact", handler: () => unknown): void;
+	on(event: "session_compact" | "session_tree" | "session_branch", handler: () => unknown): void;
 	on(event: "turn_start", handler: (event: unknown, ctx: unknown) => unknown): void;
 	on(event: "tool_call", handler: (event: ToolCallLike, ctx: unknown) => unknown): void;
 	on(event: "tool_result", handler: (event: ToolResultLike) => unknown): void;
@@ -192,7 +192,10 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 			pi.on("session_switch", listener);
 		},
 		sessionCompact(handler) {
+			// /tree and /branch also drop earlier results from the model's context.
 			pi.on("session_compact", () => handler());
+			pi.on("session_tree", () => handler());
+			pi.on("session_branch", () => handler());
 		},
 		turnStart(handler) {
 			pi.on("turn_start", () => handler());
