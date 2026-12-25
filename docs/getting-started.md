@@ -43,7 +43,7 @@ Every host loads ultrathink from one checkout. Pick a permanent place for it; th
 git clone https://github.com/swcstudiospace/claude-ultrathink.git <clone>
 ```
 
-ultrathink has no runtime dependencies, so you do not need `bun install` to use it.
+ultrathink has no runtime dependencies apart from the review continuum (`bin/ultrathink-wave` and the review driver need `xstate`), so you do not otherwise need `bun install` to use it.
 
 ## 3. Install it in Claude Code
 

@@ -14,6 +14,7 @@ import {
 	readReviewerSha,
 	runMuseCiReview as runMuseCiReviewDriver,
 } from "./muse-ci.ts";
+import { foldContinuum, parseContinuum, type ReviewContinuum } from "../continuum/log.ts";
 import { museBotAuthor } from "./muse-bot.ts";
 import type { postMuseCheck, postMuseSkippedCheck } from "./muse-check.ts";
 import {
@@ -198,6 +199,7 @@ function fixRun(
 		// flight, and the lease re-read returns the standing remote head.
 		if (argv[0] === "gh" && argv[1] === "run") return ok("[]");
 		if (argv[0] === "gh" && argv.includes("headRefOid")) return ok(`${remoteHead}\n`);
+		if (argv.includes("isCrossRepository")) return ok("false\n");
 		return ok();
 	};
 	return { run, calls };
@@ -581,7 +583,13 @@ describe("runMuseCiReview", () => {
 		const { run } = fixRun(FIX_TOUCHES_F3, 12);
 		const fail = (headSha: string) => result({ score: 2, comments: [FIXABLE], headSha });
 		const h = harness({ reviews: [fail], statuses: [status(), status({ headSha: SHA_B })] });
-		const out = await runMuseCiReview({ ...base, run, ...h });
+		// Waves off: with no surface to hand to, the loop only stops when it converges.
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			...h,
+			env: { ULTRATHINK_WAVE_SURFACES: "off" },
+		});
 		expect(out.status).toBe("blocked");
 		// No round cap: 12 productive fix rounds ran; the loop stopped when the
 		// fixer had nothing left to commit (initial review + 12 re-reviews).
@@ -674,8 +682,11 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 	}
 
 	/** A run where the fixer child succeeds but the tree stays clean (nothing to commit). */
-	function cleanTreeRun(files: string[] = []): Run {
+	function cleanTreeRun(files: string[] = [], fork = false): Run {
 		return (argv) => {
+			if (argv.includes("isCrossRepository")) {
+				return { exitCode: 0, stdout: `${fork}\n`, stderr: "" };
+			}
 			if (argv[0] === "git" && argv[1] === "ls-tree")
 				return { exitCode: 0, stdout: "src/f.ts\0", stderr: "" };
 			if (argv[0] === "git" && argv[1] === "show")
@@ -691,6 +702,28 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 	}
 
 	const failing = (headSha: string) => result({ score: 3, comments: [FIXABLE], headSha });
+
+	test("a forked PR waves to the owner and marks no work order", async () => {
+		const h = escalationHarness({
+			reviews: [failing],
+			run: cleanTreeRun([], true),
+		});
+		await runMuseCiReview({ ...base, ...h });
+		expect(h.checks.at(-1)?.workOrderText).toBeUndefined();
+	});
+
+	test("marks no work order when GitHub does not say whether the branch is a fork", async () => {
+		const clean = cleanTreeRun();
+		const h = escalationHarness({
+			reviews: [failing],
+			run: (argv, options) =>
+				argv.includes("isCrossRepository")
+					? { exitCode: 1, stdout: "", stderr: "HTTP 502" }
+					: clean(argv, options),
+		});
+		await runMuseCiReview({ ...base, ...h });
+		expect(h.checks.at(-1)?.workOrderText).toBeUndefined();
+	});
 
 	test("a passing review marks no work order", async () => {
 		const h = escalationHarness({ reviews: [pass], run: cleanTreeRun() });
@@ -764,6 +797,10 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 
 	test("a file-listing failure fails open: the loop runs, no workflow order", async () => {
 		const run: Run = (argv) => {
+			// The fork lookup still answers: without it nothing is queued at all.
+			if (argv.includes("isCrossRepository")) {
+				return { exitCode: 0, stdout: "false\n", stderr: "" };
+			}
 			if (argv[0] === "gh") return { exitCode: 1, stdout: "", stderr: "api down" };
 			if (argv[0] === "git" && argv[1] === "status") {
 				return { exitCode: 0, stdout: "", stderr: "" };
@@ -774,6 +811,179 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 		await runMuseCiReview({ ...base, ...h });
 		const order = parseWorkOrderMarker(h.checks[0]?.workOrderText ?? "");
 		expect(order?.trigger.kind).toBe("converge_stop");
+	});
+});
+
+describe("runMuseCiReview review continuum and waves", () => {
+	const failing = (headSha: string) => result({ score: 3, comments: [FIXABLE], headSha });
+	type Harness = ReturnType<typeof harness>;
+
+	async function runWaves(h: Harness, over: Partial<Parameters<typeof runMuseCiReview>[0]> = {}) {
+		const labels: { add: string[]; remove: string[] }[] = [];
+		const { run, calls } = fixRun(FIX_TOUCHES_F3, 12);
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			...h,
+			env: {},
+			syncWaveLabels: (changes) => labels.push(changes),
+			...over,
+		});
+		const body = h.verdicts.at(-1)?.body ?? "";
+		const fixes = calls.filter((argv) => argv[0] === "env").length;
+		return { out, body, labels, fixes, log: parseContinuum(body) };
+	}
+
+	const stalled = () =>
+		harness({ reviews: [failing], statuses: [status(), status({ headSha: SHA_B })] });
+	const nodes = (log: ReviewContinuum | undefined) =>
+		log ? foldContinuum(log).map((node) => `${node.id} ${node.state}`) : [];
+
+	test("a finding that survives three fixes waves out to the first surface", async () => {
+		const first = await runWaves(stalled());
+		expect(first.out.status).toBe("blocked");
+		expect(first.out.rounds).toHaveLength(4);
+		expect(first.fixes).toBe(3);
+		expect(nodes(first.log)).toEqual([
+			"round-1 held",
+			"fix-1 landed",
+			"round-2 held",
+			"fix-2 landed",
+			"round-3 held",
+			"fix-3 landed",
+			"round-4 held",
+			"wave-1 proposed",
+		]);
+		expect(first.body).toContain("**Waved to Muse** (`wave-1`)");
+		// The wave names the head the loop ended on, not the one the run started on.
+		const opened = first.log?.entries.find((e) => e.node === "wave-1" && e.type === "OPEN");
+		expect(opened?.head).toBe(first.out.rounds.at(-1)?.headSha);
+		expect(opened?.head).not.toBe(first.out.rounds[0]?.headSha);
+		expect(first.labels).toEqual([{ add: ["wave:muse"], remove: ["wave:duet", "wave:owner"] }]);
+	});
+
+	test("while a wave is open the CI fixer stands down, and a pass lands it", async () => {
+		const first = await runWaves(stalled());
+		const held = await runWaves(harness({ reviews: [failing], priorVerdict: first.body }));
+		expect(held.fixes).toBe(0);
+		expect(held.body).toContain("Muse holds this PR (wave-1)");
+		expect(nodes(held.log).at(-1)).toBe("round-5 held");
+
+		// A surface pushed a fix: the new head no longer raises the finding.
+		const pushed = harness({
+			reviews: [pass],
+			statuses: [status({ headSha: SHA_B })],
+			priorVerdict: held.body,
+		});
+		const passed = await runWaves(pushed);
+		expect(passed.out.status).toBe("armed");
+		expect(nodes(passed.log)).toContain("wave-1 landed");
+		expect(passed.labels).toEqual([{ add: [], remove: ["wave:muse", "wave:duet", "wave:owner"] }]);
+	});
+
+	test("a wave for another surface is carried by its label, not the Muse queue", async () => {
+		const h = stalled();
+		const texts: (string | undefined)[] = [];
+		const postCheck = ((input: { workOrderText?: string }) => {
+			texts.push(input.workOrderText);
+			return { ok: true as const };
+		}) as unknown as typeof postMuseCheck;
+		const out = await runWaves({ ...h, postCheck }, { env: { ULTRATHINK_WAVE_SURFACES: "duet" } });
+		expect(out.labels).toEqual([{ add: ["wave:duet"], remove: ["wave:muse", "wave:owner"] }]);
+		expect(texts).toEqual([undefined]);
+	});
+
+	test("red CI on a passing review waves out", async () => {
+		const h = harness({
+			reviews: [pass],
+			statuses: [status({ checks: "failing" })],
+			failedChecks: ["test"],
+		});
+		const out = await runWaves(h);
+		expect(out.out.status).toBe("blocked");
+		expect(out.body).toContain("checks_failing: CI checks failing: test");
+		expect(out.labels).toEqual([{ add: ["wave:muse"], remove: ["wave:duet", "wave:owner"] }]);
+	});
+
+	test("an open PR that conflicts waves out and is not armed", async () => {
+		const h = harness({ reviews: [pass], statuses: [status({ mergeable: "CONFLICTING" })] });
+		const out = await runWaves(h);
+		expect(out.out.status).toBe("blocked");
+		expect(out.labels).toEqual([{ add: ["wave:muse"], remove: ["wave:duet", "wave:owner"] }]);
+		expect(h.armed).toEqual([]);
+	});
+
+	test("a closed PR that conflicts is not waved", async () => {
+		const out = await runWaves(
+			harness({
+				reviews: [pass],
+				statuses: [status({ state: "CLOSED", mergeable: "CONFLICTING" })],
+			}),
+		);
+		expect(out.out.status).toBe("blocked");
+		expect(out.labels).toEqual([]);
+	});
+
+	test("a waiver posted while a surface holds the PR does not count", async () => {
+		const first = await runWaves(stalled());
+		const waiver = {
+			id: 401,
+			author: "operator",
+			body: "muse-disposition: F-1 waived accepted risk after review",
+		};
+		const held = await runWaves(harness({ reviews: [failing], priorVerdict: first.body }), {
+			readDispositionComments: () => [waiver],
+			markerAuthorPermission: () => "admin",
+		});
+		expect(parseLedgerFromComment(held.body)?.findings[0]?.disposition.status).toBe("open");
+		expect(held.body).toContain("posted while a surface held the PR");
+	});
+
+	test("a PR labelled muse:no-fix is never waved", async () => {
+		const { run: inner } = fixRun();
+		const run: Run = (argv, opts) =>
+			argv[1] === "pr" && argv.includes("labels")
+				? { exitCode: 0, stdout: "muse:no-fix\n", stderr: "" }
+				: inner(argv, opts);
+		const h = harness({
+			reviews: [pass],
+			statuses: [status({ checks: "failing" })],
+			failedChecks: ["test"],
+		});
+		const out = await runWaves(h, { run });
+		expect(out.body).not.toContain("wave-1");
+		expect(out.labels).toEqual([]);
+	});
+
+	test("a muse:no-fix PR gets no work order in place of a wave", async () => {
+		const { run: inner } = fixRun();
+		const run: Run = (argv, opts) =>
+			argv[1] === "pr" && argv.includes("labels")
+				? { exitCode: 0, stdout: "muse:no-fix\n", stderr: "" }
+				: inner(argv, opts);
+		const h = harness({ reviews: [(headSha) => result({ score: 3, comments: [], headSha })] });
+		const texts: (string | undefined)[] = [];
+		const postCheck = ((input: { workOrderText?: string }) => {
+			texts.push(input.workOrderText);
+			return { ok: true as const };
+		}) as unknown as typeof postMuseCheck;
+		const securityStages = () => ({
+			stageRuns: [{ stage: "ai-security" as const, status: "failed" as const }],
+			raws: [],
+			waivers: [],
+		});
+		const out = await runWaves({ ...h, postCheck }, { run, securityStages });
+		expect(texts).toEqual([undefined]);
+		expect(out.body).toContain("Not queued for a surface");
+	});
+
+	test("the continuum can be switched off", async () => {
+		const out = await runWaves(harness({ reviews: [pass] }), {
+			env: { ULTRATHINK_REVIEW_CONTINUUM: "off" },
+		});
+		expect(out.out.status).toBe("armed");
+		expect(out.body).not.toContain("Review continuum");
+		expect(out.labels).toEqual([]);
 	});
 });
 
@@ -2455,6 +2665,10 @@ describe("runMuseCiReview review-in-flight guard (fix-loop-overtake DESIGN §1/�
 		expect(pushAttempts).toHaveLength(1);
 		expect(pushAttempts[0]?.join(" ")).toContain(`--force-with-lease=refs/heads/feat/x:${SHA_A}`);
 		expect(h.verdicts[0]?.body).toContain("git push of fix round 1 failed");
+		// Another push won the race: no surface is waved in for that.
+		const log = parseContinuum(h.verdicts[0]?.body ?? "");
+		expect(log).toBeDefined();
+		expect(log?.entries.some((e) => e.node.startsWith("wave-"))).toBe(false);
 	});
 });
 
