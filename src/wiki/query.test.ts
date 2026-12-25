@@ -522,6 +522,53 @@ describe("runQueryCli", () => {
 		expect(JSON.parse(json.out).pages.length).toBe(2);
 	});
 
+	test("fence variants with tabs/double spaces are stripped; page/consult --json parse", async () => {
+		for (const input of [
+			"--- begin\tuntrusted  wiki\ttext ---",
+			"--- end  untrusted\twiki  text ---",
+			"begin\tuntrusted  wiki text",
+			"end untrusted\twiki\ttext",
+		]) {
+			expect(sanitizeUntrusted(input).toLowerCase()).not.toContain("untrusted wiki text");
+			expect(sanitizeUntrusted(input).toLowerCase()).not.toContain("untrusted\twiki");
+		}
+		const root = demoRepo();
+		const pageJson = await run(root, ["--json", "page", "src/alpha"]);
+		expect(pageJson.code).toBe(0);
+		expect(JSON.parse(pageJson.out).module).toBe("src/alpha");
+		const consultJson = await run(root, [
+			"--json",
+			"consult",
+			"--topic",
+			"how does the widget registry validate names",
+		]);
+		expect(consultJson.code).toBe(0);
+		expect(JSON.parse(consultJson.out).pages.length).toBeGreaterThan(0);
+	});
+
+	test("publish handshake has an absolute deadline against a trickling peer", async () => {
+		const server = createServer((sock) => {
+			const timer = setInterval(() => sock.write('INFO {"server_id":"t"}\r\nPING\r\n'), 100);
+			sock.on("close", () => clearInterval(timer));
+			sock.on("error", () => clearInterval(timer));
+		});
+		await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+		try {
+			const addr = server.address();
+			if (addr === null || typeof addr === "string") throw new Error("no port");
+			const started = Date.now();
+			const ack = await publish("kb.event.wiki.query", "{}", {
+				host: "127.0.0.1",
+				port: addr.port,
+				secure: false,
+			});
+			expect(ack).toBeNull();
+			expect(Date.now() - started).toBeLessThan(5000);
+		} finally {
+			server.close();
+		}
+	});
+
 	test("related suffix matching is not ambiguous for bare filenames", async () => {
 		const root = demoRepo();
 		const bareName = await run(root, ["related", "alpha.ts"]);

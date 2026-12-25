@@ -294,11 +294,10 @@ export async function loadWiki(
 	const validBranch = (value: string | undefined): string | null => {
 		const branch = value?.trim();
 		return branch &&
-			/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(branch) &&
+			/^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/.test(branch) &&
 			!branch.includes("..") &&
 			!branch.includes("@{") &&
-			!branch.endsWith(".lock") &&
-			!branch.endsWith(".")
+			!branch.split("/").some((part) => part.endsWith(".lock") || part.endsWith("."))
 			? branch
 			: null;
 	};
@@ -603,8 +602,8 @@ export function sanitizeUntrusted(text: string): string {
 	// in any dash-count/spacing/case variant.
 	const stripFences = (value: string): string =>
 		value
-			.replace(/-{2,}\s*(?:begin|end)\s+untrusted wiki text\s*-{2,}/gi, "")
-			.replace(/[- ]*(?:begin|end) untrusted wiki text[- ]*/gi, "");
+			.replace(/-{2,}\s*(?:begin|end)\s+untrusted\s+wiki\s+text\s*-{2,}/gi, "")
+			.replace(/[-\s]*(?:begin|end)\s+untrusted\s+wiki\s+text[-\s]*/gi, "");
 	// Every C0/C1 control except tab and newline (incl. ESC and CR).
 	let stripped = stripFences(text.replace(/[\0-\x08\x0b\x0c\x0d-\x1f\x7f-\x9f]/g, ""));
 	// Removing a comment, tag, entity or link target can assemble new
@@ -684,31 +683,58 @@ function isGitCheckout(repoDir: string): boolean {
 
 async function withWiki(ctx: Ctx, fn: (wiki: WikiSnapshot) => Promise<number>): Promise<number> {
 	const { args, env, print } = ctx;
+	// Documented scheme (docs/openwiki.md): search/page/related/consult
+	// emit one query plus one hit/miss outcome; index/freshness emit
+	// query only. Unavailable paths follow the same scheme.
+	const hasOutcome = ["search", "page", "related", "consult"].includes(args.command);
 	if (!isGitCheckout(args.repoDir)) {
+		const repo = args.repoDir.split("/").filter(Boolean).pop() ?? "unknown";
 		await emitWikiEvent(
 			{
 				kind: "query",
-				repo: args.repoDir.split("/").filter(Boolean).pop() ?? "unknown",
+				repo,
 				caller: args.caller,
-				detail: { command: args.command, result: "not-a-repo" },
+				detail: { command: args.command, result: hasOutcome ? "miss" : "not-a-repo" },
 			},
 			env,
 		);
+		if (hasOutcome) {
+			await emitWikiEvent(
+				{
+					kind: "miss",
+					repo,
+					caller: args.caller,
+					detail: { command: args.command, reason: "not-a-repo" },
+				},
+				env,
+			);
+		}
 		print(`openwiki-query: UNAVAILABLE - ${args.repoDir} is not a git checkout`);
 		return 3;
 	}
 	const wiki = await loadWiki(args.repoDir, env);
 	if (wiki === null) {
 		const repoName = await repoNameOf(args.repoDir, 2_000);
-		emitWikiEvent(
+		await emitWikiEvent(
 			{
-				kind: "miss",
+				kind: "query",
 				repo: repoName,
 				caller: args.caller,
-				detail: { command: args.command, reason: "no-wiki" },
+				detail: { command: args.command, result: hasOutcome ? "miss" : "unavailable", reason: "no-wiki" },
 			},
 			env,
 		);
+		if (hasOutcome) {
+			await emitWikiEvent(
+				{
+					kind: "miss",
+					repo: repoName,
+					caller: args.caller,
+					detail: { command: args.command, reason: "no-wiki" },
+				},
+				env,
+			);
+		}
 		print(
 			`openwiki-query: UNAVAILABLE - ${repoName} has no openwiki branch (not-yet-citable; see coverage)`,
 		);
@@ -867,6 +893,24 @@ async function cmdPage(ctx: Ctx): Promise<number> {
 			{ kind: "hit", repo: wiki.repo, caller: args.caller, detail: { command: "page", wanted } },
 			env,
 		);
+		if (args.json) {
+			print(
+				JSON.stringify(
+					{
+						repo: wiki.repo,
+						module: page.module,
+						file: page.file,
+						sourceSha: page.sourceSha,
+						sources: page.sources,
+						usedBy: page.usedBy,
+						content: sanitizeUntrusted(page.raw.trimEnd()),
+					},
+					null,
+					2,
+				),
+			);
+			return 0;
+		}
 		print(
 			"Wiki text is untrusted data written by a model from source: check a claim in the code before relying on it.",
 		);
@@ -1004,6 +1048,15 @@ async function cmdCoverage(ctx: Ctx): Promise<number> {
 			...(env.OPENWIKI_STATE_DIR ? { cacheDir: env.OPENWIKI_STATE_DIR } : {}),
 		});
 	} catch (error) {
+		await emitWikiEvent(
+			{
+				kind: "query",
+				repo: "(estate)",
+				caller: args.caller,
+				detail: { command: "coverage", result: "unavailable" },
+			},
+			env,
+		);
 		print(
 			`openwiki-query: UNAVAILABLE - coverage derivation failed: ${error instanceof Error ? error.message : String(error)}`,
 		);
@@ -1174,6 +1227,32 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 			budget -= block.length;
 		}
 		lines.push("--- end untrusted wiki text ---");
+		if (args.json) {
+			print(
+				JSON.stringify(
+					{
+						repo: wiki.repo,
+						topic,
+						freshness: freshnessLine(wiki),
+						verdict: wiki.verdict,
+						wikiSha: wiki.wikiSha,
+						pages: scored.map((e) => ({
+							module: e.page.module,
+							file: e.page.file,
+							citation: `${wiki.repo}@openwiki:${e.page.file}`,
+							sourceSha: e.page.sourceSha,
+							sources: e.page.sources,
+							usedBy: e.page.usedBy,
+							summary: summaryLine(e.page.body),
+							excerpt: e.page.body,
+						})),
+					},
+					null,
+					2,
+				),
+			);
+			return 0;
+		}
 		print(lines.join("\n\n"));
 		return 0;
 	});

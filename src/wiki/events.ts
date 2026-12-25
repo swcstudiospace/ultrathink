@@ -153,9 +153,14 @@ export function publish(
 	return new Promise((resolve) => {
 		let settled = false;
 		let ackTimer: ReturnType<typeof setTimeout> | undefined;
+		// Absolute handshake deadline: the socket timeout below is
+		// inactivity-only, so a peer trickling INFO/PING/partial lines
+		// would reset it forever. This timer bounds connect+PONG overall.
+		const handshakeTimer = setTimeout(() => done(null), CONNECT_TIMEOUT_MS);
 		const done = (value: { stream: string; seq: number } | null) => {
 			if (settled) return;
 			settled = true;
+			clearTimeout(handshakeTimer);
 			if (ackTimer) clearTimeout(ackTimer);
 			try {
 				socket.destroy();
@@ -237,6 +242,7 @@ export function publish(
 					);
 				} else if (line === "PONG") {
 					if (phase !== "pong") continue;
+					clearTimeout(handshakeTimer);
 					phase = "ack";
 					socket.write(`SUB ${inbox} 1\r\n`);
 					socket.write(`PUB ${subject} ${inbox} ${Buffer.byteLength(payload)}\r\n${payload}\r\n`);
