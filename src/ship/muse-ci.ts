@@ -67,7 +67,11 @@ import {
 	type ReAdjudicationSnapshot,
 	type StageRun,
 } from "./findings.ts";
-import { type ChangedRanges, changedRangesFromDiff } from "./finding-evidence.ts";
+import {
+	addedLinesFromDiff,
+	type ChangedRanges,
+	changedRangesFromDiff,
+} from "./finding-evidence.ts";
 import { hasSecretShape } from "../redact.ts";
 import { SAFE_DIFF_FLAGS, withSafeDiffFlags } from "./git-safe-diff.ts";
 import { createGithub, failedCheckNames, type Github } from "./github.ts";
@@ -98,6 +102,7 @@ import {
 	type MuseFixLoopOutcome,
 } from "./muse-fix-loop.ts";
 import { MUSE_REVIEW_TIMEOUT_MS, reviewWithMuse } from "./muse-review.ts";
+import { priorNotes } from "./review-memory.ts";
 import {
 	createCiSuitesSession,
 	type CiSuitesSeams,
@@ -150,6 +155,7 @@ import { runSecurityStages, type SecurityOutcome } from "./security.ts";
 import {
 	DEFAULT_SHIP_CONFIG,
 	type PrStatus,
+	type ReviewComment,
 	type ReviewResult,
 	type Run,
 	type ShipConfig,
@@ -833,9 +839,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				});
 				console.log(`muse-ci: codebase wiki: ${wikiLogLine(lastWiki)}`);
 			}
+			const notes = priorNotes(ledger);
+			const prefix = [promptPrefix, notes?.instruction].filter(Boolean).join("\n\n");
+			const reference = [lastWiki?.text, notes?.reference].filter(Boolean).join("\n\n");
 			const upliftExtra: { promptPrefix?: string; reference?: string } = {
-				...(promptPrefix ? { promptPrefix } : {}),
-				...(lastWiki?.text ? { reference: lastWiki.text } : {}),
+				...(prefix ? { promptPrefix: prefix } : {}),
+				...(reference ? { reference } : {}),
 			};
 			return hierarchyEnabled(process.env)
 				? reviewWithHierarchy({
@@ -1376,6 +1385,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			},
 		};
 	};
+	// Closed notes the reviewer raised again this run.
+	const repeatedClosed = new Set<string>();
 	// The most recent round's security-stage run records, for the verdict's
 	// stage line (Greptile-Parity Phase 4). Empty until a round reconciles.
 	let lastStageRuns: StageRun[] = [];
@@ -1392,6 +1403,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// The evidence is necessary, not sufficient: a clear also needs the review to
 	// drop the finding on the new head. (muse-review.yml checks out full history.)
 	const changedCache = new Map<string, ChangedRanges | undefined>();
+	const addedCache = new Map<string, ReturnType<typeof addedLinesFromDiff>>();
 	const changedSince = (
 		rawRaisedHead: string,
 		rawReviewedHead: string,
@@ -1443,6 +1455,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			}
 		}
 		const ranges = diff?.exitCode === 0 ? changedRangesFromDiff(diff.stdout) : undefined;
+		if (diff?.exitCode === 0) addedCache.set(key, addedLinesFromDiff(diff.stdout));
 		if (!ranges) {
 			console.error(
 				`muse-ci: no diff ${raisedHead.slice(0, 12)}..${reviewedHead.slice(0, 12)}; findings raised on ${raisedHead.slice(0, 12)} stay open`,
@@ -1450,6 +1463,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 		changedCache.set(key, ranges);
 		return ranges;
+	};
+	// The other side of the same diff: what was added since a note was raised.
+	const addedSince = (raisedHead: string, reviewedHead: string) => {
+		changedSince(raisedHead, reviewedHead);
+		return addedCache.get(`${canonicalSha(raisedHead)}..${canonicalSha(reviewedHead)}`);
 	};
 	// Folds one completed round into the ledger: assigns finding ids, stamps
 	// them back onto the round's comments (the fix loop binds to the ids),
@@ -1465,16 +1483,24 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// findings targeting the driver's own artifacts are dropped at
 		// ingestion, before ledger reconciliation, so they are never raised
 		// and never enter the score inputs.
+		// Which comment each raw finding came from, so a suppressed repeat
+		// removes exactly its own comment and no other.
+		const rawOf = new Map<ReviewComment, RawFinding>();
 		const raws: RawFinding[] = result.comments
 			.filter((comment) => !isReviewArtifactPath(comment.path))
-			.map((comment) => ({
-				body: comment.body,
-				...(comment.path ? { path: comment.path } : {}),
-				...(comment.line ? { line: comment.line } : {}),
-				severity: normaliseSeverity(comment.severity),
-				kind: normaliseKind(comment.kind),
-				provenance: INCUMBENT_PROVENANCE,
-			}));
+			.map((comment) => {
+				const raw: RawFinding = {
+					body: comment.body,
+					...(comment.path ? { path: comment.path } : {}),
+					...(comment.line ? { line: comment.line } : {}),
+					severity: normaliseSeverity(comment.severity),
+					kind: normaliseKind(comment.kind),
+					provenance: INCUMBENT_PROVENANCE,
+					...(comment.priorId ? { priorId: comment.priorId } : {}),
+				};
+				rawOf.set(comment, raw);
+				return raw;
+			});
 		// Security stages (Greptile-Parity Phase 4): run for the same head,
 		// their findings folded into the SAME reconciliation as the
 		// incumbent's, so one round's identity and disposition rules govern
@@ -1540,11 +1566,25 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// Fail-open: re-adjudication never blocks a round.
 		}
 		ledger.lastRound = Math.max(ledger.lastRound ?? 0, round);
-		const { raised } = reconcileRound(ledger, raws, {
+		const { raised, repeats } = reconcileRound(ledger, raws, {
 			round,
 			headSha: reviewedHead,
 			changedSince: (raisedHead) => changedSince(raisedHead, reviewedHead),
+			addedSince: (raisedHead) => addedSince(raisedHead, reviewedHead),
+			...(result.resolved ? { resolved: result.resolved } : {}),
 		});
+		// A repeat of a note the maintainer closed is not an open comment: it
+		// must neither reach the fixer nor hold the merge. It is named on the
+		// verdict so the suppression is never silent.
+		if (repeats.length > 0) {
+			const decided = new Map(repeats.map(({ raw, finding }) => [raw, finding.id]));
+			result.comments = result.comments.filter((comment) => {
+				const raw = rawOf.get(comment);
+				const id = raw ? decided.get(raw) : undefined;
+				if (id) repeatedClosed.add(id);
+				return !id;
+			});
+		}
 		// Accepted-risk waivers (Phase 4, SCA): applied to the reconciled
 		// records before scoring, so a waived introduction is on the ledger
 		// with its reason and out of the arithmetic - recorded, not skipped.
@@ -1573,7 +1613,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					body: comment.body,
 				}),
 			);
-			if (id) comment.findingId = id;
+			// A reworded repeat that named its note binds by that id.
+			const bound =
+				id ??
+				raised.find(
+					(finding) =>
+						finding.id === comment.priorId && finding.provenance === INCUMBENT_PROVENANCE,
+				)?.id;
+			if (bound) comment.findingId = bound;
 		}
 		result.driverScore = computeDriverScore(ledger.findings, [
 			{ stage: "incumbent", status: "ran" },
@@ -1888,6 +1935,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					...(lastCiSuitesInfo ? { ciSuites: lastCiSuitesInfo } : {}),
 					...(readjudicatedThisRun.length > 0 ? { readjudicated: readjudicatedThisRun } : {}),
 					...(ignoredMarkers.length > 0 ? { ignoredMarkers } : {}),
+					...(repeatedClosed.size > 0 ? { repeatedClosed: [...repeatedClosed] } : {}),
 					...(cp02 ? { cp02 } : {}),
 					// A record that could not be built or rendered is left unreadable,
 					// so the next run keeps refusing what this one refused.

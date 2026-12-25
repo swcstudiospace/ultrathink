@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Review scores that never reached 5/5: the reviewer is now told what earlier reviews noted. A repeat of a note a maintainer closed no longer counts again, a minor note fixed away from its cited line can be closed by quoting the line added to that file (never for majors, blockers, security findings or scanner hits), and a large findings ledger is stored compressed so the verdict comment can still be written. It takes effect once the pinned reviewer includes it.
+
 ### Added
 
 - Review continuum and waves: each pull request's review is traced node by node in the verdict comment, and when another CI fix round is not a meaningful attempt the PR is waved to an AI surface (Muse, then Duet, then the owner), which picks up the branch with `bin/ultrathink-wave` ([ADR-0028](docs/adr/0028-review-continuum-and-waves.md)). The score and the gate thresholds are unchanged, but a waiver or false-positive posted while a surface holds the PR is ignored. A finding that survives three fixes now stops the CI fix loop instead of being retried; set `ULTRATHINK_WAVE_SURFACES=off` to keep the previous behaviour.

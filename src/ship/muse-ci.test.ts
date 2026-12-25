@@ -1720,6 +1720,117 @@ describe("five-suite shadow wiring (panel/TREX/enforcement/calibration/KB)", () 
 });
 
 describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
+	test("a minor note closes when the reviewer quotes a line the real diff added", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "total is never checked",
+					path: "src/f.ts",
+					line: 9,
+					severity: "minor",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_B },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_B })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const added = "if (!Number.isFinite(total)) return 0;";
+		const h = harness({
+			reviews: [
+				(headSha) =>
+					result({
+						score: 5,
+						comments: [],
+						resolved: [{ id: "F-1", path: "src/f.ts", line: added }],
+						headSha,
+					}),
+			],
+			priorVerdict,
+		});
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun(FIX_TOUCHES_F3.replace("+new", `+\t${added}`)).run,
+			...h,
+			readDispositionComments: () => [],
+		});
+		expect(out.status).toBe("armed");
+		const body = h.verdicts.at(-1)?.body ?? "";
+		expect(body).toContain("Closed because the reviewer pointed at the fixing line:");
+		expect(parseLedgerFromComment(body)?.findings[0]?.disposition.status).toBe("addressed");
+	});
+
+	test("a closed note raised again, reworded, is not counted and the gate passes", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "an empty list spins forever",
+					path: "src/f.ts",
+					line: 3,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const note = prior.findings[0];
+		if (!note) throw new Error("no note");
+		note.disposition = {
+			status: "waived",
+			round: 1,
+			by: "owner",
+			reason: "accepted: the caller never passes an empty list",
+			headSha: SHA_A,
+			evidence: "disposition marker in comment 5 by owner",
+		};
+		prior.appliedDispositionCommentIds = [5];
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const repeat = { body: "loop never ends without items", path: "src/f.ts", line: 3 };
+		const h = harness({
+			reviews: [
+				(headSha) =>
+					result({
+						score: 4,
+						comments: [{ ...repeat, severity: "major", priorId: "F-1" }],
+						headSha,
+					}),
+			],
+			priorVerdict,
+		});
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			...h,
+			readDispositionComments: () => [
+				{
+					id: 5,
+					author: "owner",
+					body: "muse-disposition: F-1 waived accepted: the caller never passes an empty list",
+				},
+			],
+			markerAuthorPermission: () => "admin",
+		});
+		expect(out.status).toBe("armed");
+		expect(out.rounds.at(-1)?.comments).toEqual([]);
+		expect(out.rounds.at(-1)?.driverScore?.score).toBe(5);
+		const body = h.verdicts.at(-1)?.body ?? "";
+		expect(body).toContain("so not counted: F-1.");
+		expect(parseLedgerFromComment(body)?.findings).toHaveLength(1);
+	});
+
 	test("seeded ledger with deleted-file finding and lastRound=3: one run supersedes it at round 4 and rescores", async () => {
 		const prior = createLedger("acme/app", 7);
 		prior.lastRound = 3;
