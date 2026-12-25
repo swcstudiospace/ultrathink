@@ -476,8 +476,9 @@ export function createDispatchService(deps: DispatchDeps): {
 			eventKind: string,
 			eventDetail: string,
 		): void => {
-			// An active state written without the lease would revive a superseded job.
-			if (state === "gate_ready" || state === "awaiting_ci") args.requireLease();
+			// Writing any of these without the lease would overwrite a superseded job. A fix commit
+			// is recorded regardless: its own push supersedes this job.
+			if (state !== "superseded") args.requireLease();
 			deps.store.completeReviewJob(job.id, {
 				score: result.score,
 				checkRunId: args.published.checkRunId,
@@ -500,6 +501,7 @@ export function createDispatchService(deps: DispatchDeps): {
 				summary: `${summary}${blockerLine}`,
 				conclusion: "action_required",
 			});
+			args.requireLease();
 			deps.store.completeReviewJob(job.id, {
 				score: result.score,
 				checkRunId,
@@ -861,6 +863,7 @@ export function createDispatchService(deps: DispatchDeps): {
 					summary: "The pull request head moved or the PR closed before review ran.",
 					conclusion: "action_required",
 				});
+				requireLease(job);
 				deps.store.transitionJob(job.id, "superseded", {
 					terminalReason: "head_moved_before_dispatch",
 					now: at,
@@ -897,6 +900,7 @@ export function createDispatchService(deps: DispatchDeps): {
 					summary: "The base-branch review config is invalid.",
 					conclusion: "action_required",
 				});
+				requireLease(job);
 				deps.store.transitionJob(job.id, "needs_human", {
 					terminalReason: "invalid_repo_config",
 					now: at,
@@ -986,8 +990,8 @@ export function createDispatchService(deps: DispatchDeps): {
 						: `Review failed closed (${outcome.failureClass}): ${outcome.error}`,
 					conclusion: isEmpty ? "success" : "action_required",
 				});
+				requireLease(job);
 				if (isEmpty) {
-					requireLease(job);
 					deps.store.completeReviewJob(job.id, {
 						score: null,
 						checkRunId: failedCheckRunId,
@@ -1077,7 +1081,7 @@ export function createDispatchService(deps: DispatchDeps): {
 			}
 			const failed = release("needs_human", {
 				terminalReason: "dispatch_failed",
-				now: at,
+				now: failedAt,
 				eventKind: "dispatch.terminal",
 				eventDetail: failureDetail(error),
 			});

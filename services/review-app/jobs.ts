@@ -165,9 +165,10 @@ export function createIngestionService(deps: IngestionDeps): {
 				return "terminal";
 			}
 			if (isRetryable(error) && job.attempts < MAX_INGEST_ATTEMPTS) {
+				const failedAt = now();
 				deps.store.transitionJob(job.id, "queued", {
-					now: at,
-					heldUntil: at + retryHoldMs(job.attempts, error),
+					now: failedAt,
+					heldUntil: failedAt + retryHoldMs(job.attempts, error),
 					eventKind: "ingestion.retryable",
 					eventDetail: failureDetail(error),
 				});

@@ -259,6 +259,11 @@ describe("dispatch lease", () => {
 			clock: { now: number },
 			signal: AbortSignal,
 		) => Promise<void>,
+		/** A worker failure instead of a score, and what happens while its check is being closed. */
+		failure?: {
+			outcome: Extract<ReviewPipelineOutcome, { status: "failed" }>;
+			onFailCheck: (store: ReviewStore) => void;
+		},
 	) {
 		const base = fixture();
 		const clock = { now: 1000 };
@@ -291,6 +296,7 @@ describe("dispatch lease", () => {
 				},
 				async failCheck(_job, input) {
 					calls.push(`fail:${input.title}`);
+					failure?.onFailCheck(base.store);
 					return 55;
 				},
 				async publishScored() {
@@ -308,7 +314,7 @@ describe("dispatch lease", () => {
 			}),
 			dispatch: async ({ signal }) => {
 				await during(base.store, base.jobId, clock, signal as AbortSignal);
-				return scoredOutcome();
+				return failure?.outcome ?? scoredOutcome();
 			},
 		});
 		return { ...base, service, calls };
@@ -346,6 +352,31 @@ describe("dispatch lease", () => {
 		try {
 			expect(await service.runOnce(1)).toMatchObject({ claimed: 1, published: 0, terminal: 1 });
 			expect(calls).toEqual(["fail:Review superseded"]);
+			expect(store.getJob(jobId)?.state).toBe("superseded");
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a job superseded while its failure is reported stays superseded", async () => {
+		const { store, service, jobId } = leaseFixture(async () => undefined, {
+			outcome: { status: "failed", failureClass: "degraded_coverage", error: "boom" },
+			onFailCheck: (s) => {
+				s.enqueueJob(
+					{
+						installationId: 7,
+						repoId: 42,
+						repoFullName: "swcstudiospace/ultrathink",
+						prNumber: 9,
+						headSha: "9999999",
+					},
+					1100,
+					"test",
+				);
+			},
+		});
+		try {
+			expect(await service.runOnce(1)).toMatchObject({ claimed: 1, terminal: 1 });
 			expect(store.getJob(jobId)?.state).toBe("superseded");
 		} finally {
 			store.close();

@@ -235,6 +235,25 @@ describe("ingestion", () => {
 	});
 });
 
+describe("ingestion retry hold", () => {
+	test("the hold counts from the failure, not from the claim", async () => {
+		const { store, service, state, clock } = fixture();
+		try {
+			const jobId = enqueue(store);
+			Object.defineProperty(state, "prError", {
+				get() {
+					clock.now = 500_000;
+					return new GitHubApiError("github api request failed (503)", 503);
+				},
+			});
+			await service.runOnce(1);
+			expect(store.getJob(jobId)?.heldUntil).toBe(560_000);
+		} finally {
+			store.close();
+		}
+	});
+});
+
 describe("reconciler", () => {
 	test("open PRs are enqueued exactly once across runs", async () => {
 		const { store, service, state } = fixture();
