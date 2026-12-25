@@ -321,7 +321,8 @@ public class IncrementalUpdateWorker : BackgroundService
                 .FirstOrDefaultAsync(stoppingToken);
             // F-12: a richer ping payload persisted after this worker claimed
             // the task must be reprocessed, not clobbered by Completed.
-            var persistedOk = persisted is null || WikiImpactMapper.TryDeserializeChangedPaths(persisted.ChangedPathsJson, out var persistedPaths);
+            IReadOnlyList<ChangedPath> persistedPaths = Array.Empty<ChangedPath>();
+            var persistedOk = persisted is null || WikiImpactMapper.TryDeserializeChangedPaths(persisted.ChangedPathsJson, out persistedPaths);
             var claimedOk = WikiImpactMapper.TryDeserializeChangedPaths(task.ChangedPathsJson, out var claimedPaths);
             var payloadEnrichedAfterClaim = persisted is not null
                 && (!persistedOk || !claimedOk

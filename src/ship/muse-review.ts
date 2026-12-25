@@ -215,7 +215,9 @@ export async function reviewWithMuse(input: {
 			...(comment.line ? { line: comment.line } : {}),
 			severity: comment.severity,
 			kind: comment.kind,
+			...(comment.priorId ? { priorId: comment.priorId } : {}),
 		})),
+		...(parsed.resolved ? { resolved: parsed.resolved } : {}),
 		headSha: input.headSha,
 		at: (input.now ?? Date.now)(),
 	};

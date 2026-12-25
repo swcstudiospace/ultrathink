@@ -102,7 +102,7 @@ public class UserProfileService : IUserProfileService
         return new UserSettingsDto
         {
             Theme = "system",
-            Language = "zh",
+            Language = "en",
             EmailNotifications = true,
             PushNotifications = false
         };
