@@ -144,7 +144,10 @@ export function resolveEndpoint(env: Record<string, string | undefined>): Endpoi
 		const parsed = endpointFromUrl(substrate);
 		if (parsed) return parsed;
 	}
-	return { host: "127.0.0.1", port: 4222, secure: false };
+	// No configured endpoint: publish nothing rather than sending
+	// caller/repo/command detail in plaintext to an unauthenticated
+	// local 127.0.0.1:4222 a local attacker could impersonate.
+	return null;
 }
 
 export function sanitizeDetail(value: string): string {
@@ -326,25 +329,11 @@ export function publish(
 							buffer = buffer.subarray(after + 2);
 							continue;
 						}
-						const marker = Buffer.from("MSG ");
-						let scan = after;
-						let resumed = false;
-						for (;;) {
-							const at = buffer.indexOf(marker, scan);
-							if (at < 0) break;
-							const eol = buffer.indexOf("\r\n", at);
-							if (eol < 0) break;
-							const head = buffer.subarray(at, eol).toString("utf8").split(" ");
-							const sz = Number(head[head.length - 1]);
-							if ((head.length === 4 || head.length === 5) && Number.isInteger(sz) && sz >= 0) {
-								buffer = buffer.subarray(at);
-								resumed = true;
-								break;
-							}
-							scan = at + 1;
-						}
-						if (!resumed) return;
-						continue;
+						// Desynced stream: fail closed. Rescanning payload
+						// bytes for "MSG " can discard a real ack (or
+						// accept a forged one inside payload bytes).
+						done(null);
+						return;
 					}
 					const total = after + 2;
 					if (buffer.length < total) return;

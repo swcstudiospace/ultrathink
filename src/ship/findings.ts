@@ -526,9 +526,10 @@ export function reconcileRound(
 						body: record.body,
 					}) === key;
 				if (identical) {
-					// A blocker or security note gets no benefit of a near line.
-					const near = !isDecidedAgain(record) && nearNote(raw, record);
-					return stillSameCode(record) && (fileUntouched(record) || near);
+					// Identical wording in a changed file may be a fresh copy
+					// (pure insertions are absent from changed ranges), so a
+					// closed note only repeats when the file is untouched.
+					return stillSameCode(record) && fileUntouched(record);
 				}
 				return repeatsClosedNote(raw, record) && fileUntouched(record);
 			});
@@ -680,13 +681,35 @@ export function reconcileRound(
 		// else says nothing about this note.
 		if (
 			claim &&
+			finding.headSha &&
+			finding.headSha !== input.headSha &&
 			closableByReviewer(finding) &&
 			// Compared by exact case: the diff's paths are case-sensitive, so a
 			// look-alike file must never stand in for the cited one.
 			normaliseFindingPath(claim.path) === normaliseFindingPath(finding.location?.path ?? "")
 		) {
 			const path = normaliseFindingPath(claim.path);
-			if (addedCodeLine(input.addedSince?.(finding.headSha), path, claim.line)) {
+			// Presence of an added line is not remediation: require it to
+			// plausibly address this note (shares an identifier/token with
+			// the finding) or the cited line itself changed. An unrelated
+			// plausible line planted in the same file must not close it.
+			const citedChanged =
+				finding.location?.lineStart !== undefined &&
+				locationChanged(
+					rangesIndexFor(finding.headSha),
+					normaliseFindingPath(finding.location.path).toLowerCase(),
+					finding.location.lineStart,
+				);
+			const claimTokens = claim.line
+				.toLowerCase()
+				.split(/[^a-z0-9_]+/)
+				.filter((t) => t.length >= 4);
+			const haystack = `${finding.title} ${finding.body} ${finding.evidence ?? ""}`.toLowerCase();
+			const plausiblyFixes = citedChanged || claimTokens.some((t) => haystack.includes(t));
+			if (
+				plausiblyFixes &&
+				addedCodeLine(input.addedSince?.(finding.headSha), path, claim.line)
+			) {
 				finding.resolution = { path, line: claim.line.trim() };
 				finding.disposition = {
 					status: "addressed",
@@ -1432,15 +1455,24 @@ export function serialiseLedger(ledger: FindingLedger): string {
 		const further = encodeGzip(trimBodies(sanitised, () => true, limit));
 		if (further.length <= LEDGER_PACKED_MAX_CHARS) return further;
 	}
-	// Residual bulk is in the records themselves, not the bodies: drop
-	// tail records (halving) until the packed block fits, rather than
-	// returning an over-budget block the comment write will reject.
-	let shrunk = trimBodies(sanitised, () => true, 0);
-	while (shrunk.findings.length > 0) {
-		shrunk = { ...shrunk, findings: shrunk.findings.slice(0, Math.floor(shrunk.findings.length / 2)) };
-		if (encodeGzip(shrunk).length <= LEDGER_PACKED_MAX_CHARS) return encodeGzip(shrunk);
-	}
-	return encodeGzip(shrunk);
+	// Residual bulk is in the records themselves, not the bodies. Never
+	// drop records: a truncated ledger would silently lose open findings
+	// and let the gate pass. Fail closed instead of persisting a partial
+	// ledger that parseLedgerFromComment would accept as complete.
+	const shrunk = encodeGzip({
+		...trimBodies(sanitised, () => true, 0),
+		// Strip the bulkiest optional fields before giving up.
+		findings: trimBodies(sanitised, () => true, 0).findings.map((f) => ({
+			...f,
+			priorPaths: undefined,
+			resolution: undefined,
+			lineCommentId: undefined,
+		})),
+	});
+	if (shrunk.length <= LEDGER_PACKED_MAX_CHARS) return shrunk;
+	throw new Error(
+		"findings ledger exceeds the packed comment budget even with bodies trimmed; refusing to drop finding records",
+	);
 }
 
 function isMachineClosed(finding: Finding): boolean {

@@ -173,7 +173,9 @@ public static class SystemSettingDefaults
                 options.TranslationModel = value;
                 break;
             case "WIKI_LANGUAGES":
-                options.Languages = WikiLanguageNames.DefaultLanguages;
+                options.Languages = string.IsNullOrWhiteSpace(value)
+                    ? WikiLanguageNames.DefaultLanguages
+                    : value.Trim();
                 break;
             case "WIKI_PARALLEL_COUNT" when int.TryParse(value, out var parallelCount):
                 options.ParallelCount = parallelCount;

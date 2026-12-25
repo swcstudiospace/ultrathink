@@ -311,11 +311,22 @@ public class TranslationWorker : BackgroundService
             // Queued legacy target rejected by the guard: logged skip, terminal
             // failure (no retry) so it cannot poison-loop every poll.
             _logger.LogWarning(ex, "Skipping translation task {TaskId}: unsupported target language {TargetLang}", task.Id, task.TargetLanguageCode);
-            task.Status = TranslationTaskStatus.Failed;
-            task.ErrorMessage = ex.Message;
-            task.RetryCount = task.MaxRetryCount;
-            task.UpdateTimestamp();
-            await context.SaveChangesAsync(CancellationToken.None);
+            try
+            {
+                // Terminal via the shared failure path (retry/processing
+                // semantics in one place): pre-set RetryCount so the
+                // increment in MarkAsFailedAsync reaches the max and the
+                // status becomes Failed rather than Pending/retry.
+                task.RetryCount = Math.Max(0, task.MaxRetryCount - 1);
+                await translationService.MarkAsFailedAsync(task.Id, ex.Message, CancellationToken.None);
+            }
+            catch (Exception saveEx)
+            {
+                // Never poison the poll loop: log and move on; the task
+                // stays pending and is retried on a later poll.
+                _logger.LogError(saveEx, "Failed to mark translation task {TaskId} as failed", task.Id);
+                context.ChangeTracker.Clear();
+            }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {

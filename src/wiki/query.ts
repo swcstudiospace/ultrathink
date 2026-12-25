@@ -939,15 +939,26 @@ export function sanitizeField(text: string): string {
 			// the old startsWith("//") check could never fire and an
 			// unlisted-TLD host (//evil.zzz/path) survived.
 			if (token.replace(/^[^A-Za-z0-9/]+/, "").startsWith("//")) return false;
-			const stripped = token.replace(/^[^A-Za-z0-9]+/, "");
-			const host = stripped.split("/")[0]!.split(":")[0]!;
-			const labels = host.split(".");
-			while (labels.length > 0 && labels[labels.length - 1] === "") labels.pop();
+			let stripped = token.replace(/^[^A-Za-z0-9]+/, "");
+			// user@evil.com/path and scheme:evil.com forms: judge the
+			// host after '@' / a scheme prefix, not the whole token.
+			if (stripped.includes("@")) stripped = stripped.slice(stripped.lastIndexOf("@") + 1);
+			stripped = stripped.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/^[a-z][a-z0-9+.-]*:/i, "");
+			stripped = stripped.replace(/^\/+/, "");
+			const host = stripped.split(/[\/?#]/)[0]!.split(":")[0]!;
+			const labels = host
+				.split(".")
+				.map((l) =>
+					l
+						.replace(/^[^a-z0-9-]+/i, "")
+						.replace(/[^a-z0-9-]+$/i, "")
+						.replace(/[^a-z0-9-].*$/i, ""),
+				)
+				.filter((l) => l.length > 0);
 			if (labels.length < 2) return true;
-			const tld = labels[labels.length - 1]!.replace(/[^a-z0-9-].*$/i, "").toLowerCase();
+			const tld = labels[labels.length - 1]!.toLowerCase();
 			return !(
-				HOST_TLDS.has(tld) &&
-				labels.every((l) => /^[a-z0-9-]+$/i.test(l.replace(/[^a-z0-9-].*$/i, "")))
+				HOST_TLDS.has(tld) && labels.every((l) => /^[a-z0-9-]+$/i.test(l))
 			);
 		})
 		.join(" ");
@@ -1105,6 +1116,9 @@ async function cmdIndex(ctx: Ctx): Promise<number> {
 					{
 						repo: wiki.repo,
 						freshness: freshnessLine(wiki),
+						verdict: wiki.verdict,
+						truncated: wiki.truncated,
+						staleFetch: wiki.staleFetch,
 						pages: wiki.pages.map((p) => ({
 							module: p.module,
 							file: p.file,
@@ -1182,12 +1196,18 @@ async function cmdSearch(ctx: Ctx): Promise<number> {
 		if (args.json) {
 			print(
 				JSON.stringify(
-					scored.map((e) => ({
-						module: e.page.module,
-						file: e.page.file,
-						score: e.score,
-						summary: summaryLine(e.page.body),
-					})),
+					{
+						verdict: wiki.verdict,
+						truncated: wiki.truncated,
+						staleFetch: wiki.staleFetch,
+						freshness: freshnessLine(wiki),
+						results: scored.map((e) => ({
+							module: e.page.module,
+							file: e.page.file,
+							score: e.score,
+							summary: summaryLine(e.page.body),
+						})),
+					},
 					null,
 					2,
 				),
@@ -1240,6 +1260,9 @@ async function cmdPage(ctx: Ctx): Promise<number> {
 				JSON.stringify(
 					{
 						repo: wiki.repo,
+						verdict: wiki.verdict,
+						truncated: wiki.truncated,
+						staleFetch: wiki.staleFetch,
 						module: page.module,
 						file: page.file,
 						sourceSha: page.sourceSha,

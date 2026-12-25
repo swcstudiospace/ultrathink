@@ -72,15 +72,27 @@ public class McpRepositoryTools
         // "en-au" filter must not return an empty result when any variant
         // exists. Order is deterministic: the flagged default first, then the
         // pinned en-AU variant, then oldest, then code (PR #606 F-2).
-        if (branchLanguage == null && !string.IsNullOrWhiteSpace(language))
+        // Fallback only for a default/legacy-English request: an explicit
+        // non-default language is the caller's contract and must not
+        // silently return a different language's docs.
+        var requestedLanguage = WikiLanguageNames.Normalize(language);
+        var allowLanguageFallback =
+            string.IsNullOrEmpty(requestedLanguage) ||
+            requestedLanguage == WikiLanguageNames.DefaultLanguageCode ||
+            requestedLanguage is "en" or "en-us" or "en-gb";
+        if (branchLanguage == null && allowLanguageFallback)
         {
-            branchLanguage = await context.BranchLanguages
+            // Order in memory: bool ordering translates inconsistently
+            // across EF providers (SQLite integer vs PostgreSQL bool).
+            var candidates = await context.BranchLanguages
                 .Where(bl => bl.RepositoryBranchId == branch.Id && !bl.IsDeleted)
+                .ToListAsync(cancellationToken);
+            branchLanguage = candidates
                 .OrderByDescending(bl => bl.IsDefault)
-                .ThenByDescending(bl => bl.LanguageCode == WikiLanguageNames.DefaultLanguageCode)
+                .ThenBy(bl => string.Equals(bl.LanguageCode, WikiLanguageNames.DefaultLanguageCode, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
                 .ThenBy(bl => bl.CreatedAt)
                 .ThenBy(bl => bl.LanguageCode)
-                .FirstOrDefaultAsync(cancellationToken);
+                .FirstOrDefault();
         }
 
         if (branchLanguage == null)

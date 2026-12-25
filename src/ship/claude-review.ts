@@ -116,6 +116,9 @@ function parseResolved(value: unknown): ResolvedClaim[] {
 		if (typeof path !== "string" || !path.trim() || typeof line !== "string") continue;
 		// The claim is stored in the ledger, so model text stays bounded.
 		if (path.length > MAX_CLAIM_CHARS || line.length > MAX_CLAIM_CHARS) continue;
+		// A claim quoting only a short/comment line is not fix evidence.
+		if (line.replace(/\s+/g, "").length < 12) continue;
+		if (/^(?:\/\/|\/\*|\*|#|<!--|--\s|;)/.test(line.trim())) continue;
 		claims.push({ id, path: path.trim(), line: line.trim() });
 	}
 	return claims;

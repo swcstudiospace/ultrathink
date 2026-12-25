@@ -15,7 +15,15 @@
  */
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readFileSync,
+	renameSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -348,8 +356,17 @@ export async function deriveCoverage(options?: {
 	const cachePath = join(cacheDir, "coverage.json");
 	if (options?.refresh !== true && existsSync(cachePath)) {
 		try {
-			const cached = parseCache(readFileSync(cachePath, "utf8"), now);
-			if (cached !== null) return cached;
+			// Never trust a symlinked or foreign-owned cache file: a
+			// planted symlink/foreign cache must not serve citable
+			// verdicts. Same-uid forgery remains out of scope (no
+			// signature is possible without a key), hence symlink+owner.
+			const st = lstatSync(cachePath);
+			const uidOk =
+				typeof process.getuid !== "function" || st.uid === process.getuid();
+			if (!st.isSymbolicLink() && st.isFile() && uidOk) {
+				const cached = parseCache(readFileSync(cachePath, "utf8"), now);
+				if (cached !== null) return cached;
+			}
 		} catch {
 			// A corrupt cache is a cache miss, not an error.
 		}
@@ -361,6 +378,7 @@ export async function deriveCoverage(options?: {
 	};
 	try {
 		mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+		if (lstatSync(cacheDir).isSymbolicLink()) throw new Error("coverage cache dir is a symlink");
 		try {
 			chmodSync(cacheDir, 0o700);
 		} catch {

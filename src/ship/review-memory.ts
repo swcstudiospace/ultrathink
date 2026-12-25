@@ -39,6 +39,11 @@ function noteLine(finding: Finding, state: string): string {
 	const body = finding.body
 		.replace(/\s+/g, " ")
 		.replace(/<<<|>>>/g, "_")
+		// Strip the fence token itself (and any long hex nonce fragment)
+		// so model-controlled note text cannot forge the closing fence.
+		.replace(new RegExp(FENCE, "gi"), "_")
+		.replace(/\b[0-9a-f]{16,}\b/gi, "_")
+		.replace(/UNTRUSTED_EARLIER_NOTES/gi, "_")
 		.slice(0, MAX_NOTE_CHARS);
 	return `${finding.id} [${state}] ${finding.severity} ${finding.kind} ${where} - ${body}`;
 }

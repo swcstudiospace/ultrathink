@@ -69,7 +69,7 @@ public class WikiGeneratorOptionsConfiguratorTests
 
         WikiGeneratorOptionsConfigurator.Apply(options, configuration);
 
-        Assert.Equal("en-au", options.Languages);
+        Assert.Equal("en,zh,ja,ko,es,fr", options.Languages);
     }
 
     [Fact]
@@ -85,7 +85,7 @@ public class WikiGeneratorOptionsConfiguratorTests
 
         WikiGeneratorOptionsConfigurator.Apply(options, configuration);
 
-        Assert.Equal("en-au", options.Languages);
+        Assert.Equal("en,zh,pt-br", options.Languages);
     }
 
     [Fact]
