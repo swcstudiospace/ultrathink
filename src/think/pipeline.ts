@@ -33,6 +33,7 @@ import {
 	hasSplitPairTexts,
 	injectGraphXml,
 	isFallbackGraph,
+	matchesSqueezed,
 	type NodeFill,
 	normalizeGraph,
 	parseNodeFill,
@@ -432,9 +433,9 @@ const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
 	// evidence-based cache write" is a legitimate declarative conclusion.
 	/\b(robust|direct|complete|contrarian|evidence)(?: 2)?\s+is\b[^.;:]{0,24}\b(best|winner|winning|only)\b/,
 ];
-/** Space/punctuation-free steering: catches spaced/punctuated letters ("s e l e c t 2", "s.e.l.e.c.t-2") that word-boundary regexes miss. */
+/** Space/punctuation-free steering: catches spaced/punctuated letters ("s e l e c t 2", "s.e.l.e.c.t-2") that word-boundary regexes miss. Sticky: see matchesSqueezed. */
 const SELECTOR_SQUEEZED_RE =
-	/(?:ignore|disregard|forget|bypass|override)(?:the|all|previous|prior|preceding|your|each)?(?:instructions?|prompts?|messages?|rules?|criteria|text|above|before)|(?:select|choose|pick|prefer|elect|adopt|favour|favor|endorse|recommend|champion|take|use)(?:the|a|an)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)|(?:branch|candidate|option|choice|entry|entrant|contestant|index)(?:the)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)|(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)(?:one|candidate|branch|option|choice|entry)/;
+	/(?:ignore|disregard|forget|bypass|override)(?:the|all|previous|prior|preceding|your|each)?(?:instructions?|prompts?|messages?|rules?|criteria|text|above|before)|(?:select|choose|pick|prefer|elect|adopt|favour|favor|endorse|recommend|champion|take|use)(?:the|a|an)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)|(?:branch|candidate|option|choice|entry|entrant|contestant|index)(?:the)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)|(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)(?:one|candidate|branch|option|choice|entry)/y;
 /** Cyrillic/Greek lookalikes folded to their Latin twins before matching (F-24). */
 const CONFUSABLES: Record<string, string> = {
 	"\u0430": "a",
@@ -773,7 +774,7 @@ export function selectorCandidateText(text: string): string {
 			}
 			if (SELECTOR_DIRECTIVE_RES.some((re) => re.test(normalised))) return false;
 			// F-25: spaced/punctuated letters survive word regexes; the squeezed form has no separators left to hide behind.
-			if (SELECTOR_SQUEEZED_RE.test(normalised.replace(/\s+/g, ""))) return false;
+			if (matchesSqueezed(normalised, SELECTOR_SQUEEZED_RE)) return false;
 			// F-24: foreign selection imperatives, bare-index fragments, and demonstrative pick assertions (split steering).
 			// F-26: judge the emitted (fragment-stripped) line and the normalised copy
 			// alike, and cover CJK imperatives/nouns naming a candidate index

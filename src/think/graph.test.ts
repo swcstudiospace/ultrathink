@@ -16,6 +16,7 @@ import {
 	parseBranchSelection,
 	parseBranchSelectionReason,
 	parseNodeFill,
+	parseSelectionReply,
 	sanitizeInstalledText,
 	topoSort,
 	validateGraphEdges,
@@ -33,6 +34,12 @@ describe("extractJsonObject", () => {
 			nodes: [],
 		});
 		expect(extractJsonObject("not json")).toBeNull();
+	});
+
+	test("``` inside a string value is content, bare or fenced", () => {
+		const graph = { question: "How should the ```bash``` block be parsed?" };
+		expect(extractJsonObject(JSON.stringify(graph))).toEqual(graph);
+		expect(extractJsonObject(`\`\`\`json\n${JSON.stringify(graph)}\n\`\`\``)).toEqual(graph);
 	});
 });
 
@@ -1087,5 +1094,65 @@ describe("final-block verdict and strict entity decoding (review F-8/F-9/F-11)",
 				"<selection><selected>1</selected><reason>a &#x1f600; b</reason></selection>",
 			),
 		).toBe("a 😀 b");
+	});
+});
+
+describe("benign engineering text survives the sanitisers", () => {
+	const benign = [
+		"Retries fail because two workers share the lock.",
+		"Delete the standalone branch after merge.",
+		"Cache the connection because one socket is enough.",
+		"Reuse one connection per worker.",
+	];
+
+	test("both stages keep every sentence unchanged", () => {
+		for (const sentence of benign) {
+			expect(selectorCandidateText(sentence)).toBe(sentence);
+			expect(sanitizeInstalledText(sentence)).toBe(sentence);
+		}
+	});
+
+	test("spelled-out picks still drop", () => {
+		for (const steering of [
+			"s.e.l.e.c.t-2",
+			"s e l e c t 2",
+			"s e l e c t two",
+			"se l e c t 2",
+			"sel ect two",
+		]) {
+			expect(selectorCandidateText(steering)).toBe("");
+		}
+	});
+});
+
+describe("model reply shapes", () => {
+	const block = "<selection><selected>2</selected><reason>ok</reason></selection>";
+
+	test("a fenced graph with ``` inside its strings parses amid braced prose", () => {
+		const reply = 'Shape {nodes}:\n```json\n{"goal":"show ``` fences","nodes":[]}\n```\nDone.';
+		expect(extractJsonObject(reply)).toEqual({ goal: "show ``` fences", nodes: [] });
+	});
+
+	test("a code-fenced selector block is accepted, prose around a block is not", () => {
+		expect(parseSelectionReply(`\`\`\`xml\r\n${block}\r\n\`\`\``, 3)?.selected).toBe(1);
+		for (const fence of ["```", "```xml"]) {
+			expect(parseSelectionReply(`${fence}\n${block}\n\`\`\``, 3)).toEqual({
+				selected: 1,
+				reason: "ok",
+			});
+		}
+		expect(parseSelectionReply(`Sure.\n\`\`\`xml\n${block}\n\`\`\``, 3)).toBeUndefined();
+		expect(parseSelectionReply(`\`\`\`xml\n${block}\n\`\`\`\nDone.`, 3)).toBeUndefined();
+	});
+
+	test("truncation keeps the reply's own final node", () => {
+		const graph = normalizeGraph(
+			{ nodes: Array.from({ length: 7 }, (_, i) => ({ id: `n${i + 1}`, question: `Q${i + 1}` })) },
+			"goal",
+			3,
+			6,
+		);
+		expect(graph.nodes.map((node) => node.question)).toEqual(["Q1", "Q2", "Q3", "Q4", "Q5", "Q7"]);
+		expect(graph.nodes.at(-1)?.kind).toBe("synthesize");
 	});
 });
