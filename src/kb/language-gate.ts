@@ -57,7 +57,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
  * (incl. halfwidth U+FF66-U+FF9F), Hangul syllables and Jamo. The bar is
  * zero, so the ranges err wide rather than narrow.
  */
-export const CJK_PATTERN =
+const CJK_PATTERN =
 	/[\u3000-\u303F\u3100-\u312F\u3190-\u319F\u3130-\u318F\u31A0-\u31EF\u3200-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFE30-\uFE6F\uFF61-\uFF9F\uAC00-\uD7AF\u1100-\u11FF\uA960-\uA97F\uD7B0-\uD7FF\u2E80-\u2FDF\u2FF0-\u2FFF\u{20000}-\u{2A6DF}\u{2A700}-\u{2EE5F}\u{2F800}-\u{2FA1F}\u{30000}-\u{323AF}]/gu;
 
 export function countCjk(text: string): number {
