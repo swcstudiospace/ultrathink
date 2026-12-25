@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
+import { gzipSync } from "node:zlib";
 import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -504,4 +505,15 @@ describe("createKbPackService", () => {
 			store.close();
 		}
 	});
+});
+
+test("parseLedgerFindings reads a gzipped ledger block", () => {
+	const ledger = {
+		findings: [
+			{ id: "F-1", title: "t", severity: "minor", kind: "correctness", provenance: "incumbent" },
+		],
+	};
+	const packed = gzipSync(JSON.stringify(ledger)).toString("base64");
+	const body = `<!-- muse-findings-ledger:v2 gz:${packed} -->`;
+	expect(parseLedgerFindings(body)?.map((f) => f.id)).toEqual(["F-1"]);
 });

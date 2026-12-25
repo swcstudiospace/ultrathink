@@ -21,7 +21,7 @@
  */
 import { createHash } from "node:crypto";
 import { redactSecrets } from "../redact.ts";
-import { checkUpliftXml } from "../uplift/xml.ts";
+import { checkUpliftXml, trailingStagedSiblingTags } from "../uplift/xml.ts";
 
 export type GateState =
 	| "discovering"
@@ -96,6 +96,10 @@ const GRAPH_OPEN = "<GRAPH_OF_THOUGHT";
 const GRAPH_CLOSE = "</GRAPH_OF_THOUGHT>";
 const ISSUES_OPEN = "<ISSUES";
 const ISSUES_CLOSE = "</ISSUES>";
+/** The only elements allowed after the uplift root in a staged artifact (F-5). */
+const STAGED_TAIL_ALLOWED = new Set(["GRAPH_OF_THOUGHT", "ISSUES"]);
+/** Trailing tags that are root spawns wherever they sit at tail top level (F-5). */
+const TAIL_ROOT_SPAWN_TAGS = new Set(["MERGE_GATE", "SECRETS", "SECURITY_REVIEW"]);
 
 function count(re: RegExp, text: string): number {
 	return text.match(re)?.length ?? 0;
@@ -155,6 +159,71 @@ export function validateArtifacts(
 				severity: "fatal",
 				code: "truncated",
 				detail: "the uplift XML root is never closed",
+			});
+		// F-5: the staged artifact is the FULL plan document, so the only
+		// elements allowed after the uplift root are GRAPH_OF_THOUGHT/ISSUES
+		// siblings. Any other trailing top-level element is fatal: a
+		// MERGE_GATE/SECRETS/SECURITY_REVIEW tag (any case/namespace segment)
+		// is root_spawn, anything else (incl. a second uplift root) is
+		// second_root - matching the bare-reply gate (grokbot.validateUplift).
+		// Inert/attribute text in the tail never counts as an element.
+		else if (checked.reason === "second_root") {
+			const tailTags = trailingStagedSiblingTags(text);
+			// F-7: classify in tail order - the first disallowed top-level
+			// element is second_root even if a spawn tag follows it (or is
+			// nested under it); a spawn is root_spawn only when every
+			// preceding tail element was an allowed staged sibling.
+			let tailCode: "root_spawn" | "second_root" | null = null;
+			// No recorded tail element is droppable prose: a markdown-rendered
+			// staged tail (headings and prose after the root) carries no XML
+			// siblings, and only balanced/reserved tail elements record.
+			if (!tailTags) tailCode = "second_root";
+			else {
+				// F-5: a "" entry is a malformed-tag sentinel, not an element:
+				// defer it so a spawn smuggled behind it still classifies as
+				// root_spawn; with no later spawn it stays second_root.
+				let malformedTail = false;
+				for (const tag of tailTags) {
+					if (tag === "") {
+						malformedTail = true;
+						continue;
+					}
+					if (tag.split(":").some((part) => TAIL_ROOT_SPAWN_TAGS.has(part))) {
+						tailCode = "root_spawn";
+						break;
+					}
+					if (!STAGED_TAIL_ALLOWED.has(tag.split(":").pop() ?? "")) {
+						tailCode = "second_root";
+						break;
+					}
+				}
+				if (tailCode === null && malformedTail) tailCode = "second_root";
+			}
+			if (tailCode === "root_spawn")
+				problems.push({
+					severity: "fatal",
+					code: "root_spawn",
+					detail:
+						"the plan carries a trailing MERGE_GATE/SECRETS/SECURITY_REVIEW section after the uplift root",
+				});
+			else if (tailCode === "second_root")
+				problems.push({
+					severity: "fatal",
+					code: "second_root",
+					detail:
+						"the plan carries an element after the uplift root other than a GRAPH_OF_THOUGHT/ISSUES sibling",
+				});
+		} else if (checked.reason === "root_spawn")
+			problems.push({
+				severity: "fatal",
+				code: "root_spawn",
+				detail: "the uplift XML carries a root-level MERGE_GATE/SECRETS/SECURITY_REVIEW section",
+			});
+		else if (checked.reason === "oversize")
+			problems.push({
+				severity: "fatal",
+				code: "oversize",
+				detail: "the uplift XML exceeds the maximum accepted size",
 			});
 		else if (checked.reason === "missing_child")
 			problems.push({

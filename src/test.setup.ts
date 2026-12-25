@@ -5,6 +5,9 @@ import { afterAll, setDefaultTimeout } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { availableParallelism, homedir, loadavg } from "node:os";
 import { join } from "node:path";
+// First of all modules, as in the driver: a dependency some suites load imports
+// bun:ffi, and the gate reports itself unarmed when it comes second.
+import "./ship/trex/loop/ffi-gate.ts";
 import {
 	removeStaleTestStateDirs,
 	resetTestStateDir,

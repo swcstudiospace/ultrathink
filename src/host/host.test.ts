@@ -516,7 +516,7 @@ describe("planPrompt", () => {
 				expect(phases).toEqual([
 					"uplift",
 					"graph",
-					...Array.from({ length: 36 }, () => "fill"),
+					...Array.from({ length: 46 }, () => "fill"),
 					"clarify",
 				]);
 				expect(response.modelResolution).toEqual(resolution);
@@ -1384,7 +1384,7 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 			expect(stages.map((stage) => stage.phase)).toEqual([
 				"uplift",
 				"graph",
-				...Array.from({ length: 36 }, () => "fill"),
+				...Array.from({ length: 46 }, () => "fill"),
 				"clarify",
 			]);
 			for (const stage of stages) {
@@ -1473,7 +1473,10 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 		const { root, env } = planHarness();
 		const stateDir = env.ULTRATHINK_STATE_DIR!;
 		const tail = "NATIVE_XML_TAIL_BEYOND_4096";
-		const body = `<SPECIFICATION>${"Preserve the exact widget requirement. ".repeat(150)}<ACCEPTANCE_CRITERIA>${tail}</ACCEPTANCE_CRITERIA></SPECIFICATION>`;
+		// The strict seam credits only direct root children (F-7/F-8): the large
+		// custom SPECIFICATION section rides under the root, and the required
+		// ACCEPTANCE_CRITERIA carrying the tail sits beside it as a root child.
+		const body = `<SPECIFICATION>${"Preserve the exact widget requirement. ".repeat(150)}</SPECIFICATION><ACCEPTANCE_CRITERIA>${tail}</ACCEPTANCE_CRITERIA>`;
 		const xml = `<BUILD_PROMPT><ORIGINAL>add a widget</ORIGINAL><SYSTEM_ROLE>Senior engineer.</SYSTEM_ROLE><CONTEXT>A widget app.</CONTEXT><SCOPE>One widget.</SCOPE><CONSTRAINTS>No new dependencies.</CONSTRAINTS>${body}</BUILD_PROMPT>`;
 		// The pipeline owns ORIGINAL: it re-seats the user's words as the first child and keeps every other byte of the reply.
 		const head = "<BUILD_PROMPT><ORIGINAL>add a widget</ORIGINAL>";
@@ -1532,7 +1535,7 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 			expect(phases).toEqual([
 				"uplift",
 				"graph",
-				...Array.from({ length: 36 }, () => "fill"),
+				...Array.from({ length: 46 }, () => "fill"),
 				"clarify",
 			]);
 			// The graph and each fill consume the whole individual uplift, not a reconstructed large handoff; the prompt is sent once per call.
@@ -1582,7 +1585,7 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 			name: "HITL-off",
 			think: true,
 			hitl: false,
-			expected: { uplift: 1, graph: 1, fill: 36, clarify: 0 },
+			expected: { uplift: 1, graph: 1, fill: 46, clarify: 0 },
 		},
 		{
 			name: "both-off",
@@ -2098,7 +2101,7 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 					const expected = [
 						"uplift",
 						"graph",
-						...(graphFailed ? [] : fills(failure === "ordinary-error" && at === "fill" ? 30 : 36)),
+						...(graphFailed ? [] : fills(failure === "ordinary-error" && at === "fill" ? 40 : 46)),
 						...(graphFailed ? [] : ["clarify"]),
 					];
 					expect(controller.signal.aborted).toBe(false);
@@ -2122,7 +2125,7 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 					} else {
 						expect(stages).toEqual(
 							at === "fill"
-								? ["uplift", "graph", ...fills(5)]
+								? ["uplift", "graph", ...fills(6)]
 								: expected.slice(0, expected.indexOf(at) + 1),
 						);
 						expect(response).toEqual({

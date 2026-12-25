@@ -43,6 +43,12 @@ import {
 	OMP_LOCK,
 	updateSession,
 } from "../claude/state.ts";
+import {
+	anchorKeyForStateDir,
+	sealForRecordWithKey,
+	stemOfPath,
+	verifyOriginSealWithKey,
+} from "../claude/origin-seal.ts";
 import { writeFileAtomic, type LockOptions } from "../claude/atomic.ts";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import type { LegacyModelProvenance, UltrathinkConfig } from "../config.ts";
@@ -1428,18 +1434,146 @@ export function recordEditAttribution(
 	updateSession(
 		dir,
 		sessionId,
-		(record) => {
-			const previous = record.workRepos ?? [];
-			if (previous.includes(edited)) return undefined;
-			const workRepos = [...previous, edited].sort();
-			if (!record.plan) return { ...record, workRepos };
-			const labelled = record.plan.task.repo ?? null;
-			if (workRepos.every((repo) => repo === labelled)) return { ...record, workRepos };
-			const before = record.repoMismatch;
-			if (!before || before.edited.join("\n") !== workRepos.join("\n")) {
-				warning = `Ultrathink: this session edited ${workRepos.join(", ")}, but its plan is labelled ${labelled ?? "with no repo"}. The tracked task row may name the wrong repository.`;
+		(record, recordPath) => {
+			const previous: string[] = Array.isArray(record.workRepos)
+				? record.workRepos.filter((r): r is string => typeof r === "string")
+				: [];
+			// F-6: capture the anchor key ONCE; snapshot, recheck and final
+			// stamp all use this single read, so a key created/rotated by
+			// another process mid-callback cannot seal carried unverified
+			// ship/workRepos/plan label the checks meant to prune.
+			const stem = stemOfPath(recordPath);
+			const anchorKey = anchorKeyForStateDir(dir);
+			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
+			// F-10: sealable is tampered prior content to prune (below). With
+			// a key present sealForRecordWithKey is always defined, so
+			// sealable === !verified; with no key it holds only for a
+			// present-but-invalid seal. There is no legacy seal-as-is path:
+			// an unsealed record in a key-present dir is unverified and
+			// pruned, never sealed as-is.
+			// F-4: only a present-but-invalid seal is tampered. A seal-absent
+			// pre-seal legacy record is indistinguishable from a stripped seal,
+			// but treating it as tampered permanently pruned it and never
+			// resealed it; legacy records carry and are stamped below.
+			// F-5/F-6: uniform strip-detection - in a key-present dir every
+			// unverified prior prunes (sealed or stripped), never self-heals as-is.
+			// Uniform strip-detection (matches src/ship/state.ts): in a
+			// key-present (or corrupt-key) dir ANY unverified prior prunes,
+			// present-but-invalid or seal-stripped alike — a stripped seal is
+			// indistinguishable from a legacy seal-absent record, so carrying
+			// it into a fresh stamp would launder planted provenance. Only a
+			// seal-absent prior with NO key (null) carries, honestly unsealed.
+			// F-7: uniform strip-detection - a seal-absent record in a
+			// key-present/corrupt-key dir is unverified (stripped), never a
+			// legacy carry into a fresh stamp. Only no-key (null) carries.
+			const sealable = !verified && anchorKey !== null;
+			if (previous.includes(edited)) {
+				// F-7: self-heal must not seal the on-disk record as-is when its
+				// seal does not verify: carried workRepos/plan repo/ship may be
+				// planted. Prune to only the repo this edit observed (dropping
+				// ship and the unverified plan label) before stamping.
+				// F-10: sealable (above) is exactly the unverified case here.
+				if (!verified && sealable) {
+					// F-6/F-4: drop unverified prior clarifications, ship, and the
+					// MAC-covered plan/result/decisions bodies too: a seal failure
+					// signals tampering, and re-stamping those bodies verbatim
+					// would launder them into host-attested content. Only the
+					// repo this edit observed (workRepos) is sealed.
+					// F-4: rebuild from a trusted template, never spread the
+					// unverified prior: planted top-level fields (ship-equivalent
+					// or origin data beyond the enumerated drops, plus kept
+					// sessionId/at metadata) must not survive into the fresh seal.
+					// F-9: never prune a seal-stripped genuine record to a
+					// minimal template and stamp a fresh verifying seal over
+					// it: that silently destroys plan/ship/result provenance
+					// and leaves no tamper evidence. Preserve the original
+					// fields verbatim, stripped of any seal (honestly
+					// unsealed = flagged unverified; origin gates fail
+					// closed on it) so repeated triggers cannot launder it.
+					const { originSeal: _staleSeal, ...unsealed } = record;
+					return unsealed as unknown as typeof record;
+				}
+				if (!verified && !sealable) {
+					// F-81: sealable is false here only with anchorKey === null,
+					// where sealForRecordWithKey always returns undefined, so
+					// the old self-heal was dead and left stale seals. Strip a
+					// present-but-invalid seal honestly unsealed; a seal-absent
+					// record is already unsealed, leave it untouched.
+					if (record.originSeal === undefined) return undefined;
+					const { originSeal: _staleSeal, ...rest } = record;
+					return rest as unknown as typeof record;
+				}
+				if (!verified) return undefined;
+				const seal = sealForRecordWithKey(anchorKey, record, stem);
+				return seal !== undefined && seal !== record.originSeal
+					? { ...record, originSeal: seal }
+					: undefined;
 			}
-			return { ...record, workRepos, repoMismatch: { labelled, edited: workRepos } };
+			// F-7: when the prior seal does not verify (and a stamp will land),
+			// carried workRepos are not observed origins - start from edited only.
+			const workRepos = [...(verified || !sealable ? previous : []), edited].sort();
+			let next: SessionRecord;
+			if (!record.plan) {
+				next = { ...record, workRepos };
+			} else {
+				// F-7: a tampered persisted record may carry plan:{} (no task);
+				// never throw inside the locked callback - treat as no label
+				// and let the unverified-prune/heal path below handle it.
+				const labelled = (record.plan as { task?: { repo?: string } }).task?.repo ?? null;
+				if (workRepos.every((repo) => repo === labelled)) {
+					next = { ...record, workRepos };
+				} else {
+					const before = record.repoMismatch;
+					// F-9: warn for legacy seal-absent key-present records too (pre-seal behaviour always warned); the unverified plan label is the warning's subject, and repoMismatch is stripped below so no unproven label is sealed.
+					if (
+						(verified || !sealable) &&
+						(!before ||
+							!Array.isArray((before as { edited?: unknown }).edited) ||
+							before.edited.join("\n") !== workRepos.join("\n"))
+					) {
+						warning = `Ultrathink: this session edited ${workRepos.join(", ")}, but its plan is labelled ${labelled ?? "with no repo"}. The tracked task row may name the wrong repository.`;
+					}
+					next = { ...record, workRepos, repoMismatch: { labelled, edited: workRepos } };
+				}
+			}
+			// F-5: never stamp an unverified carried ship section. When the
+			// prior seal does not verify, drop ship so the new seal covers
+			// only origins this writer observed (the edited repo); the ship
+			// flow re-establishes ship under GitHub verification.
+			// F-8: also drop repoMismatch here - it may carry the prior's
+			// stale edited set, or a `labelled` naming the unverified plan
+			// label stripped below; unauthenticated prior content must not
+			// drive mismatch warnings in the newly sealed record.
+			if (!verified && sealable) {
+				// F-6/F-4: drop unverified clarifications and the MAC-covered
+				// plan/result/decisions bodies (not only the plan label), and
+				// never stamp over the unverified prior: write honestly
+				// unsealed below instead of resealing kept/unverified content.
+				// F-4: rebuild trusted template (see self-heal prune above) -
+				// never spread `next`, whose kept fields carry planted data.
+				// F-9: preserve the unverified original fields (flagged by
+				// the stripped seal) instead of pruning to a minimal
+				// template and stamping a fresh verifying seal over it;
+				// keep prior workRepos too so attribution accumulates
+				// across repeated triggers without destroying provenance.
+				const { originSeal: _droppedSeal, ...preserved } = record;
+				return {
+					...preserved,
+					workRepos: [...new Set([...previous, edited])].sort(),
+				} as unknown as typeof next;
+			}
+			// F-9: the former stamp-time recheck was dead code (!sealable yet the
+			// same sealForRecordWithKey call succeeding); the snapshot gating
+			// above under the single captured anchorKey is the prune.
+			// F-1: stamp the seal over the record actually written (V3-4); with
+			// no anchor key the record is written unsealed (V2-2).
+			const seal = sealable ? undefined : sealForRecordWithKey(anchorKey, next, stem);
+			if (seal === undefined) {
+				if (next.originSeal === undefined) return next;
+				const { originSeal: _dropped, ...rest } = next;
+				return rest;
+			}
+			return { ...next, originSeal: seal };
 		},
 		{
 			// The TUI process: keep the short 2 s lock bound (a long wait would freeze the screen).

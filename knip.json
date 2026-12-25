@@ -6,6 +6,7 @@
 		"src/uplift/commands.ts",
 		"src/host/grokbot-cli.ts",
 		"services/ultrathink/stdio/main.ts",
+		"services/ultrathink/plane/main.ts",
 		"hooks/answers.ts",
 		"hooks/flow-eval.ts",
 		"hooks/pr-sync.ts",
@@ -22,6 +23,9 @@
 		"services/ultrathink/ui/harness/serve.ts",
 		"src/review/cli.ts",
 		"src/kb/cli.ts",
+		"src/wiki/cli.ts",
+		"src/kb/ping-main.ts",
+		"scripts/kb-ping.ts",
 		"**/*.test.ts"
 	]
 }

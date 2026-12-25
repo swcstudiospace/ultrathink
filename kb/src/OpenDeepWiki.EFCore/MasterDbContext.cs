@@ -48,6 +48,8 @@ public interface IContext : IDisposable
     DbSet<BranchGenerationTask> BranchGenerationTasks { get; set; }
     DbSet<RepositoryGenerationLock> RepositoryGenerationLocks { get; set; }
     DbSet<WikiGenerationSlot> WikiGenerationSlots { get; set; }
+    DbSet<WikiPageGenerationRecord> WikiPageGenerationRecords { get; set; }
+    DbSet<WikiRegenerationState> WikiRegenerationStates { get; set; }
     DbSet<GraphifyArtifact> GraphifyArtifacts { get; set; }
     DbSet<McpProvider> McpProviders { get; set; }
     DbSet<McpUsageLog> McpUsageLogs { get; set; }
@@ -106,6 +108,8 @@ public abstract class MasterDbContext : DbContext, IContext
     public DbSet<BranchGenerationTask> BranchGenerationTasks { get; set; } = null!;
     public DbSet<RepositoryGenerationLock> RepositoryGenerationLocks { get; set; } = null!;
     public DbSet<WikiGenerationSlot> WikiGenerationSlots { get; set; } = null!;
+    public DbSet<WikiPageGenerationRecord> WikiPageGenerationRecords { get; set; } = null!;
+    public DbSet<WikiRegenerationState> WikiRegenerationStates { get; set; } = null!;
     public DbSet<GraphifyArtifact> GraphifyArtifacts { get; set; } = null!;
     public DbSet<McpProvider> McpProviders { get; set; } = null!;
     public DbSet<McpUsageLog> McpUsageLogs { get; set; } = null!;
@@ -364,6 +368,26 @@ public abstract class MasterDbContext : DbContext, IContext
         modelBuilder.Entity<WikiGenerationSlot>()
             .HasIndex(slot => slot.SlotIndex)
             .IsUnique();
+
+        // Phase 192 (KB-42-03): page-level run ledger + per-branch-language regeneration state
+        modelBuilder.Entity<WikiPageGenerationRecord>()
+            .HasIndex(r => r.RunId);
+
+        modelBuilder.Entity<WikiPageGenerationRecord>()
+            .HasIndex(r => new { r.BranchLanguageId, r.CatalogPath, r.CreatedAt });
+
+        modelBuilder.Entity<WikiPageGenerationRecord>()
+            .HasIndex(r => new { r.RepositoryBranchId, r.CreatedAt });
+
+        modelBuilder.Entity<WikiRegenerationState>()
+            .HasIndex(s => s.BranchLanguageId)
+            .IsUnique()
+            .HasAnnotation("Relational:Filter", "\"IsDeleted\" = false");
+
+        modelBuilder.Entity<IncrementalUpdateTask>()
+            .HasIndex(t => new { t.RepositoryId, t.BranchId, t.MergeCommitSha })
+            .IsUnique()
+            .HasAnnotation("Relational:Filter", "\"MergeCommitSha\" IS NOT NULL AND \"IsDeleted\" = false");
 
         // GraphifyArtifact 仓库分支唯一索引（每个分支保留一个最新图谱）
         modelBuilder.Entity<GraphifyArtifact>()

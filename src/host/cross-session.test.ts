@@ -27,6 +27,7 @@ import { graphJson, UPLIFT } from "../test.helpers.ts";
 import { realmHint, type RealmProbe } from "../stack/realm.ts";
 import type { TrackPlan } from "../track/types.ts";
 import { runControl, takeSessionFlag } from "../uplift/commands.ts";
+import { anchorKeyPath } from "../claude/origin-seal.ts";
 import { editTargets, recordEditAttribution } from "./omp.ts";
 import { main as grokbotMain } from "./grokbot-cli.ts";
 import { makeTempDir } from "../../services/ultrathink/test.helpers.ts";
@@ -138,6 +139,29 @@ describe("edit attribution", () => {
 		const record = readSession(dir, "s1");
 		expect(record?.workRepos).toEqual(["acme/other"]);
 		expect(record?.repoMismatch).toEqual({ labelled: "acme/widgets", edited: ["acme/other"] });
+	});
+
+	test("F-7: a seal-absent record in a key-present dir is unverified: preserved unsealed, never resealed", () => {
+		const root = tempRoot();
+		const dir = join(root, "ultrathink");
+		repoAt(root, "acme/widgets");
+		const other = repoAt(root, "acme/other");
+		mkdirSync(join(dir, "sessions"), { recursive: true });
+		writeFileSync(anchorKeyPath(join(dir, "sessions")), `${"ab".repeat(32)}\n`, { mode: 0o600 });
+		writeSession(dir, plannedRecord("s1", "acme/widgets"));
+
+		const warning = recordEditAttribution(dir, "s1", join(other, "src", "widget.ts"));
+
+		// F-7: seal-absent + key-present is indistinguishable from a stripped
+		// seal: no mismatch warning is sealed, and the record stays unsealed.
+		expect(warning).toBeUndefined();
+		const record = readSession(dir, "s1");
+		expect(record?.plan).toBeDefined();
+		expect(record?.workRepos).toEqual(["acme/other"]);
+		expect(record?.originSeal).toBeUndefined();
+		// The preserved record keeps attribution, so a second edit appends to it.
+		recordEditAttribution(dir, "s1", join(root, "acme-widgets", "src", "widget.ts"));
+		expect(readSession(dir, "s1")?.workRepos).toEqual(["acme/other", "acme/widgets"]);
 	});
 
 	test("a held session lock falls back to the unlocked write without a line on stderr (Omp TUI)", () => {

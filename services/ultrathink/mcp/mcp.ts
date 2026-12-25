@@ -66,11 +66,20 @@ export type ToolOutcome =
  * inputSchema: required keys present, declared types, enums and bounds respected, no unknown keys.
  */
 export interface McpToolHost {
+	/** Another server spoken through this module (its own name, instructions and tools). Absent means the ultrathink connector. */
+	server?: McpServerProfile;
 	call(name: string, args: Record<string, unknown>): ToolOutcome | Promise<ToolOutcome>;
 	/** Absent means { serverPlanning: false }. */
 	capabilities?(): { serverPlanning: boolean };
 	/** The `ui://` documents the host serves. Absent means none: resources/list is empty and every read is not found. */
 	resources?: ResourceRegistry;
+}
+
+/** What a server other than the ultrathink connector says about itself. Such a server offers tools only: no prompts, no UI. */
+interface McpServerProfile {
+	info: { name: string; version: string };
+	instructions: string;
+	tools: readonly ToolDefinition[];
 }
 
 export interface McpContext {
@@ -477,24 +486,26 @@ async function dispatch(
 	switch (method) {
 		case "server/discover":
 			return protocolVersion === MODERN_PROTOCOL_VERSION
-				? rpcResult(id, discoveryResult(serverPlanning))
+				? rpcResult(id, discoveryResult(host.server, serverPlanning))
 				: rpcError(id, METHOD_NOT_FOUND, "method not found");
 		case "initialize":
 			return protocolVersion === MODERN_PROTOCOL_VERSION
 				? rpcError(id, METHOD_NOT_FOUND, "method not found")
-				: rpcResult(id, initializeResult(params, serverPlanning));
+				: rpcResult(id, initializeResult(params, host.server, serverPlanning));
 		case "ping":
 			return protocolVersion === MODERN_PROTOCOL_VERSION
 				? rpcError(id, METHOD_NOT_FOUND, "method not found")
 				: rpcResult(id, {});
 		case "tools/list":
-			return rpcResult(id, { tools: toolDefinitions(serverPlanning) });
+			return rpcResult(id, { tools: toolsOf(host, serverPlanning) });
 		case "tools/call":
 			return callTool(host, id, params, serverPlanning);
 		case "prompts/list":
-			return rpcResult(id, { prompts: promptDefinitions({ serverPlanning }) });
+			return rpcResult(id, { prompts: host.server ? [] : promptDefinitions({ serverPlanning }) });
 		case "prompts/get":
-			return getPrompt(id, params, serverPlanning);
+			return host.server
+				? rpcError(id, INVALID_PARAMS, "unknown prompt")
+				: getPrompt(id, params, serverPlanning);
 		case "resources/list":
 			return rpcResult(id, { resources: host.resources?.list() ?? [] });
 		case "resources/templates/list":
@@ -506,30 +517,45 @@ async function dispatch(
 	}
 }
 
-function discoveryResult(serverPlanning: boolean) {
+/** The tools a host serves: its own profile's, else the connector's. */
+function toolsOf(host: McpToolHost, serverPlanning: boolean): readonly ToolDefinition[] {
+	return host.server?.tools ?? toolDefinitions(serverPlanning);
+}
+
+function instructionsFor(server: McpServerProfile | undefined, serverPlanning: boolean): string {
+	if (server) return server.instructions;
+	return serverPlanning ? SERVER_INSTRUCTIONS : CLIENT_INSTRUCTIONS;
+}
+
+function discoveryResult(server: McpServerProfile | undefined, serverPlanning: boolean) {
 	return {
 		supportedVersions: TRANSPORT_PROTOCOL_VERSIONS,
-		capabilities: serverCapabilities(),
-		_meta: { "io.modelcontextprotocol/serverInfo": SERVER_INFO },
-		instructions: serverPlanning ? SERVER_INSTRUCTIONS : CLIENT_INSTRUCTIONS,
+		capabilities: serverCapabilities(server),
+		_meta: { "io.modelcontextprotocol/serverInfo": server?.info ?? SERVER_INFO },
+		instructions: instructionsFor(server, serverPlanning),
 	};
 }
 
-function serverCapabilities() {
+function serverCapabilities(server: McpServerProfile | undefined) {
+	if (server) return { tools: {} };
 	// claude.ai web renders MCP Apps without sending the extension itself.
 	return { tools: {}, prompts: {}, resources: {}, extensions: { [UI_EXTENSION]: {} } };
 }
 
-function initializeResult(params: unknown, serverPlanning: boolean) {
+function initializeResult(
+	params: unknown,
+	server: McpServerProfile | undefined,
+	serverPlanning: boolean,
+) {
 	const requested = isRecord(params) ? params.protocolVersion : undefined;
 	const protocolVersion =
 		SUPPORTED_PROTOCOL_VERSIONS.find((version) => version === requested) ??
 		SUPPORTED_PROTOCOL_VERSIONS[0];
 	return {
 		protocolVersion,
-		capabilities: serverCapabilities(),
-		serverInfo: SERVER_INFO,
-		instructions: serverPlanning ? SERVER_INSTRUCTIONS : CLIENT_INSTRUCTIONS,
+		capabilities: serverCapabilities(server),
+		serverInfo: server?.info ?? SERVER_INFO,
+		instructions: instructionsFor(server, serverPlanning),
 	};
 }
 
@@ -584,7 +610,7 @@ async function callTool(
 	const args = isRecord(params) && "arguments" in params ? given : {};
 	const tool =
 		typeof name === "string"
-			? toolDefinitions(serverPlanning).find((candidate) => candidate.name === name)
+			? toolsOf(host, serverPlanning).find((candidate) => candidate.name === name)
 			: undefined;
 	if (tool === undefined) {
 		// A name that is present but not a string is a refused request. A missing one is simply unknown.

@@ -1,0 +1,52 @@
+name: KB merge ping
+
+# Phase 191 (KB-42-01): on a push to the default branch - a squash merge is one
+# push = one merge SHA = exactly one thin signed ping - notify the KB host so its
+# daemon publishes a changed-only generation. The caller holds ONLY the HMAC
+# secret: no KB-store token, no embed credential, no DB path. The ping is a
+# signed notification, never an ingestion command.
+#
+# Fail-open by design: KB freshness is best-effort downstream; merge latency and
+# repo CI are not. A non-zero ping exit is logged, the run stays green.
+# Per-repo rollout: add the `KB_PING_SECRET` Actions secret and the `KB_PING_URL`
+# Actions variable (the receiver's TLS-ingressed endpoint, §8 HITL), then copy
+# this workflow. Org-template rollout is post-proof, not this phase's gate.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A re-run against the same SHA collapses into one in-flight job; the receiver's
+# repo+mergeSha dedupe makes any leftover resend a verifiable no-op anyway.
+concurrency:
+  group: kb-ping-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  kb-ping:
+    name: Signed thin ping to the KB host
+    # The `push` trigger above already pins the branch to the default (`main`);
+    # a repo whose default branch differs must edit this trigger - intentional,
+    # because the receiver dedupe key is repo+mergeSha, not ref.
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: latest
+
+      # GITHUB_EVENT_PATH holds the raw push-event JSON - no re-encoding through
+      # env (size limits would truncate large merges).
+      - name: Send the signed KB ping (fail-open)
+        continue-on-error: true
+        env:
+          KB_PING_SECRET: ${{ secrets.KB_PING_SECRET }}
+          KB_PING_URL: ${{ vars.KB_PING_URL }}
+        run: bun scripts/kb-ping.ts --from-event "$GITHUB_EVENT_PATH" --run-id "${{ github.run_id }}" --post "$KB_PING_URL"

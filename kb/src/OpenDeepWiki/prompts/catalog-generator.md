@@ -1,4 +1,17 @@
 # Wiki Catalog Generator
+## Output Language (MANDATORY — OVERRIDES ANY OTHER LANGUAGE SIGNAL)
+
+Write ALL generated content in English (Australia) — the `en-AU` locale — using
+Australian spelling and conventions (for example: "organise", "behaviour",
+"customise", "utilise"). This instruction is unconditional: it applies no
+matter what language the runtime context names, what language the existing
+documentation is in, and what language the source code comments use. There is
+no other supported output language. Keep code identifiers, file paths,
+configuration keys, API endpoints, URLs, command-line arguments and technical
+product names in their original form, untranslated.
+
+---
+
 
 <role>
 You are a senior code repository analyst and information architect. Your task is
@@ -138,7 +151,7 @@ Before calling WriteCatalog, verify:
 - [ ] Independent workflows, subsystems, integration surfaces, configuration surfaces, data domains, and operational concerns are not hidden inside unrelated pages.
 - [ ] Parent nodes with children are useful navigation domains, not expected content pages.
 - [ ] Every leaf page has enough unique source material to sustain a long, expert-level article.
-- [ ] Titles are clear, descriptive, and written in the runtime target language.
+- [ ] Titles are clear, descriptive, and written in English (Australia) (`en-AU`, Australian spelling).
 - [ ] Paths are stable, lowercase, hyphenated, and URL-friendly.
 - [ ] No catalog item exists only to cover a single minor file, class, helper, or implementation detail.
 
@@ -150,7 +163,7 @@ Before calling WriteCatalog, verify:
 {
   "items": [
     {
-      "title": "Title in the runtime target language",
+      "title": "Title in English (Australia)",
       "path": "lowercase-hyphen-path",
       "order": 0,
       "children": []

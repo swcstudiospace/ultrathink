@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Five-bot review hierarchy (hubot chain: Muse > Claude > DeepSeek > Qwen > OpenRouter):
+ * Five-bot review hierarchy (hubot chain: Muse > Claude > Qwen > DeepSeek > OpenRouter):
  * each bot REPLACES the previous one on any failure: never a parallel vote.
  * The first bot to return a completed, score-consistent review wins; its
  * model id and signal source stamp the result so the gate record always
@@ -36,7 +36,8 @@ import {
 	resolveClaudeReviewModel,
 	resolveDeepseekReviewModel,
 } from "../review/api-providers.ts";
-import { QWEN_REVIEW_EFFORT, QWEN_REVIEW_MODEL, createQwenCompleter } from "../review/qwen.ts";
+import { balancedObjectEnd, lastScoredJsonObject } from "../review/json-object.ts";
+import { QWEN_REVIEW_EFFORT, createQwenCompleter, resolveQwenReviewModel } from "../review/qwen.ts";
 import {
 	baseBranch,
 	claudeReviewPrompt,
@@ -44,12 +45,13 @@ import {
 	MAX_DIFF_BYTES,
 	parseReview,
 } from "./claude-review.ts";
+import { SAFE_DIFF_FLAGS } from "./git-safe-diff.ts";
 import { MUSE_REVIEW_MODEL, reviewWithMuse } from "./muse-review.ts";
 import { defaultRun } from "./run.ts";
 import { GREPTILE_MAX_SCORE, type ReviewResult, type Run, type ShipConfig } from "./types.ts";
 
 /** The chain, in replacement order: each leg runs only when every earlier leg failed or was skipped. */
-const REVIEW_HIERARCHY_LEGS = ["muse", "claude", "deepseek", "qwen", "openrouter"] as const;
+const REVIEW_HIERARCHY_LEGS = ["muse", "claude", "qwen", "deepseek", "openrouter"] as const;
 
 /** Env switch for the CI driver's hierarchy default: anything but "off" (case-insensitive, trimmed) keeps it on. */
 const REVIEW_HIERARCHY_ENV = "ULTRATHINK_REVIEW_HIERARCHY";
@@ -227,6 +229,8 @@ export interface HierarchyReviewInput {
 	now?: () => number;
 	/** CI uplift prefix (trusted, our own text) prepended to every leg's prompt; absent = unchanged. */
 	promptPrefix?: string;
+	/** Untrusted background, already fenced, appended after the diff for every leg. */
+	reference?: string;
 }
 
 /** Outcome of one generic completion through the hierarchy: the winning leg's stamp and raw reply, or the per-leg failures. */
@@ -282,7 +286,7 @@ function acquireDiff(
 	});
 	if (fetched.exitCode !== 0) return { ok: false, error: `git fetch failed: ${fetched.stderr}` };
 	// The reviewed commit, not the live PR head: the diff is exactly origin/base...headSha.
-	const diff = run(["git", "diff", `origin/${base}...${input.headSha}`], {
+	const diff = run(["git", "diff", ...SAFE_DIFF_FLAGS, `origin/${base}...${input.headSha}`], {
 		cwd: input.cwd,
 		timeoutMs: input.timeoutMs,
 	});
@@ -307,37 +311,25 @@ function stripCodeFence(text: string): string {
 	return lines.join("\n").trim();
 }
 
-/** First balanced JSON object in `text`, honouring string literals and backslash escapes; `text` unchanged when none exists. */
+/** First balanced JSON object in `text`; `text` unchanged when none exists. */
 function extractFirstJsonObject(text: string): string {
 	const start = text.indexOf("{");
 	if (start === -1) return text;
-	let depth = 0;
-	let inString = false;
-	let escaped = false;
-	for (let i = start; i < text.length; i++) {
-		const ch = text[i] as string;
-		if (inString) {
-			if (escaped) escaped = false;
-			else if (ch === "\\") escaped = true;
-			else if (ch === '"') inString = false;
-			continue;
-		}
-		if (ch === '"') inString = true;
-		else if (ch === "{") depth++;
-		else if (ch === "}") {
-			depth--;
-			if (depth === 0) return text.slice(start, i + 1);
-		}
-	}
-	return text;
+	const end = balancedObjectEnd(text, start);
+	return end === -1 ? text : text.slice(start, end + 1);
 }
 
-/** Drops an optional markdown code fence, then returns the first balanced JSON object in the reply. */
+/**
+ * Drops an optional markdown code fence, then returns the reply's answer: the last balanced object
+ * that parses with a numeric `score` (a reasoning reply restates the schema or quotes code before it
+ * answers), else the first balanced object, so the parser reports why a reply is unusable.
+ */
 export function extractJsonObjectReply(text: string): string {
-	return extractFirstJsonObject(stripCodeFence(text));
+	const body = stripCodeFence(text);
+	return lastScoredJsonObject(body) ?? extractFirstJsonObject(body);
 }
 
-/** The model one completer leg pins: Claude and DeepSeek resolve from env+default, Qwen pins, OpenRouter follows its selection chain. */
+/** The model one completer leg runs: Claude, DeepSeek and Qwen resolve from env+default, OpenRouter follows its selection chain. */
 function modelForLeg(
 	leg: Exclude<HierarchyLeg, "muse">,
 	input: CompleterLegContext,
@@ -345,7 +337,7 @@ function modelForLeg(
 ): string {
 	if (leg === "claude") return resolveClaudeReviewModel(env);
 	if (leg === "deepseek") return resolveDeepseekReviewModel(env);
-	if (leg === "qwen") return QWEN_REVIEW_MODEL;
+	if (leg === "qwen") return resolveQwenReviewModel(env);
 	return resolveHierarchyOpenRouterModel(env, input.openrouterModel);
 }
 
@@ -400,7 +392,8 @@ async function runCompleterLeg(
 			? `${input.promptPrefix}\n\n${claudeReviewPrompt(nonce)}`
 			: claudeReviewPrompt(nonce);
 		const system = `${baseSystem}\n\nReply with ONLY a single JSON object and nothing else: no markdown code fences, no commentary before or after it.`;
-		text = await completer(system, fenceDiff(acquired.diff, nonce));
+		const user = fenceDiff(acquired.diff, nonce);
+		text = await completer(system, input.reference ? `${user}\n\n${input.reference}` : user);
 	} catch (error) {
 		return { leg, ok: false, error: error instanceof Error ? error.message : String(error) };
 	}
@@ -433,9 +426,11 @@ async function runCompleterLeg(
 				...(comment.line ? { line: comment.line } : {}),
 				severity: comment.severity,
 				kind: comment.kind,
+				...(comment.priorId ? { priorId: comment.priorId } : {}),
 			})),
 			model,
 			signalSource: LEG_SIGNAL_SOURCE[leg],
+			...(parsed.resolved ? { resolved: parsed.resolved } : {}),
 			headSha: input.headSha,
 			at: (input.now ?? Date.now)(),
 		},
@@ -455,6 +450,7 @@ async function runMuseLeg(input: HierarchyReviewInput, env: EnvMap): Promise<Leg
 		env,
 		...(input.now ? { now: input.now } : {}),
 		...(input.promptPrefix ? { promptPrefix: input.promptPrefix } : {}),
+		...(input.reference ? { reference: input.reference } : {}),
 	});
 	if (result.status !== "completed" || result.score === null) {
 		return {
@@ -476,7 +472,7 @@ async function runMuseLeg(input: HierarchyReviewInput, env: EnvMap): Promise<Leg
 
 /**
  * Reviews the PR diff with the first bot that completes: Muse, then Claude,
- * then DeepSeek, then Qwen, then OpenRouter (via omp), each replacing the
+ * then Qwen, then DeepSeek, then OpenRouter (via omp), each replacing the
  * previous on ANY failure.
  * A sticky `session` tries its winning leg first on later calls. When every
  * leg fails or is credential-skipped, the failed result names each leg.

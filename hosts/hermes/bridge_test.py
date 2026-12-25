@@ -1215,8 +1215,8 @@ def test_control_forwards_the_session_to_skip_and_status_only():
 
 def test_a_record_saved_under_the_earlier_file_name_is_found_for_its_own_id():
 	with tempfile.TemporaryDirectory() as tmp:
-		env = {"ULTRATHINK_STATE_DIR": tmp}
-		sessions = Path(tmp) / "sessions"
+		env = {"HOME": tmp, "ULTRATHINK_STATE_DIR": f"{tmp}/state"}  # the engine accepts a state directory only inside HOME
+		sessions = Path(tmp) / "state" / "sessions"
 		sessions.mkdir(parents=True)
 		(sessions / "Claude-A.json").write_text(json.dumps({"sessionId": "Claude-A", "plan": {"graphId": "g1"}, "result": {}}))
 		assert bridge.session_record_path("Claude-A", env) == sessions / "Claude-A.json"
@@ -1224,6 +1224,20 @@ def test_a_record_saved_under_the_earlier_file_name_is_found_for_its_own_id():
 		# On a case-insensitive file system `claude-a.json` is the same file; it records another id, so it is not read for this one.
 		(sessions / "claude-a.json").write_text(json.dumps({"sessionId": "Claude-A", "plan": {}}))
 		assert bridge.session_record_path("claude-a", env) == bridge.state_path("claude-a", env)
+
+
+def test_state_dir_accepts_only_what_the_engine_accepts():
+	with tempfile.TemporaryDirectory() as tmp:
+		home = Path(tmp) / "user"
+		env = {"HOME": str(home), "HERMES_HOME": str(home / ".hermes")}
+		default = home / ".hermes" / "ultrathink"
+		accepted = {**env, "ULTRATHINK_STATE_DIR": str(home / "state")}
+		assert bridge.state_dir(accepted) == home / "state"
+		for refused in ("rel", "~/state", "/srv/x", str(home), f"{home}/../escape", f"{home}/.planning/state"):
+			refusing = {**env, "ULTRATHINK_STATE_DIR": refused}
+			assert bridge.state_dir(refusing) == default, refused
+			# The CLI the slash commands run gets the same directory the engine plans in.
+			assert bridge._child_env(refusing)["ULTRATHINK_STATE_DIR"] == str(default), refused
 
 
 def test_quick_sends_the_message_once_without_a_plan():
@@ -1930,6 +1944,7 @@ if __name__ == "__main__":
 	test_control_failures_come_back_as_one_line()
 	test_control_forwards_the_session_to_skip_and_status_only()
 	test_a_record_saved_under_the_earlier_file_name_is_found_for_its_own_id()
+	test_state_dir_accepts_only_what_the_engine_accepts()
 	test_quick_sends_the_message_once_without_a_plan()
 	test_quick_skips_the_next_message_where_hermes_cannot_send_it()
 	test_registers_the_teach_hooks_tools_commands_and_skill_next_to_the_old_ones()

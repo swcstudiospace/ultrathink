@@ -39,7 +39,12 @@ export interface Github {
 	}): PrRef | { error: string };
 	/** The repo's most recently created PR number (any state), for a creation-time threads presence probe; undefined on any doubt. */
 	latestPrNumber(): { number: number } | undefined;
-	prStatus(number: number): PrStatus | undefined;
+	/** Status of a PR in `repo` (owner/repo) when given, else in the cwd's repo; undefined on any doubt. */
+	prStatus(number: number, repo?: string): PrStatus | undefined;
+	/** Login of the authenticated GitHub user (`gh`), or undefined on any doubt. Optional so older fakes still typecheck; callers that need identity must fail closed when it is absent. */
+	authenticatedUser?(): string | undefined;
+	/** Alias of `authenticatedUser` accepted from fakes that name it `currentUser`. */
+	currentUser?(): string | undefined;
 	/** Merges without deleting the branch; ok only once GitHub reports the PR MERGED. */
 	merge(input: { number: number; method: ShipConfig["mergeMethod"]; headSha: string }): {
 		ok: boolean;
@@ -147,9 +152,8 @@ const REVIEW_WORKFLOW_NAME = "Muse Review";
 /**
  * Whether a rollup entry is one of the gate's own checks. The gate produces two, both named
  * `MUSE_CHECK_NAME`: the review job's own check (a CheckRun born by the review workflow) and the
- * verdict check the driver posts through the Checks API (no workflow, so `workflowName` reads
- * empty). Identity is the exact (name, workflow) pair - never a substring - so a like-named
- * check from any other workflow still classifies as CI.
+ * verdict check the driver posts through the Checks API. Identity is exact-name plus provenance -
+ * never a substring - so a like-named check from any other workflow still classifies as CI.
  */
 function isGateCheck(o: Record<string, unknown>): boolean {
 	if (str(o.__typename) !== "CheckRun" || str(o.name) !== MUSE_CHECK_NAME) return false;
@@ -157,7 +161,39 @@ function isGateCheck(o: Record<string, unknown>): boolean {
 	// The API-posted verdict check carries `workflowName: ""`, which `str`
 	// normalizes to undefined; match the empty string explicitly as well so
 	// the exclusion never depends on that coercion.
-	return workflow === REVIEW_WORKFLOW_NAME || workflow === undefined || o.workflowName === "";
+	if (workflow === REVIEW_WORKFLOW_NAME || workflow === undefined || o.workflowName === "")
+		return true;
+	// The verdict check is not always workflow-less: posted under the
+	// workflow token, GitHub files it under whatever workflow's check suite
+	// the token belongs to (Omega-Prime PR #147's degraded verdict reads
+	// `workflowName: "ci"`), so the (name, workflow) pair alone misses it -
+	// and counting it made that PR's 5/5 verdict read as failing CI
+	// (check 154802940254, ACTION_REQUIRED, 2026-12-18). This arm is
+	// deliberately narrow (PR #558, findings F-1/F-4/F-8): the rollup
+	// carries no app provenance, so admission requires ALL the signals of
+	// an API-posted check: (1) the exact gate name (checked above);
+	// (2) the bare check page GitHub itself assigns an API-posted check -
+	// `https://github.com/<owner>/<repo>/runs/<check-id>`, host and path
+	// anchored, nothing after the id; (3) born completed -
+	// `startedAt === completedAt`, because an API-posted check is created
+	// in its terminal state while a workflow job always passes through
+	// in-progress (check 154802940254: started and completed 00:46:35).
+	// A workflow job's check fails (2) and (3); a like-named third-party
+	// check with a custom details URL fails (2); a job-shaped entry with
+	// the bare URL but a real duration fails (3). The residual is stated,
+	// not hidden: an actor who can already post API checks in the repo
+	// could forge all three signals - the same trust class the
+	// workflowName:"" arm above has always admitted, since the verdict
+	// check itself is API-posted by such an actor.
+	const detailsUrl = str(o.detailsUrl);
+	const startedAt = str(o.startedAt);
+	const completedAt = str(o.completedAt);
+	return (
+		detailsUrl !== undefined &&
+		/^https:\/\/github\.com\/[^/]+\/[^/]+\/runs\/\d+$/.test(detailsUrl) &&
+		startedAt !== undefined &&
+		startedAt === completedAt
+	);
 }
 
 export function classifyChecks(rollup: unknown): PrStatus["checks"] {
@@ -184,6 +220,29 @@ export function classifyChecks(rollup: unknown): PrStatus["checks"] {
 	}
 	if (!sawCi) return "none";
 	return pending ? "pending" : "passing";
+}
+
+/**
+ * Names of the rollup's failed checks, gate checks excluded - the
+ * merge-held message's evidence. `gh pr checks` cannot serve this: it
+ * carries no provenance, so it reported Omega-Prime PR #147's blockers as
+ * "Ultrathink Muse Review, Ultrathink Muse Review" (the gate naming
+ * itself) while every real check was green.
+ */
+export function failedCheckNames(rollup: unknown): string[] {
+	if (!Array.isArray(rollup)) return [];
+	const names: string[] = [];
+	for (const entry of rollup) {
+		const o = asObj(entry) ?? {};
+		if (isGateCheck(o)) continue;
+		const conclusion = str(o.conclusion)?.toUpperCase();
+		const state = str(o.state)?.toUpperCase();
+		if ((conclusion && FAILED_CONCLUSIONS[conclusion]) || (state && FAILED_STATES[state])) {
+			const name = str(o.name) ?? str(o.context);
+			if (name) names.push(name);
+		}
+	}
+	return names;
 }
 
 type ThreadsPage =
@@ -367,8 +426,16 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 		return failure;
 	};
 
+	const authenticatedUser = (): string | undefined => {
+		const r = exec(["gh", "api", "user", "--jq", ".login"]);
+		// Keep a present-but-empty/whitespace login as "" (exit 0) so callers can
+		// fail closed on it instead of conflating it with the no-endpoint bot path.
+		return r.exitCode === 0 ? r.stdout.trim() : undefined;
+	};
 	const gh: Github = {
 		repo,
+		authenticatedUser,
+		currentUser: authenticatedUser,
 		push(branch) {
 			const bad = badBranch(branch);
 			if (bad) return { ok: false, error: bad };
@@ -430,15 +497,229 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 			if (view.exitCode !== 0) return { error: errorOf(view) };
 			return toPrRef(parseJson(view.stdout)) ?? { error: "could not parse created PR" };
 		},
-		prStatus(number) {
-			const r = exec([
-				"gh",
-				"pr",
-				"view",
-				String(number),
-				"--json",
-				"state,headRefOid,mergeable,statusCheckRollup,url",
-			]);
+		prStatus(number, repo) {
+			const view = (fields: string) =>
+				exec([
+					"gh",
+					"pr",
+					"view",
+					String(number),
+					...(repo ? ["--repo", repo] : []),
+					"--json",
+					fields,
+				]);
+			// F-7: older gh rejects unknown fields - drop only the fields gh actually
+			// rejects (named in its error, else the newest fork fields first) and retry,
+			// so author/base/headRepo/isCrossRepository/mergedAt/mergeSha survive when
+			// gh supports them instead of one all-or-nothing legacy set losing them all.
+			// Any other failure (auth, network, not-found, rate-limit) returns undefined
+			// instead of doubling the call and masking the real error (F-9).
+			let fields = [
+				"state",
+				"headRefOid",
+				"baseRefName",
+				"mergeable",
+				"statusCheckRollup",
+				"url",
+				"author",
+				"mergedAt",
+				"mergeCommit",
+				"isCrossRepository",
+				"headRepository",
+			];
+			let r = view(fields.join(","));
+			// F-4: the retry budget is the initial field count, fixed before drops
+			// shrink the list; bounding by the shrinking fields.length stopped
+			// retries after about six drops and never reached the core field set.
+			const fieldBudget = fields.length;
+			const triedProbes = new Set<string>();
+			// F-8: every cumulative (named or fallback) drop is recorded
+			// here and excluded from all subsequent probe trial fields.
+			const dropped = new Set<string>();
+			// F-8: budget must cover every single-drop probe sweep plus a
+			// cumulative drop per extra culprit (mergeCommit+headRepository,
+			// baseRefName alone), not just one outer iteration per field.
+			for (let attempt = 0; r.exitCode !== 0 && attempt < fieldBudget * 4; attempt++) {
+				const text = `${r.stderr}\n${r.stdout}`;
+				if (!/unknown.*field|invalid.*field/i.test(text)) return undefined;
+				const named = new Set(
+					[...text.matchAll(/"([A-Za-z][A-Za-z0-9]*)"/g)]
+						.map((m) => m[1])
+						.filter(
+							(n): n is string =>
+								n !== undefined &&
+								fields.includes(n) &&
+								// F-15/F-8: required fields are never dropped, named
+								// or not; baseRefName is optional in the result, so
+								// a gh rejecting only it must be able to drop it
+								// (last-resort probe below) instead of failing all.
+								n !== "state" &&
+								n !== "headRefOid" &&
+								n !== "author" &&
+								n !== "url",
+						),
+				);
+				if (named.size === 0) {
+					// F-8: unnamed rejection - probe dropping exactly ONE field
+					// from the full set per candidate, so the actual culprit
+					// (mergeCommit/author/fork field on an older gh) is dropped
+					// alone and innocent author/base/mergedAt survive, instead of
+					// cumulative drops in fixed order losing required fields first.
+					// Only if no single drop succeeds (multiple culprits) fall
+					// back to cumulative drops.
+					// F-10/F-22: never probe-drop author/baseRefName (dropping
+					// them made legitimate PRs unverifiable on older gh).
+					// F-15: author/baseRefName are never probe-dropped (and
+					// never named-dropped below): dropping them made
+					// legitimate PRs unverifiable on older gh.
+					// F-8: baseRefName is droppable as the LAST probe: it is
+					// optional in the returned status, so a gh rejecting only
+					// it (unnamed error) recovers by dropping it alone while
+					// author/mergedAt/mergeSha/fork fields survive. Author is
+					// never probed (statuses without it fail every caller).
+					// F-8: author/baseRefName are never probe-dropped (above).
+					const candidates = [
+						"mergeCommit",
+						"headRepository",
+						"isCrossRepository",
+						"statusCheckRollup",
+						"mergeable",
+						"mergedAt",
+						// F-7: baseRefName is the LAST probe (optional in the result):
+						// a gh rejecting only it must recover by dropping it alone.
+						"baseRefName",
+						// F-10: author is NEVER probed/dropped: a status without
+						// it fails every authorOk caller, so probing it only
+						// multiplies gh calls on an author-rejecting gh.
+					].filter((f) => fields.includes(f) && !triedProbes.has(f) && !dropped.has(f));
+					let probed = false;
+					for (const cand of candidates) {
+						const trial = fields.filter((f) => f !== cand && !dropped.has(f));
+						if (!trial.includes("state") || !trial.includes("headRefOid") || !trial.includes("url"))
+							continue;
+						triedProbes.add(cand);
+						const probe = view(trial.join(","));
+						// F-22: a probe failure that is not an unknown-field
+						// rejection (auth/network/rate-limit) aborts instead of
+						// masking the real error by probing further fields.
+						if (
+							probe.exitCode !== 0 &&
+							!/unknown.*field|invalid.*field/i.test(`${probe.stderr}\n${probe.stdout}`)
+						)
+							return undefined;
+						if (probe.exitCode === 0) {
+							fields = trial;
+							r = probe;
+							probed = true;
+							break;
+						}
+					}
+					// F-7: no single drop worked - probe PAIRS before any permanent
+					// drop, so a two-culprit rejection drops exactly the culprits
+					// (e.g. mergeCommit+headRepository, or either + baseRefName)
+					// and never sacrifices innocent mergeable/statusCheckRollup.
+					if (!probed) {
+						for (let i = 0; i < candidates.length && !probed; i++) {
+							for (let j = i + 1; j < candidates.length && !probed; j++) {
+								const trial = fields.filter(
+									(f) => f !== candidates[i] && f !== candidates[j] && !dropped.has(f),
+								);
+								triedProbes.add(candidates[i]!);
+								triedProbes.add(candidates[j]!);
+								const probe = view(trial.join(","));
+								if (
+									probe.exitCode !== 0 &&
+									!/unknown.*field|invalid.*field/i.test(`${probe.stderr}\n${probe.stdout}`)
+								)
+									return undefined;
+								if (probe.exitCode === 0) {
+									fields = trial;
+									r = probe;
+									probed = true;
+								}
+							}
+						}
+					}
+					if (probed) break;
+					// Multiple culprits: every single drop still contains
+					// another culprit. Permanently drop the lowest-priority
+					// candidate and restart the single-drop sweep on the
+					// reduced set (triedProbes cleared for the new sweep);
+					// never fail while an untried candidate remains.
+					// F-6: permanent multi-culprit drops sacrifice least-critical fields first, never fork/merge/author before pipeline fields.
+					// F-8: sacrifice only the newest fork/merge fields first;
+					// never author/baseRefName, and pipeline fields
+					// (statusCheckRollup/mergeable) only after them, so an
+					// exhausted fallback retains checks/mergeable/author.
+					let drop: string | undefined;
+					{
+						// F-10: author is always kept (never in the optional rebuild list).
+						const optional = [
+							"headRepository",
+							"isCrossRepository",
+							"mergedAt",
+							"mergeCommit",
+							"baseRefName",
+							"statusCheckRollup",
+							"mergeable",
+						].filter((f) => fields.includes(f) && !dropped.has(f));
+						const kept = fields.filter((f) => !optional.includes(f));
+						let trialR = view(kept.join(","));
+						if (
+							trialR.exitCode !== 0 &&
+							!/unknown.*field|invalid.*field/i.test(`${trialR.stderr}\n${trialR.stdout}`)
+						)
+							return undefined;
+						for (const f of optional) {
+							const probe = view(fields.filter((x) => x === f || kept.includes(x)).join(","));
+							if (
+								probe.exitCode !== 0 &&
+								!/unknown.*field|invalid.*field/i.test(`${probe.stderr}\n${probe.stdout}`)
+							)
+								return undefined;
+							if (probe.exitCode === 0) {
+								kept.push(f);
+								trialR = probe;
+							} else dropped.add(f);
+						}
+						fields = fields.filter((f) => kept.includes(f));
+						r = trialR;
+						// Only a successful rebuilt probe ends the sweep; a
+						// failed kept-only probe falls through to legacy sets.
+						drop = trialR.exitCode === 0 ? "__rebuilt__" : undefined;
+					}
+					if (!drop) {
+						// F-6: every droppable field is exhausted: degrade first
+						// to an expanded legacy set preserving checks/mergeable/
+						// author/base/mergedAt (only fork+mergeCommit fields
+						// dropped), and only then to the core set - never jump
+						// straight to state/headRefOid/url and regress pipeline
+						// callers to checks=none/mergeable=UNKNOWN.
+						for (const legacyFields of [
+							"state,headRefOid,baseRefName,mergeable,statusCheckRollup,url,author,mergedAt",
+							"state,headRefOid,url,author",
+						]) {
+							const legacy = view(legacyFields);
+							if (legacy.exitCode === 0) {
+								fields = legacyFields.split(",");
+								r = legacy;
+								break;
+							}
+							if (!/unknown.*field|invalid.*field/i.test(`${legacy.stderr}\n${legacy.stdout}`))
+								return undefined;
+						}
+						if (r.exitCode !== 0) return undefined;
+						break;
+					}
+					triedProbes.clear();
+					named.add(drop);
+				}
+				for (const f of named) dropped.add(f);
+				fields = fields.filter((f) => !named.has(f) && !dropped.has(f));
+				if (!fields.includes("state") || !fields.includes("headRefOid") || !fields.includes("url"))
+					return undefined;
+				r = view(fields.join(","));
+			}
 			if (r.exitCode !== 0) return undefined;
 			const o = asObj(parseJson(r.stdout));
 			const state = str(o?.state);
@@ -448,7 +729,26 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 				return undefined;
 			const m = str(o.mergeable);
 			const mergeable = m === "MERGEABLE" || m === "CONFLICTING" ? m : "UNKNOWN";
-			return { state, headSha, mergeable, checks: classifyChecks(o.statusCheckRollup), url };
+			const author = str(asObj(o.author)?.login);
+			const headRepo = str(asObj(o.headRepository)?.nameWithOwner);
+			return {
+				state,
+				headSha,
+				mergeable,
+				checks: classifyChecks(o.statusCheckRollup),
+				url,
+				...(author ? { author } : {}),
+				...(str(o.baseRefName) ? { base: str(o.baseRefName) } : {}),
+				...(headRepo ? { headRepo } : {}),
+				...(typeof o.isCrossRepository === "boolean"
+					? { isCrossRepository: o.isCrossRepository }
+					: {}),
+				...(str(o.mergedAt) ? { mergedAt: str(o.mergedAt) } : {}),
+				...(() => {
+					const oid = str(asObj(o.mergeCommit)?.oid) ?? str(o.mergeCommit);
+					return oid ? { mergeSha: oid, mergeCommitSha: oid } : {};
+				})(),
+			};
 		},
 		merge({ number, method, headSha }) {
 			const r = exec(

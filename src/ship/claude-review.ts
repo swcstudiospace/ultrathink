@@ -14,7 +14,9 @@ import {
 	normaliseSeverity,
 	type FindingKind,
 	type FindingSeverity,
+	type ResolvedClaim,
 } from "./findings.ts";
+import { SAFE_DIFF_FLAGS } from "./git-safe-diff.ts";
 import { defaultRun } from "./run.ts";
 import { GREPTILE_MAX_SCORE, type ReviewResult, type Run, type ShipConfig } from "./types.ts";
 
@@ -52,6 +54,9 @@ export function claudeReviewPrompt(nonce: string): string {
 	].join("\n");
 }
 
+const PRIOR_ID = /^F-\d+$/;
+const MAX_CLAIM_CHARS = 500;
+
 /** One parsed review comment: a finding in embryo, before the driver's ledger assigns it an id. */
 export interface ParsedComment {
 	body: string;
@@ -59,10 +64,12 @@ export interface ParsedComment {
 	line?: number;
 	severity: FindingSeverity;
 	kind: FindingKind;
+	/** Ledger id the reviewer says this repeats; only asked for when earlier notes are in the prompt. */
+	priorId?: string;
 }
 
 export type ParsedReview =
-	| { ok: true; score: number; comments: ParsedComment[] }
+	| { ok: true; score: number; comments: ParsedComment[]; resolved?: ResolvedClaim[] }
 	| { ok: false; error: string };
 
 /**
@@ -91,7 +98,27 @@ function parseComment(item: unknown): ParsedComment | undefined {
 	if (typeof record.line === "number" && Number.isInteger(record.line) && record.line > 0) {
 		comment.line = record.line;
 	}
+	if (typeof record.id === "string" && PRIOR_ID.test(record.id)) comment.priorId = record.id;
 	return comment;
+}
+
+/**
+ * The optional "resolved" list. A malformed entry is dropped, never an error:
+ * dropping a claim of a fix leaves the note open, which is the safe direction.
+ */
+function parseResolved(value: unknown): ResolvedClaim[] {
+	if (!Array.isArray(value)) return [];
+	const claims: ResolvedClaim[] = [];
+	for (const item of value) {
+		if (typeof item !== "object" || item === null) continue;
+		const { id, path, line } = item as Record<string, unknown>;
+		if (typeof id !== "string" || !PRIOR_ID.test(id)) continue;
+		if (typeof path !== "string" || !path.trim() || typeof line !== "string") continue;
+		// The claim is stored in the ledger, so model text stays bounded.
+		if (path.length > MAX_CLAIM_CHARS || line.length > MAX_CLAIM_CHARS) continue;
+		claims.push({ id, path: path.trim(), line: line.trim() });
+	}
+	return claims;
 }
 
 /** Parses the model reply: one JSON object, optionally inside a single code fence. Never invents a score. */
@@ -130,7 +157,8 @@ export function parseReview(stdout: string): ParsedReview {
 		if (!comment) return { ok: false, error: "review comments contain an unusable entry" };
 		parsed.push(comment);
 	}
-	return { ok: true, score, comments: parsed };
+	const resolved = parseResolved((value as Record<string, unknown>).resolved);
+	return { ok: true, score, comments: parsed, ...(resolved.length > 0 ? { resolved } : {}) };
 }
 
 /** One line of a failure message, secrets redacted, at most 200 chars. */
@@ -197,7 +225,7 @@ export async function reviewWithClaude(input: {
 	});
 	if (fetched.exitCode !== 0) return failed(`git fetch failed: ${fetched.stderr}`);
 	// The reviewed commit, not the live PR head: the diff is exactly origin/base...headSha.
-	const diff = run(["git", "diff", `origin/${base}...${input.headSha}`], {
+	const diff = run(["git", "diff", ...SAFE_DIFF_FLAGS, `origin/${base}...${input.headSha}`], {
 		cwd: input.cwd,
 		timeoutMs: input.timeoutMs,
 	});

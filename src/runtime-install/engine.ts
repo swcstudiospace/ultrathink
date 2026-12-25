@@ -16,7 +16,7 @@
  * root already exists.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { constants, type Dirent } from "node:fs";
+import { constants, type Dirent, lstatSync, readFileSync } from "node:fs";
 import {
 	chmod,
 	type FileHandle,
@@ -213,7 +213,28 @@ function planContext(options: EngineOptions, sources: SourceInventory): PlanCont
 		scope: options.scope,
 		sources,
 		exists: isDirectory,
+		installed: holdsInstall,
 	};
+}
+
+/** False for anything but a regular, valid manifest of this runtime: a stray directory is not an install. */
+function holdsInstall(manifestDir: string, runtime: string): boolean {
+	const file = join(manifestDir, MANIFEST_FILE);
+	let text: string;
+	try {
+		const info = lstatSync(file);
+		if (!info.isFile() || info.size > MAX_INSPECT_BYTES) return false;
+		text = readFileSync(file, "utf8");
+	} catch (error) {
+		// An unreadable manifest may be a real install: choose its root, so that loading it reports the error.
+		// A link loop is no install either: like a stray file, it must not win over a real one.
+		return !isMissing(error) && (error as NodeJS.ErrnoException).code !== "ELOOP";
+	}
+	try {
+		return parseManifest(text, file).runtime === runtime;
+	} catch {
+		return false;
+	}
 }
 
 function report(

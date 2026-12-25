@@ -1,4 +1,4 @@
-# Runbook: code review chain credentials (Muse > Claude > DeepSeek > Qwen > OpenRouter)
+# Runbook: code review chain credentials (Muse > Claude > Qwen > DeepSeek > OpenRouter)
 
 The CI review driver (`src/ship/muse-ci.ts` via `src/ship/review-hierarchy.ts`) runs a five-bot replacement chain. Each leg runs only when every earlier leg failed or was credential-skipped. Muse stays primary; Claude (Anthropic API) and DeepSeek (DeepSeek API) are additive fallbacks ahead of Qwen and OpenRouter.
 
@@ -9,7 +9,7 @@ The CI review driver (`src/ship/muse-ci.ts` via `src/ship/review-hierarchy.ts`) 
 | 1 | Muse | `muse exec` CLI | `muse-ember-1.1` (pinned) |: | `MUSE_OAUTH_TOKEN` + `MUSE_AUTH_JSON` | `muse-ember` |
 | 2 | Claude | Anthropic Messages API (`api.anthropic.com`) | `claude-haiku-5-5` | `ULTRATHINK_CLAUDE_REVIEW_MODEL` | `ANTHROPIC_API_KEY` | `claude-api` |
 | 3 | DeepSeek | DeepSeek API (`api.deepseek.com`, text diff only) | `deepseek-v4-flash-vision-exp` | `ULTRATHINK_DEEPSEEK_REVIEW_MODEL` | `DEEPSEEK_API_KEY` | `deepseek-api` |
-| 4 | Qwen | `qwen` CLI | `qwen4-max` |: | `QWEN_AUTH_JSON` (legacy `QWEN_*`/`OPENAI_*`) | `qwen-code` |
+| 4 | Qwen | `qwen` CLI | `qwen4-max` | `ULTRATHINK_QWEN_REVIEW_MODEL` | `QWEN_AUTH_JSON` (legacy `QWEN_*`/`OPENAI_*`) | `qwen-code` |
 | 5 | OpenRouter | `omp -p` CLI | `meta/muse-ember-1.1:free` | `ULTRATHINK_REVIEW_MODEL` / `ULTRATHINK_OPENROUTER_MODEL` | `OPENROUTER_API_KEY` | `omp-openrouter` |
 
 Semantics:
@@ -31,10 +31,11 @@ Semantics:
 | Secret | `DEEPSEEK_API_KEY` | DeepSeek review leg | leg skipped |
 | Variable | `ULTRATHINK_CLAUDE_REVIEW_MODEL` | Claude leg model | `claude-haiku-5-5` |
 | Variable | `ULTRATHINK_DEEPSEEK_REVIEW_MODEL` | DeepSeek leg model | `deepseek-v4-flash-vision-exp` |
+| Variable | `ULTRATHINK_QWEN_REVIEW_MODEL` | Qwen leg model; set to `qwen3.8-flash` to use the Flash model on a Qwen Chat plan | `qwen4-max` |
 | Existing secrets | `MUSE_OAUTH_TOKEN`, `MUSE_AUTH_JSON`, `MUSE_BOT_APP_ID`, `MUSE_BOT_PRIVATE_KEY`, `MUSE_PANEL_SECRET`, `QWEN_AUTH_JSON`, `OPENROUTER_API_KEY` | Muse / Qwen / OpenRouter legs and verdict identity | existing behavior |
 | Existing variable | `ULTRATHINK_OPENROUTER_MODEL` | OpenRouter model | `meta/muse-ember-1.1:free` |
 
-The org Code Actions composite (`swcstudiospace/.github`, `actions/provider-select`) uses the same provider names (`muse,claude,deepseek,qwen,openrouter`) and reads `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY` plus optional probe inputs (`CLAUDE_MODEL`, `DEEPSEEK_MODEL`, `CLAUDE_HTTP_STATUS`, `DEEPSEEK_HTTP_STATUS`, `CLAUDE_PROBE_OUTPUT_FILE`, `DEEPSEEK_PROBE_OUTPUT_FILE`).
+The org Code Actions composite (`swcstudiospace/.github`, `actions/provider-select`) uses the same provider names and reads `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY` plus optional probe inputs (`CLAUDE_MODEL`, `DEEPSEEK_MODEL`, `CLAUDE_HTTP_STATUS`, `DEEPSEEK_HTTP_STATUS`, `CLAUDE_PROBE_OUTPUT_FILE`, `DEEPSEEK_PROBE_OUTPUT_FILE`). The composite keeps its own default order (`muse,claude,deepseek,qwen,openrouter`) and advances only on a `usage-exhausted` classification, so a failing Qwen login would stop it rather than fall through; nothing in the estate's gate path calls it. The CI driver is the gate: its order is Muse > Claude > Qwen > DeepSeek > OpenRouter and it falls through on any failure.
 
 ## Setup gates: when to put credentials into GitHub
 
@@ -59,6 +60,7 @@ gh secret set DEEPSEEK_API_KEY  --org swcstudiospace --visibility all < /path/to
 # Model-id variables (optional; these are the defaults).
 gh variable set ULTRATHINK_CLAUDE_REVIEW_MODEL   --org swcstudiospace --visibility all --body "claude-haiku-5-5"
 gh variable set ULTRATHINK_DEEPSEEK_REVIEW_MODEL --org swcstudiospace --visibility all --body "deepseek-v4-flash-vision-exp"
+gh variable set ULTRATHINK_QWEN_REVIEW_MODEL     --org swcstudiospace --visibility all --body "qwen4-max"   # or "qwen3.8-flash"
 ```
 
 Repo-scoped alternative: replace `--org swcstudiospace --visibility all` with `--repo swcstudiospace/ultrathink`.
@@ -99,8 +101,21 @@ Only after Gate 3 passes, let PRs merge on the `Ultrathink Muse Review` verdict 
 ### Gate 5: rotation and Muse lapse
 
 - **Rotation:** set the new value with the same `gh secret set` command; the next workflow run reads it. Revoke the old key at the provider. Model changes are a variable update with no code commit.
-- **Muse lapse:** automatic. When `muse exec` reports quota exhaustion (observed: HTTP 429 `Subscription quota exhausted. Your usage window resets at ...`), the driver falls through to Claude, then DeepSeek, then Qwen, then OpenRouter; the winning leg's stamp is recorded on the verdict.
+- **Muse lapse:** automatic. When `muse exec` reports quota exhaustion (observed: HTTP 429 `Subscription quota exhausted. Your usage window resets at ...`), the driver falls through to Claude, then Qwen, then DeepSeek, then OpenRouter; the winning leg's stamp is recorded on the verdict.
 - **Full chain failure:** the review fails closed (no score, no merge). The failure message enumerates each leg's redacted error so an `auth_failed` or `model_not_found` leg is distinguishable from a quota-exhausted leg. Fix the configuration-class failure (`ANTHROPIC_API_KEY`/`DEEPSEEK_API_KEY` or the model variable) and re-run; do not waive the gate.
+
+### Refreshing the Qwen credentials (`QWEN_AUTH_JSON`)
+
+The Qwen leg runs on a Qwen Chat subscription login, not an API key. `QWEN_AUTH_JSON` is a snapshot of that login (`{"settings": ..., "credentials": ...}`), and the subscription's access and refresh tokens rotate: the snapshot goes stale whenever the login it was copied from refreshes, including from ordinary local use of the `qwen` CLI. A stale snapshot shows up as a Qwen failure that ends immediately (`duration_ms: 0`, `num_turns: 0`, `is_error: true`); the failure message now leads with the CLI's own error. To refresh, on a host where `qwen` is logged in, run `qwen` once so the login is current, then upload only what the runner needs (nothing from `settings.json` such as hooks or env):
+
+```sh
+python3 -c "import json,os; print(json.dumps({'settings': {}, 'credentials': json.load(open(os.path.expanduser('~/.qwen/subscription_credentials.json')))}))" \
+  | gh secret set QWEN_AUTH_JSON --org swcstudiospace --visibility all
+```
+
+**Measured 2026-12-20: the refresh token is single-use.** After one refresh, by the `qwen` CLI anywhere, the previous refresh token returns `session_changed`. The access token lives 15 minutes, so every run that starts from the snapshot refreshes it and consumes that chain. Within one run the CLI writes the rotated credentials back under `~/.qwen`, so later rounds of the same run keep working. The next run starts from the same (now dead) snapshot and fails, and so does any other machine holding that session. **Reusing a consumed refresh token revokes the whole session** (observed once on 2026-12-20): every token of that login then returns `session_changed`, and the `qwen` CLI deletes its `subscription_credentials.json`. A stale snapshot is therefore not merely useless; the run that tries it can kill the live login it was copied from, and recovery is an interactive `qwen` login in a browser. In practice one upload serves one CI run, and a CI-only login does not change that. Until the rotated credentials are written back to the secret, treat Qwen in CI as best-effort and keep Claude and DeepSeek credentialed behind it.
+
+The command prints nothing; never paste the bundle into a PR, issue or chat.
 
 ## Troubleshooting matrix
 
@@ -113,3 +128,4 @@ Only after Gate 3 passes, let PRs merge on the `Ultrathink Muse Review` verdict 
 | `HTTP 429 (rate_limited_or_quota_exhausted)` | Provider quota/rate limit (normal Muse lapse) | Chain advances to the next leg; no action unless every leg is exhausted |
 | `HTTP 5xx (transient)` | Provider outage | Re-run; chain advances if another leg is credentialed |
 | `returned no completion text` | Empty or malformed provider reply | Leg fails and chain advances; inspect the provider status |
+| `qwen review failed: ...` | The Qwen CLI itself reported an error (the message leads) | Stale `QWEN_AUTH_JSON` is the usual cause: refresh it (see above) |
