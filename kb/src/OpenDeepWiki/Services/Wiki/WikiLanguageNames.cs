@@ -41,13 +41,13 @@ public static class WikiLanguageNames
         }
 
         var normalized = languageCode.Trim().ToLowerInvariant();
-        // Back-compat: previously-valid codes from older clients/config
-        // (e.g. the former MCP default "zh", WIKI_LANGUAGES deployments)
-        // normalise to the pinned code instead of breaking creation
-        // callers (including non-HTTP background/CLI paths) with a 400.
-        // Only malformed codes are rejected.
-        if (System.Text.RegularExpressions.Regex.IsMatch(
-                normalized, "^[a-z]{2,3}(-[a-z0-9]{2,8})*$"))
+        // Only absent choices and previously-default English codes
+        // normalise to the pinned code. Every other explicit choice
+        // (well-formed or not, e.g. "zh"/"fr") is rejected: silently
+        // rewriting it to en-AU minted the wrong variant and left the
+        // requested one uncreated, so queued translation work looped.
+        if (normalized is "en" or "en-us" or "en-gb" or "en-au" ||
+            System.Text.RegularExpressions.Regex.IsMatch(normalized, "^en(-[a-z]{2})?$"))
         {
             return DefaultLanguageCode;
         }

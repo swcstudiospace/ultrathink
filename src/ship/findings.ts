@@ -529,7 +529,9 @@ export function reconcileRound(
 					// Identical wording in a changed file may be a fresh copy
 					// (pure insertions are absent from changed ranges), so a
 					// closed note only repeats when the file is untouched.
-					return stillSameCode(record) && fileUntouched(record);
+					// Blockers/security are decided again even on identical
+					// wording and an unchanged head, as for reworded repeats.
+					return !isDecidedAgain(record) && stillSameCode(record) && fileUntouched(record);
 				}
 				return repeatsClosedNote(raw, record) && fileUntouched(record);
 			});
@@ -693,19 +695,22 @@ export function reconcileRound(
 			// plausibly address this note (shares an identifier/token with
 			// the finding) or the cited line itself changed. An unrelated
 			// plausible line planted in the same file must not close it.
-			const citedChanged =
-				finding.location?.lineStart !== undefined &&
-				locationChanged(
-					rangesIndexFor(finding.headSha),
-					normaliseFindingPath(finding.location.path).toLowerCase(),
-					finding.location.lineStart,
-				);
-			const claimTokens = claim.line
-				.toLowerCase()
-				.split(/[^a-z0-9_]+/)
-				.filter((t) => t.length >= 4);
+			// Tokens inside string literals are data, not the construct the
+			// note flags, so strip quoted spans before comparing. One shared
+			// identifier is not remediation: require at least two distinct
+			// code tokens from the quoted line to appear in the note.
+			const codeOnly = claim.line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g, " ");
+			const claimTokens = [...new Set(
+				codeOnly
+					.toLowerCase()
+					.split(/[^a-z0-9_]+/)
+					.filter((t) => t.length >= 4),
+			)];
 			const haystack = `${finding.title} ${finding.body} ${finding.evidence ?? ""}`.toLowerCase();
-			const plausiblyFixes = citedChanged || claimTokens.some((t) => haystack.includes(t));
+			const matchingTokens = claimTokens.filter(
+				(t) => new RegExp(`(^|[^a-z0-9_])${t}([^a-z0-9_]|$)`).test(haystack),
+			);
+			const plausiblyFixes = matchingTokens.length >= 2;
 			if (
 				plausiblyFixes &&
 				addedCodeLine(input.addedSince?.(finding.headSha), path, claim.line)
@@ -1409,10 +1414,14 @@ export function rederiveImportedDispositions(
 }
 
 /** Above this many base64 characters the ledger is stored gzipped. */
-const LEDGER_PLAIN_MAX_CHARS = 100_000;
+const LEDGER_PLAIN_MAX_CHARS = 40_000;
 const LEDGER_GZIP_PREFIX = "gz:";
-/** The compressed block's budget, leaving room for the rest of the comment. */
-const LEDGER_PACKED_MAX_CHARS = 200_000;
+/**
+ * The packed block's budget. GitHub caps a comment at ~65k chars and the
+ * verdict prose around the block can run to many thousands, so the block
+ * itself must stay far below the comment cap or the post is refused.
+ */
+const LEDGER_PACKED_MAX_CHARS = 40_000;
 const BODY_OPENING_CHARS = 300;
 const LEDGER_MAX_INFLATED_BYTES = 32 * 1024 * 1024;
 
@@ -1470,9 +1479,39 @@ export function serialiseLedger(ledger: FindingLedger): string {
 		})),
 	});
 	if (shrunk.length <= LEDGER_PACKED_MAX_CHARS) return shrunk;
-	throw new Error(
-		"findings ledger exceeds the packed comment budget even with bodies trimmed; refusing to drop finding records",
-	);
+	// Last resort: never throw out of verdict building. Emit the smallest
+	// record form that still carries every id/state so the verdict posts
+	// and the ids survive, even if this extreme count cannot fit the
+	// budget (dropping records would silently lose open findings).
+	return encodeGzip(minimalLedger(sanitised));
+}
+
+/** Every id and disposition, nothing bulky: the never-throw ledger form. */
+function minimalLedger(ledger: FindingLedger): FindingLedger {
+	return {
+		repo: ledger.repo,
+		pr: ledger.pr,
+		rubricVersion: ledger.rubricVersion,
+		nextId: ledger.nextId,
+		...(ledger.lastRound !== undefined ? { lastRound: ledger.lastRound } : {}),
+		findings: ledger.findings.map((f) => ({
+			id: f.id,
+			repo: f.repo,
+			pr: f.pr,
+			headSha: f.headSha,
+			kind: f.kind,
+			severity: f.severity,
+			provenance: f.provenance,
+			title: "",
+			body: "",
+			disposition: {
+				status: f.disposition.status,
+				...(f.disposition.round !== undefined ? { round: f.disposition.round } : {}),
+			},
+			roundRaised: f.roundRaised,
+			rubricVersion: f.rubricVersion,
+		})),
+	};
 }
 
 function isMachineClosed(finding: Finding): boolean {
@@ -1509,9 +1548,13 @@ function decodeLedger(payload: string): string {
 	return gunzipSync(packed, { maxOutputLength: LEDGER_MAX_INFLATED_BYTES }).toString("utf8");
 }
 
-/** The HTML comment block carrying the ledger; appended to the verdict comment body. */
+/** The HTML comment block carrying the ledger; appended to the verdict comment body. Never throws. */
 export function ledgerCommentBlock(ledger: FindingLedger): string {
-	return `<!-- ${FINDINGS_LEDGER_MARKER}:${ledger.rubricVersion} ${serialiseLedger(ledger)} -->`;
+	try {
+		return `<!-- ${FINDINGS_LEDGER_MARKER}:${ledger.rubricVersion} ${serialiseLedger(ledger)} -->`;
+	} catch {
+		return `<!-- ${FINDINGS_LEDGER_MARKER}:${ledger.rubricVersion} ${encodeGzip(minimalLedger(ledger))} -->`;
+	}
 }
 
 const LEDGER_BLOCK_PATTERN = new RegExp(

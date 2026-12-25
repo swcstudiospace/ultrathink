@@ -58,17 +58,22 @@ public class WikiLanguageNamesTests
     [Fact]
     public void GetTranslationLanguages_ShouldHonourConfiguredLanguages()
     {
+        // Pinned en-AU deployment: configured non-en-AU codes are never
+        // queued as translation targets the guard would then rewrite.
         var options = new WikiGeneratorOptions { Languages = "en-au,zh,ja,ko" };
 
-        Assert.Equal(new[] { "zh", "ja", "ko" }, options.GetTranslationLanguages("en-au"));
-        Assert.Equal(new[] { "en-au", "zh", "ja", "ko" }, options.GetTranslationLanguages("en"));
-        Assert.Equal(new[] { "en-au", "ja", "ko" }, options.GetTranslationLanguages("zh"));
+        Assert.Empty(options.GetTranslationLanguages("en-au"));
+        Assert.Empty(options.GetTranslationLanguages("en"));
+        Assert.Equal(new[] { "en-au" }, options.GetTranslationLanguages("zh"));
         var configured = new WikiGeneratorOptions { Languages = "zh,ja" };
-        Assert.Equal(new[] { "ja" }, configured.GetTranslationLanguages("zh"));
-        Assert.Equal(new[] { "zh", "ja" }, configured.GetTranslationLanguages("en-au"));
-        // Legacy client codes normalise instead of breaking creation.
-        Assert.Equal("en-au", WikiLanguageNames.GuardLanguageCode("zh"));
+        Assert.Equal(new[] { "en-au" }, configured.GetTranslationLanguages("zh"));
+        Assert.Empty(configured.GetTranslationLanguages("en-au"));
+        // Explicit non-en-AU choices are rejected, not rewritten; absent
+        // and previously-default English codes normalise to en-AU.
+        Assert.Throws<UnsupportedWikiLanguageException>(() => WikiLanguageNames.GuardLanguageCode("zh"));
+        Assert.Throws<UnsupportedWikiLanguageException>(() => WikiLanguageNames.GuardLanguageCode("fr"));
         Assert.Equal("en-au", WikiLanguageNames.GuardLanguageCode("en"));
+        Assert.Equal("en-au", WikiLanguageNames.GuardLanguageCode("en-AU"));
         Assert.Equal("en-au", WikiLanguageNames.GuardLanguageCode(null));
         var ex = Assert.Throws<UnsupportedWikiLanguageException>(() => WikiLanguageNames.GuardLanguageCode("not a language!"));
         Assert.Equal("languageCode", ex.ParamName);

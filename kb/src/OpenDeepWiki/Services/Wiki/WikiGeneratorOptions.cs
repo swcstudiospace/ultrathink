@@ -216,22 +216,28 @@ public class WikiGeneratorOptions
         // must take effect rather than being silently discarded. Targets
         // are the configured codes excluding the primary, normalised and
         // de-duplicated in configured order.
-        var normalizedPrimary = WikiLanguageNames.Normalize(primaryLanguage);
+        string guardedPrimary;
+        try { guardedPrimary = WikiLanguageNames.GuardLanguageCode(primaryLanguage); }
+        catch (UnsupportedWikiLanguageException) { guardedPrimary = WikiLanguageNames.Normalize(primaryLanguage); }
+        // Only targets the guard accepts may be queued: a configured
+        // non-en-AU code (e.g. WIKI_LANGUAGES=zh) must not queue a task
+        // for a variant this pinned deployment can never mint.
         var configured = (Languages ?? string.Empty)
             .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-            .Select(WikiLanguageNames.Normalize)
-            .Where(c => c.Length > 0)
+            .Select(c => { try { return WikiLanguageNames.GuardLanguageCode(c); } catch (UnsupportedWikiLanguageException) { return null; } })
+            .Where(c => c != null)
+            .Select(c => c!)
             .Distinct(StringComparer.Ordinal)
             .ToList();
         if (configured.Count == 0)
         {
-            return string.Equals(normalizedPrimary, WikiLanguageNames.DefaultLanguageCode, StringComparison.Ordinal)
+            return string.Equals(guardedPrimary, WikiLanguageNames.DefaultLanguageCode, StringComparison.Ordinal)
                 ? new List<string>()
                 : new List<string> { WikiLanguageNames.DefaultLanguageCode };
         }
 
         return configured
-            .Where(c => !string.Equals(c, normalizedPrimary, StringComparison.Ordinal))
+            .Where(c => !string.Equals(c, guardedPrimary, StringComparison.Ordinal))
             .ToList();
     }
 

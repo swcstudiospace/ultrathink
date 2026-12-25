@@ -196,13 +196,17 @@ describe("naming a note cannot hide a different problem", () => {
 		expect(ledger.findings).toHaveLength(2);
 	});
 
-	test("a closed security note is dropped only when the wording is identical", () => {
+	test("a closed security note is decided again even when the wording is identical", () => {
 		const ledger = withNote({ kind: "security" });
 		waive(ledger);
 		const same = reconcileRound(ledger, [raw({ kind: "security" })], { round: 2, headSha: A });
-		expect(same.repeats).toHaveLength(1);
-		reconcileRound(ledger, [raw({ ...reworded, kind: "security" })], { round: 3, headSha: A });
+		expect(same.repeats).toHaveLength(0);
 		expect(ledger.findings).toHaveLength(2);
+		const blocker = withNote({ severity: "blocker" });
+		waive(blocker);
+		const again = reconcileRound(blocker, [raw({ severity: "blocker" })], { round: 2, headSha: A });
+		expect(again.repeats).toHaveLength(0);
+		expect(blocker.findings).toHaveLength(2);
 	});
 
 	test("naming an open note does not fold in a problem far from it", () => {
@@ -220,7 +224,8 @@ describe("naming a note cannot hide a different problem", () => {
 
 describe("old notes close only on evidence", () => {
 	const claim = { id: "F-1", path: "src/a.ts", line: FIX };
-	const minorNote = () => withNote({ severity: "minor" });
+	const minorNote = () =>
+		withNote({ severity: "minor", body: "items.length is never checked for the empty list." });
 
 	test("silence alone closes nothing", () => {
 		const ledger = withNote();
@@ -305,6 +310,48 @@ describe("ledger size", () => {
 
 	test("a small ledger keeps the form older drivers read", () => {
 		expect(ledgerCommentBlock(withNote())).not.toContain("gz:");
+	});
+
+	test("an oversized ledger never throws and keeps every id within budget", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(
+			ledger,
+			Array.from({ length: 400 }, (_, i) =>
+				raw({ body: `Note ${i}: ${"detail ".repeat(400)}`, line: undefined }),
+			),
+			{ round: 1, headSha: A },
+		);
+		for (const f of ledger.findings) f.title = "x".repeat(5_000);
+		const block = ledgerCommentBlock(ledger);
+		expect(block.length).toBeLessThan(45_000);
+		expect(parseLedgerFromComment(block)?.findings.map((f) => f.id)).toEqual(
+			ledger.findings.map((f) => f.id),
+		);
+	});
+
+	test("a claim whose only shared code is one identifier or a string literal is refused", () => {
+		const ledger = minorNote();
+		const added = new Map([
+			["src/a.ts", new Set(['const label = "items length empty list";', "const itemsCopy = items;"])],
+		]);
+		const sinceExtra = {
+			changedSince: () => changedRangesFromDiff(DIFF),
+			addedSince: () => added,
+		};
+		reconcileRound(ledger, [], {
+			round: 2,
+			headSha: B,
+			...sinceExtra,
+			resolved: [{ id: "F-1", path: "src/a.ts", line: 'const label = "items length empty list";' }],
+		});
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+		reconcileRound(ledger, [], {
+			round: 2,
+			headSha: B,
+			...sinceExtra,
+			resolved: [{ id: "F-1", path: "src/a.ts", line: "const itemsCopy = items;" }],
+		});
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
 	});
 });
 
