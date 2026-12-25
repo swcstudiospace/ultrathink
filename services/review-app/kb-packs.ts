@@ -50,6 +50,7 @@
  * delivery as scanned-without-acting, so deploying this service never
  * replays history.
  */
+import { gunzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import { createAppJwt, createTokenBroker, type TokenBroker } from "./app-auth.ts";
 import type { ReviewAppConfig } from "./config.ts";
@@ -256,7 +257,13 @@ export function parseLedgerFindings(body: string): LedgerFindingLite[] | undefin
 	if (!encoded) return undefined;
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(Buffer.from(encoded, "base64").toString("utf8"));
+		// Large ledgers are stored gzipped (src/ship/findings.ts).
+		const bytes = encoded.startsWith("gz:")
+			? gunzipSync(Buffer.from(encoded.slice(3), "base64"), {
+					maxOutputLength: 32 * 1024 * 1024,
+				})
+			: Buffer.from(encoded, "base64");
+		parsed = JSON.parse(bytes.toString("utf8"));
 	} catch {
 		return undefined;
 	}
