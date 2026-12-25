@@ -3,7 +3,7 @@
 /**
  * Scorecard (E8 proof): computes workbook / gate / startup / makespan
  * numbers FROM RECORDED DATA ONLY, replay records
- * (`RunReplayRecord`, background-host.ts), audit/compilation records
+ * (`RunReplayRecord`, below), audit/compilation records
  * (`AttemptPlan` deltas, `GateResult`s, `StartupEntry`s), and recorded
  * actual makespans. Every metric carries its `method` (the exact
  * formula over the records) and, when the records cannot support a
@@ -13,10 +13,24 @@
  * Pure: no I/O, no clocks. Inputs are caller-supplied records; this
  * module only counts and divides.
  */
-import type { RunReplayRecord } from "../../src/pstack/background-host.ts";
 import type { GateResult } from "../../src/pstack/gate-intake.ts";
 import type { StartupEntry } from "../../src/pstack/startup.ts";
 import type { AttemptPlan } from "../../src/workflow/phase-loop.ts";
+
+/** The recorded replay data of one run; `workbookStates` and `compiledGraph` are optional. */
+interface RunReplayRecord {
+	runId: string;
+	recordedOutcome: string | null;
+	workbookStates?: ReadonlyArray<{
+		workbookDigest: string;
+		stepStates: Readonly<Record<string, string>>;
+	}>;
+	compiledGraph?: {
+		digest: string;
+		waves: ReadonlyArray<ReadonlyArray<string>>;
+		makespan: number;
+	};
+}
 
 /** One recorded actual makespan paired with the compilation's prediction. */
 interface MakespanRecord {
