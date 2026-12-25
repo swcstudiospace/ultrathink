@@ -1,0 +1,9 @@
+{
+	"id": "11111111-2222-3333-4444-555555555555",
+	"name": "Todo",
+	"group": "unstarted",
+	"color": "#3B82F6",
+	"sequence": 20000,
+	"external_id": "ut:state:unstarted:todo",
+	"external_source": "ultrathink"
+}

@@ -1,0 +1,7 @@
+{
+	"id": "12345678-90ab-cdef-1234-567890abcdef",
+	"name": "claude-ultrathink v1.42",
+	"identifier": "UT142",
+	"external_id": "ut:ms:claude-ultrathink:v1.42",
+	"external_source": "ultrathink"
+}

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { LinearConfig, NotionConfig, TrackConfig } from "../config.ts";
+import type { LinearConfig, NotionConfig, PlaneConfig, TrackConfig } from "../config.ts";
 import { MAX_TIMER_MS, nonEmpty } from "./fields.ts";
 
 export function mergeNotion(
@@ -19,6 +19,18 @@ export function mergeLinear(
 ): LinearConfig {
 	if (!linear) return defaults;
 	return { team: nonEmpty(linear.team, defaults.team) };
+}
+
+export function mergePlane(
+	plane: Record<string, unknown> | undefined,
+	defaults: PlaneConfig,
+): PlaneConfig {
+	if (!plane) return defaults;
+	const baseUrl = nonEmpty(plane.baseUrl, defaults.baseUrl ?? "");
+	return {
+		workspace: nonEmpty(plane.workspace, defaults.workspace),
+		...(baseUrl ? { baseUrl } : {}),
+	};
 }
 
 export function mergeTrack(

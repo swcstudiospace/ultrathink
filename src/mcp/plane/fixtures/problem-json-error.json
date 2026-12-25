@@ -1,0 +1,7 @@
+{
+	"type": "https://plane.so/problems/validation-error",
+	"title": "Validation error",
+	"status": 400,
+	"detail": "identifier is already in use in this workspace",
+	"code": "identifier_taken"
+}

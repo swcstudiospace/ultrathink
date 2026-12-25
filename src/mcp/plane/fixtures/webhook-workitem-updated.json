@@ -1,0 +1,17 @@
+{
+	"event_id": "evt-0001",
+	"delivery_id": "dlv-0001-attempt-1",
+	"version": "v2",
+	"event": "workitem.updated",
+	"entity_type": "workitem",
+	"entity_id": "9d8c7b6a-5f4e-4d3c-2b1a-0f9e8d7c6b5a",
+	"data": {
+		"id": "9d8c7b6a-5f4e-4d3c-2b1a-0f9e8d7c6b5a",
+		"external_id": "ut:graph:g-abc",
+		"external_source": "ultrathink",
+		"state_group": "started"
+	},
+	"previous_attributes": {
+		"state_group": "unstarted"
+	}
+}

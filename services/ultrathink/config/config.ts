@@ -44,6 +44,11 @@ export interface UltrathinkConfig {
 	dailyTokenCeiling: number;
 	planningModel: string;
 	connectorKey: string | undefined;
+	/**
+	 * Plane webhook signing secret (PLANE_WEBHOOK_SECRET); absent means the hosted
+	 * `/plane/webhooks` receiver is not mounted. Never echoed in errors.
+	 */
+	planeWebhookSecret?: string;
 	allowedOrigins: string[];
 	oauthRedirectOrigins: string[];
 	serverPlanning: boolean;
@@ -749,6 +754,9 @@ export function loadConfig(
 		),
 		planningModel,
 		connectorKey: collect(problems, undefined, () => readConnectorKey(env)),
+		planeWebhookSecret: collect(problems, undefined, () =>
+			readOptional(env, "PLANE_WEBHOOK_SECRET"),
+		),
 		allowedOrigins: collect(problems, [], () =>
 			readOriginList(env, "ULTRATHINK_ALLOWED_ORIGINS", ["https:", "http:"]),
 		),
