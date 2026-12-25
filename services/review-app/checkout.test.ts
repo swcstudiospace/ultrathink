@@ -85,6 +85,27 @@ describe("prepareCheckout", () => {
 		expect(alive()).toBe(false);
 	});
 
+	test("a helper left behind by a successful git command is killed", async () => {
+		const result = await createGitRunner()(
+			["-c", "alias.leave=!sleep 30 >/dev/null 2>&1 & echo $!", "leave"],
+			{ env: { ...process.env } },
+		);
+		expect(result.exitCode).toBe(0);
+		const pid = Number(result.stdout.trim());
+		expect(pid).toBeGreaterThan(0);
+		const alive = (): boolean => {
+			try {
+				process.kill(pid, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		// The killed orphan stays signalable until init reaps it; only the real clock sees that.
+		for (let i = 0; i < 100 && alive(); i += 1) await Bun.sleep(10);
+		expect(alive()).toBe(false);
+	});
+
 	test("one deadline covers the whole checkout", async () => {
 		const stateDir = mkdtempSync(join(tmpdir(), "review-checkout-"));
 		const runGit: GitRunner = async (_argv, { signal }) => {

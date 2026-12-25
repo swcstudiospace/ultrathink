@@ -82,9 +82,8 @@ export function createGitRunner(timeoutMs: number = GIT_TIMEOUT_MS): GitRunner {
 			settle({ exitCode: null, stdout, stderr: `${stderr}${error.message}` }),
 		);
 		child.on("close", (code) => {
-			// A group member that ignores SIGTERM and holds no pipe outlives git: kill it now,
-			// before settle() drops the pending SIGKILL.
-			if (stopped !== undefined) signalGroup("SIGKILL");
+			// A helper left in the group that holds no pipe outlives git and can keep a mirror lock.
+			signalGroup("SIGKILL");
 			settle(
 				stopped !== undefined
 					? { exitCode: null, stdout, stderr: `${stopped} ${stderr}` }

@@ -462,10 +462,7 @@ export interface ReviewStore {
 			eventKind?: string;
 		},
 	): void;
-	/**
-	 * Moves `awaiting_ci` jobs for a head back to `reviewing` with a fresh retry count;
-	 * returns how many moved.
-	 */
+	/** Moves `awaiting_ci` jobs for a head back to `reviewing`; returns how many moved. */
 	requeueAwaitingCi(headSha: string, now: number): number;
 	/**
 	 * Extends a live lease; false when the job is no longer leased to `owner`. `attempts`, as
@@ -723,8 +720,7 @@ function createStore(db: Database): ReviewStore {
 		"SELECT id FROM review_jobs WHERE head_sha = ? AND state = 'awaiting_ci'",
 	);
 	const requeueAwaitingCiRow = db.query(
-		`UPDATE review_jobs SET state = 'reviewing', attempts = 0, held_until = NULL, updated_at = ?
-		 WHERE id = ? AND state = 'awaiting_ci'`,
+		"UPDATE review_jobs SET state = 'reviewing', updated_at = ? WHERE id = ? AND state = 'awaiting_ci'",
 	);
 	const claimJobRow = db.query(
 		`UPDATE review_jobs SET state = 'leased', lease_owner = ?, lease_expires_at = ?,

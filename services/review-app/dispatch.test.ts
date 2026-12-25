@@ -391,31 +391,6 @@ describe("dispatch lease", () => {
 			return promise;
 		}
 
-		test("a supersede aborts the running worker call", async () => {
-			const { store, service, jobId, calls } = leaseFixture(async (s, _id, _clock, signal) => {
-				const aborted = unanswered(signal);
-				s.enqueueJob(
-					{
-						installationId: 7,
-						repoId: 42,
-						repoFullName: "swcstudiospace/ultrathink",
-						prNumber: 9,
-						headSha: "9999999",
-					},
-					1100,
-					"test",
-				);
-				await aborted;
-			});
-			try {
-				expect(await service.runOnce(1)).toMatchObject({ claimed: 1, published: 0, terminal: 1 });
-				expect(calls).toEqual(["fail:Review superseded"]);
-				expect(store.getJob(jobId)?.state).toBe("superseded");
-			} finally {
-				store.close();
-			}
-		});
-
 		test("a shutdown releases the job without publishing or using up an attempt", async () => {
 			const stopping = new AbortController();
 			const { store, service, jobId, calls } = leaseFixture(async (_s, _id, _clock, signal) => {

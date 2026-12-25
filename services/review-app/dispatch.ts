@@ -12,8 +12,9 @@
  * `fix.committed` audit events, with every model/transport call recorded as `model.invocation`.
  * A publish or transport failure requeues the job, held for a backoff, to a bounded attempt
  * count - check adoption and review markers make the retry idempotent. A running job heartbeats
- * its lease; losing it, or a shutdown, aborts the running git or worker call and stops the job
- * before it publishes or pushes. A shutdown releases the job for the next process, and a pipeline failure completes the check as
+ * its lease; losing it, or a shutdown, aborts a running git command and stops the job before it
+ * publishes or pushes. A running worker call is awaited, since closing its socket would not stop
+ * the worker; only a shutdown abandons it. A shutdown releases the job for the next process, and a pipeline failure completes the check as
  * `action_required` instead of inventing a score. Any breached budget ends the loop in a
  * terminal `fix.handoff` naming the remaining blockers; a breach never merges.
  */
@@ -452,8 +453,7 @@ export function createDispatchService(deps: DispatchDeps): {
 		repoConfig: RepoReviewConfig;
 		serverBudgets: ServerBudgets;
 		at: number;
-		/** Aborted once the lease is lost or the service is stopping. */
-		signal: AbortSignal;
+		shutdown: AbortSignal | undefined;
 		requireLease: () => void;
 		/** `requireLease`, and also refuses to start new work during a shutdown. */
 		requireLive: () => void;
@@ -654,7 +654,7 @@ export function createDispatchService(deps: DispatchDeps): {
 			fix = await dispatchFix({
 				socketPath: deps.config.workerSocketPath,
 				timeoutMs: WORKER_TIMEOUT_MS,
-				signal: args.signal,
+				...(args.shutdown ? { signal: args.shutdown } : {}),
 				request: {
 					version: 1,
 					id: randomUUID(),
@@ -694,7 +694,7 @@ export function createDispatchService(deps: DispatchDeps): {
 			// Transport/model failures decrement the invocation budget too.
 			noteInvocation("fix", false, failureDetail(error));
 			// An aborted call is not a model failure and must never end in a handoff.
-			if (args.signal.aborted) throw error;
+			if (args.shutdown?.aborted) throw error;
 			const breach = budgetBreach({
 				budgets,
 				roundsUsed: history.rounds,
@@ -944,7 +944,7 @@ export function createDispatchService(deps: DispatchDeps): {
 				outcome = await dispatch({
 					socketPath: deps.config.workerSocketPath,
 					timeoutMs: WORKER_TIMEOUT_MS,
-					signal,
+					...(shutdown ? { signal: shutdown } : {}),
 					request: {
 						version: 1,
 						id: randomUUID(),
@@ -1034,7 +1034,7 @@ export function createDispatchService(deps: DispatchDeps): {
 				repoConfig,
 				serverBudgets,
 				at,
-				signal,
+				shutdown,
 				requireLease: () => requireLease(job),
 				requireLive,
 			});
@@ -1051,7 +1051,6 @@ export function createDispatchService(deps: DispatchDeps): {
 			return "published";
 		} catch (error) {
 			const abandonJob = () => abandon(job, scorePublished ? undefined : checkRunId);
-			if (error instanceof LeaseLostError) return abandonJob();
 			// One conditional write both checks the lease and releases the job.
 			const release = (state: JobState, opts: Parameters<ReviewStore["transitionJob"]>[2]) =>
 				deps.store.transitionJobIf(
