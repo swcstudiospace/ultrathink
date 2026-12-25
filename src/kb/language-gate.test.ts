@@ -91,7 +91,11 @@ describe("countCjk ranges", () => {
 	test("counts extension and halfwidth characters", () => {
 		expect(countCjk("\u{2A700}")).toBe(1);
 		expect(countCjk("\u{30000}")).toBe(1);
+		expect(countCjk("\u{31350}")).toBe(1);
+		expect(countCjk("\u{323AF}")).toBe(1);
 		expect(countCjk("\uFF71")).toBe(1);
+		expect(countCjk("\uFF9E")).toBe(1);
+		expect(countCjk("\uFF9F")).toBe(1);
 	});
 });
 
@@ -101,12 +105,23 @@ describe("proseOf edge cases", () => {
 		expect(countCjk(proseOf("a `one\n仓库\ntwo` b"))).toBe(0);
 		expect(countCjk(proseOf("```\n仓库\n````\nplain"))).toBe(0);
 		expect(countCjk(proseOf("```\n仓库\nplain"))).toBe(0);
-		expect(countCjk(proseOf("  - item\n    ```\n    仓库\n    ```\n    plain"))).toBe(0);
+		expect(countCjk(proseOf("  - item\n  ```\n  仓库\n  ```\nplain"))).toBe(0);
+		expect(countCjk(proseOf("   ```\n仓库\n   ```\nplain"))).toBe(0);
 		expect(countCjk(proseOf("~~~text\n仓库 `x`\n~~~"))).toBe(0);
+	});
+	test("fences need <=3-space indent and a closing fence of the opening char", () => {
+		// >=4-space indent is not a fence: following prose still counts.
+		expect(countCjk(proseOf("    ```\n仓库"))).toBe(2);
+		expect(countCjk(proseOf("```\n仓库\n    ```\n```\n仓库"))).toBe(2);
+		// A tilde run does not close a backtick fence (and vice versa).
+		expect(countCjk(proseOf("```\n仓库\n~~~\n```\n仓库"))).toBe(2);
 	});
 	test("unmatched backtick and info-with-backtick fence are not code", () => {
 		expect(countCjk(proseOf("a ` 仓库"))).toBe(2);
 		expect(countCjk(proseOf("```bad`info\n仓库"))).toBe(2);
+		// A longer closing run does not close a shorter opener (exact-run rule).
+		expect(countCjk(proseOf("a `仓库`` b"))).toBe(2);
+		expect(countCjk(proseOf("a ``仓库` b"))).toBe(2);
 	});
 	test("link destinations/titles, autolinks and tags are not prose; bare quotes are", () => {
 		expect(countCjk(proseOf("[Overview](/wiki/仓库/overview.md \"标题仓库\")"))).toBe(0);
@@ -114,6 +129,9 @@ describe("proseOf edge cases", () => {
 		expect(countCjk(proseOf('<!-- 仓库 --><span title="仓库">ok</span>'))).toBe(0);
 		expect(countCjk(proseOf('The "仓库" file'))).toBe(2);
 		expect(countCjk(proseOf("[仓库](/x.md)"))).toBe(2);
+		// Bare <…> spans are prose comparisons, not autolinks.
+		expect(countCjk(proseOf("a <仓库> b"))).toBe(2);
+		expect(countCjk(proseOf("x < 仓库 > y"))).toBe(2);
 	});
 });
 
@@ -127,6 +145,18 @@ describe("parseArgs", () => {
 			root: "store",
 			quarantineDir: "q",
 			json: true,
+		});
+		// Equals form accepts a value starting with "--"; "--" ends options.
+		expect(parseArgs(["store", "--quarantine=--foo"])).toEqual({
+			root: "store",
+			quarantineDir: "--foo",
+			json: false,
+		});
+		expect(() => parseArgs(["store", "--quarantine="])).toThrow();
+		expect(parseArgs(["--", "--weird-store"])).toEqual({
+			root: "--weird-store",
+			quarantineDir: null,
+			json: false,
 		});
 	});
 });

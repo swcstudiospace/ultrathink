@@ -46,13 +46,13 @@ import {
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /**
- * CJK ranges the gate counts: Han incl. Extensions A–I (U+20000–U+2EE5F,
- * U+30000–U+3134F) and compatibility ideographs, Hiragana, Katakana
- * (incl. halfwidth), Hangul syllables and Jamo. The bar is zero, so the
- * ranges err wide rather than narrow.
+ * CJK ranges the gate counts: Han incl. Extensions A–H (U+20000–U+2EE5F,
+ * U+30000–U+323AF) and compatibility ideographs, Hiragana, Katakana
+ * (incl. halfwidth U+FF66–U+FF9F), Hangul syllables and Jamo. The bar is
+ * zero, so the ranges err wide rather than narrow.
  */
 export const CJK_PATTERN =
-	/[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFF66-\uFF9D\uAC00-\uD7AF\u1100-\u11FF\uA960-\uA97F\uD7B0-\uD7FB\u{20000}-\u{2A6DF}\u{2A700}-\u{2EE5F}\u{2F800}-\u{2FA1F}\u{30000}-\u{3134F}]/gu;
+	/[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFF66-\uFF9F\uAC00-\uD7AF\u1100-\u11FF\uA960-\uA97F\uD7B0-\uD7FF\u{20000}-\u{2A6DF}\u{2A700}-\u{2EE5F}\u{2F800}-\u{2FA1F}\u{30000}-\u{323AF}]/gu;
 
 export function countCjk(text: string): number {
 	CJK_PATTERN.lastIndex = 0;
@@ -67,18 +67,23 @@ export function countCjk(text: string): number {
  * prose the language bar applies to; the removed spans are exactly where
  * verbatim quoted identifiers and literal strings live (the Q3 exemption).
  */
-/** Drop fenced code blocks line by line (CommonMark fence rules, lenient indent). */
+/**
+ * Drop fenced code blocks line by line. CommonMark allows at most 3 spaces
+ * of indent (a leading tab counts as one indent step); deeper indent is an
+ * indented code block / list content, not a fence, so it must not open or
+ * close one. A closing fence must use the opening fence's character.
+ */
 function stripFencedBlocks(markdown: string): string {
 	const kept: string[] = [];
 	let fenceChar = "";
 	let fenceLen = 0;
 	for (const line of markdown.split("\n")) {
 		if (fenceChar) {
-			const close = line.match(/^\s*(`{3,}|~{3,})[ \t]*\r?$/);
-			if (close?.[1]?.startsWith(fenceChar) && close[1].length >= fenceLen) fenceChar = "";
+			const close = line.match(/^(?: {0,3}|\t)(`{3,}|~{3,})[ \t]*\r?$/);
+			if (close?.[1]?.[0] === fenceChar && (close[1]?.length ?? 0) >= fenceLen) fenceChar = "";
 			continue;
 		}
-		const open = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+		const open = line.match(/^(?: {0,3}|\t)(`{3,}|~{3,})(.*)$/);
 		const run = open?.[1] ?? "";
 		const info = open?.[2] ?? "";
 		// A backtick fence's info string may not contain backticks (nor a
@@ -93,7 +98,11 @@ function stripFencedBlocks(markdown: string): string {
 	return kept.join("\n");
 }
 
-/** Drop inline code spans: a run of N backticks closes only on a run of exactly N. */
+/**
+ * Drop inline code spans: a run of N backticks closes only on a run of
+ * exactly N (CommonMark). A longer run does not close the span — its extra
+ * backticks stay inside the would-be span — so an unmatched opener is prose.
+ */
 function stripInlineCode(text: string): string {
 	let out = "";
 	let i = 0;
@@ -140,7 +149,9 @@ export function proseOf(markdown: string): string {
 			"$1)",
 		)
 		.replace(/<\/?[A-Za-z][^>\n]*>/g, " ")
-		.replace(/<[^>\s]+>/g, " ");
+		// CommonMark autolinks are <scheme:...> or <email>; a bare <…> span
+		// (e.g. a CJK comparison in prose) is prose, not an autolink.
+		.replace(/<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^>\s]*|[^>\s]+@[^>\s]+\.[^>\s]+)>/g, " ");
 	return text;
 }
 
@@ -255,6 +266,17 @@ export function quarantinePages(
 	const moved: string[] = [];
 	const rootAbs = resolve(root);
 	const quarantineAbs = resolve(quarantineDir);
+	// Create the quarantine root before any realpath check so those checks
+	// never race a not-yet-created (or just-created) destination tree.
+	if (failing.length > 0) {
+		try {
+			mkdirSync(quarantineAbs, { recursive: true });
+		} catch (err) {
+			for (const page of failing)
+				onError?.(page.path, err instanceof Error ? err : new Error(String(err)));
+			return moved;
+		}
+	}
 	for (const page of failing) {
 		try {
 			const from = resolveUnder(rootAbs, page.path);
@@ -266,6 +288,15 @@ export function quarantinePages(
 			if (!isUnder(realpathSync(from), realpathSync(rootAbs)))
 				throw new Error(`page path escapes store root: ${page.path}`);
 			mkdirSync(dirname(to), { recursive: true });
+			if (!isUnder(realpathSync(dirname(to)), realpathSync(quarantineAbs)))
+				throw new Error(`quarantine path escapes quarantine dir: ${page.path}`);
+			// Re-validate immediately before the move: narrows the window in
+			// which a planted symlink component could redirect the move.
+			const statAgain = lstatSync(from);
+			if (statAgain.isSymbolicLink() || !statAgain.isFile())
+				throw new Error(`refusing to quarantine non-regular file: ${page.path}`);
+			if (!isUnder(realpathSync(from), realpathSync(rootAbs)))
+				throw new Error(`page path escapes store root: ${page.path}`);
 			if (!isUnder(realpathSync(dirname(to)), realpathSync(quarantineAbs)))
 				throw new Error(`quarantine path escapes quarantine dir: ${page.path}`);
 			moveNoOverwrite(from, to);
@@ -282,17 +313,26 @@ export function parseArgs(argv: string[]): {
 	quarantineDir: string | null;
 	json: boolean;
 } {
-	const usage = "usage: language-gate <store-dir> [--quarantine <dir>] [--json]";
+	const usage = "usage: language-gate <store-dir> [--quarantine <dir>|--quarantine=<dir>] [--json]";
 	const positional: string[] = [];
 	let quarantineDir: string | null = null;
 	let json = false;
+	let endOfOptions = false;
 	for (let i = 0; i < argv.length; i += 1) {
 		const arg = argv[i] ?? "";
-		if (arg === "--quarantine") {
+		if (endOfOptions) positional.push(arg);
+		else if (arg === "--") endOfOptions = true;
+		else if (arg === "--quarantine") {
 			const next = argv[i + 1];
 			if (!next || next.startsWith("--")) throw new Error(`--quarantine requires a directory (${usage})`);
 			quarantineDir = next;
 			i += 1;
+		} else if (arg.startsWith("--quarantine=")) {
+			// Equals form also accepts values starting with "--" (e.g. a
+			// relative dir named --foo), which the space form cannot.
+			const value = arg.slice("--quarantine=".length);
+			if (!value) throw new Error(`--quarantine requires a directory (${usage})`);
+			quarantineDir = value;
 		} else if (arg === "--json") json = true;
 		else if (arg.startsWith("--")) throw new Error(`unknown option ${arg} (${usage})`);
 		else positional.push(arg);
