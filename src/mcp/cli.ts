@@ -14,6 +14,7 @@ import { type LockOptions, withFileLock, writeFileAtomic } from "../claude/atomi
 import { CLI_LOCK, degradedNodeIds, readControl, trackingCheckpoint } from "../claude/state.ts";
 import type { SessionRecord } from "../claude/state.ts";
 import { createGatewayTracker, type Tracker } from "../track/gateway.ts";
+import { primaryRefs } from "../track/provider.ts";
 import { formatTrackingTodos, injectTrackingXml } from "../track/render.ts";
 import { createMcpClient, loginHint } from "./client.ts";
 import {
@@ -353,7 +354,7 @@ async function trackComplete(args: string[], seams: CliSeams): Promise<number> {
 	const tracker = (seams.tracker ?? createGatewayTracker)(config);
 	if (!tracker) {
 		err(
-			`ultrathink-mcp: tracking not configured: set linear.team and/or notion.dataSourceUrl in ${userConfigPath()} (or run: ultrathink-mcp notion init --parent <page>)`,
+			`ultrathink-mcp: tracking not configured: set linear.team, notion.dataSourceUrl and/or plane.workspace in ${userConfigPath()} (or run: ultrathink-mcp notion init --parent <page>)`,
 		);
 		return 0;
 	}
@@ -399,8 +400,9 @@ async function trackComplete(args: string[], seams: CliSeams): Promise<number> {
 			);
 		return 1;
 	}
+	const primary = primaryRefs(tracking);
 	out(
-		`tracking ${tracking.status} · ${Object.keys(tracking.linear.nodes).length} issues · ${Object.keys(tracking.linear.steps).length} sub-issues · graph ${tracking.graphId}`,
+		`tracking ${tracking.status} · ${Object.keys(primary.nodes).length} issues · ${Object.keys(primary.steps).length} sub-issues · graph ${tracking.graphId}`,
 	);
 	for (const error of tracking.errors) out(`! ${error}`);
 	out("");

@@ -1,11 +1,12 @@
-# Tracking: Linear and Notion
+# Tracking: Linear, Notion and Plane
 
-ultrathink can record every plan as rows in Linear, in Notion, or in both. Tracking is off until you configure a provider: with `notion.dataSourceUrl` and `linear.team` both unset (the default), no rows are created and neither service is contacted.
+ultrathink can record every plan as rows in Linear, Notion and Plane, in any combination. Tracking is off until you configure a provider: with `notion.dataSourceUrl`, `linear.team` and `plane.workspace` all unset (the default), no rows are created and none of them is contacted.
 
-Step-by-step setup lives in the task guides: [Set up Notion](how-to/set-up-notion.md), [Set up Linear](how-to/set-up-linear.md) and [Register the MCP gateway](how-to/register-mcp-gateway.md). This page is the reference for what they set up.
+Step-by-step setup lives in the task guides: [Set up Notion](how-to/set-up-notion.md), [Set up Linear](how-to/set-up-linear.md), [Set up Plane](how-to/set-up-plane.md) and [Register the MCP gateway](how-to/register-mcp-gateway.md). This page is the reference for what they set up.
 
 - [What gets created](#what-gets-created)
 - [When rows are created](#when-rows-are-created)
+- [Closing a Sub Issue](#closing-a-sub-issue)
 - [The MCP gateway and credential store](#the-mcp-gateway-and-credential-store)
 - [Setting up Notion](#setting-up-notion)
 - [Setting up Linear](#setting-up-linear)
@@ -51,6 +52,15 @@ ultrathink fetches the database schema first and writes only the properties the 
 
 That adoption by Graph ID happens only when `track complete` re-runs on a session record that already has `tracking` refs. The first run on a record (always the case on Hermes, where the hook creates no rows) creates every row without looking for existing ones, so a first run interrupted before it records its refs leaves rows that a retry creates again. Delete the duplicates by `Graph ID` if that happens.
 
+**Plane** (when `plane.workspace` is set and a key is stored), in the project of the plan's repository:
+
+| Row | Count | Title | Links |
+|---|---|---|---|
+| Issue | one per graph node | `[<node id>] <node title>` | |
+| Sub-issue | one per rationale step | `[<node id>] Step <n>: <step summary>` | Parent is the node's issue. |
+
+Each row carries the key `<graph id>/<node id>[/<step>]` as its external id. Plane refuses a second row with a key it already holds and answers with the one it has, so a lost reply, a resend of the same plan or `track complete` never creates a row twice. All requests share the machine's Plane budget (55 a minute by default): a plan of up to about 50 rows goes through at once, a larger one waits for the next minute. Set `track.budgetMs` to put a limit on that wait; `track complete` then writes the rest.
+
 The created links go into the spec's `<ISSUES>` block and into the session record (`tracking`), and the agent gets them as "Linked issues" TODO lines to copy into its TODO list.
 
 A tracking run ends in one of three states: `complete` (every row exists in every configured provider), `partial` (some rows exist) or `failed` (none do). Errors are recorded in the session record and never block the prompt.
@@ -88,9 +98,22 @@ cd <project>
 <clone>/bin/ultrathink-mcp track complete --state <state dir>/sessions/<session-id>.json
 ```
 
-It uses the `notion.dataSourceUrl` and `linear.team` configured now, not the ones in effect when the plan was made, so rows still missing after you change them go to the new database or team.
+It uses the `notion.dataSourceUrl`, `linear.team` and `plane.workspace` configured now, not the ones in effect when the plan was made, so rows still missing after you change them go to the new database, team or project.
 
 See [Configuration](configuration.md#state-directories) for where each host keeps its session records.
+
+## Closing a Sub Issue
+
+On Claude Code the `TodoWrite` hook follows the agent's TODO list. Other hosts report no `TodoWrite` call to ultrathink: there the sync skill closes the Linear and Notion rows, and the agent moves Plane rows with `plane_set_state` when the `ultrathink-plane` server is registered. A TODO belongs to a Sub Issue when it contains the step's id, such as `n1.2`, or its title; the Linked issues lines carry the id.
+
+| The TODO becomes | Linear and Notion | Plane |
+|---|---|---|
+| `in_progress` | nothing | The sub-issue and its issue move to the first `started` column. |
+| `completed` | The Linear sub-issue moves to Done, then the Notion row is set to Done. | The sub-issue moves to the first `completed` column. When it was the last open one, its issue moves too. |
+
+Only the trackers you configured take part. When Linear and Notion are both configured they stay a pair: Notion is not marked Done when Linear failed. Plane is independent of them. A tracker that could not be updated is named in one line to the agent (`HTIL hold: …`); the TODO itself is never blocked. Each step is moved once: the session record keeps what was done (`tracking.moved`). Moves only go forward, so a row that you moved to a later column by hand stays there. `/ultrathink-track off` stops these moves too.
+
+`ultrathink-sync` does not touch Plane.
 
 ## The MCP gateway and credential store
 
@@ -249,7 +272,7 @@ For each provider it adds a server named `notion`, `linear` or `greptile` that r
 | Goal | How |
 |---|---|
 | No rows at all on this host | `/ultrathink-track off` in the agent, or `bin/ultrathink track off`. The planner, `track complete` and the kickoff skill then create nothing. Planning continues. `/ultrathink-track on` turns it back on. |
-| No rows anywhere | Leave `notion.dataSourceUrl` and `linear.team` unset. This is the default. |
+| No rows anywhere | Leave `notion.dataSourceUrl`, `linear.team` and `plane.workspace` unset. This is the default. |
 | No rows for one message | `/ultrathink-quick <message>`, or the `raw:` prefix. |
 | Planner creates no rows, kickoff creates them | `ULTRATHINK_TRACK=0` in the environment, or `"track": { "enabled": false }` in config. The config key has no effect on a host where `/ultrathink-track on` or `off` (or `bin/ultrathink track on`/`off`) has been used: that per-host control setting beats `track.enabled` and stays until you delete `trackEnabled` from `<state dir>/control.json`. `ULTRATHINK_TRACK=0` still works there. |
 
@@ -257,8 +280,8 @@ For each provider it adds a server named `notion`, `linear` or `greptile` that r
 
 | Line | Meaning |
 |---|---|
-| `Tracking: on (Linear/Notion rows)` | The planner creates rows for the configured providers. |
-| `Tracking: on (not configured: set notion.dataSourceUrl / linear.team)` | Nothing is configured, so nothing is created. |
+| `Tracking: on (Linear/Notion rows)` (`Linear/Notion/Plane` with Plane configured) | The planner creates rows for the configured providers. |
+| `Tracking: on (not configured: set notion.dataSourceUrl / linear.team / plane.workspace)` | Nothing is configured, so nothing is created. |
 | `Tracking: kickoff (planner-side row creation off; …)` | Config or `ULTRATHINK_TRACK=0` stopped the planner. Kickoff still creates the rows. |
 | `Tracking: off (Linear/Notion rows)` | `/ultrathink-track off` is in effect for this host. |
 

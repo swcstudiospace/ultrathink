@@ -110,7 +110,7 @@ describe("projects", () => {
 		expect((await mapped.ensureProject("o/tool")).id).toBe(shared.id);
 		expect((await mapped.ensureProject("o/other")).id).toBe(shared.id);
 		expect((await mapped.ensureProject("o/old-name")).id).toBe(main.id);
-		expect(mapped.ensureProject("o/x")).rejects.toThrow('maps o/x to "GONE"');
+		await expect(mapped.ensureProject("o/x")).rejects.toThrow('maps o/x to "GONE"');
 		expect(plane.projects).toHaveLength(2);
 	});
 
@@ -127,12 +127,32 @@ describe("projects", () => {
 		const { plane, service } = bench;
 		await service.ensureProject("o/core");
 		(plane.projects[0] as Record<string, unknown>).archived_at = "2026-12-01";
-		expect(service.ensureProject("o/core")).rejects.toThrow("is archived");
+		await expect(service.ensureProject("o/core")).rejects.toThrow("is archived");
 		expect(plane.projects).toHaveLength(1);
 	});
 });
 
 describe("issues and sub-issues", () => {
+	test("a create answered with another project's work item is refused, never recorded", async () => {
+		const { plane, service } = bench;
+		const project = await service.ensureProject("o/core");
+		plane.fault = (request) =>
+			request.method === "POST" && request.path.includes("work-items")
+				? Response.json(
+						{
+							id: "00000000-0000-4000-8000-000000000001",
+							sequence_id: 1,
+							name: "x",
+							project: "00000000-0000-4000-8000-000000000002",
+						},
+						{ status: 201 },
+					)
+				: undefined;
+		await expect(
+			service.upsert(project, { key: "k1", title: "x", description: "" }),
+		).rejects.toThrow("another project");
+	});
+
 	test("leaving a priority out keeps edits made in Plane; a new priority is written", async () => {
 		const { plane, service } = bench;
 		const project = await service.ensureProject("o/core");
@@ -339,7 +359,7 @@ describe("columns", () => {
 		await service.setColumn(project, "ut-1/n1", "completed");
 		const kept = plane.states.filter((state) => state.group !== "started");
 		plane.states.splice(0, plane.states.length, ...kept);
-		expect(bench.another().service.setColumn(project, "ut-1/n2", "started")).rejects.toThrow(
+		await expect(bench.another().service.setColumn(project, "ut-1/n2", "started")).rejects.toThrow(
 			'no column in the "started" group',
 		);
 	});

@@ -273,6 +273,8 @@ export function recordRefs(
 			const tracking: TrackingRefs = {
 				graphId: plan.graphId,
 				status: "failed",
+				...(previous?.plane ? { plane: previous.plane } : {}),
+				...(previous?.moved ? { moved: previous.moved } : {}),
 				...(previous?.linearTeam ? { linearTeam: previous.linearTeam } : {}),
 				linear: { nodes: { ...previous?.linear.nodes }, steps: { ...previous?.linear.steps } },
 				notion: {

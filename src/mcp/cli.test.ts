@@ -207,12 +207,12 @@ describe("track complete", () => {
 		expect(existsSync(join(stateDir, "sessions", "s1.xml"))).toBe(false);
 	}, 60_000);
 
-	test("no linear.team or notion.dataSourceUrl exits 0 and names the config file and notion init", async () => {
+	test("no linear.team, notion.dataSourceUrl or plane.workspace exits 0 and names the config file and notion init", async () => {
 		const path = session(undefined, undefined);
 		const { code, stderr } = await run("track", "complete", "--state", path);
 		expect(code).toBe(0);
 		expect(stderr).toContain(
-			`ultrathink-mcp: tracking not configured: set linear.team and/or notion.dataSourceUrl in ${join(root, "xdg", "ultrathink", "config.json")}`,
+			`ultrathink-mcp: tracking not configured: set linear.team, notion.dataSourceUrl and/or plane.workspace in ${join(root, "xdg", "ultrathink", "config.json")}`,
 		);
 		expect(stderr).toContain("ultrathink-mcp notion init --parent <page>");
 		expect(readFileSync(path, "utf8")).toBe(JSON.stringify(record));

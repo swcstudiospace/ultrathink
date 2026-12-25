@@ -31,14 +31,8 @@ import { planningTarget, type SkillInvocation } from "../uplift/skill.ts";
 import { fetchBrief } from "../substrate/brief.ts";
 import type { DecisionsFetch } from "../decisions/client.ts";
 import { clearPlanCarrier, writePlanCarrier } from "./carrier.ts";
-import { createMcpClientIfCredentialed } from "../mcp/client.ts";
-import { storePath as defaultStorePath } from "../mcp/store.ts";
-import {
-	createGatewayTracker,
-	createSubIssueCloser,
-	trackCommand,
-	type Tracker,
-} from "../track/gateway.ts";
+import { createGatewayTracker, trackCommand, type Tracker } from "../track/gateway.ts";
+import { createHostCloseout } from "../track/host-closeout.ts";
 import { detectHost } from "./detect.ts";
 import {
 	type ModelResolution,
@@ -259,41 +253,14 @@ function buildHookDeps(turn: {
 	const log = debugLog(env);
 	// The Sub-Issue closeout writes through the same trackers as the rows: an injected tracker (a test) keeps the
 	// gateway closer off, so a test never opens real credentialed clients.
+	// A caller's own `closeSubIssue` likewise keeps every real tracker move off, starting a step included.
 	const closeoutEnabled =
-		host !== "hermes" && !options.createTracker && trackingEnabled(config, control, env);
-	// One idempotency set for the session: a Sub Issue closes at most once per host process.
-	const closedSubIssues = new Set<string>();
-	const gatewayCloseSubIssue: HookDeps["closeSubIssue"] = closeoutEnabled
-		? async (input) => {
-				const clientDeps = { storePath: defaultStorePath() };
-				const linear = config.linear.team.trim()
-					? createMcpClientIfCredentialed("linear", clientDeps)
-					: undefined;
-				const notion = config.notion.dataSourceUrl.trim()
-					? createMcpClientIfCredentialed("notion", clientDeps)
-					: undefined;
-				try {
-					return await createSubIssueCloser({
-						...(linear ? { linear } : {}),
-						...(notion ? { notion } : {}),
-						closed: closedSubIssues,
-						log,
-					})(input);
-				} finally {
-					try {
-						linear?.close();
-					} catch {
-						// reason: closing a tracker client is cleanup; it must not turn a finished closeout into a failure
-					}
-					try {
-						notion?.close();
-					} catch {
-						// reason: closing a tracker client is cleanup; it must not turn a finished closeout into a failure
-					}
-				}
-			}
-		: undefined;
-	const closeSubIssue = options.closeSubIssue ?? gatewayCloseSubIssue;
+		host !== "hermes" &&
+		!options.createTracker &&
+		!options.closeSubIssue &&
+		trackingEnabled(config, control, env);
+	const closeout = closeoutEnabled ? createHostCloseout(config, { env, log }) : undefined;
+	const closeSubIssue = options.closeSubIssue ?? closeout?.closeSubIssue;
 	return {
 		config,
 		control,
@@ -325,6 +292,7 @@ function buildHookDeps(turn: {
 				: undefined,
 		correlationId: turn.correlationId,
 		...(closeSubIssue ? { closeSubIssue } : {}),
+		...(closeout?.startSubIssue ? { startSubIssue: closeout.startSubIssue } : {}),
 		trackingOff: trackingOff(config, control),
 		trackCommand: trackCommand(),
 		progress: options.progress,

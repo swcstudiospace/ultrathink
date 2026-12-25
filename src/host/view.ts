@@ -26,6 +26,7 @@ import { allocateBranches } from "../think/shape.ts";
 import { isNodeKind, type ThoughtNode } from "../think/types.ts";
 import { isCorrelationId } from "../workflow/correlation.ts";
 import { nodeStepTitles } from "../track/plan.ts";
+import { primaryRefs } from "../track/provider.ts";
 import type { ModelResolution } from "./engine.ts";
 import { isRecord } from "../shared.ts";
 import type { TurnPanels } from "../recall/turn-panels.ts";
@@ -1628,8 +1629,8 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 						status: tracking.status,
 						...(tracking.notion.taskUrl ? { notionTaskUrl: tracking.notion.taskUrl } : {}),
 						errors: [...tracking.errors],
-						issues: Object.keys(tracking.linear.nodes).length,
-						subIssues: Object.keys(tracking.linear.steps).length,
+						issues: Object.keys(primaryRefs(tracking).nodes).length,
+						subIssues: Object.keys(primaryRefs(tracking).steps).length,
 					},
 				}
 			: {}),

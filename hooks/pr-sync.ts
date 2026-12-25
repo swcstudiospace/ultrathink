@@ -23,12 +23,18 @@ import {
 	type ToolResultRecall,
 	type TodoWriteTodo,
 } from "../src/claude/hook.ts";
-import { defaultStateDir, readSession, sessionRecordPath } from "../src/claude/state.ts";
-import { claudeConfigPaths, loadConfig } from "../src/config.ts";
+import {
+	defaultStateDir,
+	readControl,
+	readSession,
+	sessionRecordPath,
+} from "../src/claude/state.ts";
+import { claudeConfigPaths, loadConfig, type UltrathinkConfig } from "../src/config.ts";
 import { GRAPH_ID_PATTERN } from "../src/gateway/types.ts";
 import { detectHost } from "../src/host/detect.ts";
 import { isSubagentEnvelope, parseEnvelope, responseText } from "../src/host/envelope.ts";
 import { installChildReaper } from "../src/resilience/child.ts";
+import type { HostCloseout } from "../src/track/host-closeout.ts";
 import { extractPrFromOutput, isPrCreationTool } from "../src/track/pr-detect.ts";
 
 interface HookInput {
@@ -92,6 +98,26 @@ async function recallFailure(
 	}
 }
 
+/** Longest the tracker moves of one todo event may take; the hook's own limit is 30 s. */
+const TRACKER_DEADLINE_MS = 20_000;
+
+/**
+ * The tracker moves a todo event makes, in the trackers the user configured. None when tracking is off. Loaded only here:
+ * this hook also runs after every shell command, which never needs them. Which trackers, and where their keys are sent,
+ * come from the user's own config files only: a repository's `.claude/ultrathink.json` cannot set them (mergeConfig).
+ */
+async function todoTrackers(
+	config: UltrathinkConfig,
+	stateDir: string,
+): Promise<Partial<HostCloseout>> {
+	const [{ trackingOff }, { createHostCloseout }] = await Promise.all([
+		import("../src/uplift/commands.ts"),
+		import("../src/track/host-closeout.ts"),
+	]);
+	if (trackingOff(config, readControl(stateDir))) return {};
+	return createHostCloseout(config, { signal: AbortSignal.timeout(TRACKER_DEADLINE_MS) });
+}
+
 /**
  * The phase-boundary trigger (SPE-34394) for a `TodoWrite` tool result: the skills its status transitions recall,
  * or undefined when this result is not a successful `TodoWrite`. Off under ULTRATHINK_UPLIFT=0. Fail-open, like
@@ -105,10 +131,12 @@ async function recallTodos(
 	if (input.tool_name !== "TodoWrite") return undefined;
 	const cwd = input.cwd?.trim() || process.cwd();
 	try {
+		const config = loadConfig(claudeConfigPaths(cwd));
 		return await runTodoWriteRecall(input, {
-			config: loadConfig(claudeConfigPaths(cwd)),
+			config,
 			stateDir,
 			surface: detectHost(),
+			...(await todoTrackers(config, stateDir)),
 		});
 	} catch {
 		// reason: fail-open: a recall failure never costs the PR notice or the tool call

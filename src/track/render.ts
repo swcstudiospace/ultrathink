@@ -6,12 +6,13 @@
  */
 import { clip, FIELD_CAPS } from "../resilience/limits.ts";
 import { stepKey } from "./create.ts";
+import { primaryRefs } from "./provider.ts";
 import type { IssueRef, SubIssueRow, TrackingRefs, TrackPlan } from "./types.ts";
 import { escapeXml } from "../uplift/xml.ts";
 
 const NODE_TAG_RE = /<NODE\b([^>]*?)(\s*\/?)>/g;
 const ID_ATTR_RE = /\sid="([^"]*)"/;
-const TRACK_ATTR_RE = /\s(?:issue|issueUrl|notionUrl)="[^"]*"/g;
+const TRACK_ATTR_RE = /\s(?:issue|issueUrl|notionUrl|planeUrl)="[^"]*"/g;
 const ISSUES_BLOCK_RE = /\n?[ \t]*<ISSUES graphId="[^"]*"[\s\S]*?<\/ISSUES>/g;
 const GRAPH_CLOSE = "</GRAPH_OF_THOUGHT>";
 
@@ -25,9 +26,22 @@ function attr(name: string, value: string | undefined): string {
 	return value ? ` ${name}="${escapeXml(value)}"` : "";
 }
 
-function linkAttrs(ref: IssueRef | undefined, notionUrl: string | undefined): string {
+function linkAttrs(
+	ref: IssueRef | undefined,
+	notionUrl: string | undefined,
+	planeUrl: string | undefined,
+): string {
 	const pending = !ref && !notionUrl ? ' status="pending"' : "";
-	return `${pending}${attr("identifier", ref?.identifier)}${attr("url", ref?.url)}${attr("notionUrl", notionUrl)}`;
+	return `${pending}${attr("identifier", ref?.identifier)}${attr("url", ref?.url)}${attr("notionUrl", notionUrl)}${attr("planeUrl", planeUrl)}`;
+}
+
+/** The Plane link of a row that is already shown by its Linear issue; undefined when Plane's is the one shown. */
+function planeUrlBeside(
+	tracking: TrackingRefs,
+	part: "nodes" | "steps",
+	key: string,
+): string | undefined {
+	return tracking.linear[part][key] ? tracking.plane?.[part][key]?.url : undefined;
 }
 
 function stepsOf(plan: TrackPlan, nodeId: string): SubIssueRow[] {
@@ -36,17 +50,18 @@ function stepsOf(plan: TrackPlan, nodeId: string): SubIssueRow[] {
 
 function issuesBlock(plan: TrackPlan, tracking: TrackingRefs): string {
 	const lines = [
-		`<ISSUES graphId="${escapeXml(tracking.graphId)}" status="${escapeXml(tracking.status)}"${attr("notionTaskUrl", tracking.notion.taskUrl)}>`,
+		`<ISSUES graphId="${escapeXml(tracking.graphId)}" status="${escapeXml(tracking.status)}"${attr("notionTaskUrl", tracking.notion.taskUrl)}${attr("planeProjectUrl", tracking.plane?.project?.url)}>`,
 	];
+	const primary = primaryRefs(tracking);
 	for (const issue of plan.issues) {
-		const ref = tracking.linear.nodes[issue.nodeId];
+		const ref = primary.nodes[issue.nodeId];
 		lines.push(
-			`\t<ISSUE node="${escapeXml(issue.nodeId)}"${linkAttrs(ref, tracking.notion.nodes[issue.nodeId])}>${escapeXml(issue.item)}`,
+			`\t<ISSUE node="${escapeXml(issue.nodeId)}"${linkAttrs(ref, tracking.notion.nodes[issue.nodeId], planeUrlBeside(tracking, "nodes", issue.nodeId))}>${escapeXml(issue.item)}`,
 		);
 		for (const sub of stepsOf(plan, issue.nodeId)) {
 			const key = stepKey(sub.nodeId, sub.step);
 			lines.push(
-				`\t\t<SUBISSUE step="${sub.step}"${linkAttrs(tracking.linear.steps[key], tracking.notion.steps[key])}>${escapeXml(stripNodePrefix(sub.item, sub.nodeId))}</SUBISSUE>`,
+				`\t\t<SUBISSUE step="${sub.step}"${linkAttrs(primary.steps[key], tracking.notion.steps[key], planeUrlBeside(tracking, "steps", key))}>${escapeXml(stripNodePrefix(sub.item, sub.nodeId))}</SUBISSUE>`,
 			);
 		}
 		lines.push("\t</ISSUE>");
@@ -62,6 +77,7 @@ function issuesBlock(plan: TrackPlan, tracking: TrackingRefs): string {
 export function injectTrackingXml(xml: string, plan: TrackPlan, tracking: TrackingRefs): string {
 	const stripped = xml.replace(ISSUES_BLOCK_RE, "");
 	const block = issuesBlock(plan, tracking);
+	const primary = primaryRefs(tracking);
 	const graphEnd = stripped.lastIndexOf(GRAPH_CLOSE);
 	if (graphEnd >= 0) {
 		// Only the real graph (the last one) is rewritten; user text copied into ORIGINAL stays verbatim.
@@ -73,9 +89,9 @@ export function injectTrackingXml(xml: string, plan: TrackPlan, tracking: Tracki
 			.replace(NODE_TAG_RE, (whole, attrs: string, close: string) => {
 				const id = ID_ATTR_RE.exec(attrs)?.[1];
 				if (id === undefined) return whole;
-				const ref = tracking.linear.nodes[id];
+				const ref = primary.nodes[id];
 				const notionUrl = tracking.notion.nodes[id];
-				const extra = `${attr("issue", ref?.identifier)}${attr("issueUrl", ref?.url)}${attr("notionUrl", notionUrl)}`;
+				const extra = `${attr("issue", ref?.identifier)}${attr("issueUrl", ref?.url)}${attr("notionUrl", notionUrl)}${attr("planeUrl", planeUrlBeside(tracking, "nodes", id))}`;
 				return `<NODE${attrs.replace(TRACK_ATTR_RE, "")}${extra}${close}>`;
 			});
 		return `${stripped.slice(0, start)}${graph}\n${block}${stripped.slice(at)}`;
@@ -111,6 +127,7 @@ function todoLine(
 	ref: IssueRef | undefined,
 	title: string,
 	notionUrl: string | undefined,
+	planeUrl: string | undefined,
 	max: number,
 ): string {
 	// Model-controlled text on one line, capped: a newline in it would open a heading or a fake checklist item.
@@ -120,20 +137,23 @@ function todoLine(
 	const link = ref
 		? `[${ref.identifier.replace(/[\\[\]]/g, "\\$&")}](${ref.url.replace(/[\s()\\<>]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`)})`
 		: "(pending)";
-	return `${indent}- [ ] ${id} · ${link} · ${line}${notion}`;
+	const plane = planeUrl ? ` · plane: ${planeUrl}` : "";
+	return `${indent}- [ ] ${id} · ${link} · ${line}${notion}${plane}`;
 }
 
 /** Markdown checklist, one line per node then its indented steps, each carrying its tracker links. */
 export function formatTrackingTodos(plan: TrackPlan, tracking: TrackingRefs): string {
 	const lines: string[] = [];
+	const primary = primaryRefs(tracking);
 	for (const issue of plan.issues) {
 		lines.push(
 			todoLine(
 				"",
 				issue.nodeId,
-				tracking.linear.nodes[issue.nodeId],
+				primary.nodes[issue.nodeId],
 				stripNodePrefix(issue.item, issue.nodeId),
 				tracking.notion.nodes[issue.nodeId],
+				planeUrlBeside(tracking, "nodes", issue.nodeId),
 				FIELD_CAPS.title,
 			),
 		);
@@ -143,9 +163,10 @@ export function formatTrackingTodos(plan: TrackPlan, tracking: TrackingRefs): st
 				todoLine(
 					"  ",
 					key,
-					tracking.linear.steps[key],
+					primary.steps[key],
 					stripNodePrefix(sub.item, sub.nodeId),
 					tracking.notion.steps[key],
+					planeUrlBeside(tracking, "steps", key),
 					FIELD_CAPS.step,
 				),
 			);

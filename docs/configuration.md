@@ -257,7 +257,7 @@ User files only. See [Set up Plane](how-to/set-up-plane.md).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `workspace` | string | `""` | The Plane workspace slug. `""` means Plane is not configured and never contacted. |
+| `workspace` | string | `""` | The Plane workspace slug. With a stored key it turns on the `ultrathink-plane` tools and the tracking of plans in Plane. `""` means Plane is not configured and never contacted. |
 | `baseUrl` | string | `"https://api.plane.so"` | Origin of the Plane API, which receives your API key. Set it for a self-hosted instance. `https`, or `http` for localhost and a tailnet. |
 | `appUrl` | string | `""` | Origin of the web app, for links. `""` uses `https://app.plane.so` for Plane Cloud and `baseUrl` otherwise. |
 | `projects` | object | `{}` | `owner/repo` to a project identifier, a project id or another `owner/repo`. A repository without an entry gets its own project. |

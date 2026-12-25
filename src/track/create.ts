@@ -26,7 +26,15 @@ import {
 } from "../resilience/retry.ts";
 import type { abortableSleep } from "../resilience/sleep.ts";
 import { isAbortError, type TimerPort } from "../shared.ts";
-import type { IssueRef, IssueRow, SubIssueRow, TrackingRefs, TrackPlan } from "./types.ts";
+import type { TrackProvider } from "./provider.ts";
+import type {
+	IssueRef,
+	IssueRow,
+	ProviderRefs,
+	SubIssueRow,
+	TrackingRefs,
+	TrackPlan,
+} from "./types.ts";
 import { isCorrelationId } from "../workflow/correlation.ts";
 import { joinKeyFooter } from "./join-key.ts";
 import { nonEmpty } from "../teach/digest.ts";
@@ -59,6 +67,8 @@ export interface CreateTrackingDeps {
 	substrate?: ToolCaller;
 	/** Surface named on the substrate registration; unset = the substrate server's caller surface. */
 	substrateSurface?: string;
+	/** Trackers beside Linear and Notion, each run as its own branch; every one given counts toward `status`. */
+	providers?: readonly TrackProvider[];
 	/** Linear team; unset = Linear not configured: no Linear calls, and its rows do not count toward `status`. */
 	linearTeam?: string;
 	/** Notion data source uuid, without the `collection://` prefix; unset = Notion not configured, like `linearTeam`. */
@@ -610,7 +620,7 @@ function listEntries(result: unknown): Record<string, unknown>[] {
 }
 
 type IssueEmitter = (
-	provider: Provider,
+	provider: Provider | TrackProvider["id"],
 	nodeId: string,
 	step: number | undefined,
 	ref: { identifier?: string; url: string },
@@ -853,6 +863,15 @@ export async function createTracking(
 		updatedAt: now(),
 	};
 	if (refs.notion.taskUrl === undefined) delete refs.notion.taskUrl;
+	if (existing?.moved) refs.moved = { ...existing.moved };
+	const providers = deps.providers ?? [];
+	if (existing?.plane || providers.some((provider) => provider.id === "plane"))
+		refs.plane = {
+			...(existing?.plane?.project ? { project: existing.plane.project } : {}),
+			nodes: trackingMap(existing?.plane?.nodes),
+			steps: trackingMap(existing?.plane?.steps),
+			...(existing?.plane?.planned ? { planned: { ...existing.plane.planned } } : {}),
+		};
 	// Join-key enforcement (U5): without a graph id no row can carry the join key, so nothing is created.
 	if (!plan.graphId) {
 		refs.errors.push("tracker: plan has no graphId; join key not stamped, no row created");
@@ -894,6 +913,14 @@ export async function createTracking(
 								task: !!refs.notion.taskUrl,
 								nodes: [Object.keys(refs.notion.nodes).length, plan.issues.length],
 								steps: [Object.keys(refs.notion.steps).length, plan.subIssues.length],
+							},
+						}
+					: {}),
+				...(refs.plane && providers.length > 0
+					? {
+							plane: {
+								nodes: [Object.keys(refs.plane.nodes).length, plan.linearIssues.length],
+								steps: [Object.keys(refs.plane.steps).length, plan.linearSubIssues.length],
 							},
 						}
 					: {}),
@@ -1096,7 +1123,23 @@ export async function createTracking(
 					})(),
 				)
 			: undefined;
-		await Promise.all([linearRun, notionRun]);
+		const providerRuns = providers.map((provider) =>
+			settle(
+				provider.create({
+					plan,
+					refs: refs[provider.id] as ProviderRefs,
+					degraded: new Set(deps.degradedNodes ?? []),
+					...(stampCorr(deps) === undefined ? {} : { correlationId: stampCorr(deps) }),
+					signal,
+					onRow: (nodeId, step, ref) => {
+						emitIssue(provider.id, nodeId, step, ref);
+						emit();
+					},
+					fail,
+				}),
+			),
+		);
+		await Promise.all([linearRun, notionRun, ...providerRuns]);
 	} catch (error) {
 		// reason: the failure is recorded through fail() as a tracking error; the run continues to the status below
 		fail(`tracking: ${shortError(error)}`);
@@ -1105,7 +1148,13 @@ export async function createTracking(
 	}
 	if (signal.aborted) fail("tracking: budget exhausted");
 	if (refs.pendingLinks && Object.keys(refs.pendingLinks).length === 0) delete refs.pendingLinks;
-	refs.status = trackingStatus(plan, refs, !!deps.linearTeam, !!deps.notionDataSource);
+	refs.status = trackingStatus(
+		plan,
+		refs,
+		!!deps.linearTeam,
+		!!deps.notionDataSource,
+		providers.map((provider) => refs[provider.id]),
+	);
 	refs.updatedAt = now();
 	await registerWithSubstrate(plan, refs, deps);
 	return refs;
@@ -1169,6 +1218,7 @@ function trackingStatus(
 	refs: TrackingRefs,
 	linearConfigured: boolean,
 	notionConfigured: boolean,
+	others: readonly (ProviderRefs | undefined)[],
 ): TrackingRefs["status"] {
 	const linearDone =
 		!linearConfigured ||
@@ -1180,8 +1230,15 @@ function trackingStatus(
 		(!!refs.notion.taskUrl &&
 			plan.issues.every((row) => refs.notion.nodes[row.nodeId]) &&
 			plan.subIssues.every((row) => refs.notion.steps[stepKey(row.nodeId, row.step)]));
-	if (linearDone && notionDone) return "complete";
+	const othersDone = others.every(
+		(rows) =>
+			rows !== undefined &&
+			plan.linearIssues.every((issue) => rows.nodes[issue.nodeId]) &&
+			plan.linearSubIssues.every((sub) => rows.steps[stepKey(sub.nodeId, sub.step)]),
+	);
+	if (linearDone && notionDone && othersDone) return "complete";
 	const any =
+		others.reduce((sum, rows) => sum + Object.keys(rows?.nodes ?? {}).length, 0) +
 		Object.keys(refs.linear.nodes).length +
 		Object.keys(refs.linear.steps).length +
 		Object.keys(refs.notion.nodes).length +
