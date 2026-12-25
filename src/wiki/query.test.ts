@@ -219,7 +219,7 @@ describe("verdictFor", () => {
 		expect(resolveEndpoint({ OPENWIKI_NATS_HOST: "h", OPENWIKI_NATS_PORT: "" })).toBeNull();
 		expect(resolveEndpoint({ OPENWIKI_NATS_HOST: "h" })?.port).toBe(4222);
 		expect(endpointFromUrl("nats://h")?.port).toBe(4222);
-		expect(sanitizeDetail("a".repeat(199) + "\u{1F600}")).toHaveLength(199);
+		expect(sanitizeDetail(`${"a".repeat(199)}\u{1F600}`)).toHaveLength(199);
 		expect(sanitizeField("example.com.ts/src/a.ts")).toContain("example.com.ts/src/a.ts");
 		expect(sanitizeField("//evil.example/x")).not.toContain("evil.example");
 		expect(sanitizeField("example.com/evil")).not.toContain("example.com");
@@ -357,11 +357,19 @@ describe("sanitizeUntrusted variants", () => {
 		expect("error" in parseQueryArgs(["--repo-dir", "--json", "index"], {})).toBe(true);
 		// Spaced single-dash values for --topic/--repo-dir are mistyped flags
 		// (usage error; use = form), while --caller is a free-form label.
-		expect("error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic", "-foo"], {})).toBe(true);
-		expect("error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic", "-h"], {})).toBe(true);
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic", "-foo"], {})).toBe(
+			true,
+		);
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic", "-h"], {})).toBe(
+			true,
+		);
 		expect("error" in parseQueryArgs(["--repo-dir", "-x", "index"], {})).toBe(true);
-		expect("error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic=-foo"], {})).toBe(false);
-		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--caller", "-x", "index"], {})).toBe(false);
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic=-foo"], {})).toBe(
+			false,
+		);
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--caller", "-x", "index"], {})).toBe(
+			false,
+		);
 		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--json", "--json", "index"], {})).toBe(
 			true,
 		);
@@ -429,7 +437,12 @@ describe("loadWiki", () => {
 		expect(wiki?.verdict).toBe("citable");
 	});
 	test("sanitizeField drops punct-prefixed protocol-relative and trailing-dot hosts", () => {
-		for (const input of [",//evil.example/x", "(//evil.example/x)", "evil.example./x", "evil.example."]) {
+		for (const input of [
+			",//evil.example/x",
+			"(//evil.example/x)",
+			"evil.example./x",
+			"evil.example.",
+		]) {
 			expect(sanitizeField(input)).not.toContain("evil.example");
 		}
 		expect(sanitizeField("example.com.ts/src/a.ts")).toContain("example.com.ts/src/a.ts");

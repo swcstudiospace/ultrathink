@@ -171,7 +171,9 @@ export function parseQueryArgs(
 				spaced.length > 1 &&
 				spaced.startsWith("-")
 			) {
-				return { error: `${flag} needs a value (got ${spaced}; use ${flag}=${spaced} for dash-prefixed values)` };
+				return {
+					error: `${flag} needs a value (got ${spaced}; use ${flag}=${spaced} for dash-prefixed values)`,
+				};
 			}
 			const value = inlineValue ?? argv[++i];
 			if (value === undefined || value === "") return { error: `${flag} needs a value` };
@@ -246,21 +248,36 @@ export function parseQueryArgs(
 // these single-valued keys on every git invocation below, credential.helper=
 // resets any accumulated helpers, and ext transport is never allowed.
 const GIT_SAFE_PREFIX = [
-	"-c", "core.fsmonitor=false",
-	"-c", "core.sshCommand=ssh",
-	"-c", "credential.helper=",
-	"-c", "core.gitProxy=",
-	"-c", "core.askPass=true",
-	"-c", "core.pager=cat",
-	"-c", "core.hooksPath=/dev/null",
-	"-c", "gc.auto=0",
-	"-c", "protocol.ext.allow=never",
-	"-c", "protocol.allow=user",
-	"-c", "log.showSignature=false",
-	"-c", "gpg.program=false",
-	"-c", "gpg.openpgp.program=false",
-	"-c", "gpg.ssh.program=false",
-	"-c", "gpg.x509.program=false",
+	"-c",
+	"core.fsmonitor=false",
+	"-c",
+	"core.sshCommand=ssh",
+	"-c",
+	"credential.helper=",
+	"-c",
+	"core.gitProxy=",
+	"-c",
+	"core.askPass=true",
+	"-c",
+	"core.pager=cat",
+	"-c",
+	"core.hooksPath=/dev/null",
+	"-c",
+	"gc.auto=0",
+	"-c",
+	"protocol.ext.allow=never",
+	"-c",
+	"protocol.allow=user",
+	"-c",
+	"log.showSignature=false",
+	"-c",
+	"gpg.program=false",
+	"-c",
+	"gpg.openpgp.program=false",
+	"-c",
+	"gpg.ssh.program=false",
+	"-c",
+	"gpg.x509.program=false",
 ];
 const GIT_SAFE_ENV = { GIT_ALLOW_PROTOCOL: "https:http:git:ssh:file" };
 
@@ -886,8 +903,24 @@ export function sanitizeField(text: string): string {
 	// a host only when its first segment's FINAL label is a known host TLD,
 	// so dotted paths (example.com.ts/src/a.ts, src/wiki/query.ts) survive.
 	const HOST_TLDS = new Set([
-		"com", "net", "org", "io", "dev", "app", "info", "biz", "xyz", "example", "test",
-		"invalid", "localhost", "local", "gg", "ai", "me", "co",
+		"com",
+		"net",
+		"org",
+		"io",
+		"dev",
+		"app",
+		"info",
+		"biz",
+		"xyz",
+		"example",
+		"test",
+		"invalid",
+		"localhost",
+		"local",
+		"gg",
+		"ai",
+		"me",
+		"co",
 	]);
 	return v
 		.replace(/\s+/g, " ")
@@ -901,7 +934,10 @@ export function sanitizeField(text: string): string {
 			while (labels.length > 0 && labels[labels.length - 1] === "") labels.pop();
 			if (labels.length < 2) return true;
 			const tld = labels[labels.length - 1]!.replace(/[^a-z0-9-].*$/i, "").toLowerCase();
-			return !(HOST_TLDS.has(tld) && labels.every((l) => /^[a-z0-9-]+$/i.test(l.replace(/[^a-z0-9-].*$/i, ""))));
+			return !(
+				HOST_TLDS.has(tld) &&
+				labels.every((l) => /^[a-z0-9-]+$/i.test(l.replace(/[^a-z0-9-].*$/i, "")))
+			);
 		})
 		.join(" ");
 }
