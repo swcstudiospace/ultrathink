@@ -32,6 +32,8 @@ jobs:
         with:
           bazelisk-cache: true
           repository-cache: true
+          # Pull request code runs in this job: restore caches, never save them.
+          cache-save: ${{ github.event_name != 'pull_request' }}
 
       # Fails on a missing or stale MODULE.bazel.lock without rewriting it.
       - name: Check the module lockfile

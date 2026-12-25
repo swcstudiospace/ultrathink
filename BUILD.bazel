@@ -35,7 +35,7 @@ SUBPACKAGES = ["hosts/prime-agent"]
     if package and package not in SUBPACKAGES and not (package + "/").startswith("kb/")
 ]
 
-# The tree the wrapper-first Bun targets run: the files git tracks, minus kb/.
+# The tree the wrapper-first Bun targets run: the committed files, minus kb/.
 # Bazel has no Bun ruleset and rules_js does not consume bun.lock, so the
 # Bun suites are wrapped, not re-platformed — see docs/bazel.md.
 filegroup(
@@ -44,7 +44,7 @@ filegroup(
         f
         for f in glob(
             ["**"],
-            # Not tracked, and large or cyclic to walk.
+            # Never committed, and large or cyclic to walk.
             exclude = [
                 "**/node_modules/**",
                 "bazel-*/**",

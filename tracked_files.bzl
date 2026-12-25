@@ -1,4 +1,4 @@
-"""@tracked_files//:files.bzl: TRACKED, the regular files git tracks here.
+"""@tracked_files//:files.bzl: TRACKED, the regular files committed at HEAD.
 
 The wrapper tests declare only these, so local secrets, stray files and
 symlinks of the source tree never reach their runfiles.
@@ -13,11 +13,11 @@ def _git(rctx, root, args):
 def _tracked_files_impl(rctx):
     root = str(rctx.path(rctx.attr.anchor).dirname)
 
-    # A change to the index (git add, checkout) fetches the list again.
-    rctx.watch(_git(rctx, root, ["rev-parse", "--path-format=absolute", "--git-path", "index"]).strip())
+    # HEAD's reflog grows on every commit and checkout, which fetches the list again.
+    rctx.watch(_git(rctx, root, ["rev-parse", "--path-format=absolute", "--git-path", "logs/HEAD"]).strip())
     files = []
-    for entry in _git(rctx, root, ["ls-files", "--stage", "-z"]).split("\0"):
-        # "<mode> <object> <stage>\t<path>"; 100xxx is a regular file.
+    for entry in _git(rctx, root, ["ls-tree", "-r", "-z", "HEAD"]).split("\0"):
+        # "<mode> <type> <object>\t<path>"; 100xxx is a regular file.
         meta, _, path = entry.partition("\t")
         if meta.startswith("100"):
             files.append("    %s: True,\n" % repr(path))
