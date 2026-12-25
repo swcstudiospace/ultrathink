@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP relay: each request in a batch now gets an error reply when the upstream fails.
 - Codex install: the hook command is quoted, so a clone path with spaces or shell characters works.
 - Uninstall and reinstall find an existing install even after an earlier default config directory has appeared.
+- Review scores that never reached 5/5: the reviewer is now told what earlier reviews noted. A repeat of a note a maintainer closed no longer counts again, a minor note fixed away from its cited line can be closed by quoting the line added to that file (never for majors, blockers, security findings or scanner hits), and a large findings ledger is stored compressed so the verdict comment can still be written. It takes effect once the pinned reviewer includes it.
 
 ### Added
 - The CI reviewer can be given the codebase wiki pages covering a pull request's files (`ULTRATHINK_WIKI_CONTEXT`), read from the `openwiki` branch and fenced as untrusted data. It takes effect once the pinned reviewer includes it.
