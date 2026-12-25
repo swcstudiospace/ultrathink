@@ -282,7 +282,8 @@ describe("sanitizeUntrusted variants", () => {
 			expect(Date.now() - started).toBeLessThan(3000);
 			expect(name).toBe(root.split("/").filter(Boolean).pop());
 		} finally {
-			process.env.PATH = prev;
+			if (prev === undefined) delete process.env.PATH;
+			else process.env.PATH = prev;
 		}
 	});
 	test("publish consumes a stray MSG payload containing CRLF protocol lookalikes", async () => {
