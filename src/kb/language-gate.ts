@@ -157,8 +157,8 @@ function stripInlineAndMarkup(text: string): string {
 			let j = i;
 			while (j < text.length && text[j] === "`") j += 1;
 			const runLen = j - i;
-			const blank = text.slice(j).match(/\n[ \t]*\r?\n/);
-			const limit = blank ? j + blank.index : text.length;
+			const blankIndex = text.slice(j).match(/\n[ \t]*\r?\n/)?.index;
+			const limit = blankIndex === undefined ? text.length : j + blankIndex;
 			let k = j;
 			let closeEnd = -1;
 			while (k < limit) {
