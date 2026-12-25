@@ -122,6 +122,19 @@ CREATE TABLE IF NOT EXISTS kb_pack_emissions (
 );
 `;
 
+/**
+ * Columns added after the first schema, applied to new and existing databases alike.
+ * `held_until` parks a retrying job until it is due; `attempt_stage` names the claim stage
+ * `attempts` is counting, so each stage gets its own retry bound.
+ */
+const ADDED_JOB_COLUMNS = [
+	["held_until", "ALTER TABLE review_jobs ADD COLUMN held_until INTEGER"],
+	["attempt_stage", "ALTER TABLE review_jobs ADD COLUMN attempt_stage TEXT"],
+] as const;
+
+/** The claim stages; each has its own `attempts` count. */
+type ClaimStage = "ingestion" | "dispatch" | "merge";
+
 interface InstallationRow {
 	id: number;
 	account_login: string;
@@ -148,6 +161,7 @@ interface JobRow {
 	check_run_id: number | null;
 	review_id: number | null;
 	terminal_reason: string | null;
+	held_until: number | null;
 	created_at: number;
 	updated_at: number;
 }
@@ -202,6 +216,7 @@ function toJob(row: JobRow): ReviewJob {
 		checkRunId: row.check_run_id,
 		reviewId: row.review_id,
 		terminalReason: row.terminal_reason,
+		heldUntil: row.held_until,
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
 	};
@@ -275,6 +290,16 @@ export interface RecordDeliveryInput {
 	 * the delivery, its job, and this event land together or not at all.
 	 */
 	jobEvent?: { kind: string; detail: string };
+}
+
+interface TransitionOptions {
+	terminalReason?: string;
+	heldUntil?: number;
+	/** Gives back the claim's attempt: the holder is releasing the job, not failing it. */
+	refundAttempt?: boolean;
+	now: number;
+	eventKind: string;
+	eventDetail: string;
 }
 
 export interface ReviewStore {
@@ -398,7 +423,10 @@ export interface ReviewStore {
 	listJobsForPr(repoId: number, prNumber: number): ReviewJob[];
 	/** Enqueues a job without a delivery (reconciler). Same supersede/existing-head rules as deliveries. */
 	enqueueJob(job: NewReviewJob, now: number, source: string): { jobId: string; created: boolean };
-	/** Claims the oldest queued (or lease-expired) job for `owner`; attempts increments per claim. */
+	/**
+	 * Claims the oldest queued job that is not held, or one whose lease `owner` let expire.
+	 * `attempts` counts claims within one stage and restarts at 1 when the job changes stage.
+	 */
 	claimNextJob(
 		owner: string,
 		leaseMs: number,
@@ -436,14 +464,22 @@ export interface ReviewStore {
 	): void;
 	/** Moves `awaiting_ci` jobs for a head back to `reviewing`; returns how many moved. */
 	requeueAwaitingCi(headSha: string, now: number): number;
-	/** Extends a live lease; false when the job is no longer leased to `owner`. */
-	heartbeatJob(jobId: string, owner: string, leaseMs: number, now: number): boolean;
-	/** Moves a job to `state`, clears its lease, and appends the audit event in one transaction. */
-	transitionJob(
+	/**
+	 * Extends a live lease; false when the job is no longer leased to `owner`. `attempts`, as
+	 * returned by the claim, also rejects a holder whose job was reclaimed under the same name.
+	 */
+	heartbeatJob(
 		jobId: string,
-		state: JobState,
-		opts: { terminalReason?: string; now: number; eventKind: string; eventDetail: string },
-	): void;
+		owner: string,
+		leaseMs: number,
+		now: number,
+		attempts?: number,
+	): boolean;
+	/**
+	 * Moves a job to `state`, clears its lease, and appends the audit event in one transaction.
+	 * `heldUntil` keeps the job from being claimed again before that time.
+	 */
+	transitionJob(jobId: string, state: JobState, opts: TransitionOptions): void;
 	/**
 	 * Like `transitionJob`, but only when the job is still in `condition.state` (and, when
 	 * `condition.leaseOwner` is given, still leased to exactly that owner). Returns false without
@@ -451,9 +487,9 @@ export interface ReviewStore {
 	 */
 	transitionJobIf(
 		jobId: string,
-		condition: { state: JobState; leaseOwner?: string | null },
+		condition: { state: JobState; leaseOwner?: string | null; attempts?: number },
 		state: JobState,
-		opts: { terminalReason?: string; now: number; eventKind: string; eventDetail: string },
+		opts: TransitionOptions,
 	): boolean;
 	appendJobEvent(jobId: string, kind: string, detail: string, now: number): void;
 	listJobEvents(jobId: string): { seq: number; kind: string; detail: string; createdAt: number }[];
@@ -657,30 +693,28 @@ function createStore(db: Database): ReviewStore {
 	const selectInstallations = db.query<InstallationRow, []>(
 		"SELECT * FROM installations ORDER BY id",
 	);
-	const selectClaimCandidate = db.query<JobRow, [number, string]>(
-		`SELECT * FROM review_jobs
-		 WHERE (state = 'queued' OR (state = 'leased' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?))
-			AND id NOT IN (SELECT value FROM json_each(?))
-		 ORDER BY created_at, rowid LIMIT 1`,
-	);
-	const selectReviewCandidate = db.query<JobRow, [string, number, string]>(
-		`SELECT * FROM review_jobs
-		 WHERE (state = 'reviewing' OR (state = 'leased' AND lease_owner = ? AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?))
-			AND id NOT IN (SELECT value FROM json_each(?))
-		 ORDER BY created_at, rowid LIMIT 1`,
-	);
-	const selectGateCandidate = db.query<JobRow, [string, number, string]>(
-		`SELECT * FROM review_jobs
-		 WHERE (state = 'gate_ready' OR (state = 'leased' AND lease_owner = ? AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?))
-			AND id NOT IN (SELECT value FROM json_each(?))
-		 ORDER BY created_at, rowid LIMIT 1`,
-	);
+	// A stage reclaims only the leases it took itself: an expired dispatch or merger lease must
+	// never be pulled back into an earlier stage.
+	const candidateFor = (ready: JobState) =>
+		db.query<JobRow, [number, string, number, string]>(
+			`SELECT * FROM review_jobs
+			 WHERE ((state = '${ready}' AND (held_until IS NULL OR held_until <= ?))
+					OR (state = 'leased' AND lease_owner = ? AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?))
+				AND id NOT IN (SELECT value FROM json_each(?))
+			 ORDER BY created_at, rowid LIMIT 1`,
+		);
+	const selectCandidate = {
+		ingestion: candidateFor("queued"),
+		dispatch: candidateFor("reviewing"),
+		merge: candidateFor("gate_ready"),
+	};
 	const selectJobsByState = db.query<JobRow, [string]>(
 		"SELECT * FROM review_jobs WHERE state = ? ORDER BY created_at, rowid",
 	);
 	const completeReviewRow = db.query(
 		`UPDATE review_jobs SET state = ?, score = ?, check_run_id = ?, review_id = ?,
-			lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ?`,
+			lease_owner = NULL, lease_expires_at = NULL, held_until = NULL, updated_at = ?
+		 WHERE id = ?`,
 	);
 	const selectAwaitingCi = db.query<{ id: string }, [string]>(
 		"SELECT id FROM review_jobs WHERE head_sha = ? AND state = 'awaiting_ci'",
@@ -690,15 +724,18 @@ function createStore(db: Database): ReviewStore {
 	);
 	const claimJobRow = db.query(
 		`UPDATE review_jobs SET state = 'leased', lease_owner = ?, lease_expires_at = ?,
-			attempts = attempts + 1, updated_at = ? WHERE id = ?`,
+			attempts = CASE WHEN attempt_stage = ? THEN attempts + 1 ELSE 1 END, attempt_stage = ?,
+			held_until = NULL, updated_at = ?
+		 WHERE id = ?`,
 	);
 	const heartbeatJobRow = db.query(
 		`UPDATE review_jobs SET lease_expires_at = ?, updated_at = ?
-		 WHERE id = ? AND state = 'leased' AND lease_owner = ?`,
+		 WHERE id = ? AND state = 'leased' AND lease_owner = ? AND attempts = COALESCE(?, attempts)`,
 	);
 	const transitionJobRow = db.query(
 		`UPDATE review_jobs SET state = ?, terminal_reason = ?, lease_owner = NULL,
-			lease_expires_at = NULL, updated_at = ? WHERE id = ?`,
+			lease_expires_at = NULL, held_until = ?, attempts = attempts - ?, updated_at = ?
+		 WHERE id = ?`,
 	);
 	const selectEvents = db.query<
 		{ seq: number; kind: string; detail_redacted: string; created_at: number },
@@ -708,6 +745,36 @@ function createStore(db: Database): ReviewStore {
 	function appendEvent(jobId: string, kind: string, detail: string, now: number): void {
 		const seq = nextEventSeq.get(jobId)?.next ?? 1;
 		insertEvent.run(jobId, seq, kind, detail, now);
+	}
+
+	function writeTransition(jobId: string, state: JobState, opts: TransitionOptions) {
+		return transitionJobRow.run(
+			state,
+			opts.terminalReason ?? null,
+			opts.heldUntil ?? null,
+			opts.refundAttempt ? 1 : 0,
+			opts.now,
+			jobId,
+		);
+	}
+
+	function claim(
+		stage: ClaimStage,
+		owner: string,
+		leaseMs: number,
+		now: number,
+		excludeIds: readonly string[],
+	): ReviewJob | null {
+		return db
+			.transaction((): ReviewJob | null => {
+				const candidate = selectCandidate[stage].get(now, owner, now, JSON.stringify(excludeIds));
+				if (!candidate) return null;
+				claimJobRow.run(owner, now + leaseMs, stage, stage, now, candidate.id);
+				appendEvent(candidate.id, "lease.acquired", `owner ${owner}`, now);
+				const claimed = selectJob.get(candidate.id);
+				return claimed ? toJob(claimed) : null;
+			})
+			.immediate();
 	}
 
 	/** Inserts a derived job inside the caller's transaction; an existing head returns its job id. */
@@ -1042,40 +1109,13 @@ function createStore(db: Database): ReviewStore {
 			return db.transaction(() => insertDerivedJob(job, now, `source ${source}`)).immediate();
 		},
 		claimNextJob(owner, leaseMs, now, excludeIds = []): ReviewJob | null {
-			return db
-				.transaction((): ReviewJob | null => {
-					const candidate = selectClaimCandidate.get(now, JSON.stringify(excludeIds));
-					if (!candidate) return null;
-					claimJobRow.run(owner, now + leaseMs, now, candidate.id);
-					appendEvent(candidate.id, "lease.acquired", `owner ${owner}`, now);
-					const claimed = selectJob.get(candidate.id);
-					return claimed ? toJob(claimed) : null;
-				})
-				.immediate();
+			return claim("ingestion", owner, leaseMs, now, excludeIds);
 		},
 		claimReviewingJob(owner, leaseMs, now, excludeIds = []): ReviewJob | null {
-			return db
-				.transaction((): ReviewJob | null => {
-					const candidate = selectReviewCandidate.get(owner, now, JSON.stringify(excludeIds));
-					if (!candidate) return null;
-					claimJobRow.run(owner, now + leaseMs, now, candidate.id);
-					appendEvent(candidate.id, "lease.acquired", `owner ${owner}`, now);
-					const claimed = selectJob.get(candidate.id);
-					return claimed ? toJob(claimed) : null;
-				})
-				.immediate();
+			return claim("dispatch", owner, leaseMs, now, excludeIds);
 		},
 		claimGateReadyJob(owner, leaseMs, now, excludeIds = []): ReviewJob | null {
-			return db
-				.transaction((): ReviewJob | null => {
-					const candidate = selectGateCandidate.get(owner, now, JSON.stringify(excludeIds));
-					if (!candidate) return null;
-					claimJobRow.run(owner, now + leaseMs, now, candidate.id);
-					appendEvent(candidate.id, "lease.acquired", `owner ${owner}`, now);
-					const claimed = selectJob.get(candidate.id);
-					return claimed ? toJob(claimed) : null;
-				})
-				.immediate();
+			return claim("merge", owner, leaseMs, now, excludeIds);
 		},
 		listJobsByState(state): ReviewJob[] {
 			return selectJobsByState.all(state).map(toJob);
@@ -1108,12 +1148,12 @@ function createStore(db: Database): ReviewStore {
 				})
 				.immediate();
 		},
-		heartbeatJob(jobId, owner, leaseMs, now): boolean {
-			return heartbeatJobRow.run(now + leaseMs, now, jobId, owner).changes === 1;
+		heartbeatJob(jobId, owner, leaseMs, now, attempts): boolean {
+			return heartbeatJobRow.run(now + leaseMs, now, jobId, owner, attempts ?? null).changes === 1;
 		},
 		transitionJob(jobId, state, opts): void {
 			db.transaction(() => {
-				const result = transitionJobRow.run(state, opts.terminalReason ?? null, opts.now, jobId);
+				const result = writeTransition(jobId, state, opts);
 				if (result.changes === 1) appendEvent(jobId, opts.eventKind, opts.eventDetail, opts.now);
 			}).immediate();
 		},
@@ -1125,7 +1165,10 @@ function createStore(db: Database): ReviewStore {
 					if (condition.leaseOwner !== undefined && row.lease_owner !== condition.leaseOwner) {
 						return false;
 					}
-					const result = transitionJobRow.run(state, opts.terminalReason ?? null, opts.now, jobId);
+					if (condition.attempts !== undefined && row.attempts !== condition.attempts) {
+						return false;
+					}
+					const result = writeTransition(jobId, state, opts);
 					if (result.changes !== 1) return false;
 					appendEvent(jobId, opts.eventKind, opts.eventDetail, opts.now);
 					return true;
@@ -1182,6 +1225,19 @@ export function openReviewStore(dbPath: string): ReviewStore {
 		const check = quickCheck(db);
 		if (!check.ok) throw new QuickCheckError(`sqlite quick_check failed: ${check.detail}`);
 		db.exec(MIGRATIONS);
+		// The server and the reconciler may open an old database at once: the write lock is taken
+		// before the columns are read, so the second opener sees what the first one added.
+		db.transaction(() => {
+			const columns = new Set(
+				db
+					.query<{ name: string }, []>("PRAGMA table_info(review_jobs)")
+					.all()
+					.map((column) => column.name),
+			);
+			for (const [name, statement] of ADDED_JOB_COLUMNS) {
+				if (!columns.has(name)) db.exec(statement);
+			}
+		}).immediate();
 	} catch (error) {
 		db.close();
 		if (error instanceof QuickCheckError) throw error;

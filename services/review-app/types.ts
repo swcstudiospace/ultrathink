@@ -56,6 +56,8 @@ export interface ReviewJob {
 	checkRunId: number | null;
 	reviewId: number | null;
 	terminalReason: string | null;
+	/** A retrying job is not claimed before this time. */
+	heldUntil: number | null;
 	createdAt: number;
 	updatedAt: number;
 }

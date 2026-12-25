@@ -421,6 +421,30 @@ type ScanStep =
 	| { kind: "broken"; reason: string }
 	| { kind: "io"; reason: string };
 
+/** Errno codes of a resource shortage or interruption that may clear on its own. */
+const TRANSIENT_CODES: Record<string, true> = {
+	EMFILE: true,
+	ENFILE: true,
+	EAGAIN: true,
+	EBUSY: true,
+	EINTR: true,
+};
+const READ_ATTEMPTS = 3;
+const READ_RETRY_MS = 10;
+
+/** Repeats one chain read that failed for a transient reason. A failure that stays, or any other, is thrown as is. */
+export function retryRead<T>(read: () => T): T {
+	for (let attempt = 1; ; attempt += 1) {
+		try {
+			return read();
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code ?? "";
+			if (attempt >= READ_ATTEMPTS || !Object.hasOwn(TRANSIENT_CODES, code)) throw error;
+			Bun.sleepSync(attempt * READ_RETRY_MS);
+		}
+	}
+}
+
 // Calls `onLine` with each newline-terminated line of `file` in order, reading fixed-size chunks. The read stops at the
 // first line `onLine` rejects, which is reported as broken, or after `limit` bytes. Memory is bounded by the longest line.
 function eachLine(
@@ -431,7 +455,7 @@ function eachLine(
 ): ScanStep {
 	let fd: number;
 	try {
-		fd = fs.openSync(file, "r");
+		fd = retryRead(() => fs.openSync(file, "r"));
 	} catch (error) {
 		return { kind: "io", reason: `cannot open: ${errorOf(error).message}` };
 	}
@@ -443,7 +467,7 @@ function eachLine(
 		for (;;) {
 			const want = Math.min(chunk.length, remaining);
 			if (want === 0) break;
-			const read = fs.readSync(fd, chunk, 0, want, null);
+			const read = retryRead(() => fs.readSync(fd, chunk, 0, want, null));
 			if (read === 0) break;
 			remaining -= read;
 			let start = 0;
@@ -635,7 +659,7 @@ function scanChain(path: string, fs: AuditFs, options: ScanOptions = {}): ChainS
 	let chainFiles: string[];
 	let listingError: string | undefined;
 	try {
-		chainFiles = listSegments(path, fs).map((segment) => segment.path);
+		chainFiles = retryRead(() => listSegments(path, fs)).map((segment) => segment.path);
 	} catch (error) {
 		chainFiles = [];
 		listingError = errorOf(error).message;

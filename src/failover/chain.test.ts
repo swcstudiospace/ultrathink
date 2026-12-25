@@ -366,6 +366,22 @@ describe("fail-fast and single probe", () => {
 		expect(first.calls() + second.calls()).toBe(3);
 	});
 
+	test("a probe rejected for its request does not pin the chain to that candidate", async () => {
+		const time = clock();
+		const first = scripted("a", [new Error(PLAN_LIMIT), "back"]);
+		const second = scripted("b", [
+			new Error("Request rejected (429)"),
+			Object.assign(new Error("bad request"), { status: 400 }),
+		]);
+		const chain = createFailoverCompleter([first, second], { now: time.now });
+		await expect(chain.complete("s", "u")).rejects.toThrow();
+		// b cools for less time, so it is the probe
+		time.advance(60_000);
+		await expect(chain.complete("s", "u")).rejects.toThrow("bad request");
+		time.advance(3_600_000);
+		expect(await chain.complete("s", "u")).toBe("back");
+	});
+
 	test("a probe that answers clears the remembered error and the chain recovers", async () => {
 		const time = clock();
 		const first = scripted("a", [new Error(PLAN_LIMIT), "back"]);

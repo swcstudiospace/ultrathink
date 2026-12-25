@@ -269,6 +269,9 @@ export function createRelay(options: RelayOptions): {
 	};
 
 	const reinitialize = async (): Promise<void> => {
+		// Restored when this attempt fails: the next request then gets a 404 again and retries, where a request without a
+		// session id would be refused for good.
+		const stale = transport.sessionId;
 		if (transport.initMessage === undefined) {
 			transport.sessionId = undefined;
 			return;
@@ -282,7 +285,7 @@ export function createRelay(options: RelayOptions): {
 			await posted.response?.body?.cancel().catch(() => {
 				// reason: the failed response body is discarded; the failure is logged above
 			});
-			transport.sessionId = undefined;
+			transport.sessionId = stale;
 			return;
 		}
 		transport.sessionId = posted.response.headers.get("mcp-session-id") ?? undefined;
@@ -297,7 +300,7 @@ export function createRelay(options: RelayOptions): {
 			);
 		} catch {
 			log(`re-initialize failed: ${signal.aborted ? "timed out" : "stream failed"}`);
-			transport.sessionId = undefined;
+			transport.sessionId = stale;
 			return;
 		}
 		const notified = await postWithAuth(
@@ -314,14 +317,27 @@ export function createRelay(options: RelayOptions): {
 		options.write(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }));
 	};
 
+	/** Every request in the message is owed exactly one answer: an error for each id still without one. */
+	const failUnanswered = (
+		requestIds: ReadonlySet<unknown>,
+		answered: ReadonlySet<unknown>,
+		code: number,
+		message: string,
+	): void => {
+		for (const id of requestIds) if (!answered.has(id)) writeError(id, code, message);
+	};
+
 	const relay = async (
 		message: unknown,
 		rpc: JsonRpc,
-		isRequest: boolean,
+		requestIds: ReadonlySet<unknown>,
 		emit: (line: string, reply: unknown) => void,
-		answered: Set<unknown>,
+		answered: ReadonlySet<unknown>,
 		signal: AbortSignal,
 	): Promise<void> => {
+		// Only requests are owed an answer: a failed post of notifications or responses has no ids and errors nobody.
+		const fail = (code: number, text: string): void =>
+			failUnanswered(requestIds, answered, code, text);
 		const isInitialize = rpc.method === "initialize";
 		if (isInitialize) transport.initMessage = message;
 		else if (transport.reinitializing) await transport.reinitializing;
@@ -342,24 +358,18 @@ export function createRelay(options: RelayOptions): {
 		if (!response) {
 			const name = posted.error instanceof Error ? posted.error.name : "unknown";
 			log(`upstream unreachable (${String(rpc.method ?? "response")}): ${name}`);
-			if (isRequest) writeError(rpc.id, -32000, "upstream unreachable");
+			fail(-32000, "upstream unreachable");
 			return;
 		}
 		if (posted.rateLimit) {
 			const { retryAfter } = posted.rateLimit;
 			log(`upstream rate limited (HTTP ${response.status})`);
-			if (isRequest)
-				writeError(
-					rpc.id,
-					-32029,
-					`${host} rate limited${retryAfter ? `; retry after ${retryAfter}s` : ""}`,
-				);
+			fail(-32029, `${host} rate limited${retryAfter ? `; retry after ${retryAfter}s` : ""}`);
 			return;
 		}
 		if (response.status === 401) {
 			log("upstream authentication required");
-			if (isRequest)
-				writeError(rpc.id, -32001, `${host} MCP authentication required: ${options.loginHint}`);
+			fail(-32001, `${host} MCP authentication required: ${options.loginHint}`);
 			return;
 		}
 		if (!response.ok) {
@@ -367,7 +377,7 @@ export function createRelay(options: RelayOptions): {
 				// reason: the error body is discarded; the HTTP status is logged and reported below
 			});
 			log(`upstream HTTP ${response.status}`);
-			if (isRequest) writeError(rpc.id, -32000, `upstream HTTP ${response.status}`);
+			fail(-32000, `upstream HTTP ${response.status}`);
 			return;
 		}
 		if (isInitialize) {
@@ -378,12 +388,10 @@ export function createRelay(options: RelayOptions): {
 			await consume(response, isInitialize ? rpc.id : undefined, emit, signal);
 		} catch (error) {
 			log(`upstream stream failed: ${error instanceof Error ? error.message : String(error)}`);
-			if (isRequest && !answered.has(rpc.id)) writeError(rpc.id, -32000, "upstream unreachable");
+			fail(-32000, "upstream unreachable");
 			return;
 		}
-		if (isRequest && !answered.has(rpc.id) && response.status !== 202) {
-			writeError(rpc.id, -32000, "upstream closed stream before response");
-		}
+		if (response.status !== 202) fail(-32000, "upstream closed stream before response");
 	};
 
 	const refuse = (message: unknown, refusal: { field: string; code: string }): void => {
@@ -403,7 +411,6 @@ export function createRelay(options: RelayOptions): {
 			const { id, method } = asRpc(item);
 			if (id !== undefined && id !== null && typeof method === "string") requestIds.add(id);
 		}
-		const isRequest = requestIds.has(rpc.id);
 		const answered = new Set<unknown>();
 		const emit = (line: string, reply: unknown): void => {
 			const out = asRpc(reply) as JsonRpc & { error?: unknown };
@@ -415,7 +422,7 @@ export function createRelay(options: RelayOptions): {
 			await relay(
 				message,
 				rpc,
-				isRequest,
+				requestIds,
 				emit,
 				answered,
 				signal ?? deadlines.arm("request", requestTimeoutMs),
@@ -423,7 +430,7 @@ export function createRelay(options: RelayOptions): {
 		} catch (error) {
 			log("relay error");
 			const text = `relay error: ${error instanceof Error ? error.message : String(error)}`;
-			for (const id of requestIds) if (!answered.has(id)) writeError(id, -32603, text);
+			failUnanswered(requestIds, answered, -32603, text);
 		}
 	};
 

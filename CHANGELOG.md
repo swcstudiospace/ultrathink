@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+
+- Failover: a probe rejected for its request (such as HTTP 400) no longer keeps every later call on that candidate, so a recovered primary is tried again.
+- Flow evaluation: a timeout, network error or server error is no longer repeated as a repair, so it stays within `decisions.timeoutMs` and one retry.
+- Server planning: a call still waiting for a plan slot is charged nothing when the plan ends, and is not sent if the circuit breaker has opened meanwhile.
+- Server retention: a session's `sessions/<id>.xml` spec is removed together with its record, and orphaned specs are swept.
+- MCP relay: a failed re-initialize is attempted again on the next request instead of leaving every later request without a session.
+- Audit: a chain read that fails for a passing reason (too many open files, busy, interrupted) is retried before it is reported as a critical tamper alert.
+- MCP relay: each request in a batch now gets an error reply when the upstream fails.
+- Codex install: the hook command is quoted, so a clone path with spaces or shell characters works.
+- Uninstall and reinstall find an existing install even after an earlier default config directory has appeared.
 - Review scores that never reached 5/5: the reviewer is now told what earlier reviews noted. A repeat of a note a maintainer closed no longer counts again, a minor note fixed away from its cited line can be closed by quoting the line added to that file (never for majors, blockers, security findings or scanner hits), and a large findings ledger is stored compressed so the verdict comment can still be written. It takes effect once the pinned reviewer includes it.
 
 ### Added
@@ -36,9 +46,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The knowledge-base index no longer stays stuck behind a lock left by a killed build. `<index>.lock` now records the builder's pid and start time, and a lock whose builder is gone is replaced; builds from before this change are still honoured while they run, for up to six hours. Before this, `kb-daemon` logged `skip-locked` every cycle and never rebuilt.
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
 - `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.
 - The Muse Review workflow runs a pinned reviewer commit rather than the default branch's driver.
+- GitHub App dispatch failures are logged with the HTTP status, and `docs/github-app-install.md` lists the Actions permission and the `check_run` and `issue_comment` events the app needs.
+- The OpenCode plugin's local mode no longer hangs when the MCP server exits or stays silent: pending calls fail with the exit code or a timeout, and the next call starts a new server.
+- The Prime Agent bridge no longer loses a plan whose text contains U+2028, U+2029 or U+0085.
+- The Hermes and Prime Agent bridges apply the engine's `ULTRATHINK_STATE_DIR` rules (absolute, inside your home directory, outside `.planning`), so their commands and nudges use the directory the engine uses.
+
+### Security
+
+- A repository can no longer run code inside ultrathink through a `bunfig.toml` `preload` or a `BUN_OPTIONS` preload in its `.env`: `bin/run-bun`, which starts every hook and CLI, and the Windows connector launch ignore both files, on Bun 1.2.x too.
+- The GitHub App host no longer dispatches the review workflow, which holds your secrets, for pull requests from forks.
+- The GitHub App host refuses unsigned webhook bodies before parsing them and bodies over 25 MB before reading them whole. A request with no signature is not read at all, and past 100 MB of bodies still arriving the oldest one is answered 503.
+- The dependency audit, license policy and secret scan gates ignore the pull request's `.env` and `bunfig.toml`, and their installs run no package scripts.
 
 ## [1.21.2] - 2026-11-08
 
