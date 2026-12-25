@@ -211,17 +211,22 @@ public class WikiGeneratorOptions
     /// <returns>List of language codes to translate to.</returns>
     public List<string> GetTranslationLanguages(string primaryLanguage)
     {
-        if (string.IsNullOrWhiteSpace(Languages))
+        // Pinned en-AU-only deployment, centralised here (the sole mint path:
+        // TranslationWorker enumerates only via this method; binding in
+        // WikiGeneratorOptionsConfigurator/SystemSettingDefaults also
+        // normalises Languages to en-au). Never mint non-en-AU variants, and
+        // never silently disable translation for a legacy primary just
+        // because Languages was misconfigured without en-au. Legacy en/en-us/
+        // en-gb primaries are NOT the pinned code: exact-match en-au filters
+        // (e.g. SearchDoc's default) miss them, so they must still acquire an
+        // en-au variant. Only an en-au primary needs no target.
+        var normalizedPrimary = WikiLanguageNames.Normalize(primaryLanguage);
+        if (string.Equals(normalizedPrimary, WikiLanguageNames.DefaultLanguageCode, StringComparison.Ordinal))
         {
             return new List<string>();
         }
 
-        return Languages
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(l => l.ToLowerInvariant())
-            .Where(l => !string.Equals(l, primaryLanguage, StringComparison.OrdinalIgnoreCase))
-            .Distinct()
-            .ToList();
+        return new List<string> { WikiLanguageNames.DefaultLanguageCode };
     }
 
     /// <summary>
