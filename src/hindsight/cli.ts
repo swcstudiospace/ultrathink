@@ -173,11 +173,18 @@ async function check(
 	}
 	const { apiVersion, features } = health.value;
 	let smoke: { bank: string; steps: Step[] } | undefined;
-	if (flags.roundtrip && !("backend" in readiness)) {
+	// The round trip needs a throwaway bank, and the gateway only reaches the seat's own bank.
+	const unavailable =
+		flags.roundtrip && "backend" in readiness
+			? "not available through the gateway backend (no throwaway bank)"
+			: undefined;
+	if (flags.roundtrip && !unavailable) {
 		const key = resolveHindsightKey(storePath, env);
 		if (key) smoke = await roundtrip(config, readiness.url, key.key, deps, now);
 	}
-	const passed = flags.roundtrip ? (smoke?.steps.every((step) => step.ok) ?? false) : true;
+	// An unavailable round trip fails the check; so does a requested one that never ran.
+	const passed =
+		!unavailable && (smoke?.steps.every((step) => step.ok) ?? !flags.roundtrip);
 	if (flags.json) {
 		const payload: Record<string, unknown> = {
 			ok: passed,
@@ -190,6 +197,7 @@ async function check(
 			ms,
 		};
 		if (smoke) payload.roundtrip = { ok: passed, bank: smoke.bank, steps: smoke.steps };
+		if (unavailable) payload.roundtrip = { ok: false, reason: unavailable };
 		return { code: passed ? 0 : 1, text: JSON.stringify(payload) };
 	}
 	const lines = [
@@ -200,6 +208,7 @@ async function check(
 				.join(" · ") || "none reported"
 		}`,
 	];
+	if (unavailable) lines.push(`Hindsight roundtrip: not run · ${unavailable}`);
 	if (smoke) {
 		lines.push(`Hindsight roundtrip: ${passed ? "ok" : "failed"} · throwaway bank ${smoke.bank}`);
 		for (const step of smoke.steps) lines.push(stepLine(step));

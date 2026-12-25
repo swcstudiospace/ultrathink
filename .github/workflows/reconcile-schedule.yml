@@ -71,6 +71,13 @@ jobs:
           fi
           if [ "$code" -eq 0 ]; then
             # Empty drift = success with no issue. Quiet when healthy.
+            # A run that loaded no records compared nothing, so it is not called healthy.
+            cat "$RUNNER_TEMP/reconcile-err.txt"
+            if ! grep -Eq '^reconcile: [1-9][0-9]* loop record' "$RUNNER_TEMP/reconcile-err.txt"; then
+              echo "reconcile: no loop records loaded, nothing compared; no issue filed."
+              echo "drift=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "reconcile: no drift across active loops — healthy, no issue filed."
             echo "drift=false" >> "$GITHUB_OUTPUT"
             exit 0

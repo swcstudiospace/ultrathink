@@ -407,15 +407,19 @@ export function hasPotetoFirstLine(text: string): boolean {
 }
 
 /**
- * Prepend the poteto-mode kickoff header: the worker.md first-line rule plus the
- * skill folder's SKILL.md absolute path (SKILL.md requires its own path in every
+ * Prepend the poteto-mode kickoff header: the worker.md first-line rule (`workerDir`,
+ * the poteto-mode folder; default `skillDir`) plus the skill folder's SKILL.md absolute path (SKILL.md requires its own path in every
  * poteto-agent prompt). Idempotent: a brief that already opens with the
  * first-line rule is returned unchanged. Never throws.
  */
-export function prependPotetoKickoff(brief: string, skillDir: string): string {
+export function prependPotetoKickoff(
+	brief: string,
+	skillDir: string,
+	workerDir: string = skillDir,
+): string {
 	try {
 		if (!skillDir || hasPotetoFirstLine(brief)) return brief;
-		return `${potetoWorkerFirstLine(skillDir)}\nSkill: ${skillDir}/SKILL.md\n\n${brief}`;
+		return `${potetoWorkerFirstLine(workerDir)}\nSkill: ${skillDir}/SKILL.md\n\n${brief}`;
 	} catch {
 		return brief;
 	}
@@ -538,7 +542,7 @@ export function planLanes(briefs: readonly string[], opts: PlanLanesOptions): La
 					`poteto lane refused: no pstack skill for stage ${worker?.stage ?? "unknown"}`,
 				);
 			}
-			hooked = prependPotetoKickoff(bound, join(dirname(potetoDir), skill));
+			hooked = prependPotetoKickoff(bound, join(dirname(potetoDir), skill), potetoDir);
 		}
 		const withWorkbooks = opts.workbooks ? withRequiredWorkbooks(hooked, opts.workbooks) : hooked;
 		const laneBrief = skills ? `${withWorkbooks}\n\n${skills}` : withWorkbooks;
