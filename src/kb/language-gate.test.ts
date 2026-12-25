@@ -127,7 +127,7 @@ describe("proseOf edge cases", () => {
 		expect(countCjk(proseOf("a ``仓库` b"))).toBe(2);
 	});
 	test("link destinations/titles, autolinks and tags are not prose; bare quotes are", () => {
-		expect(countCjk(proseOf("[Overview](/wiki/仓库/overview.md \"标题仓库\")"))).toBe(0);
+		expect(countCjk(proseOf('[Overview](/wiki/仓库/overview.md "标题仓库")'))).toBe(0);
 		expect(countCjk(proseOf("<https://example.com/仓库>"))).toBe(0);
 		expect(countCjk(proseOf('<!-- 仓库 --><span title="仓库">ok</span>'))).toBe(0);
 		expect(countCjk(proseOf('The "仓库" file'))).toBe(2);
@@ -254,8 +254,11 @@ describe("review regressions F1-F8", () => {
 			writeFileSync(join(root, "proj-b", "link", "sub", "evil.md"), CHINESE_PROSE);
 			symlinkSync(outside, join(quarantineDir, "proj-b"));
 			const errors: string[] = [];
-			const moved = quarantinePages(root, [scanPage("x", "proj-b/link/sub/evil.md")], quarantineDir, (p) =>
-				errors.push(p),
+			const moved = quarantinePages(
+				root,
+				[scanPage("x", "proj-b/link/sub/evil.md")],
+				quarantineDir,
+				(p) => errors.push(p),
 			);
 			expect(moved).toEqual([]);
 			expect(errors).toEqual(["proj-b/link/sub/evil.md"]);
@@ -272,7 +275,9 @@ describe("review regressions F1-F8", () => {
 		try {
 			for (const q of [join(root, "quarantine"), root]) {
 				const errors: string[] = [];
-				const moved = quarantinePages(root, [scanPage("x", "proj-b/overview.md")], q, (p) => errors.push(p));
+				const moved = quarantinePages(root, [scanPage("x", "proj-b/overview.md")], q, (p) =>
+					errors.push(p),
+				);
 				expect(moved).toEqual([]);
 				expect(errors).toEqual(["proj-b/overview.md"]);
 			}
@@ -283,9 +288,13 @@ describe("review regressions F1-F8", () => {
 		}
 	});
 	test("F8 --json before a bad option still yields a JSON error on stdout", () => {
-		const res = spawnSync(process.execPath, [join(import.meta.dir, "language-gate.ts"), "store", "--json", "--bogus"], {
-			encoding: "utf8",
-		});
+		const res = spawnSync(
+			process.execPath,
+			[join(import.meta.dir, "language-gate.ts"), "store", "--json", "--bogus"],
+			{
+				encoding: "utf8",
+			},
+		);
 		expect(res.status).toBe(1);
 		expect(JSON.parse(res.stdout).pass).toBe(false);
 	});
@@ -372,7 +381,9 @@ describe("review fix round: F-18 moveNoOverwrite unlink-failure rollback", () =>
 		} finally {
 			try {
 				chmodSync(srcDir, 0o700);
-			} catch {}
+			} catch {
+				// Best-effort restore; the rmSync below is the real cleanup.
+			}
 			rmSync(root, { recursive: true, force: true });
 		}
 	});

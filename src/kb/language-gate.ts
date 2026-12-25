@@ -94,7 +94,11 @@ function stripFencedBlocks(markdown: string): string {
 		const info = open?.[2] ?? "";
 		// A backtick fence's info string may not contain backticks (nor a
 		// tilde fence's tildes); such a line is prose, not a fence.
-		if (run && !(run.startsWith("`") && info.includes("`")) && !(run.startsWith("~") && info.includes("~"))) {
+		if (
+			run &&
+			!(run.startsWith("`") && info.includes("`")) &&
+			!(run.startsWith("~") && info.includes("~"))
+		) {
 			fenceChar = run[0] ?? "";
 			fenceLen = run.length;
 			continue;
@@ -110,10 +114,15 @@ const REF_DEF =
 	/^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*(?:\n[ \t]*)?(?:<[^>\n]*>|[^\s]+)(?:(?:[ \t]+|\r?\n[ \t]*)(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\r?$/gm;
 
 function decodeNumericRefs(text: string): string {
-	return text.replace(/&#(?:x([0-9a-fA-F]+)|(\d+));?/g, (whole, hex: string | undefined, dec: string | undefined) => {
-		const cp = hex !== undefined ? Number.parseInt(hex, 16) : Number.parseInt(dec ?? "", 10);
-		return cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : whole;
-	});
+	return text.replace(
+		/&#(?:x([0-9a-fA-F]+)|(\d+));?/g,
+		(whole, hex: string | undefined, dec: string | undefined) => {
+			const cp = hex !== undefined ? Number.parseInt(hex, 16) : Number.parseInt(dec ?? "", 10);
+			return cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)
+				? String.fromCodePoint(cp)
+				: whole;
+		},
+	);
 }
 
 /** Quote-aware scan for a tag starting at `rest[0]` === '<': a `>` or newline
@@ -200,7 +209,9 @@ function stripInlineAndMarkup(text: string): string {
 			}
 			// CommonMark autolinks are <scheme:...> or <email>; a bare <…> span
 			// (e.g. a CJK comparison in prose) is prose, not an autolink.
-			const auto = rest.match(/^<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^>\s]*|[^>\s]+@[^>\s]+\.[^>\s]+)>/);
+			const auto = rest.match(
+				/^<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^>\s]*|[^>\s]+@[^>\s]+\.[^>\s]+)>/,
+			);
 			const skip = auto?.[0] ?? tagText ?? undefined;
 			if (skip) {
 				out += " ";
@@ -214,7 +225,9 @@ function stripInlineAndMarkup(text: string): string {
 		if (ch === "]" && text[i + 1] === "(") {
 			const dest = text
 				.slice(i)
-				.match(/^(\]\()[ \t]*(?:\r?\n[ \t]*)?(?:<[^>\n]*>|[^\s)]+)(?:(?:[ \t]+|\r?\n[ \t]*)(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\)/);
+				.match(
+					/^(\]\()[ \t]*(?:\r?\n[ \t]*)?(?:<[^>\n]*>|[^\s)]+)(?:(?:[ \t]+|\r?\n[ \t]*)(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\)/,
+				);
 			if (dest?.[0]) {
 				out += "]()";
 				i += dest[0].length;
@@ -383,8 +396,10 @@ function nearestExistingAncestor(abs: string): string {
 function ensureQuarantineRoot(quarantineAbs: string): string {
 	const anc = nearestExistingAncestor(quarantineAbs);
 	const ancStat = lstatSync(anc);
-	if (ancStat.isSymbolicLink()) throw new Error(`quarantine path traverses a symlink: ${quarantineAbs}`);
-	if (!ancStat.isDirectory()) throw new Error(`quarantine path is not a directory: ${quarantineAbs}`);
+	if (ancStat.isSymbolicLink())
+		throw new Error(`quarantine path traverses a symlink: ${quarantineAbs}`);
+	if (!ancStat.isDirectory())
+		throw new Error(`quarantine path is not a directory: ${quarantineAbs}`);
 	const ancReal = realpathSync(anc);
 	const remaining = relative(anc, quarantineAbs).split(sep).filter(Boolean);
 	let cur = ancReal;
@@ -495,13 +510,14 @@ function moveSecure(
 		}
 		throw err;
 	} finally {
-		for (const fd of [dstFd, srcFd, dstDirFd, srcDirFd]) if (fd >= 0) {
-			try {
-				closeSync(fd);
-			} catch {
-				// Already closed.
+		for (const fd of [dstFd, srcFd, dstDirFd, srcDirFd])
+			if (fd >= 0) {
+				try {
+					closeSync(fd);
+				} catch {
+					// Already closed.
+				}
 			}
-		}
 	}
 }
 
@@ -518,7 +534,8 @@ function ensureDirPath(base: string, target: string): void {
 			if (errnoCode(err) !== "ENOENT") throw err;
 		}
 		if (st) {
-			if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`unsafe quarantine path: ${target}`);
+			if (st.isSymbolicLink() || !st.isDirectory())
+				throw new Error(`unsafe quarantine path: ${target}`);
 		} else mkdirSync(cur);
 	}
 }
@@ -608,7 +625,8 @@ export function parseArgs(argv: string[]): {
 		else if (arg === "--") endOfOptions = true;
 		else if (arg === "--quarantine") {
 			const next = argv[i + 1];
-			if (!next || next.startsWith("--")) throw new Error(`--quarantine requires a directory (${usage})`);
+			if (!next || next.startsWith("--"))
+				throw new Error(`--quarantine requires a directory (${usage})`);
 			quarantineDir = next;
 			i += 1;
 		} else if (arg.startsWith("--quarantine=")) {
