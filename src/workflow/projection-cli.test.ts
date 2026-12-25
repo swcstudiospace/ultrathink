@@ -57,7 +57,7 @@ describe("staleFragments", () => {
 			const lines = staleFragments(root, RECORD);
 			expect(lines).toHaveLength(2);
 			expect(lines[0]).toContain("STATE.md: expected missing-fragment actual ");
-			expect(lines[1]).toContain("ROADMAP: expected ");
+			expect(lines[1]).toContain("ROADMAP.md: expected ");
 			expect(lines[1]).toEndWith(" actual missing-fragment");
 		});
 	});
@@ -123,8 +123,8 @@ describe("projection CLI --check", () => {
 		withRoot((root) => {
 			const run = runCli(["--check", "--root", root]);
 			expect(run.exitCode).toBe(1);
-			expect(run.stdout).toContain("STATE: expected ");
-			expect(run.stdout).toContain("ROADMAP: expected ");
+			expect(run.stdout).toContain("STATE.md: expected ");
+			expect(run.stdout).toContain("ROADMAP.md: expected ");
 			expect(run.stdout).toContain(" actual missing-fragment");
 		});
 	});

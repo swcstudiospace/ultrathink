@@ -1471,7 +1471,8 @@ describe("writeFeatureSelection", () => {
 	test("creates the missing target of a dangling symlinked config and keeps the link", () => {
 		const dir = mkdtempSync(join(tmpdir(), "onboard-dangling-"));
 		const link = join(dir, "config.json");
-		symlinkSync("dotfiles.json", link);
+		symlinkSync("hop.json", link);
+		symlinkSync("dotfiles.json", join(dir, "hop.json"));
 		writeFeatureSelection(link, {
 			trackEnabled: false,
 			reviewer: "greptile",
@@ -1480,6 +1481,7 @@ describe("writeFeatureSelection", () => {
 			agents: [],
 		});
 		expect(lstatSync(link).isSymbolicLink()).toBe(true);
+		expect(lstatSync(join(dir, "hop.json")).isSymbolicLink()).toBe(true);
 		expect(JSON.parse(readFileSync(join(dir, "dotfiles.json"), "utf8"))).toMatchObject({
 			agents: [],
 		});

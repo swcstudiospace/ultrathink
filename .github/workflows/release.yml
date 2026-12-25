@@ -76,11 +76,11 @@ jobs:
 
       # Both installs only fill node_modules for the license gate: no lifecycle script, .env or bunfig.toml runs.
       - name: Install dependencies
-        run: bun --no-env-file --config=/dev/null install --frozen-lockfile --ignore-scripts
+        run: bun --no-env-file --env-file=/dev/null --config=/dev/null install --frozen-lockfile --ignore-scripts
 
       - name: Install plugin dependencies
         working-directory: plugins/omp-token-opt
-        run: bun --no-env-file --config=/dev/null install --frozen-lockfile --ignore-scripts
+        run: bun --no-env-file --env-file=/dev/null --config=/dev/null install --frozen-lockfile --ignore-scripts
 
       # The trusted gate and policy from origin/main decide, and nothing in the tagged checkout (.env, bunfig.toml)
       # can preload into them. No step up to the upload runs tagged code, so none can touch the evidence or the notes.

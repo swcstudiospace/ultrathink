@@ -359,10 +359,11 @@ export function writeFeatureSelection(path: string, selection: FeatureSelection)
 		agents: [...selection.agents],
 	};
 	// Write through a symlinked config (dotfile managers); the atomic rename would otherwise replace the link.
-	let target = path;
-	if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
-		// A dangling link has no real path yet: write the file it names.
-		target = existsSync(path) ? realpathSync(path) : resolve(dirname(path), readlinkSync(path));
+	let target = existsSync(path) ? realpathSync(path) : path;
+	// A dangling link has no real path yet: follow the chain to the file it names.
+	for (let hops = 0; lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink(); hops++) {
+		if (hops === 40) throw new Error(`cannot update ${path}: too many symbolic links`);
+		target = resolve(realpathSync(dirname(target)), readlinkSync(target));
 	}
 	writeFileAtomic(target, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
 }

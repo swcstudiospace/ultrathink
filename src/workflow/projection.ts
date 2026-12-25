@@ -267,7 +267,7 @@ export function staleFragments(root: string, record: PhaseLoopState): string[] {
 	for (const kind of missing) {
 		const bytes = kind === "state" ? rendered.stateFragment : rendered.roadmapFragment;
 		lines.push(
-			`${join(root, kind.toUpperCase())}: expected ${sha256Hex(bytes)} actual missing-fragment`,
+			`${join(root, `${kind.toUpperCase()}.md`)}: expected ${sha256Hex(bytes)} actual missing-fragment`,
 		);
 	}
 	return lines;
