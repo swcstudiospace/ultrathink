@@ -78,11 +78,16 @@ export function verdictFor(
 	return behindMs <= FRESHNESS_BUDGET_DAYS * DAY_MS ? "citable" : "stale";
 }
 
-function checkoutDirFor(repo: string, reposRoot: string): string | null {
+/** Mapped checkout dir name for a repo, ignoring whether it exists right now. */
+function expectedCheckoutDir(repo: string): string | null {
 	if (!isSafeComponent(repo)) return null;
 	const dir = CHECKOUT_DIRS[repo] ?? repo;
-	if (!isSafeComponent(dir)) return null;
-	return existsSync(join(reposRoot, dir)) ? dir : null;
+	return isSafeComponent(dir) ? dir : null;
+}
+
+function checkoutDirFor(repo: string, reposRoot: string): string | null {
+	const dir = expectedCheckoutDir(repo);
+	return dir !== null && existsSync(join(reposRoot, dir)) ? dir : null;
 }
 
 /**
@@ -139,9 +144,21 @@ function gh(args: string[], input?: string): Promise<string> {
 			{ timeout: 60_000, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" },
 			(error, stdout, stderr) => {
 				if (error) {
-					const detail = String(stderr ?? "").trim();
+					// gh stderr is untrusted (PATH-controlled binary): strip
+					// controls/newlines and bound length before it can be
+					// printed as an error line.
+					const detail = String(stderr ?? "")
+						.replace(/[\0-\x1f\x7f-\x9f]/g, " ")
+						.replace(/\s+/g, " ")
+						.trim()
+						.slice(0, 200);
+					const fallback = String(error.message ?? "")
+						.replace(/[\0-\x1f\x7f-\x9f]/g, " ")
+						.replace(/\s+/g, " ")
+						.trim()
+						.slice(0, 200);
 					rejectPromise(
-						new Error(detail ? `openwiki coverage: gh failed: ${detail}` : error.message),
+						new Error(detail ? `openwiki coverage: gh failed: ${detail}` : fallback || "gh failed"),
 					);
 				} else resolvePromise(stdout);
 			},
@@ -222,7 +239,7 @@ export function defaultReposRoot(): string {
 	return join(homedir(), "src", "repos");
 }
 
-function isValidRow(value: unknown, reposRoot: string = defaultReposRoot()): value is CoverageRow {
+function isValidRow(value: unknown): value is CoverageRow {
 	if (typeof value !== "object" || value === null) return false;
 	const row = value as Record<string, unknown>;
 	const head = (h: unknown): boolean =>
@@ -236,23 +253,27 @@ function isValidRow(value: unknown, reposRoot: string = defaultReposRoot()): val
 	return (
 		isSafeComponent(row.repo) &&
 		typeof row.visibility === "string" &&
+		row.visibility.length > 0 &&
 		row.archived === false &&
 		typeof row.pushedAt === "string" &&
+		Number.isFinite(new Date(row.pushedAt).getTime()) &&
 		head(row.wikiHead) &&
 		head(row.mainHead) &&
-		(row.checkout === null || isSafeComponent(row.checkout)) &&
+		// Checkout validity is a shape check (mapped dir name or null), NOT
+		// a live existsSync: a deleted/created checkout must not invalidate
+		// an otherwise fresh cache or force a refetch.
+		(row.checkout === null || row.checkout === expectedCheckoutDir(row.repo as string)) &&
 		(row.verdict === "citable" ||
 			row.verdict === "stale" ||
 			row.verdict === "no-wiki" ||
 			row.verdict === "unknown") &&
-		row.checkout === checkoutDirFor(row.repo as string, reposRoot) &&
 		// Consistency only (same-uid cache is trusted; this does not prove
 		// authenticity): recompute the verdict from the stored heads.
 		verdictFor(wikiHead, mainHead) === row.verdict
 	);
 }
 
-function parseCache(text: string, now: Date, reposRoot: string): CoverageTable | null {
+function parseCache(text: string, now: Date): CoverageTable | null {
 	const value: unknown = JSON.parse(text);
 	if (typeof value !== "object" || value === null) return null;
 	const table = value as Partial<CoverageTable>;
@@ -262,7 +283,7 @@ function parseCache(text: string, now: Date, reposRoot: string): CoverageTable |
 	const age = now.getTime() - new Date(table.derivedAt).getTime();
 	// age < 0 within CLOCK_SKEW_MS is clock skew: treat as just-written.
 	if (!Number.isFinite(age) || age < -CLOCK_SKEW_MS || age >= CACHE_TTL_MS) return null;
-	if (!table.rows.every((row) => isValidRow(row, reposRoot))) return null;
+	if (!table.rows.every((row) => isValidRow(row))) return null;
 	return table as CoverageTable;
 }
 
@@ -279,7 +300,7 @@ export async function deriveCoverage(options?: {
 	const cachePath = join(cacheDir, "coverage.json");
 	if (options?.refresh !== true && existsSync(cachePath)) {
 		try {
-			const cached = parseCache(readFileSync(cachePath, "utf8"), now, reposRoot);
+			const cached = parseCache(readFileSync(cachePath, "utf8"), now);
 			if (cached !== null) return cached;
 		} catch {
 			// A corrupt cache is a cache miss, not an error.

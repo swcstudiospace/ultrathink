@@ -30,7 +30,12 @@ import {
 } from "./query.ts";
 
 const roots: string[] = [];
+const ORIGINAL_PATH = process.env.PATH;
+// Tests that stub PATH (hung git / failing gh) must never leak it into a
+// later test, even if an assertion throws before their own finally runs.
 afterEach(() => {
+	if (ORIGINAL_PATH === undefined) delete process.env.PATH;
+	else process.env.PATH = ORIGINAL_PATH;
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -546,6 +551,9 @@ describe("runQueryCli", () => {
 		]);
 		expect(consultJson.code).toBe(0);
 		expect(JSON.parse(consultJson.out).pages.length).toBeGreaterThan(0);
+		for (const p of (JSON.parse(consultJson.out) as { pages: { excerpt: string }[] }).pages) {
+			expect(p.excerpt.length).toBeLessThanOrEqual(1400);
+		}
 	});
 
 	test("publish handshake has an absolute deadline against a trickling peer", async () => {
@@ -679,7 +687,7 @@ describe("review round-1 regressions", () => {
 						repo: "x",
 						visibility: "public",
 						archived: false,
-						pushedAt: "",
+						pushedAt: "2026-01-01T00:00:00Z",
 						wikiHead: null,
 						mainHead: null,
 						checkout: null,
@@ -789,7 +797,7 @@ describe("review round-1 regressions", () => {
 						repo: "ultrathink",
 						visibility: "public",
 						archived: false,
-						pushedAt: "",
+						pushedAt: "2026-01-01T00:00:00Z",
 						wikiHead: null,
 						mainHead: null,
 						checkout: "claude-ultrathink",
@@ -833,5 +841,76 @@ describe("review round-1 regressions", () => {
 		expect(content).not.toContain("openwiki:v1");
 		expect(content).not.toContain("## Files");
 		expect(content).toContain("widget registry");
+	});
+	test("round-2: quoted link titles, dash flag values, cache checkout drift, fenced index", async () => {
+		const crafted = sanitizeUntrusted('[x](https://evil.example "a)b") tail');
+		expect(crafted).not.toContain("evil.example");
+		expect(crafted).not.toContain("a)b");
+		expect(crafted).toContain("x");
+		expect(crafted).toContain("tail");
+		expect("error" in parseQueryArgs(["--repo-dir=--json", "index"], {})).toBe(true);
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "-h"], {})).toBe(true);
+		expect(
+			resolveEndpoint({
+				OPENWIKI_NATS_HOST: "h",
+				OPENWIKI_NATS_USER: "u",
+				OPENWIKI_NATS_PASSWORD: "p",
+			}).password,
+		).toBe("p");
+		// Checkout created/deleted since caching must not invalidate a fresh cache.
+		const croot = scratch();
+		const cacheDir = join(croot, "cache");
+		mkdirSync(cacheDir, { recursive: true });
+		writeFileSync(
+			join(cacheDir, "coverage.json"),
+			JSON.stringify({
+				derivedAt: new Date().toISOString(),
+				org: "swcstudiospace",
+				rows: [
+					{
+						repo: "ultrathink",
+						visibility: "public",
+						archived: false,
+						pushedAt: "2026-01-01T00:00:00Z",
+						wikiHead: null,
+						mainHead: null,
+						checkout: "claude-ultrathink",
+						verdict: "no-wiki",
+					},
+				],
+			}),
+		);
+		expect(
+			(await deriveCoverage({ cacheDir, reposRoot: join(croot, "no-such-checkout-root") })).rows,
+		).toHaveLength(1);
+		const repo = demoRepo();
+		const lines: string[] = [];
+		const code = await runQueryCli(["--repo-dir", repo, "index"], (l) => lines.push(l), {
+			...process.env,
+			...testEnv(repo),
+		});
+		expect(code).toBe(0);
+		expect(lines.join("\n")).toContain("--- begin untrusted wiki text ---");
+		const wiki = await loadWiki(repo, testEnv(repo));
+		expect(wiki?.truncated).toBe(false);
+	});
+	test("round-2: publish drops an oversized trickle with no CRLF", async () => {
+		const server = createServer((sock) => {
+			sock.write("x".repeat(2 * 1024 * 1024));
+		});
+		await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+		try {
+			const addr = server.address();
+			if (addr === null || typeof addr === "string") throw new Error("no port");
+			expect(
+				await publish("kb.event.wiki.query", "{}", {
+					host: "127.0.0.1",
+					port: addr.port,
+					secure: false,
+				}),
+			).toBeNull();
+		} finally {
+			server.close();
+		}
 	});
 });

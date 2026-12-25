@@ -43,6 +43,7 @@ interface Endpoint {
 
 const ACK_TIMEOUT_MS = 1_500;
 const CONNECT_TIMEOUT_MS = 2_000;
+const MAX_BUFFER_BYTES = 1024 * 1024;
 
 function validPort(raw: string | undefined): number | null {
 	if (raw === undefined || raw === "") return 4222;
@@ -84,7 +85,13 @@ function substrateEnvUrl(): string | null {
 	for (const line of text.split("\n")) {
 		const match = /^SUBSTRATE_NATS_URL=(.+)$/.exec(line.trim());
 		const value = match?.[1];
-		if (value) return value.trim().replace(/^["']|["']$/g, "");
+		if (value) {
+			const trimmed = value.trim();
+			const quote = trimmed[0];
+			return quote && (quote === '"' || quote === "'") && trimmed.endsWith(quote) && trimmed.length >= 2
+				? trimmed.slice(1, -1)
+				: trimmed;
+		}
 	}
 	return null;
 }
@@ -100,6 +107,8 @@ export function resolveEndpoint(env: Record<string, string | undefined>): Endpoi
 			secure: env.OPENWIKI_NATS_TLS === "1",
 		};
 		if (env.OPENWIKI_NATS_TOKEN) endpoint.token = env.OPENWIKI_NATS_TOKEN;
+		if (env.OPENWIKI_NATS_USER) endpoint.user = env.OPENWIKI_NATS_USER;
+		if (env.OPENWIKI_NATS_PASSWORD) endpoint.password = env.OPENWIKI_NATS_PASSWORD;
 		return endpoint;
 	}
 	const substrate = substrateEnvUrl();
@@ -220,6 +229,12 @@ export function publish(
 			done(null);
 		});
 		socket.on("data", (chunk: Buffer) => {
+			// Bound buffering: a peer trickling bytes without CRLF must not
+			// grow this without limit inside the handshake window.
+			if (buffer.length + chunk.length > MAX_BUFFER_BYTES) {
+				done(null);
+				return;
+			}
 			buffer = Buffer.concat([buffer, chunk]);
 			for (;;) {
 				const end = buffer.indexOf("\r\n");
