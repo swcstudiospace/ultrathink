@@ -109,7 +109,10 @@ rather than dressing guesses up as citations.
 **Coverage.** `src/wiki/coverage.ts` derives the estate coverage table
 live from the GitHub org (every non-archived, non-fork repo, all
 visibilities) - the old `kb/repos.json` list was PUBLIC-only and dated
-2026-12-10 and is not a coverage source. Results cache for an hour under
+2026-12-10 and is not a coverage source. Estate checkout precedence is
+last of `ultrathink`/`realm`/`substrate` wins (`agent-substrate` over
+`agent-realm` over `claude-ultrathink`; see `preferredEstateCheckout`).
+Results cache for an hour under
 `~/.local/share/openwiki/`; the cache is shape-validated on read (including
 recomputing each row's verdict, so a tampered cache cannot upgrade a stale
 wiki to citable) and written atomically (owner-only, unpredictable temp name).

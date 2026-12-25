@@ -25,7 +25,7 @@ import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { defaultCacheDir, deriveCoverage, verdictFor } from "./coverage.ts";
+import { defaultCacheDir, deriveCoverage, isSafeComponent, verdictFor } from "./coverage.ts";
 import { emitWikiEvent as emitWikiEventRaw, type WikiEvent } from "./events.ts";
 import { pageFileName, parsePage, parsePageHeader } from "./page.ts";
 
@@ -421,11 +421,12 @@ function noteWikiHead(
 	let seen: Record<string, string> = {};
 	try {
 		const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-		if (typeof parsed === "object" && parsed !== null) {
-			// Drop non-string values: corrupted entries must not be
-			// preserved and re-written (or later emitted) as-is.
+		if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+			// Drop non-string values and unsafe/path-like keys: corrupted
+			// entries must not be preserved/re-written (or later emitted),
+			// and an array's numeric keys must not pollute state.
 			for (const [k, v] of Object.entries(parsed)) {
-				if (typeof v === "string") seen[k] = v;
+				if (typeof v === "string" && isSafeComponent(k)) seen[k] = v;
 			}
 		}
 	} catch {

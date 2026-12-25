@@ -83,6 +83,20 @@ export function checkoutDirFor(repo: string, reposRoot: string): string | null {
 	return existsSync(join(reposRoot, dir)) ? dir : null;
 }
 
+/**
+ * Preferred estate checkout among CHECKOUT_DIRS, last listed wins
+ * (substrate > realm > ultrathink), so an estate with all three
+ * resolves to agent-substrate, not claude-ultrathink.
+ */
+export function preferredEstateCheckout(reposRoot: string): string | null {
+	const dirs = Object.values(CHECKOUT_DIRS).filter(isSafeComponent);
+	for (let i = dirs.length - 1; i >= 0; i--) {
+		const dir = dirs[i]!;
+		if (existsSync(join(reposRoot, dir))) return dir;
+	}
+	return null;
+}
+
 const QUERY = `
 query($login: String!, $cursor: String) {
   organization(login: $login) {

@@ -2,11 +2,11 @@
 // Copyright (C) 2026 SWC Studio
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createServer } from "node:net";
-import { deriveCoverage, verdictFor } from "./coverage.ts";
+import { deriveCoverage, preferredEstateCheckout, verdictFor } from "./coverage.ts";
 import {
 	emitWikiEvent,
 	endpointFromUrl,
@@ -610,5 +610,50 @@ describe("runQueryCli", () => {
 		const { code, out } = await run(root, ["index"]);
 		expect(code).toBe(3);
 		expect(out).toContain("UNAVAILABLE");
+	});
+});
+
+describe("review regressions", () => {
+	test("preferredEstateCheckout: substrate (last) wins over realm/ultrathink", () => {
+		const root = scratch();
+		for (const dir of ["claude-ultrathink", "agent-realm", "agent-substrate"]) {
+			mkdirSync(join(root, dir), { recursive: true });
+		}
+		expect(preferredEstateCheckout(root)).toBe("agent-substrate");
+		rmSync(join(root, "agent-substrate"), { recursive: true, force: true });
+		expect(preferredEstateCheckout(root)).toBe("agent-realm");
+		rmSync(join(root, "agent-realm"), { recursive: true, force: true });
+		expect(preferredEstateCheckout(root)).toBe("claude-ultrathink");
+		rmSync(join(root, "claude-ultrathink"), { recursive: true, force: true });
+		expect(preferredEstateCheckout(root)).toBeNull();
+	});
+
+	test("seen.json: array and path-like keys are dropped, valid keys kept", async () => {
+		const root = demoRepo();
+		const stateDir = join(root, "state");
+		mkdirSync(stateDir, { recursive: true });
+		const seenPath = join(stateDir, "seen.json");
+		writeFileSync(seenPath, JSON.stringify(["polluted"]));
+		let res = await runQueryCli(["--repo-dir", root, "index"], () => {}, {
+			...process.env,
+			...testEnv(root),
+		});
+		expect(res).toBe(0);
+		let seen: Record<string, string> = JSON.parse(readFileSync(seenPath, "utf8"));
+		expect(Object.keys(seen)).not.toContain("0");
+		writeFileSync(
+			seenPath,
+			JSON.stringify({ "../evil": "abc", "/etc/passwd": "abc", "..": "abc", "good-repo": "old" }),
+		);
+		res = await runQueryCli(["--repo-dir", root, "index"], () => {}, {
+			...process.env,
+			...testEnv(root),
+		});
+		expect(res).toBe(0);
+		seen = JSON.parse(readFileSync(seenPath, "utf8"));
+		expect(seen["../evil"]).toBeUndefined();
+		expect(seen["/etc/passwd"]).toBeUndefined();
+		expect(seen[".."]).toBeUndefined();
+		expect(seen["good-repo"]).toBe("old");
 	});
 });
