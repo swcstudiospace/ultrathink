@@ -9,6 +9,7 @@ using System.IO.Compression;
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using OpenDeepWiki.Services.Graphify;
+using OpenDeepWiki.Services.Wiki;
 
 namespace OpenDeepWiki.Services.Repositories;
 
@@ -21,7 +22,7 @@ public class RepositoryDocsService(
     IGraphifyArtifactService graphifyArtifactService,
     IRepositorySkillMarkdownBuilder skillMarkdownBuilder)
 {
-    private const string FallbackLanguageCode = "zh"; // 当没有默认语言标记时的回退语言
+    private const string FallbackLanguageCode = WikiLanguageNames.DefaultLanguageCode; // Fallback language when no language is marked as default
     private const int ExportRateLimitMinutes = 5; // 导出限流：5分钟内只能导出一次
     private static readonly TimeSpan GitPlatformCacheTtl = TimeSpan.FromMinutes(10); // Git 平台公开信息缓存，避免爬虫流量打爆外部 API 配额
     private const int MaxConcurrentExports = 10; // 最大并发导出数
@@ -653,6 +654,16 @@ public class RepositoryDocsService(
             {
                 return specified;
             }
+        }
+
+        // Contract (changed for pinned en-AU): explicit match above wins first;
+        // only with no explicit match does pinned en-AU win over a legacy
+        // IsDefault row, then IsDefault, then earliest. Clients relying on
+        // IsDefault without an explicit lang now get en-AU if present.
+        var pinnedLanguage = languages.FirstOrDefault(item => string.Equals(item.LanguageCode, FallbackLanguageCode, StringComparison.OrdinalIgnoreCase));
+        if (pinnedLanguage is not null)
+        {
+            return pinnedLanguage;
         }
 
         // 优先返回标记为默认的语言
