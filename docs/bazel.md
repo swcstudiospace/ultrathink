@@ -25,10 +25,11 @@ bazel build //...
 bazel test //...
 ```
 
-Personal flags, such as a remote cache, go in `~/.bazelrc`, which Bazel reads for every workspace. Nothing reads
-a personal file from the repository root, so do not add a `user.bazelrc` there. The committed configuration
-(`.bazelrc`, `tools/bazel.rc`, `MODULE.bazel` and `BUILD.bazel`) is code: a change to any of them changes local
-and CI builds, so it gets the same review as any other change.
+Bazel reads the system file `/etc/bazel.bazelrc`, your personal `~/.bazelrc`, and the workspace's committed
+`.bazelrc` and `tools/bazel.rc`. Put personal flags, such as a remote cache, in `~/.bazelrc`.
+The repository reads no personal file, so do not add a `user.bazelrc` at the root. The committed `.bazelrc`,
+`tools/bazel.rc`, `MODULE.bazel` and `BUILD.bazel` are code: a change to any of them changes local and CI builds, so
+it gets the same review as any other change.
 
 ## Add a target
 
