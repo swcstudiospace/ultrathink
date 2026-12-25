@@ -254,7 +254,7 @@ jobs:
       - name: Check out the trusted driver (pinned)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: e256704c24d6f0bc2f999a7b74202ccc758034a9
+          ref: 440ff779cba2a922ae46d8e6516e0741fd61e567
           path: .trusted-driver
           fetch-depth: 1
           persist-credentials: false
