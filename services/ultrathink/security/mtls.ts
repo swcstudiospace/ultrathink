@@ -24,6 +24,9 @@
  * Timeouts: `idleTimeoutSec` is used three ways. It bounds idle gaps on a socket, it bounds the TLS
  * handshake, and it is the absolute per-request deadline, armed at the first byte of a request and
  * disarmed when its response finishes. A request that trickles past that window is destroyed.
+ *
+ * Shutdown: stop() closes connections with no request in progress at once, and each busy one when its response
+ * has finished. The caller bounds how long it waits.
  */
 
 import { readFileSync } from "node:fs";
@@ -138,7 +141,14 @@ export function peerIdentity(socket: TLSSocket, trustDomain: string): IdentityRe
 }
 
 /** Copies the request into a Web Request with the already-read body. Hop-by-hop headers are dropped. */
-function toRequest(req: IncomingMessage, body: Uint8Array): Request {
+function toRequest(req: IncomingMessage, body: Uint8Array, signal: AbortSignal): Request {
+	const url = req.url ?? "/";
+	// The URL parser reads "\" as "/", but the edge proxy does not, so a backslash path would pass its route rules.
+	const backslash = url.indexOf("\\");
+	const query = url.indexOf("?");
+	if (backslash >= 0 && (query < 0 || backslash < query)) {
+		throw new TypeError("backslash in request path");
+	}
 	const headers = new Headers();
 	for (const [name, value] of Object.entries(req.headers)) {
 		if (value === undefined || DROPPED_REQUEST_HEADERS[name] === true) continue;
@@ -149,9 +159,9 @@ function toRequest(req: IncomingMessage, body: Uint8Array): Request {
 		}
 	}
 	const method = req.method ?? "GET";
-	const init: RequestInit = { method, headers };
+	const init: RequestInit = { method, headers, signal };
 	if (method !== "GET" && method !== "HEAD" && body.byteLength > 0) init.body = body;
-	return new Request(`https://${req.headers.host ?? LOOPBACK}${req.url ?? "/"}`, init);
+	return new Request(`https://${req.headers.host ?? LOOPBACK}${url}`, init);
 }
 
 /**
@@ -251,9 +261,17 @@ async function serveRequest(
 		res.end();
 		return;
 	}
+	// Aborted when the connection closes before the response has finished, so the handler can stop its work.
+	const aborter = new AbortController();
+	const abort = () => aborter.abort();
+	if (socket.destroyed) abort();
+	else {
+		socket.once("close", abort);
+		res.once("finish", () => socket.removeListener("close", abort));
+	}
 	let request: Request;
 	try {
-		request = toRequest(req, body);
+		request = toRequest(req, body, aborter.signal);
 	} catch {
 		res.writeHead(400, { connection: "close" });
 		res.end();
@@ -328,9 +346,16 @@ export async function startMtlsServer(
 
 	/** Clears the request deadline of a socket once its response has finished. */
 	const disarmDeadline = new WeakMap<TLSSocket, () => void>();
+	/** Sockets with a request in progress (its deadline is armed). stop() leaves these to finish. */
+	const busy = new WeakSet<NetSocket>();
+	let stopping: Promise<void> | undefined;
 	const httpServer = http.createServer((req, res) => {
 		const socket = req.socket as TLSSocket;
-		res.once("finish", () => disarmDeadline.get(socket)?.());
+		res.once("finish", () => {
+			disarmDeadline.get(socket)?.();
+			// Draining: flush the response, then close the connection.
+			if (stopping !== undefined) socket.end(() => socket.destroy());
+		});
 		serveRequest(req, res, maxBodyBytes, handle, logger).catch((error: unknown) => {
 			logger.error("mtls.request.failed", failureFields(error));
 			socket.destroy();
@@ -357,9 +382,11 @@ export async function startMtlsServer(
 			const disarm = () => {
 				timers.clearTimeout(deadline);
 				deadline = undefined;
+				busy.delete(socket);
 			};
 			// The first byte of a request arms its deadline; the response finishing disarms it.
 			socket.on("data", () => {
+				busy.add(socket);
 				deadline ??= timers.setTimeout(() => socket.destroy(), idleMs);
 			});
 			socket.once("close", disarm);
@@ -384,12 +411,12 @@ export async function startMtlsServer(
 	const { promise, resolve, reject } = Promise.withResolvers<MtlsServer>();
 	let listening = false;
 	let errorLogged = false;
-	let stopping: Promise<void> | undefined;
 	const stop = (): Promise<void> => {
 		stopping ??= new Promise<void>((resolveStop, rejectStop) => {
 			tlsServer.close((error) => (error ? rejectStop(error) : resolveStop()));
-			// Destroys raw connections, including handshakes not yet finished, so tlsServer.close() returns at once.
-			for (const socket of connections) socket.destroy();
+			// Destroys idle connections, including handshakes not yet finished; busy ones close as their response finishes.
+			// On Bun the raw connection and its TLS socket are one object, so `busy` matches these entries.
+			for (const socket of connections) if (!busy.has(socket)) socket.destroy();
 		});
 		return stopping;
 	};

@@ -316,15 +316,8 @@ export function createAuth(options: AuthOptions): Auth {
 		return values;
 	}
 
-	/** Whether a session cookie value is `<kid>.<expiresAt>.<mac>`, signed by a ring key and unexpired. */
-	function isValidSession(value: string): boolean {
-		if (!value) return false;
-		// Exactly `<kid>.<expiresAt>.<mac>`; the pre-ring two-part layout is refused.
-		const shape = SESSION_VALUE.validate(value);
-		if (!shape.valid) {
-			refused("session", "cookie", shape.errors[0]?.code ?? "INVALID");
-			return false;
-		}
+	/** Whether a well-shaped session value is signed by a ring key and unexpired. */
+	function isSignedSession(value: string): boolean {
 		const [kid = "", expiresRaw = "", mac = ""] = value.split(".");
 		const secret = ringSecret(kid);
 		if (secret === null) return false;
@@ -382,10 +375,24 @@ export function createAuth(options: AuthOptions): Auth {
 
 		sessionFor(req) {
 			// A header may carry several session cookies; the first that verifies wins, so a stray copy cannot shadow the real one.
+			let session: { ownerId: typeof OWNER_ID } | null = null;
+			let malformed: string | undefined;
 			for (const value of readCookies(req)) {
-				if (isValidSession(value)) return { ownerId: OWNER_ID };
+				if (!value) continue;
+				// Exactly `<kid>.<expiresAt>.<mac>`; the pre-ring two-part layout is refused.
+				const shape = SESSION_VALUE.validate(value);
+				if (!shape.valid) {
+					malformed ??= shape.errors[0]?.code ?? "INVALID";
+					continue;
+				}
+				if (isSignedSession(value)) {
+					session = { ownerId: OWNER_ID };
+					break;
+				}
 			}
-			return null;
+			// One event per request, however many copies were malformed.
+			if (malformed !== undefined) refused("session", "cookie", malformed);
+			return session;
 		},
 
 		logoutCookie() {

@@ -28,8 +28,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Omp completion gate releases a plan only when the whole plan is ready. A partial plan is held with the list of what is missing; there is no `proceed` or confirm path. The `ULTRATHINK_GATE_ALLOW_PARTIAL` variable is removed.
 - Removed the Tree-of-Thought code-blocked PRD stage (`src/think/tot/`) and idempotent PRD sync (`src/track/prd-sync.ts`): no PRD is generated, placed in the uplifted XML, synced to Linear/Notion, or gated on. The think pipeline is Graph of Thought plus Chain of Thought only, the completion gate validates the uplifted XML, GoT graph and issue/sub-issue rows without PRD verdicts (`prds_failed`, `prds_sync_failed`, `prds_sync_pending`, `prds_not_in_trackers` are gone), and `think.tot` config is ignored with a doctor warning. PRD text already synced into tracker rows is orphaned and never updated again. See `docs/adr/0002-remove-tree-of-thought-and-codeblocked-prd.md`. The cheapest-model routing, `models.tot` key and price refusal were already removed earlier.
 
+### Security
+
+- A spent OAuth refresh token presented again now revokes its grant until that token would have expired (30 days after issue), not only for five minutes. A grant that has spent 1440 refresh tokens within 30 days is refused further refreshes (429) until the oldest expire. Tokens rotated out before this change keep the old five-minute window.
+- The mTLS listener answers 400 to a request path containing a backslash, which could slip past the proxy's route rules.
+- A Cookie header stuffed with session cookie copies now produces at most one security event.
+- A retried OAuth revocation no longer reports success while the revoked tokens are still in the state file.
+
 ### Fixed
 
+- On the mTLS listener a client disconnect cancels the waiting request again, and a shutdown lets in-flight requests finish instead of resetting them.
+- The consent page no longer blocks the redirect back to clients on `http://[::1]`.
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
 - `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.
 - The Muse Review workflow runs a pinned reviewer commit rather than the default branch's driver.

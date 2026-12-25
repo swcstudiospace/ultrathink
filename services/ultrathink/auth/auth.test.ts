@@ -546,6 +546,30 @@ class RecordingLogger implements SecurityEventLogger {
 }
 
 describe("refused input", () => {
+	test("a header stuffed with malformed session cookies is logged at most once", async () => {
+		const recorder = new RecordingLogger();
+		const previous = getSecurityLogger();
+		setSecurityLogger(recorder);
+		try {
+			const auth = makeAuth(makeClock());
+			const result = await auth.login({ password: PASSWORD, clientIp: "198.51.100.78" });
+			if (!result.ok) throw new Error("login failed");
+			const stray = `${COOKIE_PREFIX}x`;
+			const flooded = new Request(ORIGIN, {
+				headers: { cookie: Array<string>(300).fill(stray).join("; ") },
+			});
+			expect(auth.sessionFor(flooded)).toBeNull();
+			expect(recorder.validation).toHaveLength(1);
+			const mixed = new Request(ORIGIN, {
+				headers: {
+					cookie: `${Array<string>(20).fill(stray).join("; ")}; ${COOKIE_PREFIX}${cookieValueOf(result.setCookie)}`,
+				},
+			});
+			expect(auth.sessionFor(mixed)).toEqual({ ownerId: "owner" });
+		} finally {
+			setSecurityLogger(previous);
+		}
+	});
 	test("a hostile password is refused before the per-IP limit counts it, and each refusal is logged without the value", async () => {
 		const recorder = new RecordingLogger();
 		const previous = getSecurityLogger();
