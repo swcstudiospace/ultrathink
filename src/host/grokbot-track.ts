@@ -12,6 +12,7 @@
  * Desk addition: every Linear create carries `project` (default "Kanban"); the plugin has no project setting.
  */
 import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import {
 	CLI_LOCK,
 	degradedNodeIds,
@@ -19,6 +20,7 @@ import {
 	type SessionRecord,
 } from "../claude/state.ts";
 import { type LockOptions, withFileLock, writeFileAtomic } from "../claude/atomic.ts";
+import { resealVerified, stemOfPath } from "../claude/origin-seal.ts";
 import { createTracking, type ToolCaller } from "../track/create.ts";
 import { formatTrackingTodos, injectTrackingXml } from "../track/render.ts";
 import { mirrorLast } from "./grokbot-hitl.ts";
@@ -269,6 +271,7 @@ export function recordRefs(
 			const record = JSON.parse(readFileSync(statePath, "utf8")) as SessionRecord;
 			const plan = record.plan;
 			if (!plan) throw new Error("session record has no plan");
+			const prior = { ...record };
 			const previous = record.tracking;
 			const tracking: TrackingRefs = {
 				graphId: plan.graphId,
@@ -313,9 +316,11 @@ export function recordRefs(
 			record.tracking = tracking;
 			const xml = injectTrackingXml(record.result.xml, plan, tracking);
 			record.result = { ...record.result, xml };
-			writeFileAtomic(statePath, `${JSON.stringify(record, null, 2)}\n`);
+			const stateDir = dirname(dirname(statePath));
+			const saved = resealVerified(prior, record, stemOfPath(statePath), stateDir);
+			writeFileAtomic(statePath, `${JSON.stringify(saved, null, 2)}\n`);
 			writeFileAtomic(statePath.replace(/\.json$/, ".xml"), xml);
-			const warning = mirrorLast(statePath, record, lastLock);
+			const warning = mirrorLast(statePath, saved, lastLock);
 			return {
 				tracking,
 				todos: formatTrackingTodos(plan, tracking),

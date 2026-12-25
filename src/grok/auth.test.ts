@@ -454,3 +454,19 @@ describe("GrokAuthError", () => {
 		expect(error.message).toEndWith("run `grok login`");
 	});
 });
+
+describe("ensureFreshGrokAuth with a stuck CLI", () => {
+	test("kills a CLI that ignores SIGTERM once the timeout passes", async () => {
+		const home = tempHome(fixture());
+		const bin = join(home, "grok");
+		writeFileSync(bin, "#!/bin/sh\ntrap '' TERM\nsleep 30\n", { mode: 0o755 });
+		const auth = await ensureFreshGrokAuth({
+			home,
+			bin,
+			timeoutMs: 150,
+			now: Date.parse(EXPIRES_AT),
+			env: { PATH: process.env.PATH },
+		});
+		expect(auth?.refreshTimedOut).toBe(true);
+	}, 10_000);
+});

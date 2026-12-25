@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- With `grok.transport: "cli"`, the planning engine's own `grok` call is no longer planned again by the installed prompt hook, which recursed without bound.
+- Answering a clarifying question no longer wipes the saved plan and earlier answers when the session record's seal does not verify: nothing is changed and the reason is shown. Recording tracker rows keeps a sealed record sealed, as does `ultrathink-grokbot answers`.
+- On Grok, `raw:`, `uplift:`, short acknowledgements and already planned specs are recognised inside the `<user_query>` wrapper.
+- The Jev score of a GSD flow command now reaches the model, and a command that printed nothing is skipped instead of scored.
+- A Grok token refresh that ignores SIGTERM is killed, so it can no longer hang the prompt hook.
+- A planning reply whose preamble names the root tag is accepted instead of being replaced by the fallback spec.
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
 - `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.
 - The Muse Review workflow runs a pinned reviewer commit rather than the default branch's driver.

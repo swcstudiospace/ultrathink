@@ -30,6 +30,7 @@ import { classifyFailure } from "../failover/classify.ts";
 import { ROUTE_DEFAULT_MODELS } from "../route-defaults.ts";
 import { readReport } from "../completion-report.ts";
 import { hangingFetch } from "../test.helpers.ts";
+import { CHILD_PROMPT_SENTINEL, isNestedChildPrompt } from "../uplift/skill.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -503,7 +504,7 @@ describe("grokComplete (cli)", () => {
 		const argsPath = join(dir, "args.json");
 		writeFileSync(
 			bin,
-			`#!${process.execPath}\nimport { statSync } from "node:fs";\nconst args = process.argv.slice(2);\nconst prompt = await Bun.file(args[args.indexOf("--prompt-file") + 1]).text();\nawait Bun.write(${JSON.stringify(argsPath)}, JSON.stringify({ args, prompt, cwd: process.cwd(), cwdMode: statSync(process.cwd()).mode & 0o777, env: { GROK_HOME: process.env.GROK_HOME, GROK_SUBAGENTS: process.env.GROK_SUBAGENTS, GROK_MEMORY: process.env.GROK_MEMORY, GROK_WEB_FETCH: process.env.GROK_WEB_FETCH }, leaked: process.env.OPENROUTER_API_KEY }));\nconsole.log(JSON.stringify(${replyJs}));\n`,
+			`#!${process.execPath}\nimport { statSync } from "node:fs";\nconst args = process.argv.slice(2);\nconst prompt = await Bun.file(args[args.indexOf("--prompt-file") + 1]).text();\nawait Bun.write(${JSON.stringify(argsPath)}, JSON.stringify({ args, prompt, cwd: process.cwd(), cwdMode: statSync(process.cwd()).mode & 0o777, env: { GROK_HOME: process.env.GROK_HOME, GROK_SUBAGENTS: process.env.GROK_SUBAGENTS, GROK_MEMORY: process.env.GROK_MEMORY, GROK_WEB_FETCH: process.env.GROK_WEB_FETCH }, child: process.env.ULTRATHINK_CHILD, leaked: process.env.OPENROUTER_API_KEY }));\nconsole.log(JSON.stringify(${replyJs}));\n`,
 			{ mode: 0o755 },
 		);
 		return { bin, argsPath };
@@ -520,7 +521,7 @@ describe("grokComplete (cli)", () => {
 			reasoningEffort: "high",
 			cwd: "/nonexistent",
 		});
-		expect(text).toBe("<X>USER TEXT</X>");
+		expect(text).toBe(`<X>${CHILD_PROMPT_SENTINEL}\nUSER TEXT</X>`);
 		const seen = JSON.parse(await Bun.file(argsPath).text()) as {
 			args: string[];
 			prompt: string;
@@ -528,7 +529,10 @@ describe("grokComplete (cli)", () => {
 			cwdMode: number;
 			env: Record<string, string | undefined>;
 		};
-		expect(seen.prompt).toBe("USER TEXT");
+		// Both nesting markers: the child's prompt hook must not plan the engine's own prompt, whether or not it sees the env.
+		expect((seen as { child?: string }).child).toBe("1");
+		expect(isNestedChildPrompt(`<user_query>\n${seen.prompt}\n</user_query>`)).toBe(true);
+		expect(seen.prompt).toEndWith("\nUSER TEXT");
 		expect(seen.env).toEqual({
 			GROK_HOME: home,
 			GROK_SUBAGENTS: "0",

@@ -96,8 +96,10 @@ const openRouterAnswer = (): Response =>
 
 /** The additionalContext of the single stdout line the hook printed. */
 function noteOf(lines: string[]): string {
-	const out: { additionalContext: string } = JSON.parse(lines[0] ?? "{}");
-	return out.additionalContext;
+	const out: { hookSpecificOutput: { hookEventName: string; additionalContext: string } } =
+		JSON.parse(lines[0] ?? "{}");
+	expect(out.hookSpecificOutput.hookEventName).toBe("PostToolUse");
+	return out.hookSpecificOutput.additionalContext;
 }
 
 describe("evaluateFlowHook", () => {
@@ -150,6 +152,36 @@ describe("evaluateFlowHook", () => {
 		expect(note).toBe(
 			"Jev · approve · confidence 0.9 · OpenRouter · ~typesafe/jev-latest · req_1. This does not clear a human pause.",
 		);
+	});
+
+	test("a shell command that printed nothing is skipped without a request", async () => {
+		const h = harness({ ULTRATHINK_OPENROUTER_KEY: OPENROUTER_KEY }, openRouterAnswer);
+		await evaluateFlowHook(
+			{
+				session_id: "s1",
+				tool_name: "Bash",
+				tool_input: { command: "gsd-execute-phase 3" },
+				tool_response: { stdout: "", stderr: "", interrupted: false },
+			},
+			h.deps,
+		);
+		expect(noteOf(h.lines)).toBe("Jev · skipped · empty output. Not an approval.");
+		expect(h.fetchCalls).toBe(0);
+	});
+
+	test("a shell response carrying only an empty stdout is skipped as empty", async () => {
+		const h = harness({ ULTRATHINK_OPENROUTER_KEY: OPENROUTER_KEY }, openRouterAnswer);
+		await evaluateFlowHook(
+			{
+				session_id: "s1",
+				tool_name: "Bash",
+				tool_input: { command: "gsd-execute-phase 3" },
+				tool_response: { stdout: "" },
+			},
+			h.deps,
+		);
+		expect(noteOf(h.lines)).toBe("Jev · skipped · empty output. Not an approval.");
+		expect(h.fetchCalls).toBe(0);
 	});
 
 	test("a cached success is replayed without a request and without a second record", async () => {

@@ -68,6 +68,13 @@ import {
 } from "./grokbot-prompts.ts";
 import { dirFetcher, grokbotStatusLines, main, promoteGuard, reviewRead } from "./grokbot-cli.ts";
 import { normalizeTranscript } from "./grokbot.ts";
+import {
+	ensureAnchorKey,
+	sessionsLexical,
+	stemOfPath,
+	verifyOriginSeal,
+	withOriginSeal,
+} from "../claude/origin-seal.ts";
 import { mirrorLast, parseAnswersInput, recordAnswers } from "./grokbot-hitl.ts";
 import { skillsStatus } from "./grokbot-skills.ts";
 import { grokbotDigest } from "./grokbot-teach.ts";
@@ -1588,6 +1595,40 @@ describe("grok-bot transcript", () => {
 });
 
 describe("grok-bot answers", () => {
+	test("a verified record stays sealed, without taking the companion file's content", async () => {
+		const root = tmp();
+		const stateDir = join(root, "state");
+		const { result } = await drive(stateDir, root, hostModel(6));
+		const statePath = result.response?.statePath as string;
+		const xmlPath = statePath.replace(/\.json$/, ".xml");
+		const stem = stemOfPath(statePath);
+		ensureAnchorKey(sessionsLexical(stateDir), false);
+		const record = JSON.parse(readFileSync(statePath, "utf8")) as SessionRecord;
+		writeFileSync(statePath, JSON.stringify(withOriginSeal(record, stem, stateDir)));
+		writeFileSync(xmlPath, "<PLANTED/>\n");
+
+		recordAnswers(statePath, parseAnswersInput({ q1: "JSON lines" }));
+
+		const saved = JSON.parse(readFileSync(statePath, "utf8")) as SessionRecord;
+		expect(verifyOriginSeal(saved, stem, stateDir)).toBe(true);
+		expect(saved.result.xml).toContain("JSON lines");
+		expect(saved.result.xml).not.toContain("PLANTED");
+
+		// Tracking rows rewrite the spec; a verified record stays verified, so later answers still record.
+		recordRefs(statePath, {});
+		expect(recordAnswers(statePath, parseAnswersInput({ q1: "CSV" })).refused).toBeUndefined();
+
+		// A spec changed without re-stamping is left exactly as it is.
+		const edited = JSON.stringify({ ...saved, result: { ...saved.result, xml: "<EDITED/>" } });
+		writeFileSync(statePath, edited);
+		writeFileSync(xmlPath, "<PLANTED/>\n");
+		const outcome = recordAnswers(statePath, parseAnswersInput({ q1: "JSONL" }));
+		expect(outcome.refused).toContain("answers not recorded");
+		expect(outcome.matched).toEqual([]);
+		expect(readFileSync(statePath, "utf8")).toBe(edited);
+		expect(readFileSync(xmlPath, "utf8")).toBe("<PLANTED/>\n");
+	}, 30000);
+
 	test("folds Ming's replies into the clarifications, the spec and later prompts", async () => {
 		const root = tmp();
 		const { result } = await drive(join(root, "state"), root, hostModel(6));

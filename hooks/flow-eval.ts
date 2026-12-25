@@ -73,7 +73,14 @@ export async function evaluateFlowHook(input: HookInput, deps: FlowHookDeps): Pr
 	if (decisionsKilled(deps.env)) return;
 	const command = commandOf(input);
 	if (!isGsdFlowCommand(input.tool_name, command)) return;
-	const output = responseText(input.tool_response);
+	// A shell tool answers with an object: score what the command printed, not the JSON around it.
+	const shell = input.tool_response as { stdout?: unknown; stderr?: unknown } | null | undefined;
+	const output =
+		typeof shell?.stdout === "string" || typeof shell?.stderr === "string"
+			? [shell.stdout, shell.stderr]
+					.filter((v): v is string => typeof v === "string" && v !== "")
+					.join("\n")
+			: responseText(input.tool_response);
 	const subject = `${input.session_id ?? "unknown"}:${command}`;
 	const logPath = join(deps.stateDir, "flow-decisions.jsonl");
 	const evalInput: FlowEvalInput = {
@@ -92,7 +99,11 @@ export async function evaluateFlowHook(input: HookInput, deps: FlowHookDeps): Pr
 	const note = formatFlowNote(record);
 	if (note === undefined) return;
 	if (!cached) deps.append(logPath, record);
-	await deps.log(JSON.stringify({ additionalContext: note }));
+	await deps.log(
+		JSON.stringify({
+			hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: note },
+		}),
+	);
 }
 
 async function main(): Promise<void> {
