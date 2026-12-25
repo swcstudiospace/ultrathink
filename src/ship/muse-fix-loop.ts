@@ -221,6 +221,24 @@ export async function fixMuseFindings(input: {
 	// ULTRATHINK_CHILD=1 marks every fixer child so hooks do not recurse.
 	// Git handling below is unchanged whichever fixer applied the edits.
 	const prompt = `${input.promptPrefix ? `${input.promptPrefix}\n\n` : ""}${museFixPrompt(input.findings, input.headSha, input.round)}`;
+	// What is ignored before the fixer runs, checked against what it leaves visible.
+	const ignored = run(
+		[
+			"git",
+			"ls-files",
+			"-z",
+			"--full-name",
+			"--others",
+			"--ignored",
+			"--exclude-standard",
+			"--directory",
+			"--",
+			":/",
+		],
+		{ cwd: input.cwd, timeoutMs },
+	);
+	if (ignored.exitCode !== 0) return failed(`git ls-files failed: ${ignored.stderr}`);
+	const ignoredBefore = ignored.stdout.split("\0").filter(Boolean);
 	const dir = mkdtempSync(join(tmpdir(), "ultrathink-muse-fix-"));
 	const promptFile = join(dir, "prompt.txt");
 	try {
@@ -300,9 +318,23 @@ export async function fixMuseFindings(input: {
 	if (!fixer) {
 		return failed(`fixer failed on all transports: ${failures.join("; ")}`);
 	}
-	const status = run(["git", "status", "--porcelain=v1", "-z"], { cwd: input.cwd, timeoutMs });
+	// Every untracked file is listed, so an exposed one is not hidden behind its directory.
+	const status = run(["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"], {
+		cwd: input.cwd,
+		timeoutMs,
+	});
 	if (status.exitCode !== 0) return failed(`git status failed: ${status.stderr}`);
 	if (!status.stdout.trim()) return { ok: true, headSha: input.headSha, committed: false, fixer };
+	// Ignored files are safe from the clean and add below only while they stay ignored. Whatever the fixer
+	// changed to expose one (an ignore file, git's exclude file or config, an index flag), stop before either.
+	const exposed = porcelainZPaths(status.stdout).filter((path) =>
+		ignoredBefore.some((entry) =>
+			entry.endsWith("/") ? `${path}/`.startsWith(entry) : path === entry,
+		),
+	);
+	if (exposed.length > 0) {
+		return failed(`fixer exposed ignored files, review by hand: ${exposed.join(", ")}`);
+	}
 	// Verified-code freeze (fix-loop-overtake DESIGN §2.2, FM-2): the round's
 	// editable file set is the set of files its findings name. Any other path
 	// the fixer touched is reverted before commit, so code a completed round

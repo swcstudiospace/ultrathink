@@ -40,6 +40,62 @@ describe("parseDiffAddedLines", () => {
 	});
 });
 
+describe("diff headers", () => {
+	const file = (header: string, path: string, ...body: string[]) => [
+		`diff --git ${header}`,
+		"--- /dev/null",
+		`+++ ${path}`,
+		`@@ -0,0 +1,${body.length} @@`,
+		...body,
+	];
+
+	test("`--- ` / `+++ ` lines are content inside a hunk and headers after it, without `diff --git`", () => {
+		const diff = [
+			"--- a/one.sql",
+			"+++ b/one.sql",
+			"@@ -1,2 +1,3 @@",
+			" select 1;",
+			"--- old comment",
+			"+++ counter;",
+			"+eval(x)",
+			"\\ No newline at end of file",
+			"--- a/two.ts",
+			"+++ b/two.ts ",
+			"@@ -1 +1,2 @@",
+			" const b = 2;",
+			"+const c = 3;",
+		].join("\n");
+		expect(parseDiffChangedFiles(diff)).toEqual(["one.sql", "two.ts"]);
+		expect(parseDiffAddedLines(diff)).toEqual(
+			new Map([
+				["one.sql", new Set([2, 3])],
+				["two.ts", new Set([2])],
+			]),
+		);
+	});
+
+	test("reads paths with spaces and quoted paths, and treats `++ ` in a hunk as content", () => {
+		const diff = [
+			...file("a/my pkg/package.json b/my pkg/package.json", "b/my pkg/package.json\t", "+{}"),
+			...file('"a/caf\\303\\251.js" "b/caf\\303\\251.js"', '"b/caf\\303\\251.js"', "+x"),
+			...file("a/app.js b/app.js", "b/app.js", "+// one", "+++ b/elsewhere", "+eval(x)"),
+		].join("\n");
+		expect(parseDiffChangedFiles(diff)).toEqual(["my pkg/package.json", "café.js", "app.js"]);
+		// CRLF endings and a tab-terminated spaced path survive.
+		const crlf = [
+			...file("a/my pkg/package.json b/my pkg/package.json", "b/my pkg/package.json\t\r", "+{}"),
+		].join("\n");
+		expect(parseDiffChangedFiles(crlf)).toEqual(["my pkg/package.json"]);
+		expect(parseDiffAddedLines(diff)).toEqual(
+			new Map([
+				["my pkg/package.json", new Set([1])],
+				["café.js", new Set([1])],
+				["app.js", new Set([1, 2, 3])],
+			]),
+		);
+	});
+});
+
 describe("securityStageEnabled", () => {
 	test("unset means on; off / 0 / false / no mean off", () => {
 		expect(securityStageEnabled({}, "MUSE_SECURITY_SCA")).toBe(true);
@@ -89,6 +145,40 @@ describe("runSecurityStages", () => {
 			{ stage: "opengrep", status: "failed", detail: "git diff failed: boom" },
 			{ stage: "ai-security", status: "failed", detail: "git diff failed: boom" },
 		]);
+	});
+
+	test("getPrDiff keeps git's quoted raw diff and decodes café/special-char paths", async () => {
+		const argvs: string[][] = [];
+		const rawDiff = [
+			'diff --git "a/caf\\303\\251 \\"x\\".js" "b/caf\\303\\251 \\"x\\".js"',
+			"--- /dev/null",
+			'+++ "b/caf\\303\\251 \\"x\\".js"',
+			"@@ -0,0 +1 @@",
+			"+x",
+		].join("\n");
+		const outcome = await runSecurityStages({
+			run: (argv) => {
+				argvs.push([...argv]);
+				if (argv[0] === "gh") return { exitCode: 0, stdout: '{"baseRefName":"main"}', stderr: "" };
+				if (argv.includes("fetch")) return { exitCode: 0, stdout: "", stderr: "" };
+				if (argv.includes("diff")) return { exitCode: 0, stdout: rawDiff, stderr: "" };
+				return { exitCode: 127, stdout: "", stderr: "unexpected" };
+			},
+			cwd: "/tmp",
+			repo: "owner/repo",
+			prNumber: 1,
+			headSha: "abc",
+			timeoutMs: 1000,
+			env: { MUSE_SECURITY_OPENGREP: "off", MUSE_SECURITY_AI: "off" },
+		});
+		const diffCall = argvs.find((a) => a.includes("diff"));
+		expect(diffCall).toBeDefined();
+		expect(diffCall).not.toContain("core.quotePath=false");
+		// The decoded (unquoted) path reaches the stages: no dependency
+		// manifest matched, so SCA ran clean without invoking an audit.
+		expect(outcome.stageRuns[0]).toMatchObject({ stage: "sca", status: "ran" });
+		// The raw field itself is the verbatim quoted diff for `+++ b/` parsers.
+		expect(parseDiffChangedFiles(rawDiff)).toEqual(['café "x".js']);
 	});
 
 	test("a diff with no dependency changes runs SCA clean", async () => {

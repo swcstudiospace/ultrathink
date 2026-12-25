@@ -19,6 +19,8 @@ export interface ReviewThread {
 	body: string;
 }
 export type ReviewThreads = { ok: true; threads: ReviewThread[] } | { ok: false; error: string };
+/** Whether CodeRabbit finished reviewing one head commit. */
+export type HeadReview = { ok: true; reviewed: boolean } | { ok: false; error: string };
 
 /** Outcome of `deleteLocalBranch`: `kept` names why a local branch stayed; `ok: false` is an error. */
 export interface LocalBranchDelete {
@@ -50,7 +52,8 @@ export interface Github {
 		ok: boolean;
 		error?: string;
 	};
-	deleteRemoteBranch(branch: string): { ok: boolean; error?: string };
+	/** Deletes the remote `branch` only while it still points at `headSha`; an already-deleted branch is ok. */
+	deleteRemoteBranch(branch: string, headSha: string): { ok: boolean; error?: string };
 	comment(number: number, body: string): { ok: boolean; error?: string };
 	mergeMethods(): ShipConfig["mergeMethod"][];
 	/** Fast-forwards the local `base` when no worktree has it checked out, then deletes the local `branch` when it is not checked out and is fully merged or its tip is `headSha`. */
@@ -70,6 +73,11 @@ export interface Github {
 	 * wait budget; a response arriving after that deadline also fails closed.
 	 */
 	reviewThreads(prNumber: number, opts?: ReviewThreadsOptions): ReviewThreads;
+	/**
+	 * Positive evidence that CodeRabbit finished `headSha`: its own "Review completed" commit status, or a PR review
+	 * it submitted on that commit. Optional so older fakes still typecheck; callers treat its absence as a failure.
+	 */
+	coderabbitReviewed?(prNumber: number, headSha: string, opts?: ReviewThreadsOptions): HeadReview;
 }
 
 /** Review provider whose bot threads `reviewThreads` returns. */
@@ -101,6 +109,9 @@ const BOT_LOGINS_FOR: Record<ReviewThreadProvider, Record<string, true>> = {
 	greptile: GREPTILE_BOT_LOGINS,
 	coderabbit: CODERABBIT_BOT_LOGINS,
 };
+/** Commit-message markers that stop GitHub running CI for a head. */
+const CI_SKIP_MARKER =
+	/\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|^skip-checks: *true/im;
 const FAILED_CONCLUSIONS: Record<string, true> = {
 	FAILURE: true,
 	CANCELLED: true,
@@ -731,11 +742,27 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 			const mergeable = m === "MERGEABLE" || m === "CONFLICTING" ? m : "UNKNOWN";
 			const author = str(asObj(o.author)?.login);
 			const headRepo = str(asObj(o.headRepository)?.nameWithOwner);
+			let checks = classifyChecks(o.statusCheckRollup);
+			// An empty rollup can also mean CI was held back (a fork awaiting approval, a skip marker),
+			// so only a head known to have neither counts as having no CI.
+			if (checks === "none" && state === "OPEN") {
+				if (o.isCrossRepository === true) checks = "pending";
+				else {
+					const message = exec([
+						"gh",
+						"api",
+						`repos/{owner}/{repo}/commits/${headSha}`,
+						"--jq",
+						".commit.message",
+					]);
+					if (message.exitCode !== 0 || CI_SKIP_MARKER.test(message.stdout)) checks = "pending";
+				}
+			}
 			return {
 				state,
 				headSha,
 				mergeable,
-				checks: classifyChecks(o.statusCheckRollup),
+				checks,
 				url,
 				...(author ? { author } : {}),
 				...(str(o.baseRefName) ? { base: str(o.baseRefName) } : {}),
@@ -765,13 +792,21 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 				error: state === undefined ? "state unverified after merge" : `PR is ${state} after merge`,
 			};
 		},
-		deleteRemoteBranch(branch) {
+		deleteRemoteBranch(branch, headSha) {
 			const bad = badBranch(branch);
 			if (bad) return { ok: false, error: bad };
-			const r = exec(["git", "push", "origin", `:refs/heads/${branch}`], {
+			const ref = `refs/heads/${branch}`;
+			const r = exec(["git", "push", `--force-with-lease=${ref}:${headSha}`, "origin", `:${ref}`], {
 				timeoutMs: LONG_TIMEOUT_MS,
 			});
-			if (r.exitCode === 0 || r.stderr.includes("remote ref does not exist")) return { ok: true };
+			if (r.exitCode === 0) return { ok: true };
+			// A lease on a missing ref reports "stale info" too, so the remote says which case this is.
+			const remote = exec(["git", "ls-remote", "--exit-code", "origin", ref], {
+				timeoutMs: LONG_TIMEOUT_MS,
+			});
+			if (remote.exitCode === 2) return { ok: true };
+			if (remote.exitCode === 0 && !remote.stdout.startsWith(headSha))
+				return { ok: false, error: "remote branch kept: it moved past the merged head" };
 			return { ok: false, error: errorOf(r) };
 		},
 		comment(number, body) {
@@ -936,6 +971,64 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 				after = parsed.next;
 			}
 			return { ok: false, error: `more than ${MAX_THREAD_PAGES * 100} review threads` };
+		},
+		coderabbitReviewed(prNumber, headSha, opts = {}) {
+			const now = opts.now ?? Date.now;
+			const api = (args: string[]) => {
+				const timeoutMs = opts.deadlineMs === undefined ? undefined : opts.deadlineMs - now();
+				if (timeoutMs !== undefined && timeoutMs <= 0) return undefined;
+				return exec(["gh", "api", ...args], { timeoutMs });
+			};
+			// Newest first, so the first CodeRabbit entry is its current state.
+			const statuses = api([`repos/{owner}/{repo}/commits/${headSha}/statuses?per_page=100`]);
+			if (!statuses) return { ok: false, error: THREADS_DEADLINE_EXCEEDED };
+			if (statuses.exitCode !== 0) return { ok: false, error: errorOf(statuses) };
+			const list = parseJson(statuses.stdout);
+			if (!Array.isArray(list)) return { ok: false, error: "unparseable commit statuses response" };
+			// Newest first: the first CodeRabbit entry governs, so a re-run's
+			// pending/failed entry supersedes an older completed one (any
+			// CodeRabbit context variant counts; the bot login is provenance).
+			const status = list
+				.map((entry) => asObj(entry))
+				.find(
+					(o) =>
+						o !== undefined &&
+						/^coderabbit/i.test(str(o.context) ?? "") &&
+						Object.hasOwn(
+							CODERABBIT_BOT_LOGINS,
+							(str(asObj(o.creator)?.login) ?? "").toLowerCase(),
+						),
+				);
+			const failedState = str(status?.state)?.toLowerCase();
+			if (failedState === "error" || failedState === "failure")
+				return {
+					ok: false,
+					error: `CodeRabbit review failed on this head: ${str(status?.description) ?? status?.state}`,
+				};
+			if (status?.state === "pending") return { ok: true, reviewed: false };
+			// A skipped or rate-limited review also ends in "success"; only the description tells them apart.
+			// It is CodeRabbit's verdict on the head, so no review on the commit can overrule it.
+			if (status?.state === "success")
+				return { ok: true, reviewed: /^review completed/i.test(str(status.description) ?? "") };
+			const reviews = api([
+				"--paginate",
+				`repos/{owner}/{repo}/pulls/${prNumber}/reviews?per_page=100`,
+				"--jq",
+				".[] | [.commit_id, .user.login, .state, (.body | length)] | @tsv",
+			]);
+			if (!reviews) return { ok: false, error: THREADS_DEADLINE_EXCEEDED };
+			if (reviews.exitCode !== 0) return { ok: false, error: errorOf(reviews) };
+			// A reply in a thread is also a review, with an empty body.
+			const reviewed = reviews.stdout.split("\n").some((line) => {
+				const [commit, login = "", state, bodyLength] = line.split("\t");
+				return (
+					commit === headSha &&
+					Object.hasOwn(CODERABBIT_BOT_LOGINS, login.toLowerCase()) &&
+					(state === "APPROVED" ||
+						((state === "COMMENTED" || state === "CHANGES_REQUESTED") && Number(bodyLength) > 0))
+				);
+			});
+			return { ok: true, reviewed };
 		},
 	};
 	return gh;
