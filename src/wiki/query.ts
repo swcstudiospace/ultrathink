@@ -250,8 +250,8 @@ function sectionList(raw: string, heading: string): string[] {
 	return out;
 }
 
-export async function repoNameOf(repoDir: string): Promise<string> {
-	const remote = await git(repoDir, ["remote", "get-url", "origin"]);
+export async function repoNameOf(repoDir: string, timeoutMs = 2_000): Promise<string> {
+	const remote = await git(repoDir, ["remote", "get-url", "origin"], timeoutMs);
 	if (remote !== null) {
 		const match = /[:/]([^/]+?)(?:\.git)?\s*$/.exec(remote.trim());
 		const name = match?.[1];
@@ -388,7 +388,7 @@ export async function loadWiki(
 		localRemaining(),
 	);
 	return {
-		repo: await repoNameOf(repoDir),
+		repo: await repoNameOf(repoDir, localRemaining()),
 		wikiSha: wiki.sha,
 		wikiAt: wiki.at,
 		mainSha: main?.sha ?? null,
@@ -558,36 +558,43 @@ export function specificTerms(
 
 /** Neutralise model-generated wiki text before it enters agent context. */
 export function sanitizeUntrusted(text: string): string {
-	const prepped = text
-		// Every C0/C1 control except tab and newline (incl. ESC and CR).
-		.replace(/[\0-\x08\x0b\x0c\x0d-\x1f\x7f-\x9f]/g, "")
-		// Wiki text must never carry the fence markers used to present it,
-		// in any dash-count/spacing/case variant.
-		.replace(/-{2,}\s*(?:begin|end)\s+untrusted wiki text\s*-{2,}/gi, "")
-		.replace(/[- ]*(?:begin|end) untrusted wiki text[- ]*/gi, "");
-	// Removing one comment or tag can assemble another from the text
-	// around it (`<scr<script>ipt>` -> `<script>`), so strip comments
-	// and tags until the text is stable, then drop any angle bracket
-	// left unpaired: no markup marker can survive without one.
-	let stripped = prepped;
+	// Wiki text must never carry the fence markers used to present it,
+	// in any dash-count/spacing/case variant.
+	const stripFences = (value: string): string =>
+		value
+			.replace(/-{2,}\s*(?:begin|end)\s+untrusted wiki text\s*-{2,}/gi, "")
+			.replace(/[- ]*(?:begin|end) untrusted wiki text[- ]*/gi, "");
+	// Every C0/C1 control except tab and newline (incl. ESC and CR).
+	let stripped = stripFences(text.replace(/[\0-\x08\x0b\x0c\x0d-\x1f\x7f-\x9f]/g, ""));
+	// Removing a comment, tag, entity or link target can assemble new
+	// markup — or a fence marker — from the text around it
+	// (`<scr<script>ipt>` -> `<script>`, `te<x>xt` -> `text`,
+	// `te[](x)xt` -> `text`), so run every pass, fence-strip included,
+	// until the text is stable. Drop any angle bracket left unpaired:
+	// no markup marker can survive without one.
 	for (;;) {
-		const next = stripped.replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]*>/g, "");
+		const next = stripFences(
+			stripped
+				.replace(/<!--[\s\S]*?-->/g, "")
+				.replace(/<[^>]*>/g, "")
+				.replace(/[<>]/g, "")
+				// HTML entities can smuggle URLs/brackets past the rules below.
+				.replace(/&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/g, " ")
+				// Images, inline and reference links: keep the label, drop the target.
+				.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+				.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+				.replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1")
+				.replace(/\b(?:javascript|data|vbscript|mailto|tel):\S*/gi, "")
+				// Bare URLs are a live instruction channel; strip them too:
+				// any scheme:// form, www. hosts and protocol-relative //hosts.
+				.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "")
+				.replace(/\bwww\.\S+/gi, "")
+				.replace(/(^|[\s"'(`<\[=])\/\/\S+/g, "$1"),
+		);
 		if (next === stripped) break;
 		stripped = next;
 	}
-	return (
-		stripped
-			.replace(/[<>]/g, "")
-			// HTML entities can smuggle URLs/brackets past the rules below.
-			.replace(/&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/g, " ")
-			// Images, inline and reference links: keep the label, drop the target.
-			.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-			.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-			.replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1")
-			.replace(/\b(?:javascript|data|vbscript):\S*/gi, "")
-			// Bare URLs are a live instruction channel; strip them too.
-			.replace(/\bhttps?:\/\/\S+/gi, "")
-	);
+	return stripped;
 }
 
 /**
@@ -653,7 +660,7 @@ async function withWiki(ctx: Ctx, fn: (wiki: WikiSnapshot) => Promise<number>): 
 	}
 	const wiki = await loadWiki(args.repoDir, env);
 	if (wiki === null) {
-		const repoName = await repoNameOf(args.repoDir);
+		const repoName = await repoNameOf(args.repoDir, 2_000);
 		emitWikiEvent(
 			{
 				kind: "miss",

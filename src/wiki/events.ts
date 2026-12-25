@@ -186,23 +186,29 @@ export function publish(
 				if (line.startsWith("MSG ")) {
 					// MSG <subj> <sid> [reply] <#bytes>: last token is the
 					// BYTE length. Only our inbox MSG is an ack; a stray MSG
-					// on another subject/sid is consumed and ignored, not a
-					// failed publish. Wait for the whole payload (plus CRLF)
-					// before consuming anything — payloads may contain
-					// CRLF and need not be single-line.
+					// on another subject/sid is consumed (payload included,
+					// by byte length) and ignored, not a failed publish.
+					// Wait for the whole payload (plus CRLF) before
+					// consuming anything — payloads may contain CRLF and
+					// bytes resembling PONG/-ERR/MSG, and must never be
+					// reparsed as protocol lines.
 					const parts = line.split(" ");
-					if (parts[1] !== inbox || parts.length < 4 || parts.length > 5) {
-						buffer = buffer.subarray(end + 2);
-						continue;
-					}
-					const size = Number(parts.pop());
-					if (!Number.isInteger(size) || size < 0) {
+					const size = Number(parts[parts.length - 1]);
+					if (
+						(parts.length !== 4 && parts.length !== 5) ||
+						!Number.isInteger(size) ||
+						size < 0
+					) {
 						done(null);
 						return;
 					}
 					const payloadStart = end + 2;
 					const total = payloadStart + size + 2;
 					if (buffer.length < total) return;
+					if (parts[1] !== inbox) {
+						buffer = buffer.subarray(total);
+						continue;
+					}
 					const body = buffer.subarray(payloadStart, payloadStart + size).toString("utf8");
 					buffer = buffer.subarray(total);
 					try {

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createServer } from "node:net";
@@ -19,6 +19,7 @@ import {
 	loadWiki,
 	parseQueryArgs,
 	relatedMatches,
+	repoNameOf,
 	runQueryCli,
 	sanitizeField,
 	sanitizeUntrusted,
@@ -252,6 +253,66 @@ describe("sanitizeUntrusted variants", () => {
 		expect(out).not.toContain(">");
 		expect(out.toLowerCase()).not.toContain("<script");
 		expect(out).not.toContain("<!--");
+	});
+	test("fence markers reassembled by tag/link stripping do not survive; non-http bare URLs are stripped", () => {
+		for (const input of [
+			"--- begin untrusted wiki <x>text ---",
+			"--- begin untrusted wiki te[](x)xt ---",
+			"--- end untrusted wiki te<x>xt ---",
+		]) {
+			expect(sanitizeUntrusted(input).toLowerCase()).not.toContain("untrusted wiki text");
+		}
+		const urls = sanitizeUntrusted(
+			"a www.evil.example/x b //evil.example/path c ftp://evil.example/x d ssh://evil.example/x e",
+		);
+		expect(urls).not.toContain("evil.example");
+	});
+	test("repoNameOf honours its timeout against a hung git", async () => {
+		const root = scratch();
+		const bin = join(root, "bin");
+		mkdirSync(bin, { recursive: true });
+		writeFileSync(join(bin, "git"), "#!/bin/sh\nsleep 5\n");
+		chmodSync(join(bin, "git"), 0o755);
+		const prev = process.env.PATH;
+		process.env.PATH = `${bin}:${prev ?? ""}`;
+		try {
+			const started = Date.now();
+			const name = await repoNameOf(root, 100);
+			expect(Date.now() - started).toBeLessThan(3000);
+			expect(name).toBe(root.split("/").filter(Boolean).pop());
+		} finally {
+			process.env.PATH = prev;
+		}
+	});
+	test("publish consumes a stray MSG payload containing CRLF protocol lookalikes", async () => {
+		const server = createServer((sock) => {
+			sock.write('INFO {"server_id":"t"}\r\n');
+			sock.on("data", (chunk: Buffer) => {
+				const text = chunk.toString();
+				if (text.includes("PING")) sock.write("PONG\r\n");
+				if (text.includes("PUB ")) {
+					const inbox = /PUB \S+ (\S+) \d+/.exec(text)?.[1] ?? "";
+					const ack = '{\r\n"stream":"S","seq":7}';
+					const stray = "junk\r\nPONG\r\n-ERR stolen\r\nMSG fake 1 2\r\n{}";
+					sock.write(
+						`MSG other.subject 9 ${Buffer.byteLength(stray)}\r\n${stray}\r\nMSG ${inbox} 1 ${Buffer.byteLength(ack)}\r\n${ack}\r\n`,
+					);
+				}
+			});
+		});
+		await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+		try {
+			const addr = server.address();
+			if (addr === null || typeof addr === "string") throw new Error("no port");
+			const ack = await publish("kb.event.wiki.query", "{}", {
+				host: "127.0.0.1",
+				port: addr.port,
+				secure: false,
+			});
+			expect(ack).toEqual({ stream: "S", seq: 7 });
+		} finally {
+			server.close();
+		}
 	});
 	test("spaced flag values starting with -- are a usage error, duplicate --json too", () => {
 		expect("error" in parseQueryArgs(["--repo-dir", "--json", "index"], {})).toBe(true);
