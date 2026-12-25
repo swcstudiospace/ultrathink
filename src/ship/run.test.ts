@@ -11,6 +11,38 @@ describe("defaultRun", () => {
 		expect(result.stderr.trim()).not.toBe("");
 	});
 
+	test("an exact env reaches the child with nothing inherited", () => {
+		process.env.PARENT_ONLY_PROBE = "parent";
+		try {
+			const printed = ["/bin/sh", "-c", `printf "%s|%s" "$PARENT_ONLY_PROBE" "$ONLY"`];
+			expect(defaultRun(printed, { env: { ONLY: "x" }, exactEnv: true }).stdout).toBe("|x");
+		} finally {
+			delete process.env.PARENT_ONLY_PROBE;
+		}
+	});
+
+	test("a child inherits no review-leg key, and gets one only when its caller passes it", () => {
+		const names = ["ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "OPENROUTER_API_KEY"];
+		const saved = names.map((name) => [name, process.env[name]] as const);
+		const printed = [
+			"sh",
+			"-c",
+			`printf "%s|%s|%s" "$ANTHROPIC_API_KEY" "$DEEPSEEK_API_KEY" "$OPENROUTER_API_KEY"`,
+		];
+		try {
+			for (const name of names) process.env[name] = `parent-${name}`;
+			expect(defaultRun(printed).stdout).toBe("||");
+			expect(defaultRun(printed, { env: { OPENROUTER_API_KEY: "leg-key" } }).stdout).toBe(
+				"||leg-key",
+			);
+		} finally {
+			for (const [name, value] of saved) {
+				if (value === undefined) delete process.env[name];
+				else process.env[name] = value;
+			}
+		}
+	});
+
 	test("a child killed by a signal is a failure with a reason, never a clean exit 1 with empty stderr", () => {
 		const result = defaultRun(["sh", "-c", "kill -9 $$"]);
 		expect(result.exitCode).not.toBe(0);

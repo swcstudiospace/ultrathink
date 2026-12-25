@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
-import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
+import { QWEN_AUTH_ENV_NAMES, QWEN_REVIEW_MODEL } from "../review/qwen.ts";
 import { MUSE_REVIEW_MODEL } from "./muse-review.ts";
 import { defaultRun } from "./run.ts";
 import type { ReviewComment, ReviewResult, Run, ShipAttempt } from "./types.ts";
@@ -174,13 +174,24 @@ export async function fixMuseFindings(input: {
 			],
 		},
 	];
+	// The omp and qwen fallbacks authenticate with the same key as their review
+	// legs. defaultRun lets no child inherit it, so it is passed explicitly.
+	const fallbackEnv: Record<string, string> = {};
+	for (const name of QWEN_AUTH_ENV_NAMES) {
+		const value = process.env[name];
+		if (value) fallbackEnv[name] = value;
+	}
 	let fixer: MuseFixer | undefined;
 	const failures: string[] = [];
 	try {
 		for (const attempt of attempts) {
 			let reply: { exitCode: number; stdout: string; stderr: string };
 			try {
-				reply = run(attempt.argv, { cwd: input.cwd, timeoutMs });
+				reply = run(attempt.argv, {
+					cwd: input.cwd,
+					timeoutMs,
+					...(attempt.fixer === "muse" ? {} : { env: fallbackEnv }),
+				});
 			} catch (error) {
 				failures.push(
 					`${attempt.fixer} spawn failed: ${error instanceof Error ? error.message : String(error)}`,
