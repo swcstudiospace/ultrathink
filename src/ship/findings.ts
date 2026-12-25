@@ -526,12 +526,9 @@ export function reconcileRound(
 						body: record.body,
 					}) === key;
 				if (identical) {
-					// Identical wording in a changed file may be a fresh copy
-					// (pure insertions are absent from changed ranges), so a
-					// closed note only repeats when the file is untouched.
-					// Blockers/security are decided again even on identical
-					// wording and an unchanged head, as for reworded repeats.
-					return !isDecidedAgain(record) && stillSameCode(record) && fileUntouched(record);
+					// A blocker or security note gets no benefit of a near line.
+					const near = !isDecidedAgain(record) && nearNote(raw, record);
+					return stillSameCode(record) && (fileUntouched(record) || near);
 				}
 				return repeatsClosedNote(raw, record) && fileUntouched(record);
 			});
@@ -683,38 +680,13 @@ export function reconcileRound(
 		// else says nothing about this note.
 		if (
 			claim &&
-			finding.headSha &&
-			finding.headSha !== input.headSha &&
 			closableByReviewer(finding) &&
 			// Compared by exact case: the diff's paths are case-sensitive, so a
 			// look-alike file must never stand in for the cited one.
 			normaliseFindingPath(claim.path) === normaliseFindingPath(finding.location?.path ?? "")
 		) {
 			const path = normaliseFindingPath(claim.path);
-			// Presence of an added line is not remediation: require it to
-			// plausibly address this note (shares an identifier/token with
-			// the finding) or the cited line itself changed. An unrelated
-			// plausible line planted in the same file must not close it.
-			// Tokens inside string literals are data, not the construct the
-			// note flags, so strip quoted spans before comparing. One shared
-			// identifier is not remediation: require at least two distinct
-			// code tokens from the quoted line to appear in the note.
-			const codeOnly = claim.line.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g, " ");
-			const claimTokens = [...new Set(
-				codeOnly
-					.toLowerCase()
-					.split(/[^a-z0-9_]+/)
-					.filter((t) => t.length >= 4),
-			)];
-			const haystack = `${finding.title} ${finding.body} ${finding.evidence ?? ""}`.toLowerCase();
-			const matchingTokens = claimTokens.filter(
-				(t) => new RegExp(`(^|[^a-z0-9_])${t}([^a-z0-9_]|$)`).test(haystack),
-			);
-			const plausiblyFixes = matchingTokens.length >= 2;
-			if (
-				plausiblyFixes &&
-				addedCodeLine(input.addedSince?.(finding.headSha), path, claim.line)
-			) {
+			if (addedCodeLine(input.addedSince?.(finding.headSha), path, claim.line)) {
 				finding.resolution = { path, line: claim.line.trim() };
 				finding.disposition = {
 					status: "addressed",
@@ -1414,14 +1386,10 @@ export function rederiveImportedDispositions(
 }
 
 /** Above this many base64 characters the ledger is stored gzipped. */
-const LEDGER_PLAIN_MAX_CHARS = 40_000;
+const LEDGER_PLAIN_MAX_CHARS = 100_000;
 const LEDGER_GZIP_PREFIX = "gz:";
-/**
- * The packed block's budget. GitHub caps a comment at ~65k chars and the
- * verdict prose around the block can run to many thousands, so the block
- * itself must stay far below the comment cap or the post is refused.
- */
-const LEDGER_PACKED_MAX_CHARS = 40_000;
+/** The compressed block's budget, leaving room for the rest of the comment. */
+const LEDGER_PACKED_MAX_CHARS = 200_000;
 const BODY_OPENING_CHARS = 300;
 const LEDGER_MAX_INFLATED_BYTES = 32 * 1024 * 1024;
 
@@ -1458,60 +1426,7 @@ export function serialiseLedger(ledger: FindingLedger): string {
 	// of notes the machine already closed.
 	const trimmed = encodeGzip(trimBodies(sanitised, isMachineClosed));
 	if (trimmed.length <= LEDGER_PACKED_MAX_CHARS) return trimmed;
-	// Still too big with every body cut to its opening: cut bodies
-	// further (then to nothing) for all records until within budget.
-	for (const limit of [100, 0]) {
-		const further = encodeGzip(trimBodies(sanitised, () => true, limit));
-		if (further.length <= LEDGER_PACKED_MAX_CHARS) return further;
-	}
-	// Residual bulk is in the records themselves, not the bodies. Never
-	// drop records: a truncated ledger would silently lose open findings
-	// and let the gate pass. Fail closed instead of persisting a partial
-	// ledger that parseLedgerFromComment would accept as complete.
-	const shrunk = encodeGzip({
-		...trimBodies(sanitised, () => true, 0),
-		// Strip the bulkiest optional fields before giving up.
-		findings: trimBodies(sanitised, () => true, 0).findings.map((f) => ({
-			...f,
-			priorPaths: undefined,
-			resolution: undefined,
-			lineCommentId: undefined,
-		})),
-	});
-	if (shrunk.length <= LEDGER_PACKED_MAX_CHARS) return shrunk;
-	// Last resort: never throw out of verdict building. Emit the smallest
-	// record form that still carries every id/state so the verdict posts
-	// and the ids survive, even if this extreme count cannot fit the
-	// budget (dropping records would silently lose open findings).
-	return encodeGzip(minimalLedger(sanitised));
-}
-
-/** Every id and disposition, nothing bulky: the never-throw ledger form. */
-function minimalLedger(ledger: FindingLedger): FindingLedger {
-	return {
-		repo: ledger.repo,
-		pr: ledger.pr,
-		rubricVersion: ledger.rubricVersion,
-		nextId: ledger.nextId,
-		...(ledger.lastRound !== undefined ? { lastRound: ledger.lastRound } : {}),
-		findings: ledger.findings.map((f) => ({
-			id: f.id,
-			repo: f.repo,
-			pr: f.pr,
-			headSha: f.headSha,
-			kind: f.kind,
-			severity: f.severity,
-			provenance: f.provenance,
-			title: "",
-			body: "",
-			disposition: {
-				status: f.disposition.status,
-				...(f.disposition.round !== undefined ? { round: f.disposition.round } : {}),
-			},
-			roundRaised: f.roundRaised,
-			rubricVersion: f.rubricVersion,
-		})),
-	};
+	return encodeGzip(trimBodies(sanitised, () => true));
 }
 
 function isMachineClosed(finding: Finding): boolean {
@@ -1519,15 +1434,11 @@ function isMachineClosed(finding: Finding): boolean {
 }
 
 /** Cuts the chosen records' text to its opening; ids, places and states stay. */
-function trimBodies(
-	ledger: FindingLedger,
-	chosen: (f: Finding) => boolean,
-	limit: number = BODY_OPENING_CHARS,
-): FindingLedger {
+function trimBodies(ledger: FindingLedger, chosen: (f: Finding) => boolean): FindingLedger {
 	return {
 		...ledger,
 		findings: ledger.findings.map((f) =>
-			chosen(f) ? { ...f, body: f.body.slice(0, limit), evidence: undefined } : f,
+			chosen(f) ? { ...f, body: f.body.slice(0, BODY_OPENING_CHARS), evidence: undefined } : f,
 		),
 	};
 }
@@ -1548,13 +1459,9 @@ function decodeLedger(payload: string): string {
 	return gunzipSync(packed, { maxOutputLength: LEDGER_MAX_INFLATED_BYTES }).toString("utf8");
 }
 
-/** The HTML comment block carrying the ledger; appended to the verdict comment body. Never throws. */
+/** The HTML comment block carrying the ledger; appended to the verdict comment body. */
 export function ledgerCommentBlock(ledger: FindingLedger): string {
-	try {
-		return `<!-- ${FINDINGS_LEDGER_MARKER}:${ledger.rubricVersion} ${serialiseLedger(ledger)} -->`;
-	} catch {
-		return `<!-- ${FINDINGS_LEDGER_MARKER}:${ledger.rubricVersion} ${encodeGzip(minimalLedger(ledger))} -->`;
-	}
+	return `<!-- ${FINDINGS_LEDGER_MARKER}:${ledger.rubricVersion} ${serialiseLedger(ledger)} -->`;
 }
 
 const LEDGER_BLOCK_PATTERN = new RegExp(

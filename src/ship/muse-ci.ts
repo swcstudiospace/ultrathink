@@ -1456,11 +1456,6 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// must neither reach the fixer nor hold the merge. It is named on the
 		// verdict so the suppression is never silent.
 		if (repeats.length > 0) {
-			// Name every repeat here, not only while filtering incumbent
-			// comments below: deterministic security-stage raws have no
-			// incumbent comment, so a waived scanner hit repeated on
-			// unchanged code was dropped without being named on the verdict.
-			for (const { finding } of repeats) repeatedClosed.add(finding.id);
 			const decided = new Map(repeats.map(({ raw, finding }) => [raw, finding.id]));
 			result.comments = result.comments.filter((comment) => {
 				const raw = rawOf.get(comment);

@@ -211,34 +211,22 @@ public class WikiGeneratorOptions
     /// <returns>List of language codes to translate to.</returns>
     public List<string> GetTranslationLanguages(string primaryLanguage)
     {
-        // Honour the configured Languages list (zero-config fallback to the
-        // pinned default when unset): an operator's WIKI_LANGUAGES value
-        // must take effect rather than being silently discarded. Targets
-        // are the configured codes excluding the primary, normalised and
-        // de-duplicated in configured order.
-        string guardedPrimary;
-        try { guardedPrimary = WikiLanguageNames.GuardLanguageCode(primaryLanguage); }
-        catch (UnsupportedWikiLanguageException) { guardedPrimary = WikiLanguageNames.Normalize(primaryLanguage); }
-        // Only targets the guard accepts may be queued: a configured
-        // non-en-AU code (e.g. WIKI_LANGUAGES=zh) must not queue a task
-        // for a variant this pinned deployment can never mint.
-        var configured = (Languages ?? string.Empty)
-            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-            .Select(c => { try { return WikiLanguageNames.GuardLanguageCode(c); } catch (UnsupportedWikiLanguageException) { return null; } })
-            .Where(c => c != null)
-            .Select(c => c!)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-        if (configured.Count == 0)
+        // Pinned en-AU-only deployment, centralised here (the sole mint path:
+        // TranslationWorker enumerates only via this method; binding in
+        // WikiGeneratorOptionsConfigurator/SystemSettingDefaults also
+        // normalises Languages to en-au). Never mint non-en-AU variants, and
+        // never silently disable translation for a legacy primary just
+        // because Languages was misconfigured without en-au. Legacy en/en-us/
+        // en-gb primaries are NOT the pinned code: exact-match en-au filters
+        // (e.g. SearchDoc's default) miss them, so they must still acquire an
+        // en-au variant. Only an en-au primary needs no target.
+        var normalizedPrimary = WikiLanguageNames.Normalize(primaryLanguage);
+        if (string.Equals(normalizedPrimary, WikiLanguageNames.DefaultLanguageCode, StringComparison.Ordinal))
         {
-            return string.Equals(guardedPrimary, WikiLanguageNames.DefaultLanguageCode, StringComparison.Ordinal)
-                ? new List<string>()
-                : new List<string> { WikiLanguageNames.DefaultLanguageCode };
+            return new List<string>();
         }
 
-        return configured
-            .Where(c => !string.Equals(c, guardedPrimary, StringComparison.Ordinal))
-            .ToList();
+        return new List<string> { WikiLanguageNames.DefaultLanguageCode };
     }
 
     /// <summary>

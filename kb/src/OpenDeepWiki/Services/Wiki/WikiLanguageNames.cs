@@ -41,13 +41,7 @@ public static class WikiLanguageNames
         }
 
         var normalized = languageCode.Trim().ToLowerInvariant();
-        // Only absent choices and previously-default English codes
-        // normalise to the pinned code. Every other explicit choice
-        // (well-formed or not, e.g. "zh"/"fr") is rejected: silently
-        // rewriting it to en-AU minted the wrong variant and left the
-        // requested one uncreated, so queued translation work looped.
-        if (normalized is "en" or "en-us" or "en-gb" or "en-au" ||
-            System.Text.RegularExpressions.Regex.IsMatch(normalized, "^en(-[a-z]{2})?$"))
+        if (normalized is "en" or "en-us" or "en-gb" or "en-au")
         {
             return DefaultLanguageCode;
         }

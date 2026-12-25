@@ -19,44 +19,6 @@ export type ChangedRanges = ReadonlyMap<string, ReadonlyArray<readonly [number, 
 const OLD_FILE = /^--- (?:a\/)?(.+?)\t?$/;
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/;
 
-/** Decode a git-quoted path ("..." with C/octal escapes); unquoted passes through. */
-export function decodeGitPath(raw: string): string {
-	const trimmed = raw.endsWith("\t") && !raw.startsWith('"') ? raw.slice(0, -1) : raw;
-	if (!trimmed.startsWith('"')) return trimmed;
-	let bytes: number[] = [];
-	let out = "";
-	const flush = () => {
-		if (bytes.length) {
-			out += Buffer.from(bytes).toString("utf8");
-			bytes = [];
-		}
-	};
-	for (let i = 1; i < trimmed.length; i++) {
-		const ch = trimmed[i]!;
-		if (ch === '"') break;
-		if (ch === "\\" && i + 1 < trimmed.length) {
-			const next = trimmed[++i]!;
-			if (/[0-7]/.test(next)) {
-				let oct = next;
-				while (i + 1 < trimmed.length && /[0-7]/.test(trimmed[i + 1]!) && oct.length < 3) oct += trimmed[++i];
-				bytes.push(parseInt(oct, 8) & 0xff);
-			} else {
-				flush();
-				out += { n: "\n", t: "\t", r: "\r", '"': '"', "\\": "\\" }[next] ?? next;
-			}
-		} else bytes.push(ch.charCodeAt(0));
-	}
-	flush();
-	return out;
-}
-
-function headerPath(line: string, prefix: string): string | undefined {
-	const rest = line.slice(4);
-	if (rest === "/dev/null") return undefined;
-	const decoded = decodeGitPath(rest.startsWith('"') ? rest : rest.replace(/^(?:a|b)\//, ""));
-	return decoded.replace(/^(?:a|b)\//, "");
-}
-
 /**
  * Parses `git diff -U0 --no-renames` output into the raised-head lines each
  * file's hunks removed or rewrote. Ranges come from the old (`-`) side only;
@@ -95,7 +57,7 @@ export function changedRangesFromDiff(diff: string): ChangedRanges {
 			continue;
 		}
 		if (!inHunk && line.startsWith("--- ")) {
-			path = headerPath(line, "a");
+			path = line === "--- /dev/null" ? undefined : OLD_FILE.exec(line)?.[1];
 		}
 	}
 	return ranges;
@@ -131,25 +93,19 @@ export function addedLinesFromDiff(diff: string): ReadonlyMap<string, ReadonlySe
 	const added = new Map<string, Set<string>>();
 	let path: string | undefined;
 	let inHunk = false;
-	let sawHeader = false;
 	for (const line of diff.split("\n")) {
 		if (line.startsWith("diff --git ")) {
 			path = undefined;
 			inHunk = false;
-			sawHeader = false;
 			continue;
 		}
 		if (line.startsWith("@@ ")) {
-			// Only attribute hunks to a file whose +++ header was seen;
-			// a mode-only/binary/headerless entry must not inherit the
-			// previous file's path.
-			inHunk = sawHeader;
+			inHunk = true;
 			continue;
 		}
 		if (!inHunk) {
 			if (line.startsWith("+++ ")) {
-				path = headerPath(line, "b");
-				sawHeader = path !== undefined;
+				path = line === "+++ /dev/null" ? undefined : NEW_FILE.exec(line)?.[1];
 			}
 			continue;
 		}
