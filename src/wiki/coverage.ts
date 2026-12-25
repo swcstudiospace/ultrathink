@@ -301,8 +301,17 @@ function parseCache(text: string, now: Date): CoverageTable | null {
 	}
 	const age = now.getTime() - new Date(table.derivedAt).getTime();
 	// age < 0 within CLOCK_SKEW_MS is clock skew: treat as just-written.
-	if (!Number.isFinite(age) || age < -CLOCK_SKEW_MS || age >= CACHE_TTL_MS) return null;
+	// Exactly at the skew boundary is rejected, not served: serving it
+	// would extend the effective TTL by the full skew from a future stamp.
+	if (!Number.isFinite(age) || age <= -CLOCK_SKEW_MS || age >= CACHE_TTL_MS) return null;
 	if (!table.rows.every((row) => isValidRow(row))) return null;
+	// isValidRow accepts visibility case-insensitively; serve the canonical
+	// stored form, and clamp a future derivedAt to now so the served table
+	// never claims a derivation that has not happened yet.
+	for (const row of table.rows) {
+		row.visibility = row.visibility === "unknown" ? "unknown" : row.visibility.toUpperCase();
+	}
+	if (age < 0) table.derivedAt = now.toISOString();
 	return table as CoverageTable;
 }
 

@@ -308,6 +308,25 @@ describe("sanitizeUntrusted variants", () => {
 		);
 		expect(urls).not.toContain("evil.example");
 	});
+	test("reference definitions, autolinks, scheme-less hosts and split schemes leave no live target", () => {
+		for (const input of [
+			"[x][1]\n[1]: evil.example/path",
+			"[1]: evil.example/path",
+			"[1]: https://evil.example/x",
+			"<https://evil.example/x>",
+			"[x](evil.example/path)",
+			"[x](<https://evil.example/x>)",
+			"visit example.com/path now",
+			"visit evil.example now",
+		]) {
+			const out = sanitizeUntrusted(input);
+			expect(out).not.toContain("evil.example");
+			expect(out).not.toContain("example.com");
+		}
+		const split = sanitizeUntrusted("[x](java\nscript:alert(1))");
+		expect(split.toLowerCase()).not.toContain("script:");
+		expect(split).toContain("x");
+	});
 	test("repoNameOf honours its timeout against a hung git", async () => {
 		const root = scratch();
 		const bin = join(root, "bin");
@@ -365,7 +384,7 @@ describe("sanitizeUntrusted variants", () => {
 			"error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic", "--json"], {}),
 		).toBe(true);
 	});
-	test("publish rejects a stray MSG whose trailing bytes are not CRLF", async () => {
+	test("publish discards a desynced stray MSG and parses the following ack", async () => {
 		const server = createServer((sock) => {
 			sock.write('INFO {"server_id":"t"}\r\n');
 			sock.on("data", (chunk: Buffer) => {
@@ -733,7 +752,57 @@ describe("review round-1 regressions", () => {
 				],
 			}),
 		);
-		expect((await deriveCoverage({ cacheDir, reposRoot: root, now })).rows).toHaveLength(1);
+		const served = await deriveCoverage({ cacheDir, reposRoot: root, now });
+		expect(served.rows).toHaveLength(1);
+		// Lowercase stored visibility is normalized on read, and a future
+		// derivedAt within skew is clamped to now, not served as future.
+		expect(served.rows[0]?.visibility).toBe("PUBLIC");
+		expect(served.derivedAt).toBe(now.toISOString());
+	});
+	test("F-4 cache derivedAt exactly at the clock-skew boundary is rejected", async () => {
+		const root = scratch();
+		const cacheDir = join(root, "cache");
+		mkdirSync(cacheDir, { recursive: true });
+		const now = new Date("2026-12-25T00:00:00Z");
+		writeFileSync(
+			join(cacheDir, "coverage.json"),
+			JSON.stringify({
+				derivedAt: new Date(now.getTime() + 5 * 60_000).toISOString(),
+				org: "swcstudiospace",
+				rows: [
+					{
+						repo: "x",
+						visibility: "public",
+						archived: false,
+						pushedAt: "2026-01-01T00:00:00Z",
+						wikiHead: null,
+						mainHead: null,
+						checkout: null,
+						verdict: "no-wiki",
+					},
+				],
+			}),
+		);
+		// Rejection falls through to live derivation; a failing gh proves
+		// the boundary cache was not served.
+		const bin = join(root, "bin");
+		mkdirSync(bin, { recursive: true });
+		writeFileSync(join(bin, "gh"), "#!/bin/sh\necho boom-detail >&2\nexit 1\n");
+		chmodSync(join(bin, "gh"), 0o755);
+		const prev = process.env.PATH;
+		process.env.PATH = `${bin}:${prev ?? ""}`;
+		try {
+			let message = "";
+			try {
+				await deriveCoverage({ cacheDir, reposRoot: root, now });
+			} catch (error) {
+				message = error instanceof Error ? error.message : String(error);
+			}
+			expect(message).toContain("boom-detail");
+		} finally {
+			if (prev === undefined) delete process.env.PATH;
+			else process.env.PATH = prev;
+		}
 	});
 	test("F-3 gh stderr surfaces in the coverage error", async () => {
 		const root = scratch();
@@ -779,7 +848,7 @@ describe("review round-1 regressions", () => {
 					port: addr.port,
 					secure: false,
 				}),
-			).toBeNull();
+			).toEqual({ stream: "S", seq: 9 });
 		} finally {
 			server.close();
 		}

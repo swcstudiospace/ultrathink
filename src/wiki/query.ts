@@ -748,12 +748,25 @@ export function sanitizeUntrusted(text: string): string {
 				.replace(/!\[((?:[^\[\]]|\[[^\]]*\])*)\]\((?:[^()"]|"[^"]*"|'[^']*'|\([^()]*\))*\)/g, "$1")
 				.replace(/\[((?:[^\[\]]|\[[^\]]*\])*)\]\((?:[^()"]|"[^"]*"|'[^']*'|\([^()]*\))*\)/g, "$1")
 				.replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1")
-				.replace(/\b(?:javascript|data|vbscript|mailto|tel):\S*/gi, "")
+				// Reference definitions carry the target for [x][ref] links
+				// (and may stand alone): drop the whole definition line so
+				// no scheme-less/host destination survives behind the label.
+				.replace(/^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*\S+[^\n]*(?:\n|$)/gm, "")
+				.replace(/\b(?:java\s*script|vb\s*script|data|mailto|tel)\s*:\S*/gi, "")
 				// Bare URLs are a live instruction channel; strip them too:
 				// any scheme:// form, www. hosts and protocol-relative //hosts.
 				.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "")
 				.replace(/\bwww\.\S+/gi, "")
-				.replace(/(^|[^\w/])\/\/\S+/g, "$1"),
+				.replace(/(^|[^\w/])\/\/\S+/g, "$1")
+				// Scheme-less hosts (example.com/path, evil.example) are live
+				// targets too: known-TLD hosts anywhere, and any dotted
+				// host followed by a path. Bare filenames (query.ts) are
+				// neither a listed TLD nor followed by a path.
+				.replace(
+					/\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|app|info|biz|xyz|example|test|invalid|localhost|local|gg|ai|me|co)\b\S*/gi,
+					"",
+				)
+				.replace(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\/\S*/gi, ""),
 		);
 		if (next === stripped) break;
 		stripped = next;

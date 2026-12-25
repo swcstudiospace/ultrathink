@@ -274,8 +274,17 @@ export function publish(
 						// desync the protocol and lose a real line.
 						const after = payloadStart + size;
 						if (buffer[after] !== 0x0d || buffer[after + 1] !== 0x0a) {
-							done(null);
-							return;
+							// Desynced stray frame: discard its payload (by
+							// byte length) and resync to the next MSG header
+							// instead of losing the real ack that follows.
+							const rest = buffer.subarray(after);
+							const nextMsg = rest.indexOf("MSG ");
+							if (nextMsg < 0) {
+								buffer = rest;
+								return;
+							}
+							buffer = rest.subarray(nextMsg);
+							continue;
 						}
 						buffer = buffer.subarray(total);
 						continue;
