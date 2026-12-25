@@ -1,45 +1,41 @@
-<!-- openwiki:v1 {"module":"kb/src/OpenDeepWiki/Services/Wiki (2/4)","sourcesHash":"a320273390c6e6961c839cdb87a30637c2fcfd56ab7ef1817fc88976a1a9823d","sourceSha":"cadc01fe66a4639ad4e84a52a565c769e1e61757","sources":["kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs"]} -->
+<!-- openwiki:v1 {"module":"kb/src/OpenDeepWiki/Services/Wiki (2/4)","sourcesHash":"fe2446f7da5a509d2d898c244895c976230f94a1c5880bbb1c679702232f739f","sourceSha":"ad47b597b9dd2a40b7fc07c65765f0d1fb082162","sources":["kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs"]} -->
 # kb/src/OpenDeepWiki/Services/Wiki (2/4)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of `kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs` implements AI-agent generation of wiki mind maps, catalogs, document pages, single-page regeneration, and scoped incremental page updates for a repository branch language.
+This part of `kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs` implements AI-driven generation of wiki mind maps, catalogs, individual documents, and scoped incremental page updates.
 
 ## Interface
 
-- `WikiGenerator` implements `IWikiGenerator`; its public entry points in this part are `SetCurrentRepository`, `SetCurrentGenerationContext`, `GenerateMindMapAsync`, `GenerateCatalogAsync`, `GenerateDocumentsAsync`, `RegenerateDocumentAsync`, and `IncrementalUpdatePagesAsync`.
-- `SetCurrentRepository` and `SetCurrentGenerationContext` write repository, branch, and generation-task identifiers into static `AsyncLocal` fields.
-- `GenerateMindMapAsync` and `GenerateCatalogAsync` each resolve the catalog model, load a named prompt template, build tools, and invoke one agent run; `GenerateCatalogAsync` then counts persisted `DocCatalogs`.
-- `GenerateDocumentsAsync` loads the stored catalog, generates missing pages with bounded parallelism, then generates any `scout-review-pending` pages through the scoped path.
-- `IncrementalUpdatePagesAsync` takes changed paths, page impacts, and a run ID, optionally runs a structural scout, applies a per-run page cap, and returns `IncrementalPageUpdateResult`.
-- Numerous `internal static` helpers are exposed for ordering, attribution, provenance filtering, path sanitization, and retirement decisions, including `OrderImpactsForRun`, `ExcludeAlreadyWritten`, `IsScopedReadAllowed`, `FilterReadFilesForProvenance`, `ScoutLeafCorresponds`, `HasUnhandledOrphans`, `SanitizeUntrustedPath`, and `MergeSourceFilesJson`.
-- No external callers are shown in this part; several private helpers it calls, such as `GenerateDocumentContentAsync` and `ExecuteAgentWithRetryAsync`, are only referenced here, so their behaviour is not described.
+`WikiGenerator` implements `IWikiGenerator`. Its constructor requires `AgentFactory`, `IPromptPlugin`, `IOptionsMonitor<​WikiGeneratorOptions>`, `IContext`, `IContextFactory`, `ILogger<​WikiGenerator>`, `IProcessingLogService`, `ISkillToolConverter`, `IAiProviderResolver`, and `IRepositoryScanPlanResolver`; `IncrementalUpdateOptions` is optional. No external callers are shown in the provided source.
+
+Public methods shown are `SetCurrentRepository`, `SetCurrentGenerationContext`, `GenerateMindMapAsync`, `GenerateCatalogAsync`, `GenerateDocumentsAsync`, `RegenerateDocumentAsync`, and `IncrementalUpdatePagesAsync`, which returns `IncrementalPageUpdateResult`.
+
+Internal static helpers shown include tool allowlist checks (`IsToolAllowedForScopedPage`, `IsToolAllowedForStructuralScout`), ordering and exclusion (`OrderImpactsForRun`, `ExcludeAlreadyWritten`, `SelectWrittenPathsForTip`), scoped-read and provenance checks (`IsScopedReadAllowed`, `FilterReadFilesForProvenance`, `HasSourceProvenance`), scout correspondence checks (`ScoutLeafCorresponds`, `HasUnrepresentedOrphan`, `HasUnhandledOrphans`, `IsRetiredRecreatedLeaf`), retirement checks (`IsFullyDeletedSourcePage`, `HasNoReadableAttributedSource`, `ShouldRetireForUnreadableSource`), `SanitizeUntrustedPath`, `DeriveCatalogTitleFromPath`, `HasSteeredCatalogTitle`, `FindOutOfBandMutations`, `ShouldFailDocumentGeneration`, and `MergeSourceFilesJson`.
 
 ## Contracts
 
-- The constructor throws `ArgumentNullException` for every required dependency; only `IOptions<​IncrementalUpdateOptions>` may be omitted, in which case a default instance is used.
-- `GenerateMindMapAsync` sets `MindMapStatus` to `Processing` before the run and to `Failed` on exception, rethrowing either way after saving.
-- `GenerateCatalogAsync` throws `InvalidOperationException` if the agent run leaves zero non-deleted catalog items.
-- `GenerateDocumentsAsync` throws `InvalidOperationException` when no catalog items exist; duplicate paths are deduplicated case-insensitively, already-persisted and `scout-review-pending` paths are excluded from the unrestricted pass, parallelism is clamped to at least 1, and each page runs under a timeout derived from `DocumentGenerationTimeoutMinutes`.
-- Per-page failures in `GenerateDocumentsAsync` are counted and logged without stopping other pages, except caller cancellation, which is rethrown; overall failure is raised only when `ShouldFailDocumentGeneration` holds (failures with zero successes) and, in that case, only thrown when `ThrowOnPartialFailure` is set.
-- `RegenerateDocumentAsync` throws `ArgumentException` for a blank path and `InvalidOperationException` when no matching non-deleted catalog row exists.
-- In `IncrementalUpdatePagesAsync`, scoped pages may use only the tools in `ScopedPageAllowedTools`, reads outside the attributed set cause rejection, a write is refused when an established page's content hash and timestamp are unchanged, and pages requiring provenance are refused when no attributed provenance results.
-- Fully deleted or unreadable attributed sources lead to retirement of the catalog row, linked `DocFile`, and pending marker, recorded as `Written` with an explanatory error string; a repeated failure of a previously failed orphan page is likewise retired, while a first such failure aborts the run.
+The constructor throws `ArgumentNullException` for each required dependency that is null.
+
+`GenerateMindMapAsync` sets `MindMapStatus.Processing` and saves before running the agent; on exception it sets `MindMapStatus.Failed`, saves, and rethrows.
+
+`GenerateCatalogAsync` rethrows failures and throws `InvalidOperationException` if the agent run leaves zero non-deleted `DocCatalogs` for the `BranchLanguage`.
+
+`GenerateDocumentsAsync` throws `InvalidOperationException` when no catalog items exist. It deduplicates catalog paths with `OrdinalIgnoreCase`, treats persisted document paths and `scout-review-pending` ledger paths as excluded, clamps effective parallelism to at least 1, and applies a per-document timeout from `DocumentGenerationTimeoutMinutes`. Per-document failures other than caller cancellation are counted and logged while other documents continue; caller cancellation increments the failure count and rethrows. At the end it throws only when `ShouldFailDocumentGeneration` is true — failures exist and successes are zero — and `ThrowOnPartialFailure` is enabled; otherwise it logs partial failure. Scout-pending failures are added to the failure count.
+
+`RegenerateDocumentAsync` throws `ArgumentException` for an empty path, normalizes by trimming whitespace and `/`, and throws `InvalidOperationException` when no matching non-deleted catalog row exists.
+
+`IncrementalUpdatePagesAsync` processes at most `MaxPagesPerIncremental` impacts, records beyond-cap impacts as `Skipped` with error `cap-exceeded`, excludes pages already `Written` for the exact current tip, and uses ledger statuses `Pending`, `Skipped`, `Written`, and `Failed`. Scoped generation is rejected when reads fall outside the attributed set, when an established page's content hash and update timestamp are unchanged, when no document was written where one is required, or when required provenance is empty after filtering to attributed paths. Fully deleted source pages and pages with no readable attributed source are retired by soft-deleting catalog and document rows and appending a `Written` record with an empty-content hash. A failed non-orphan page clears pending changes, restores only that page, appends a `Failed` record, and rethrows; scout-created orphan failures follow separate retry/retirement branches shown in the code.
+
+The structural scout path snapshots pre-existing catalogs and linked `DocFiles`, reverts mutations to those rows, soft-deletes colliding inserted rows, drops scout leaves that do not correspond to orphan or changed paths, replaces retained leaf titles with `DeriveCatalogTitleFromPath`, and persists the `__structural-scout__` attempted marker after those side effects. If the scout block throws, markers for that baseline-to-tip pair are soft-deleted before rethrowing.
 
 ## Connections
 
-- Constructor-injected dependencies: `AgentFactory`, `IPromptPlugin`, `IOptionsMonitor<​WikiGeneratorOptions>`, `IContext`, `IContextFactory`, `ILogger<​WikiGenerator>`, `IProcessingLogService`, `ISkillToolConverter`, `IAiProviderResolver`, `IRepositoryScanPlanResolver`, and optional `IncrementalUpdateOptions`.
-- It reads and writes `DocCatalogs`, `DocFiles`, and `WikiPageGenerationRecords` through `IContext`, and constructs `GitTool`, `MindMapTool`, `CatalogTool`, `CatalogStorage`, `DocumentSourceToolBudget`, and `WikiPageGenerationRecordService` directly.
-- It relies on `WikiImpactMapper`, `WikiCatalogLeaf`, `WikiContentHash`, and `EfContextTransaction` for impact mapping, path normalization, hashing, and clearing pending changes.
+This file depends on EF Core through `IContext` for `DocCatalogs`, `DocFiles`, and `WikiPageGenerationRecords`; on `CatalogStorage`, `WikiPageGenerationRecordService`, `WikiImpactMapper`, and `WikiCatalogLeaf` for catalog and impact state; on `GitTool`, `MindMapTool`, `CatalogTool`, `DocumentSourceToolBudget`, and `DocTool`-related tool names for agent tools; and on prompt loading, AI provider resolution, skill-tool conversion, processing logs, and repository scan-plan resolution through its injected services. Private helpers such as `GenerateDocumentContentAsync`, `CollectRepositoryContextAsync`, `ExecuteAgentWithRetryAsync`, and `RepairSourceFilesAsync` are called here but not defined in the provided part.
 
 ## Review notes
 
-- Check any change to path comparison: the code mixes `Ordinal`, `OrdinalIgnoreCase`, and normalized-path comparisons across attribution, provenance, and correspondence checks.
-- Check marker and ledger lifecycles together: `scout-review-pending`, `scout-attempted`, `Skipped`, `Failed`, and `Written` rows gate exclusion, re-adding, retirement, and baseline-relevant result flags.
-- Check the structural-scout block for snapshot/revert ordering, since pre-existing catalog and `DocFile` rows are restored and colliding inserts are deleted before later queries run.
-- Check cap and ordering changes against `OrderImpactsForRun` prioritization, because deferred pages are deliberately drained before fresh impacts.
-- Check cancellation and timeout paths separately: caller cancellation rethrows, while per-page timeouts are converted into counted failures.
-- Only part 1 of 2 of `kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs` was provided; the remainder, including the bodies of the private generation helpers, is outside this description.
+Check any change to path comparison: the code mixes `Ordinal`, `OrdinalIgnoreCase`, normalized paths, and sanitized-path fallbacks, and scoped-read acceptance depends on unambiguous matches. Check allowlist changes against `ScopedPageAllowedTools` and `StructuralScoutAllowedTools`, since both default to denial for unlisted names. Check ledger marker strings (`scout-review-pending`, `scout-attempted`, `__structural-scout__`) and status transitions together; several branches rely on exact matches. Check cap, ordering, and deferred-path logic as one unit, because `OrderImpactsForRun`, skipped/failed/pending sets, and exact-tip exclusion jointly determine whether a page is regenerated, deferred, or stranded. Check restore paths: failures use `EfContextTransaction.ClearPendingChanges` and single-page restore, while scout failures also delete inserted rows and clear attempted markers.
 
 <!-- openwiki:generated -->
 
