@@ -187,6 +187,21 @@ describe("verdictFor", () => {
 		expect(specific.has("widget")).toBe(false);
 		expect(specific.has("alpha")).toBe(true);
 	});
+	test("specificTerms: a one-page wiki's matching term is specific", () => {
+		const pages = [
+			{
+				module: "src/only",
+				file: "",
+				sourceSha: "",
+				sources: ["src/only.ts"] as string[],
+				usedBy: [] as string[],
+				body: "widget alpha",
+				raw: "",
+			},
+		];
+		expect(specificTerms(pages, ["widget", "alpha"]).has("widget")).toBe(true);
+		expect(specificTerms(pages, ["widget", "alpha"]).has("missing")).toBe(false);
+	});
 	test("valid cache is served without fetching; events endpoint parsing is strict", async () => {
 		const root = scratch();
 		const cacheDir = join(root, "cache");
@@ -436,6 +451,16 @@ describe("loadWiki", () => {
 		expect(alpha?.usedBy).toEqual(["src/beta.ts"]);
 		expect(wiki?.verdict).toBe("citable");
 	});
+	test("loadWiki: a failed openwiki fetch is unknown verdict, not citable on the stale local ref", async () => {
+		const root = demoRepo();
+		// Deleting the remote openwiki branch fails only the wiki fetch;
+		// the default-branch fetch still succeeds from the same origin.
+		git(root, ["push", "-q", "origin", ":openwiki"]);
+		const wiki = await loadWiki(root, testEnv(root));
+		expect(wiki).not.toBeNull();
+		expect(wiki?.staleFetch).toBe(true);
+		expect(wiki?.verdict).toBe("unknown");
+	});
 	test("sanitizeField drops punct-prefixed protocol-relative and trailing-dot hosts", () => {
 		for (const input of [
 			",//evil.example/x",
@@ -444,6 +469,10 @@ describe("loadWiki", () => {
 			"evil.example.",
 		]) {
 			expect(sanitizeField(input)).not.toContain("evil.example");
+		}
+		// Unlisted TLD: only the protocol-relative check can drop these.
+		for (const input of ["//evil.zzz/path", "(//evil.zzz/path)", ",//evil.zzz/path"]) {
+			expect(sanitizeField(input)).not.toContain("evil.zzz");
 		}
 		expect(sanitizeField("example.com.ts/src/a.ts")).toContain("example.com.ts/src/a.ts");
 		expect(sanitizeField("(src/wiki/query.ts)")).toContain("src/wiki/query.ts");

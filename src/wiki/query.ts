@@ -609,8 +609,11 @@ export async function loadWiki(
 		// never claim citable on a partial page set. Likewise a failed
 		// default-branch fetch leaves main frozen at the last sync beside
 		// the wiki, so their small diff proves nothing: unknown, not citable.
+		// A failed wiki fetch leaves the openwiki ref at its last sync, so
+		// its age proves nothing either: unknown, not citable, even when
+		// the default-branch fetch succeeded.
 		verdict:
-			truncated || (mainFetch !== null && !mainFetch.ok)
+			truncated || !wikiFetch.ok || (mainFetch !== null && !mainFetch.ok)
 				? "unknown"
 				: verdictFor({ at: wiki.at }, main ? { at: main.at } : null),
 		pages,
@@ -762,7 +765,11 @@ export function specificTerms(
 		}
 		// A term in (nearly) every page discriminates nothing, whatever the
 		// corpus size - the old floor of 2 made tiny wikis behave unlike large ones.
-		if (df >= 1 && df <= bar && df < pages.length) out.add(term);
+		// No df < pages.length clause: for pages.length > 1 the df <= bar
+		// bar (5%, floor 1) already excludes every-page terms, and for a
+		// one-page wiki that clause left no specific terms at all, so
+		// consult could never cite its sole page even on a strong match.
+		if (df >= 1 && df <= bar) out.add(term);
 	}
 	return out;
 }
@@ -927,8 +934,12 @@ export function sanitizeField(text: string): string {
 		.trim()
 		.split(" ")
 		.filter((token) => {
+			// Check protocol-relative before stripping leading punctuation
+			// that excludes '/': stripping first removed the slashes, so
+			// the old startsWith("//") check could never fire and an
+			// unlisted-TLD host (//evil.zzz/path) survived.
+			if (token.replace(/^[^A-Za-z0-9/]+/, "").startsWith("//")) return false;
 			const stripped = token.replace(/^[^A-Za-z0-9]+/, "");
-			if (stripped.startsWith("//")) return false;
 			const host = stripped.split("/")[0]!.split(":")[0]!;
 			const labels = host.split(".");
 			while (labels.length > 0 && labels[labels.length - 1] === "") labels.pop();
