@@ -485,6 +485,16 @@ export function reconcileRound(
 		const line = location.lineStart;
 		return line !== undefined && !fileRanges.some(([a, b]) => line >= a && line <= b);
 	};
+	// Changed ranges hold removed and rewritten lines only, so a pure insertion
+	// (a fresh copy of the problem) shows up in the added lines instead.
+	const fileUntouched = (finding: Finding): boolean => {
+		if (finding.headSha === input.headSha) return true;
+		const path = comparablePath(finding.location?.path);
+		const added = input.addedSince?.(finding.headSha);
+		const ranges = input.changedSince?.(finding.headSha);
+		if (!added || !ranges) return false;
+		return ![...added.keys(), ...ranges.keys()].some((p) => comparablePath(p) === path);
+	};
 	const raised: Finding[] = [];
 	const repeats: ReconcileResult["repeats"] = [];
 	const seen = new Set<string>();
@@ -495,18 +505,20 @@ export function reconcileRound(
 			aliasByKey.get(key) ??
 			[...openByKey.values()].find((record) => namesRecord(raw, record));
 		if (!existing) {
-			const decided = closedByHuman.find(
-				(record) =>
-					(repeatsClosedNote(raw, record) ||
-						(record.provenance === raw.provenance &&
-							SEVERITY_RANK[raw.severity] <= SEVERITY_RANK[record.severity] &&
-							findingMatchKey({
-								path: record.location?.path,
-								kind: record.kind,
-								body: record.body,
-							}) === key)) &&
-					stillSameCode(record),
-			);
+			// Identical wording needs the cited line unchanged; a reworded repeat
+			// that only names the note needs the whole file unchanged.
+			const decided = closedByHuman.find((record) => {
+				const identical =
+					record.provenance === raw.provenance &&
+					SEVERITY_RANK[raw.severity] <= SEVERITY_RANK[record.severity] &&
+					findingMatchKey({
+						path: record.location?.path,
+						kind: record.kind,
+						body: record.body,
+					}) === key;
+				if (identical) return stillSameCode(record);
+				return repeatsClosedNote(raw, record) && fileUntouched(record);
+			});
 			if (decided) {
 				repeats.push({ raw, finding: decided });
 				continue;
@@ -1363,7 +1375,7 @@ const LEDGER_PLAIN_MAX_CHARS = 100_000;
 const LEDGER_GZIP_PREFIX = "gz:";
 /** The compressed block's budget, leaving room for the rest of the comment. */
 const LEDGER_PACKED_MAX_CHARS = 200_000;
-const CLOSED_BODY_CHARS = 300;
+const BODY_OPENING_CHARS = 300;
 const LEDGER_MAX_INFLATED_BYTES = 32 * 1024 * 1024;
 
 /** HTML-comment marker carrying the serialised ledger inside the verdict comment. */
@@ -1397,14 +1409,23 @@ export function serialiseLedger(ledger: FindingLedger): string {
 	if (packed.length <= LEDGER_PACKED_MAX_CHARS) return packed;
 	// Still too big: keep every record and id, but only the opening of the text
 	// of notes the machine already closed.
-	return encodeGzip({
-		...sanitised,
-		findings: sanitised.findings.map((f) =>
-			f.disposition.status === "addressed" || f.disposition.status === "superseded"
-				? { ...f, body: f.body.slice(0, CLOSED_BODY_CHARS), evidence: undefined }
-				: f,
+	const trimmed = encodeGzip(trimBodies(sanitised, isMachineClosed));
+	if (trimmed.length <= LEDGER_PACKED_MAX_CHARS) return trimmed;
+	return encodeGzip(trimBodies(sanitised, () => true));
+}
+
+function isMachineClosed(finding: Finding): boolean {
+	return finding.disposition.status === "addressed" || finding.disposition.status === "superseded";
+}
+
+/** Cuts the chosen records' text to its opening; ids, places and states stay. */
+function trimBodies(ledger: FindingLedger, chosen: (f: Finding) => boolean): FindingLedger {
+	return {
+		...ledger,
+		findings: ledger.findings.map((f) =>
+			chosen(f) ? { ...f, body: f.body.slice(0, BODY_OPENING_CHARS), evidence: undefined } : f,
 		),
-	});
+	};
 }
 
 function encodePlain(ledger: FindingLedger): string {
