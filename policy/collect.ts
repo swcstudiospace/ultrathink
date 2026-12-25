@@ -290,16 +290,22 @@ const TEST_FILE = /\.test\.tsx?$/;
 // member (`#url = "https://openrouter.ai/..."`), so a `#` line is never dropped there; JSON has no comments at all.
 const C_STYLE_EXTENSIONS = [".ts", ".tsx", ".js", ".mjs", ".cjs"];
 const HASH_COMMENT_LINE = /^\s*#/;
-
 /**
  * Drops trailing `//` comments and `/* ... *\/` blocks, including multi-line ones. Quotes are tracked so the `//` in
  * "https://openrouter.ai" stays code. A quote left open at a line end is dropped, except a template literal, which
- * spans lines; a regex literal holding a quote can therefore leave a comment unstripped, which only over-reports.
+ * spans lines.
+ *
+ * Regex literals are never told apart from division: from a `/` that opens no comment, the rest of the line is kept as
+ * it is, and when that rest holds a `/*` or a backtick the following lines are too. So no regex can open a comment and
+ * hide code; the cost is a comment left in place, which only over-reports. A file that ends inside a block comment was
+ * misread and is scanned raw.
  */
 function stripCStyleComments(lines: string[]): string[] {
 	let inBlock = false;
 	let quote = "";
-	return lines.map((line) => {
+	let lost = false;
+	const stripped = lines.map((line) => {
+		if (lost) return line;
 		let kept = "";
 		let i = 0;
 		while (i < line.length) {
@@ -330,6 +336,12 @@ function stripCStyleComments(lines: string[]): string[] {
 				i += 2;
 				continue;
 			}
+			if (char === "/") {
+				const rest = line.slice(i);
+				lost = rest.includes("/*") || rest.includes("`");
+				kept += rest;
+				break;
+			}
 			if (char === '"' || char === "'" || char === "`") quote = char;
 			kept += char;
 			i += 1;
@@ -337,6 +349,7 @@ function stripCStyleComments(lines: string[]): string[] {
 		if (quote !== "`") quote = "";
 		return kept;
 	});
+	return inBlock ? lines : stripped;
 }
 
 function stripComments(text: string, extension: string): string {

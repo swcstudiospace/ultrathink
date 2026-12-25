@@ -29,12 +29,14 @@ export function registerConformance(subject: ConformanceSubject): void {
 			expect(result.error?.category).toBe("invalid_input");
 		});
 
-		test("every declared command can be invoked and returns a result object with boolean ok", async () => {
+		test("every declared command succeeds", async () => {
 			for (const command of subject.commands) {
 				const result = await subject.invoke(command, PROBE_INPUT, `conformance-invoke-${command}`);
-				expect(typeof result).toBe("object");
-				expect(result).not.toBeNull();
-				expect(typeof result.ok).toBe("boolean");
+				expect({ command, ok: result.ok, error: result.error }).toEqual({
+					command,
+					ok: true,
+					error: undefined,
+				});
 			}
 		});
 

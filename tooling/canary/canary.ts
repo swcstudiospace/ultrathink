@@ -22,7 +22,14 @@
  * working exactly as before by mapping onto `up` / `teardown`.
  */
 import { appendFile, chmod, readFile, rm, writeFile } from "node:fs/promises";
-import { existsSync, realpathSync, renameSync, symlinkSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	readlinkSync,
+	realpathSync,
+	renameSync,
+	symlinkSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { $ } from "bun";
@@ -411,7 +418,9 @@ export interface PromoteResult {
 /**
  * Operator-gated promotion. Refuses without explicit confirm (never automatic).
  * Verifies first, audits the attempt, swaps current at target (saving previous),
- * restarts the prod unit and probes; on any failure restores previous and reports.
+ * restarts the prod unit and probes. On any failure it puts both links back as they
+ * were, restarts the unit on the restored release, probes it and reports. With no
+ * previous release it removes the current link and stops the unit.
  * All paths are explicit parameters (temp roots in tests); only the defaults
  * point at /opt (see defaultProdPaths).
  */
@@ -451,28 +460,43 @@ export async function promoteCanary(options: {
 	const who = options.who ?? process.env.USER ?? "operator";
 	const stamp = new Date().toISOString();
 	const previous = existsSync(options.currentLink) ? realpathSync(options.currentLink) : null;
+	const previousEntry = lstatSync(options.previousLink, { throwIfNoEntry: false });
+	if (previousEntry && !previousEntry.isSymbolicLink()) {
+		throw new Error(`refusing promote: ${options.previousLink} is not a symlink`);
+	}
+	const priorPrevious = previousEntry ? readlinkSync(options.previousLink) : null;
 	atomicSymlink(options.currentLink, options.releaseDir);
 	if (previous !== null) {
 		atomicSymlink(options.previousLink, previous);
 	}
 	const auditLine = `${stamp} user=${who} action=promote target=${options.releaseDir} verify=pass\n`;
 	await appendFile(options.auditLog, auditLine);
-	const restarted = await runSystemctl(["restart", options.unit], options.env);
 	const probePort = await resolvePort(options.port, options.prodEnvFile);
 	const attempts = options.probeAttempts ?? 10;
-	if (
-		restarted.exitCode === 0 &&
-		probePort !== null &&
-		(await probeBoth(probePort, options.tlsDir, attempts, options.env))
-	) {
-		return { swapped: true, restored: false, auditLine };
+	const restartAndProbe = async () => {
+		const { exitCode } = await runSystemctl(["restart", options.unit], options.env);
+		const healthy =
+			exitCode === 0 &&
+			probePort !== null &&
+			(await probeBoth(probePort, options.tlsDir, attempts, options.env));
+		return { exitCode, healthy };
+	};
+	const promoted = await restartAndProbe();
+	if (promoted.healthy) return { swapped: true, restored: false, auditLine };
+	const failure = `promote failed after swap (restart exit ${promoted.exitCode})`;
+	if (previous === null) {
+		await rm(options.currentLink, { force: true });
+		const { exitCode } = await runSystemctl(["stop", options.unit], options.env);
+		throw new Error(
+			`${failure}; no previous release to restore, current link removed, unit ${exitCode === 0 ? "stopped" : `NOT stopped, stop exit ${exitCode}`}`,
+		);
 	}
-	if (previous !== null) {
-		atomicSymlink(options.currentLink, previous);
-		atomicSymlink(options.previousLink, options.releaseDir);
-	}
+	atomicSymlink(options.currentLink, previous);
+	if (priorPrevious === null) await rm(options.previousLink, { force: true });
+	else atomicSymlink(options.previousLink, priorPrevious);
+	const restored = await restartAndProbe();
 	throw new Error(
-		`promote failed after swap (restart exit ${restarted.exitCode}); previous restored: ${previous ?? "none"}`,
+		`${failure}; previous restored: ${previous} (${restored.healthy ? "healthy" : `NOT healthy, restart exit ${restored.exitCode}`})`,
 	);
 }
 

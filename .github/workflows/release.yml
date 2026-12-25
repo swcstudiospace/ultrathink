@@ -1,10 +1,11 @@
 # Creates a GitHub release when a semantic-version tag is pushed. It never publishes to a registry (the package
 # is private) and only runs for tags like v1.5.0 or v1.5.0-rc.1; milestone tags such as v1.3 do not match.
-# The `verify` job checks the tag against package.json, every manifest and CHANGELOG.md, runs the gates again and writes
-# the release notes from the tag's CHANGELOG.md section. Before anything is kept it refuses a tag whose commit is not on
-# origin/main, then gates on the required check runs for the tagged commit, the dependency audit and the license policy,
-# and keeps that evidence (security-evidence/). The `release` job is the only job with a write scope: it runs no
-# repository code, downloads that evidence and creates the release.
+# The `verify` job first refuses a tag whose commit is not on origin/main, then gates on the required check runs for the
+# tagged commit, the dependency audit and the license policy, checks the tag against package.json, every manifest and
+# CHANGELOG.md, writes the release notes from the tag's CHANGELOG.md section and uploads notes and evidence
+# (security-evidence/). All of that runs the scripts from origin/main; code from the tag (type check, tests) runs only
+# after the upload. The `release` job is the only job with a write scope: it runs no repository code, downloads that
+# artifact and creates the release.
 name: Release
 
 on:
@@ -52,7 +53,7 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           git worktree add --detach "$RUNNER_TEMP/trusted-main" origin/main
-          bun "$RUNNER_TEMP/trusted-main/scripts/security-gate.ts" ancestry --sha "$SHA"
+          bun --no-env-file --env-file=/dev/null --config=/dev/null "$RUNNER_TEMP/trusted-main/scripts/security-gate.ts" ancestry --sha "$SHA"
 
       # hosts/hermes and hosts/prime-agent need Python 3.10+; pin the minimum so newer syntax is caught.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -64,20 +65,66 @@ jobs:
         with:
           node-version: "22.x"
 
+      - name: Collect required check runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          mkdir -p security-evidence
+          gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" --jq '.check_runs[] | {id,name,status,conclusion,head_sha,app:.app.slug}' > security-evidence/checks.ndjson
+
+      # Both installs only fill node_modules for the license gate: no lifecycle script, .env or bunfig.toml runs.
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun --no-env-file --config=/dev/null install --frozen-lockfile --ignore-scripts
+
+      - name: Install plugin dependencies
+        working-directory: plugins/omp-token-opt
+        run: bun --no-env-file --config=/dev/null install --frozen-lockfile --ignore-scripts
+
+      # The trusted gate and policy from origin/main decide, and nothing in the tagged checkout (.env, bunfig.toml)
+      # can preload into them. No step up to the upload runs tagged code, so none can touch the evidence or the notes.
+      - name: Security gate
+        env:
+          SHA: ${{ github.sha }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gate=(bun --no-env-file --env-file=/dev/null --config=/dev/null "$RUNNER_TEMP/trusted-main/scripts/security-gate.ts")
+          policy="$RUNNER_TEMP/trusted-main/.github/security-policy.json"
+          "${gate[@]}" checks --input security-evidence/checks.ndjson --sha "$SHA" --out security-evidence
+          "${gate[@]}" audit --root . --root plugins/omp-token-opt --sha "$SHA" --policy "$policy" --out security-evidence
+          "${gate[@]}" licenses --root . --root plugins/omp-token-opt --sha "$SHA" --policy "$policy" --out security-evidence
+          "${gate[@]}" report --out security-evidence --sha "$SHA" --tag "$TAG"
+
+      # The tag reaches the script through the environment, never through the script text.
+      - name: Verify tag, manifests and changelog agree
+        env:
+          TAG: ${{ github.ref_name }}
+        run: bun --no-env-file --env-file=/dev/null --config=/dev/null "$RUNNER_TEMP/trusted-main/scripts/release-check.ts" --tag "$TAG" --root .
+
+      - name: Extract release notes
+        run: bun --no-env-file --env-file=/dev/null --config=/dev/null "$RUNNER_TEMP/trusted-main/scripts/release-check.ts" --notes --root . > RELEASE_NOTES.md
+
+      # The evidence and the notes leave this read-only job as one artifact; the release job publishes them.
+      - name: Upload release evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-evidence
+          path: |
+            security-evidence/
+            RELEASE_NOTES.md
+          if-no-files-found: error
+          retention-days: 7
+
+      # The tests below must see the tree as CI does: without the gate's output or the plugin's installed packages.
+      - name: Remove gate leftovers
+        run: rm -rf security-evidence RELEASE_NOTES.md plugins/omp-token-opt/node_modules
 
       # The runner has no git identity and git refuses to commit without one; set it in case a test shells out to git.
       - name: Configure git identity
         run: |
           git config --global user.email ci@example.com
           git config --global user.name ci
-
-      # The tag reaches the script through the environment, never through the script text.
-      - name: Verify tag, manifests and changelog agree
-        env:
-          TAG: ${{ github.ref_name }}
-        run: bun scripts/release-check.ts --tag "$TAG"
 
       - name: Type check
         run: bun run check
@@ -90,44 +137,6 @@ jobs:
 
       - name: Prime Agent bridge test
         run: python3 hosts/prime-agent/bridge_test.py
-
-      - name: Install plugin dependencies
-        working-directory: plugins/omp-token-opt
-        run: bun install --frozen-lockfile
-
-      - name: Collect required check runs
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-        run: |
-          mkdir -p security-evidence
-          gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" --jq '.check_runs[] | {id,name,status,conclusion}' > security-evidence/checks.ndjson
-
-      # Any non-zero exit fails the job before the release is created.
-      - name: Security gate
-        env:
-          SHA: ${{ github.sha }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          bun scripts/security-gate.ts checks --input security-evidence/checks.ndjson --out security-evidence
-          bun scripts/security-gate.ts audit --root . --root plugins/omp-token-opt --out security-evidence
-          bun scripts/security-gate.ts licenses --root . --root plugins/omp-token-opt --out security-evidence
-          bun scripts/security-gate.ts report --out security-evidence --sha "$SHA" --tag "$TAG"
-
-      - name: Extract release notes
-        run: bun scripts/release-check.ts --notes > RELEASE_NOTES.md
-
-      # The evidence and the notes leave this read-only job as one artifact; the release job publishes them.
-      - name: Upload release evidence
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-evidence
-          path: |
-            security-evidence/
-            RELEASE_NOTES.md
-          if-no-files-found: error
-          retention-days: 7
 
   # The only job with a write scope. It runs no repository code and checks nothing out: it downloads the evidence that
   # `verify` produced and creates the release from it.

@@ -222,30 +222,15 @@ function parseStamp(text: string): { checksum: string; generatedAt: string } | u
 }
 
 /**
- * CLI honoring the contract pinned in policy/projection-check.test.ts:
- * `bun projection.ts --check --root <dir>` regenerates every fragment in memory
- * from `<dir>/record.json`, writes nothing. Exit 0 silent when clean; exit 1 with
- * one `<file>: expected <sha> actual <sha>` line per stale fragment; exit 2 on usage errors.
- * Fragments are files whose name contains STATE (stateFragment) or ROADMAP
- * (roadmapFragment), including `*.fragment.md` fixtures. A fragment whose stamp
- * is absent or malformed counts as stale (hand-written, never generated).
+ * One `<file>: expected <sha> actual <sha>` line per stale fragment under `root`, empty when clean. Fragments are files
+ * whose name contains STATE (stateFragment) or ROADMAP (roadmapFragment), including `*.fragment.md` fixtures. A fragment
+ * whose stamp is absent or malformed is stale (hand-written, never generated), and so is a root missing either one.
  */
-if (import.meta.main) {
-	const argv = process.argv.slice(2);
-	if (argv.length !== 3 || argv[0] !== "--check" || argv[1] !== "--root" || argv[2] === undefined) {
-		console.error("usage: bun projection.ts --check --root <dir>");
-		process.exit(2);
-	}
-	const root = resolve(argv[2]);
-	const recordPath = join(root, "record.json");
-	if (!existsSync(recordPath)) {
-		console.error(`${recordPath}: no record.json; refusing to check an empty root`);
-		process.exit(1);
-	}
-	const record = JSON.parse(readFileSync(recordPath, "utf8")) as PhaseLoopState;
+export function staleFragments(root: string, record: PhaseLoopState): string[] {
 	const sha256Hex = (text: string): string =>
 		createHash("sha256").update(text, "utf8").digest("hex");
-	let stale = false;
+	const lines: string[] = [];
+	const found = new Set<"state" | "roadmap">();
 	for (const entry of readdirSync(root).sort()) {
 		if (!entry.endsWith(".md")) continue;
 		const upper = entry.toUpperCase();
@@ -255,6 +240,7 @@ if (import.meta.main) {
 				? "roadmap"
 				: undefined;
 		if (kind === undefined) continue;
+		found.add(kind);
 		const file = join(root, entry);
 		const onDisk = readFileSync(file, "utf8");
 		const stamp = parseStamp(onDisk);
@@ -269,11 +255,44 @@ if (import.meta.main) {
 					? rendered.stateFragment
 					: rendered.roadmapFragment;
 		if (expectedBytes === undefined || sha256Hex(expectedBytes) !== sha256Hex(onDisk)) {
-			console.log(
+			lines.push(
 				`${file}: expected ${expectedBytes === undefined ? "missing-fragment" : sha256Hex(expectedBytes)} actual ${sha256Hex(onDisk)}`,
 			);
-			stale = true;
 		}
 	}
-	process.exit(stale ? 1 : 0);
+	// A deleted fragment is stale too: a check over no fragments proves nothing.
+	const missing = (["state", "roadmap"] as const).filter((kind) => !found.has(kind));
+	if (missing.length === 0) return lines;
+	const rendered = projectPhaseLoop(record);
+	for (const kind of missing) {
+		const bytes = kind === "state" ? rendered.stateFragment : rendered.roadmapFragment;
+		lines.push(
+			`${join(root, kind.toUpperCase())}: expected ${sha256Hex(bytes)} actual missing-fragment`,
+		);
+	}
+	return lines;
+}
+
+/**
+ * CLI honoring the contract pinned in policy/projection-check.test.ts:
+ * `bun projection.ts --check --root <dir>` regenerates every fragment in memory
+ * from `<dir>/record.json`, writes nothing. Exit 0 silent when clean; exit 1 with
+ * one line per stale fragment (see staleFragments); exit 2 on usage errors.
+ */
+if (import.meta.main) {
+	const argv = process.argv.slice(2);
+	if (argv.length !== 3 || argv[0] !== "--check" || argv[1] !== "--root" || argv[2] === undefined) {
+		console.error("usage: bun projection.ts --check --root <dir>");
+		process.exit(2);
+	}
+	const root = resolve(argv[2]);
+	const recordPath = join(root, "record.json");
+	if (!existsSync(recordPath)) {
+		console.error(`${recordPath}: no record.json; refusing to check an empty root`);
+		process.exit(1);
+	}
+	const record = JSON.parse(readFileSync(recordPath, "utf8")) as PhaseLoopState;
+	const lines = staleFragments(root, record);
+	for (const line of lines) console.log(line);
+	process.exit(lines.length > 0 ? 1 : 0);
 }
