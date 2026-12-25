@@ -58,7 +58,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
  * zero, so the ranges err wide rather than narrow.
  */
 export const CJK_PATTERN =
-	/[\u3000-\u303F\u3100-\u312F\u3130-\u318F\u31A0-\u31EF\u3200-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFE30-\uFE6F\uFF61-\uFF9F\uAC00-\uD7AF\u1100-\u11FF\uA960-\uA97F\uD7B0-\uD7FF\u{20000}-\u{2A6DF}\u{2A700}-\u{2EE5F}\u{2F800}-\u{2FA1F}\u{30000}-\u{323AF}]/gu;
+	/[\u3000-\u303F\u3100-\u312F\u3190-\u319F\u3130-\u318F\u31A0-\u31EF\u3200-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFE30-\uFE6F\uFF61-\uFF9F\uAC00-\uD7AF\u1100-\u11FF\uA960-\uA97F\uD7B0-\uD7FF\u2E80-\u2FDF\u2FF0-\u2FFF\u{20000}-\u{2A6DF}\u{2A700}-\u{2EE5F}\u{2F800}-\u{2FA1F}\u{30000}-\u{323AF}]/gu;
 
 export function countCjk(text: string): number {
 	CJK_PATTERN.lastIndex = 0;
@@ -107,13 +107,32 @@ function stripFencedBlocks(markdown: string): string {
 /** A valid link reference definition only: destination plus optional title,
  * nothing else on the line. Anything looser is rendered prose. */
 const REF_DEF =
-	/^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*(?:\n[ \t]*)?(?:<[^>\n]*>|[^\s]+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\r?$/gm;
+	/^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*(?:\n[ \t]*)?(?:<[^>\n]*>|[^\s]+)(?:(?:[ \t]+|\r?\n[ \t]*)(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\r?$/gm;
 
 function decodeNumericRefs(text: string): string {
 	return text.replace(/&#(?:x([0-9a-fA-F]+)|(\d+));?/g, (whole, hex: string | undefined, dec: string | undefined) => {
 		const cp = hex !== undefined ? Number.parseInt(hex, 16) : Number.parseInt(dec ?? "", 10);
 		return cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : whole;
 	});
+}
+
+/** Quote-aware scan for a tag starting at `rest[0]` === '<': a `>` or newline
+ * inside a quoted attribute value does not end the tag. A blank line (or an
+ * unterminated tag) rejects it, so tag stripping cannot span paragraphs. */
+function scanTag(rest: string): string | null {
+	if (!/^<\/?[A-Za-z]/.test(rest)) return null;
+	let quote = "";
+	for (let j = 1; j < rest.length; j += 1) {
+		const c = rest[j] ?? "";
+		if (c === "\n" && /^\n[ \t]*\r?\n/.test(rest.slice(j))) return null;
+		if (quote) {
+			if (c === quote) quote = "";
+			continue;
+		}
+		if (c === '"' || c === "'") quote = c;
+		else if (c === ">") return rest.slice(0, j + 1);
+	}
+	return null;
 }
 
 /**
@@ -143,10 +162,8 @@ function stripInlineAndMarkup(text: string): string {
 			let k = j;
 			let closeEnd = -1;
 			while (k < limit) {
-				if (text[k] === "\\") {
-					k += 2;
-					continue;
-				}
+				// Backslash is literal inside a code span: it never escapes
+				// the closing backtick run.
 				if (text[k] === "`") {
 					let m = k;
 					while (m < text.length && text[m] === "`") m += 1;
@@ -174,18 +191,17 @@ function stripInlineAndMarkup(text: string): string {
 				i = end === -1 ? text.length : end + 3;
 				continue;
 			}
-			const img = rest.match(/^<img\b[^>\n]*>/i);
-			if (img?.[0]) {
-				const alt = img[0].match(/\balt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+			const tagText = scanTag(rest);
+			if (tagText && /^<img(?=[\s/>])/i.test(tagText)) {
+				const alt = tagText.match(/\balt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
 				out += ` ${alt?.[1] ?? alt?.[2] ?? alt?.[3] ?? ""} `;
-				i += img[0].length;
+				i += tagText.length;
 				continue;
 			}
 			// CommonMark autolinks are <scheme:...> or <email>; a bare <…> span
 			// (e.g. a CJK comparison in prose) is prose, not an autolink.
 			const auto = rest.match(/^<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^>\s]*|[^>\s]+@[^>\s]+\.[^>\s]+)>/);
-			const tag = rest.match(/^<\/?[A-Za-z][^>\n]*>/);
-			const skip = auto?.[0] ?? tag?.[0];
+			const skip = auto?.[0] ?? tagText ?? undefined;
 			if (skip) {
 				out += " ";
 				i += skip.length;
@@ -198,7 +214,7 @@ function stripInlineAndMarkup(text: string): string {
 		if (ch === "]" && text[i + 1] === "(") {
 			const dest = text
 				.slice(i)
-				.match(/^(\]\()\s*(?:<[^>\n]*>|[^\s)]+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\)/);
+				.match(/^(\]\()[ \t]*(?:\r?\n[ \t]*)?(?:<[^>\n]*>|[^\s)]+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\)/);
 			if (dest?.[0]) {
 				out += "]()";
 				i += dest[0].length;
@@ -237,7 +253,9 @@ export function scanPage(markdown: string, path: string): PageScan {
 		path,
 		project: segments.length > 1 ? (segments[0] ?? "") : "",
 		cjkRaw,
-		cjkQuoted: cjkRaw - cjkProse,
+		// proseOf decodes numeric refs, so compare against the decoded raw
+		// count; otherwise a refs-only page yields a negative exempt count.
+		cjkQuoted: Math.max(0, countCjk(decodeNumericRefs(markdown)) - cjkProse),
 		cjkProse,
 	};
 }
@@ -530,7 +548,11 @@ export function quarantinePages(
 	for (const page of failing) {
 		try {
 			const from = resolveUnder(rootAbs, page.path);
-			const to = resolveUnder(quarantineAbs, page.path);
+			// Build the destination under the canonical quarantine base so
+			// ensureDirPath/realpath checks in the fallback branch do not
+			// see `..` segments from a symlinked path prefix (/var ->
+			// /private/var) and reject a system symlink component.
+			const to = resolveUnder(quarantineBase, page.path);
 			if (!from || !to) throw new Error(`unsafe page path: ${page.path}`);
 			if (SECURE_MOVE) {
 				// Re-canonicalize in case a component was swapped since setup;

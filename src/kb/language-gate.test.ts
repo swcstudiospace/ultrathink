@@ -288,3 +288,33 @@ describe("review regressions F1-F8", () => {
 		expect(JSON.parse(res.stdout).pass).toBe(false);
 	});
 });
+
+describe("review regressions round 2 F1-F6", () => {
+	test("F1 backslash is literal inside a code span", () => {
+		expect(countCjk(proseOf("`a\\` 仓库 `b`"))).toBe(2);
+		expect(countCjk(proseOf("`仓库\\` plain"))).toBe(0);
+	});
+	test("F2 > and newline inside quoted attributes do not end the tag", () => {
+		expect(countCjk(proseOf('<span title="a > `">仓库</span> x `y`'))).toBe(2);
+		expect(countCjk(proseOf('<span title="a\n`">仓库</span>'))).toBe(2);
+		expect(countCjk(proseOf('<img alt="a > 仓库" src="/x.png">'))).toBe(2);
+	});
+	test("F3 blank line after ]( is not a valid link destination", () => {
+		expect(countCjk(proseOf("[a](\n\n仓库)"))).toBe(2);
+		expect(countCjk(proseOf("[a](\n/x.md)"))).toBe(0);
+	});
+	test("F4 reference-definition title may be on the following line", () => {
+		expect(countCjk(proseOf('[a]: /url\n"仓库标题"'))).toBe(0);
+		expect(countCjk(proseOf('[a]: /url\n"仓库" extra'))).toBe(2);
+	});
+	test("F5 Kanbun, radicals and ideographic description characters count", () => {
+		for (const ch of ["\u3190", "\u319F", "\u2E80", "\u2FDF", "\u2FF0", "\u2FFF"])
+			expect(countCjk(ch)).toBe(1);
+	});
+	test("F6 numeric-reference-only page has no negative quoted count", () => {
+		const scan = scanPage("&#x4ED3;&#20179;", "p.md");
+		expect(scan.cjkProse).toBe(2);
+		expect(scan.cjkQuoted).toBe(0);
+		expect(scanPage("`&#x4ED3;`", "p.md").cjkQuoted).toBe(1);
+	});
+});
