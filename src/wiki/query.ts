@@ -561,6 +561,42 @@ export function specificTerms(
 	return out;
 }
 
+/**
+ * Remove HTML comments and tags with a single left-to-right scan.
+ * A regex removal pass can assemble a new tag from the text around a
+ * removed one (`<scr<script>ipt>` becomes `<script>`); a scanner
+ * cannot: each `<` consumes through its own `>`, and a `<` with no
+ * `>` after it anywhere is inert literal text, kept as-is. (CodeQL
+ * js/incomplete-multi-character-sanitization flagged the regex form
+ * on PR #608; the scan is complete by construction.)
+ */
+function stripMarkup(text: string): string {
+	let out = "";
+	let i = 0;
+	while (i < text.length) {
+		if (text.startsWith("<!--", i)) {
+			const end = text.indexOf("-->", i + 4);
+			if (end !== -1) {
+				i = end + 3;
+				continue;
+			}
+		}
+		if (text[i] === "<") {
+			const end = text.indexOf(">", i + 1);
+			if (end === -1) {
+				out += text[i];
+				i++;
+			} else {
+				i = end + 1;
+			}
+			continue;
+		}
+		out += text[i];
+		i++;
+	}
+	return out;
+}
+
 /** Neutralise model-generated wiki text before it enters agent context. */
 export function sanitizeUntrusted(text: string): string {
 	// Wiki text must never carry the fence markers used to present it,
@@ -579,9 +615,7 @@ export function sanitizeUntrusted(text: string): string {
 	// no markup marker can survive without one.
 	for (;;) {
 		const next = stripFences(
-			stripped
-				.replace(/<!--[\s\S]*?-->/g, "")
-				.replace(/<[^>]*>/g, "")
+			stripMarkup(stripped)
 				.replace(/[<>]/g, "")
 				// HTML entities can smuggle URLs/brackets past the rules below.
 				.replace(/&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/g, " ")
@@ -971,7 +1005,7 @@ async function cmdCoverage(ctx: Ctx): Promise<number> {
 		});
 	} catch (error) {
 		print(
-			`openwiki-query: UNAVAILABLE — coverage derivation failed: ${error instanceof Error ? error.message : String(error)}`,
+			`openwiki-query: UNAVAILABLE - coverage derivation failed: ${error instanceof Error ? error.message : String(error)}`,
 		);
 		return 3;
 	}
