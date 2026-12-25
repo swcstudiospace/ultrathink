@@ -54,6 +54,7 @@ This part of the codebase provides observability sinks, delivery queueing, SLO t
 - `services/ultrathink/mcp/mcp.ts`
 - `services/ultrathink/mcp/tools-connector.ts`
 - `services/ultrathink/oauth/oauth.ts`
+- `services/ultrathink/plane/main.ts`
 - `services/ultrathink/routes/router.ts`
 - `services/ultrathink/routes/test-harness.ts`
 - `services/ultrathink/security/events.ts`

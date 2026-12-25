@@ -1,41 +1,44 @@
-<!-- openwiki:v1 {"module":"src/decisions","sourcesHash":"24dcc52b4f4d59f5922fa057e697af2b62533ecd1ccec7d31a642c2ea9e97e5c","sourceSha":"221ecd476277ed281415fec046f714415b8c187b","sources":["src/decisions/cli.ts","src/decisions/client.ts","src/decisions/flow.ts","src/decisions/gate.ts","src/decisions/health.ts","src/decisions/ledger.ts","src/decisions/local-rubric.ts","src/decisions/provenance.ts","src/decisions/questions.ts","src/decisions/types.ts","src/decisions/usage.ts"]} -->
+<!-- openwiki:v1 {"module":"src/decisions","sourcesHash":"99e992f0a7df446c86e17665cf4d56d66c1432901783150c0f3cb604a058330d","sourceSha":"1a13e7252a511b0bb2dbd3568bd4f3b4941c9787","sources":["src/decisions/cli.ts","src/decisions/client.ts","src/decisions/flow.ts","src/decisions/gate.ts","src/decisions/health.ts","src/decisions/ledger.ts","src/decisions/local-rubric.ts","src/decisions/provenance.ts","src/decisions/questions.ts","src/decisions/types.ts","src/decisions/usage.ts"]} -->
 # src/decisions
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module implements the Jev/OpenRouter Decisions integration: six probability gates, an autonomous-output judge, and their shared transport, breaker, and ledgers.
+This module implements the Jev Decisions integration: typed requests to OpenRouter, gated runtime calls, operator tooling, health and usage persistence, and local fallback classification.
 
 ## Interface
 
-- `src/decisions/types.ts` exports `DECISION_POINTS`, `DecisionsConfig`, `DEFAULT_DECISIONS_CONFIG`, `DecisionsRequest`/`DecisionsResponse`, `DecisionRecord`, `DecisionsError`, `isJevModelId`, and `formatP`; `src/decisions/questions.ts` exports `QUESTIONS`, `QUESTION_KEYS`, state types, and the `build*State` builders plus `extractAcceptanceCriteria`, `extractDigestDocument`, `lastAssistantTurn`, and `formatDefaultOption`. These feed `buildDecisionsRequest` in `src/decisions/gate.ts`.
-- `src/decisions/client.ts` exports `decide` (returning `DecideOutcome`), `validateRequest`, `parseDecisionsResponse`, `estimateTokens`, `isPlainObject`, `resolveDecisionsUrl`, `redact`, `MAX_RESPONSE_BYTES`, and `DECISIONS_URL_IGNORED`.
-- `src/decisions/gate.ts` exports `createDecisions` (returning `config`, `active(point)`, and `run(point, state, opts)`), `buildDecisionsRequest`, `resolveOpenRouterKey`, `decisionsKilled`, `recordHealth`, `usageListener`, and `formatDebugLine`; `run` and the CLI paths call `decide`.
-- `src/decisions/cli.ts` exports `runDecisionsCommand(argv, deps)` for `check`, `probe <​point> <​cases.json>`, and `usage [--days N] [--json]`, plus `decisionsLiveCheck` for callers needing a verdict without printed output.
-- `src/decisions/flow.ts` exports `evaluateFlowOutput`, `flowEvalActive`, `flowHash`, `isGsdFlowCommand`, `lookupFlowScore`, `appendFlowScore`, `FLOW_OUTPUT_MAX`, and `FLOW_LEDGER_MAX_BYTES`.
-- `src/decisions/health.ts` exports `openJevHealth`, `openMemoryJevHealth`, `describeJevHealth`, `breakerStatusLine`, `takeJevWarning`, and `unavailableMessage`. `src/decisions/usage.ts` exports `appendUsage` and `summarizeUsage`; `src/decisions/ledger.ts` exports `append`, `appendDefaulted`, `defaultedCount`, `reAskSet`, `recordReAskOutcome`, `serializeLedger`, and `parseLedger`; `src/decisions/local-rubric.ts` exports `chooseSaferDefault` and `LOCAL_RUBRIC_MOVES`; `src/decisions/provenance.ts` exports `attachProvenance`, `isDecisionProvenance`, and `DECISION_PROVENANCES`.
+- `src/decisions/types.ts`: exports `DecisionPoint`, `DECISION_POINTS`, `DecisionsConfig`, `DEFAULT_DECISIONS_CONFIG`, wire request/response/answer types, `DecisionsError` and `DECISIONS_ERROR_KINDS`, `DecisionRecord`, `isJevModelId`, `formatP`, and token/retry/error-size constants.
+- `src/decisions/questions.ts`: exports `QUESTION_KEYS`, `QUESTIONS`, state types, and builders `buildPlanState`, `buildShipState`, `buildKnowledgeState`, `buildBlockingState`, `buildTeachableState`, `buildSkillworthyState`, plus `lastAssistantTurn`, `extractAcceptanceCriteria`, `extractDigestDocument`, `formatDefaultOption`, and `LOCKFILE_PATTERNS`.
+- `src/decisions/client.ts`: exports `decide`, `validateRequest`, `parseDecisionsResponse`, `resolveDecisionsUrl`, `redact`, `estimateTokens`, `isPlainObject`, `MAX_RESPONSE_BYTES`, `DECISIONS_URL_IGNORED`, and attempt/option/outcome types. `src/decisions/gate.ts` and `src/decisions/flow.ts` call `decide` from the shown code.
+- `src/decisions/gate.ts`: exports `createDecisions`, `buildDecisionsRequest`, `resolveOpenRouterKey`, `decisionsKilled`, `recordHealth`, `usageListener`, and `formatDebugLine`. `createDecisions` returns `config`, `active(point)`, and `run(point, state, opts)`.
+- `src/decisions/cli.ts`: exports `runDecisionsCommand` for `check`, `probe`, and `usage`, and `decisionsLiveCheck`, which returns only `ok`, optional `kind`, `latencyMs`, and `attempts`.
+- `src/decisions/health.ts`: exports `openJevHealth`, `openMemoryJevHealth`, `describeJevHealth`, `breakerStatusLine`, `takeJevWarning`, `unavailableMessage`, health types, and cool-down constants.
+- `src/decisions/flow.ts`: exports `evaluateFlowOutput`, `flowEvalActive`, `flowHash`, `isGsdFlowCommand`, `lookupFlowScore`, `appendFlowScore`, `FLOW_OUTPUT_MAX`, and `FLOW_LEDGER_MAX_BYTES`.
+- `src/decisions/usage.ts`, `src/decisions/ledger.ts`, `src/decisions/provenance.ts`, and `src/decisions/local-rubric.ts`: export usage append/summary, defaulted-ledger operations, provenance attachment/checks, and `chooseSaferDefault` respectively.
 
 ## Contracts
 
-- `validateRequest` in `src/decisions/client.ts` rejects empty models, malformed `state`/`questions`, non-Jev model ids via `isJevModelId`, and estimates over `MAX_ESTIMATED_TOKENS` before any I/O; `decide` returns those as `ok: false` with `attempts: 0`. `parseDecisionsResponse` requires exact question keys, type-matching answers, probabilities/confidence/scores within their ranges, and finite non-negative usage counts, otherwise it throws `DecisionsError("invalid-response")`.
-- `postDecision` in `src/decisions/client.ts` sends one `POST` with `redirect: "error"`, refuses bodies over `MAX_RESPONSE_BYTES`, classifies HTTP status via `statusKind`, and retries once only for transient statuses when at least `RETRY_MIN_REMAINING_MS` remains. `decide` and `postDecision` reject only on caller abort; `onAttempt` throws are swallowed.
-- `createDecisions.run` in `src/decisions/gate.ts` returns `inactive` without a request when the kill switch, points list, or key check fails; breaker refusals and other outcomes become `error` records with `action: "fail-open"`. `recordHealth` ignores `attempts === 0` outcomes.
-- `src/decisions/health.ts` opens only on `credits`/`auth` failures; only a claimed probe (`probeId` match) or a forced call may close or re-schedule an open breaker, and failures started before `recoveredAt` are ignored. Missing, corrupt, or foreign-version state parses as closed.
-- `evaluateFlowOutput` in `src/decisions/flow.ts` returns `inactive` with no request when no key is picked, `empty` for blank output, and `error`/`truncated` above `FLOW_OUTPUT_MAX`; a missing or out-of-range `choice.confidence` triggers exactly one repair iteration before an `invalid-response` error.
-- `runDecisionsCommand` in `src/decisions/cli.ts` never rejects; codes are `0` success, `1` failure/killed/no-key, `2` usage or invalid input, and `probe` validates all cases before the first request. `appendUsage` and breaker persistence in `src/decisions/usage.ts` and `src/decisions/health.ts` swallow write failures. `append`/`appendDefaulted` in `src/decisions/ledger.ts` never mutate their input; `chooseSaferDefault` returns only `safer-default` or `defer-to-htil`.
+- `src/decisions/client.ts` rejects non-Jev model ids and estimated requests above `MAX_ESTIMATED_TOKENS` before network I/O; `decide` returns classified `DecideOutcome` values and only propagates caller aborts as `AbortError`.
+- Responses are size-limited, JSON-parsed, and strictly checked: answers must match asked questions and types, probabilities/confidence/scores must be in range, and usage counts must be finite and non-negative.
+- Transient HTTP statuses may receive one retry only when at least `RETRY_MIN_REMAINING_MS` remains; redirects are refused with `redirect: "error"`.
+- `resolveDecisionsUrl` accepts only `[link removed]` or loopback URLs without userinfo; rejected overrides fall back to the default URL with `ignored: true`.
+- `ULTRATHINK_DECISIONS=0` makes `src/decisions/gate.ts` inactive and makes CLI `check`/`probe` refuse before requests. Missing keys produce `inactive` from `run` and `evaluateFlowOutput`.
+- `src/decisions/health.ts` opens only for `credits` or `auth`; only a claimed probe or forced call can close/reschedule an open breaker, stale pre-recovery failures are ignored, and corrupt/missing state parses as closed.
+- Builders in `src/decisions/questions.ts` truncate plan, ship, knowledge, blocking, and lesson fields to fixed maxima and strip lockfile sections from ship patches.
+- `src/decisions/usage.ts` sanitizes records to declared fields and swallows write/read failures; `src/decisions/ledger.ts` append operations are pure and `parseLedger` returns `[]` for invalid input.
 
 ## Connections
 
-- `src/decisions/gate.ts` and `src/decisions/cli.ts` read keys via `readStore`/`storePath` from `src/mcp/store.ts`; `src/decisions/cli.ts` also loads config via `loadConfig`/`claudeConfigPaths` from `src/config.ts` and `defaultStateDir` from `src/claude/state.ts`.
-- `src/decisions/client.ts` uses `USER_AGENT` from `src/mcp/providers.ts`, `readBodyPrefix` from `src/net/body.ts`, `redactSecrets` from `src/redact.ts`, and `sleep` from `src/resilience/sleep.ts`; `src/decisions/flow.ts` also uses `redactSecrets`.
-- `src/decisions/health.ts` persists through `withFileLock`/`writeFileAtomic` from `src/claude/atomic.ts`; `src/decisions/health.ts`, `src/decisions/flow.ts`, and `src/decisions/usage.ts` use Node `fs`/`path` (and `crypto` in `flow.ts`/`health.ts`).
+Internal flow is `src/decisions/gate.ts` and `src/decisions/cli.ts` → `src/decisions/questions.ts`/`src/decisions/types.ts` → `src/decisions/client.ts`, with `src/decisions/health.ts` gating calls and `src/decisions/usage.ts` recording attempts. `src/decisions/flow.ts` bypasses the six-point gate but uses the same client, key, health, and usage functions. External dependencies shown are `src/config.ts`, `src/claude/state.ts`, `src/claude/atomic.ts`, `src/mcp/store.ts`, `src/mcp/providers.ts`, `src/net/body.ts`, `src/redact.ts`, and `src/resilience/sleep.ts`, plus Node `fs`, `path`, and `crypto`.
 
 ## Review notes
 
-- Check that `QUESTION_KEYS`, `QUESTIONS`, `DecisionStates`, and the `probeState`/`probeAction` switches in `src/decisions/cli.ts` stay aligned for all six points, and that threshold comparisons in `probeAction` match the fields in `DecisionsConfig`.
-- Check that any new error kind is handled in `statusKind`, `DECISIONS_ERROR_KINDS`, breaker handling (only `credits`/`auth` open it), and `summarizeUsage` failure grouping.
-- Check that new request/response fields are rejected or accepted consistently in `validateRequest` and `parseDecisionsResponse`, and that `redact` is applied to any new error text interpolating model ids, keys, or upstream bodies.
-- Check that changes to `shouldCall`/`recordSuccess`/`recordFailure` preserve the claim, `forced`, `startedAt`, and `recoveredAt` checks; ordinary successes must not close an open breaker.
-- Check truncation limits in `src/decisions/questions.ts` and `FLOW_OUTPUT_MAX`, and that `lookupFlowScore` still skips malformed rows while scanning backwards.
+- Check threshold changes in `src/decisions/types.ts` against the action mappings in `src/decisions/cli.ts` and callers’ `action` callbacks in `src/decisions/gate.ts`.
+- Check any change to question text, question keys, state builders, or truncation limits for wire compatibility and token-size effects.
+- Check client changes for Jev-only model enforcement, URL allowlisting, redaction, retry budget accounting, abort propagation, and strict response parsing.
+- Check health changes for claimed/forced authority, stale-call handling, cool-down doubling/capping, and file-versus-memory backing behavior.
+- Check CLI parsing for exit codes `0`/`1`/`2`, case limits, label agreement rules, and that `usage` remains local-only.
+- Check flow changes for inactive/empty/oversized handling, the single repair retry, confidence validation, ledger rotation, and newest-first hash lookup.
 
 <!-- openwiki:generated -->
 

@@ -65,6 +65,7 @@ Check drift changes for determinism: `stateDriftFromComparison`, `combinedDriftR
 - `services/ultrathink/chaos/pipeline/drive.ts`
 - `services/ultrathink/chaos/pipeline/oracle.ts`
 - `services/ultrathink/engine/graph-view.ts`
+- `services/ultrathink/plane/tools.ts`
 - `src/claude/hook.ts`
 - `src/claude/output.ts`
 - `src/claude/state.ts`
@@ -78,7 +79,6 @@ Check drift changes for determinism: `stateDriftFromComparison`, `combinedDriftR
 - `src/kb/local-knowledge.ts`
 - `src/mcp/cli.ts`
 - `src/mcp/client.ts`
-- `src/mcp/notion-db.ts`
 
 ## Files
 

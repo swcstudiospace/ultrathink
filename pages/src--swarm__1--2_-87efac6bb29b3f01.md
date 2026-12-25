@@ -57,6 +57,7 @@ This part of the codebase implements Swarm lane admission, wire validation, work
 - `src/host/grokbot.ts`
 - `src/host/omp-lanes.ts`
 - `src/host/omp-render.ts`
+- `src/kb/code-index.ts`
 - `src/mcp/store.ts`
 - `src/pstack/subagents.ts`
 - `src/retention/prune.ts`
