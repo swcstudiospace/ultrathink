@@ -52,9 +52,9 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /**
- * CJK ranges the gate counts: Han incl. Extensions A–H (U+20000–U+2EE5F,
- * U+30000–U+323AF) and compatibility ideographs, Hiragana, Katakana
- * (incl. halfwidth U+FF66–U+FF9F), Hangul syllables and Jamo. The bar is
+ * CJK ranges the gate counts: Han incl. Extensions A-H (U+20000-U+2EE5F,
+ * U+30000-U+323AF) and compatibility ideographs, Hiragana, Katakana
+ * (incl. halfwidth U+FF66-U+FF9F), Hangul syllables and Jamo. The bar is
  * zero, so the ranges err wide rather than narrow.
  */
 export const CJK_PATTERN =
