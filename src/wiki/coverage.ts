@@ -279,7 +279,11 @@ function isValidRow(value: unknown): value is CoverageRow {
 	// Validate heads to typed {at:string} before any verdict recomputation:
 	// never cast unvalidated cache objects into verdictFor.
 	const typedHead = (h: unknown): { at: string } | null | undefined =>
-		h === null ? null : validDate((h as { at?: unknown }).at) ? { at: (h as { at: string }).at } : undefined;
+		h === null
+			? null
+			: validDate((h as { at?: unknown }).at)
+				? { at: (h as { at: string }).at }
+				: undefined;
 	const wikiHead = typedHead(row.wikiHead);
 	const mainHead = typedHead(row.mainHead);
 	if (wikiHead === undefined || mainHead === undefined) return false;

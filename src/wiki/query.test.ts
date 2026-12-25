@@ -945,7 +945,7 @@ describe("review round-1 regressions", () => {
 				OPENWIKI_NATS_HOST: "h",
 				OPENWIKI_NATS_USER: "u",
 				OPENWIKI_NATS_PASSWORD: "p",
-			}).password,
+			})?.password,
 		).toBe("p");
 		// Checkout created/deleted since caching must not invalidate a fresh cache.
 		const croot = scratch();
