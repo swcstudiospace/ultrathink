@@ -245,7 +245,9 @@ describe("writer audit (V3-4): every writer of the origin fields re-stamps", () 
 		expect(returns.length).toBeGreaterThan(0);
 		for (const r of returns) {
 			expect(
-				/originSeal:\s*(seal|migratedSeal)/.test(r) ||
+				// `return undefined` writes nothing.
+				/return undefined;/.test(r) ||
+					/originSeal:\s*(seal|migratedSeal)/.test(r) ||
 					/return rest;/.test(r) ||
 					/\.\.\.preserved/.test(r),
 			).toBe(true);

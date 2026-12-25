@@ -1401,8 +1401,9 @@ export function checkUpliftXml(
 	let openEnd: number;
 	let close: number;
 	// A preamble may name the root tag ("the root is <FIX_PROMPT>."): an opener that never closes, or
-	// closes itself, is passed over for the next one. A closing tag in between means a cut-off document,
-	// not prose. The retry count is capped because each attempt scans to the end of the reply.
+	// closes itself, is passed over for the next one. An opener followed by markup, with a closing tag
+	// before the next opener, is a cut-off document; followed by prose it is only a mention. The retry
+	// count is capped because each attempt scans to the end of the reply.
 	for (let retries = 0; ; retries++) {
 		// F-4: quote-aware root open end - a `>` (or trailing `/`) inside a quoted
 		// root attribute value must not truncate the tag or fake a self-close.
@@ -1415,8 +1416,16 @@ export function checkUpliftXml(
 		}
 		const next: ReturnType<typeof findRootOpen> =
 			retries < 8 ? findRootOpen(stripped, root.index + 1) : undefined;
-		if (!next || stripped.slice(root.index, next.index).includes("</"))
-			return { ok: false, reason: selfClosed ? "no_root" : "unclosed_root" };
+		const reason = selfClosed ? "no_root" : "unclosed_root";
+		if (!next) return { ok: false, reason };
+		const markup =
+			openEnd === -1 ||
+			stripped
+				.slice(openEnd + 1)
+				.trimStart()
+				.startsWith("<");
+		if (markup && stripped.slice(root.index, next.index).includes("</"))
+			return { ok: false, reason };
 		root = next;
 	}
 	const closeEnd = stripped.indexOf(">", close) + 1;

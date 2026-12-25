@@ -176,7 +176,7 @@ describe("evaluateFlowHook", () => {
 				session_id: "s1",
 				tool_name: "Bash",
 				tool_input: { command: "gsd-execute-phase 3" },
-				tool_response: { stdout: "" },
+				tool_response: { stdout: " \n" },
 			},
 			h.deps,
 		);

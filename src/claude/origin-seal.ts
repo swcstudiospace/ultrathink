@@ -443,6 +443,8 @@ export function withOriginSeal<T extends OriginFields & { originSeal?: string }>
 /**
  * For a writer that changes sealed fields of `prior` itself (tracking rows injected into the spec): `next`
  * re-stamped when `prior` verifies, else `next` unchanged, so unverified content never gains a seal.
+ * The seal covers all of `next`: build it as a new object from `prior`, under the lock `prior` was read
+ * in, and never by mutating `prior`.
  */
 export function resealVerified<T extends OriginFields & { originSeal?: string }>(
 	prior: T,

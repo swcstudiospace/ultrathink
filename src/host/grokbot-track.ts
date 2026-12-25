@@ -271,7 +271,6 @@ export function recordRefs(
 			const record = JSON.parse(readFileSync(statePath, "utf8")) as SessionRecord;
 			const plan = record.plan;
 			if (!plan) throw new Error("session record has no plan");
-			const prior = { ...record };
 			const previous = record.tracking;
 			const tracking: TrackingRefs = {
 				graphId: plan.graphId,
@@ -313,11 +312,10 @@ export function recordRefs(
 				Object.values(tracking.notion.nodes).filter(isHttpUrl).length +
 				(isHttpUrl(tracking.notion.taskUrl) ? 1 : 0);
 			tracking.status = linearDone && notionDone ? "complete" : any > 0 ? "partial" : "failed";
-			record.tracking = tracking;
 			const xml = injectTrackingXml(record.result.xml, plan, tracking);
-			record.result = { ...record.result, xml };
+			const next = { ...record, tracking, result: { ...record.result, xml } };
 			const stateDir = dirname(dirname(statePath));
-			const saved = resealVerified(prior, record, stemOfPath(statePath), stateDir);
+			const saved = resealVerified(record, next, stemOfPath(statePath), stateDir);
 			writeFileAtomic(statePath, `${JSON.stringify(saved, null, 2)}\n`);
 			writeFileAtomic(statePath.replace(/\.json$/, ".xml"), xml);
 			const warning = mirrorLast(statePath, saved, lastLock);

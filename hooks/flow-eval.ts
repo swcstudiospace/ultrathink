@@ -78,7 +78,7 @@ export async function evaluateFlowHook(input: HookInput, deps: FlowHookDeps): Pr
 	const output =
 		typeof shell?.stdout === "string" || typeof shell?.stderr === "string"
 			? [shell.stdout, shell.stderr]
-					.filter((v): v is string => typeof v === "string" && v !== "")
+					.filter((v): v is string => typeof v === "string" && v.trim() !== "")
 					.join("\n")
 			: responseText(input.tool_response);
 	const subject = `${input.session_id ?? "unknown"}:${command}`;
