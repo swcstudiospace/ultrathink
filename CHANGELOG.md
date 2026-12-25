@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Review scores that never reached 5/5: the reviewer is now told what earlier reviews noted. A repeat of a note a maintainer closed no longer counts again, a minor note fixed away from its cited line can be closed by quoting the line added to that file (never for majors, blockers, security findings or scanner hits), and a large findings ledger is stored compressed so the verdict comment can still be written. It takes effect once the pinned reviewer includes it.
+
 ### Added
 	
 - Plane (plane.so) issue tracking through ultrathink's own MCP server, `bin/ultrathink-plane`: one project per git repository, issues and sub-issues addressed by stable keys, moves between board columns by state group, a board view, and whole-plan and GSD milestone syncs that can be repeated or resumed without creating anything twice. It uses only an API key (`ultrathink-mcp auth set-key plane --stdin`) and `plane.workspace` in your own config, shares one request budget between all processes on the machine, and is registered in hosts with `scripts/mcp-register.ts --providers plane`. See `docs/how-to/set-up-plane.md`.
