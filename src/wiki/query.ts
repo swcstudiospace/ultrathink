@@ -11,7 +11,7 @@
  * header and its computed "Used by" / "Files" lists are the relationship
  * index, and freshness is a per-repo reading against the census budget
  * (see coverage.ts). A wiki that is missing, stale or unreachable degrades
- * to a recorded miss or an UNAVAILABLE exit — never a hang: the fetch is
+ * to a recorded miss or an UNAVAILABLE exit - never a hang: the fetch is
  * time-boxed and every command still answers from local refs.
  *
  * Commands: index | search <terms…> | page <module|file> |
@@ -555,7 +555,7 @@ export function specificTerms(
 			if (hay.includes(term)) df++;
 		}
 		// A term in (nearly) every page discriminates nothing, whatever the
-		// corpus size — the old floor of 2 made tiny wikis behave unlike large ones.
+		// corpus size - the old floor of 2 made tiny wikis behave unlike large ones.
 		if (df >= 1 && df <= bar && (pages.length <= 1 || df < pages.length)) out.add(term);
 	}
 	return out;
@@ -608,7 +608,7 @@ export function sanitizeUntrusted(text: string): string {
 	// Every C0/C1 control except tab and newline (incl. ESC and CR).
 	let stripped = stripFences(text.replace(/[\0-\x08\x0b\x0c\x0d-\x1f\x7f-\x9f]/g, ""));
 	// Removing a comment, tag, entity or link target can assemble new
-	// markup — or a fence marker — from the text around it
+	// markup - or a fence marker - from the text around it
 	// (`<scr<script>ipt>` -> `<script>`, `te<x>xt` -> `text`,
 	// `te[](x)xt` -> `text`), so run every pass, fence-strip included,
 	// until the text is stable. Drop any angle bracket left unpaired:
@@ -694,7 +694,7 @@ async function withWiki(ctx: Ctx, fn: (wiki: WikiSnapshot) => Promise<number>): 
 			},
 			env,
 		);
-		print(`openwiki-query: UNAVAILABLE — ${args.repoDir} is not a git checkout`);
+		print(`openwiki-query: UNAVAILABLE - ${args.repoDir} is not a git checkout`);
 		return 3;
 	}
 	const wiki = await loadWiki(args.repoDir, env);
@@ -710,7 +710,7 @@ async function withWiki(ctx: Ctx, fn: (wiki: WikiSnapshot) => Promise<number>): 
 			env,
 		);
 		print(
-			`openwiki-query: UNAVAILABLE — ${repoName} has no openwiki branch (not-yet-citable; see coverage)`,
+			`openwiki-query: UNAVAILABLE - ${repoName} has no openwiki branch (not-yet-citable; see coverage)`,
 		);
 		return 3;
 	}
@@ -800,7 +800,7 @@ async function cmdSearch(ctx: Ctx): Promise<number> {
 				},
 				env,
 			);
-			print(`openwiki-query: MISS — no page in ${wiki.repo} matches: ${terms.join(" ")}`);
+			print(`openwiki-query: MISS - no page in ${wiki.repo} matches: ${terms.join(" ")}`);
 			return 4;
 		}
 		await emitWikiEvent(
@@ -860,7 +860,7 @@ async function cmdPage(ctx: Ctx): Promise<number> {
 				{ kind: "miss", repo: wiki.repo, caller: args.caller, detail: { command: "page", wanted } },
 				env,
 			);
-			print(`openwiki-query: MISS — no page for: ${wanted}`);
+			print(`openwiki-query: MISS - no page for: ${wanted}`);
 			return 4;
 		}
 		await emitWikiEvent(
@@ -911,7 +911,7 @@ async function cmdRelated(ctx: Ctx): Promise<number> {
 				},
 				env,
 			);
-			print(`openwiki-query: MISS — no relationships recorded for: ${wanted}`);
+			print(`openwiki-query: MISS - no relationships recorded for: ${wanted}`);
 			return 4;
 		}
 		await emitWikiEvent(
@@ -1026,14 +1026,14 @@ async function cmdCoverage(ctx: Ctx): Promise<number> {
 		print(JSON.stringify(table, null, 2));
 		return 0;
 	}
-	print(`# OpenWiki coverage — ${table.org}, derived ${table.derivedAt}`);
+	print(`# OpenWiki coverage - ${table.org}, derived ${table.derivedAt}`);
 	print(
 		`repos: ${table.rows.length} · citable: ${table.rows.filter((r) => r.verdict === "citable").length}`,
 	);
 	for (const row of table.rows) {
 		if (row.verdict === "no-wiki" && row.checkout === null) continue;
 		print(
-			`- ${row.repo} [${row.visibility}] verdict=${row.verdict} checkout=${row.checkout ?? "—"} wiki=${row.wikiHead ? row.wikiHead.at : "—"} main=${row.mainHead ? row.mainHead.at : "—"}`,
+			`- ${row.repo} [${row.visibility}] verdict=${row.verdict} checkout=${row.checkout ?? "-"} wiki=${row.wikiHead ? row.wikiHead.at : "-"} main=${row.mainHead ? row.mainHead.at : "-"}`,
 		);
 	}
 	return 0;
@@ -1067,7 +1067,7 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 				env,
 			);
 			print(
-				`openwiki-query: MISS — ${wiki.repo} wiki is ${wiki.verdict}, not citable; no context returned (${freshnessLine(wiki)})`,
+				`openwiki-query: MISS - ${wiki.repo} wiki is ${wiki.verdict}, not citable; no context returned (${freshnessLine(wiki)})`,
 			);
 			return 4;
 		}
@@ -1082,7 +1082,7 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 		// enough to discriminate, at a real score. Anything weaker is a
 		// miss: generic-word overlap (catalog, configuration) must never
 		// dress itself up as cited context.
-		// Every cited page must itself clear the bar — not only the top hit.
+		// Every cited page must itself clear the bar - not only the top hit.
 		// A body-only match needs at least two matched terms (or a strong
 		// module/file hit), so five hits of one term cannot cite a page.
 		const isCitable = (e: (typeof ranked)[number]): boolean =>
@@ -1114,7 +1114,7 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 				},
 				env,
 			);
-			print(`openwiki-query: MISS — the ${wiki.repo} wiki has nothing citable on: ${topic}`);
+			print(`openwiki-query: MISS - the ${wiki.repo} wiki has nothing citable on: ${topic}`);
 			return 4;
 		}
 		const scored = ranked.filter(isCitable).slice(0, args.maxPages);
@@ -1141,7 +1141,7 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 			env,
 		);
 		const lines: string[] = [];
-		lines.push(`## OpenWiki consultation — ${wiki.repo}`);
+		lines.push(`## OpenWiki consultation - ${wiki.repo}`);
 		lines.push(`Freshness: ${freshnessLine(wiki)}`);
 		lines.push(`Topic: ${topic}`);
 		lines.push(
@@ -1153,7 +1153,7 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 			const entry = scored[i];
 			if (entry === undefined) break;
 			const excerpt = entry.page.body.split("\n").slice(0, 30).join("\n").slice(0, 1400);
-			const header = `### [${i + 1}] ${entry.page.module} — ${wiki.repo}@openwiki:${entry.page.file} (written from ${entry.page.sourceSha.slice(0, 8)})`;
+			const header = `### [${i + 1}] ${entry.page.module} - ${wiki.repo}@openwiki:${entry.page.file} (written from ${entry.page.sourceSha.slice(0, 8)})`;
 			const summary = summaryLine(entry.page.body);
 			const trailer = [
 				`Files: ${entry.page.sources.join(", ")}`,
@@ -1162,7 +1162,7 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 			let block = [header, summary, excerpt, trailer].join("\n");
 			if (block.length > budget) {
 				// Truncate this page (excerpt first, trailer preserved when
-				// it fits) instead of silently dropping it — the top hit
+				// it fits) instead of silently dropping it - the top hit
 				// must never vanish over a long Files/Used-by list.
 				const maxExcerpt = budget - header.length - summary.length - trailer.length - 3;
 				block =

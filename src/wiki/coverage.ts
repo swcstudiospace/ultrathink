@@ -9,7 +9,7 @@
  * the answer live from the estate's actual repo set: every non-archived
  * repo in the GitHub org, its `openwiki` branch head and its `main` head,
  * fetched in a few GraphQL pages. Results are cached for an hour; the
- * per-repo citable verdict applies the census freshness budget — a wiki is
+ * per-repo citable verdict applies the census freshness budget - a wiki is
  * citable iff the branch exists and its head is no more than
  * FRESHNESS_BUDGET_DAYS older than main's head.
  */

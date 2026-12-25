@@ -189,7 +189,7 @@ export function publish(
 					// on another subject/sid is consumed (payload included,
 					// by byte length) and ignored, not a failed publish.
 					// Wait for the whole payload (plus CRLF) before
-					// consuming anything — payloads may contain CRLF and
+					// consuming anything - payloads may contain CRLF and
 					// bytes resembling PONG/-ERR/MSG, and must never be
 					// reparsed as protocol lines.
 					const parts = line.split(" ");

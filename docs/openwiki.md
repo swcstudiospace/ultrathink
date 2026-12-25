@@ -58,7 +58,7 @@ page says who wrote it and asks the reader to check claims in the code.
 - What comes back, and every path and module name, is stripped of link targets
   (inline, reference, image and bare URLs alike), HTML/entities and fence-marker
   variants, and made inert: no live link or HTML can form. Structured fields
-  (module, Files, Used by) are additionally collapsed to a single line, since
+  (module, Files, Used by) are collapsed to a single line, since
   they are printed in headers outside the fence.
 - The job that runs the model and holds the Muse login can only read the
   repository. A second job, which runs no repository code, pushes the branch.
@@ -84,7 +84,7 @@ of their own rather than a fresh timeout per `git` call; local refs are used
 if the fetch fails, and the default branch is discovered from `origin/HEAD`
 or local refs rather than assumed). The pages' machine-readable
 headers and their computed "Used by" / "Files" lists are the relationship
-index — nothing else is stored.
+index - nothing else is stored.
 
 ```sh
 bun src/wiki/query.ts --repo-dir <checkout> index
@@ -97,18 +97,18 @@ bun src/wiki/query.ts coverage            # estate-wide, derived live (see below
 ```
 
 Exit codes: 0 ok, 2 usage, 3 wiki unavailable, 4 miss. A miss is a real
-answer — the wiki has nothing on the topic — and is recorded as one.
+answer - the wiki has nothing on the topic - and is recorded as one.
 
 **Freshness.** A repo's wiki is *citable* iff the `openwiki` branch exists
 and its head is no more than 7 days older than the repo's default branch
-head (whatever that branch is called — it is discovered, not assumed to be
+head (whatever that branch is called - it is discovered, not assumed to be
 `main`). A wiki far *ahead* of its default branch, or with unparseable
 dates, is `unknown`, not citable. `consult` refuses a non-citable wiki
 rather than dressing guesses up as citations.
 
 **Coverage.** `src/wiki/coverage.ts` derives the estate coverage table
 live from the GitHub org (every non-archived, non-fork repo, all
-visibilities) — the old `kb/repos.json` list was PUBLIC-only and dated
+visibilities) - the old `kb/repos.json` list was PUBLIC-only and dated
 2026-12-10 and is not a coverage source. Results cache for an hour under
 `~/.local/share/openwiki/`; the cache is shape-validated on read (including
 recomputing each row's verdict, so a tampered cache cannot upgrade a stale
@@ -121,7 +121,7 @@ when a session starts: `consult` returns a bounded block of the top
 matching pages with citations (`<repo>@openwiki:<page>`, the commit each
 page was written from, its Files and Used by), which the run's plan
 record carries. A miss or an unavailable wiki is recorded in the record
-and the run proceeds without the context — a consultation can never
+and the run proceeds without the context - a consultation can never
 stall a planning run.
 
 **Events.** Queries, hits, misses and observed re-indexes (a wiki head
