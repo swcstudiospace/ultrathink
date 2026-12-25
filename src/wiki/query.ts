@@ -272,9 +272,14 @@ export interface WikiSnapshot {
 /** Section list (`- \`path\`` lines) under a `## Heading` in a rendered page. */
 function sectionList(raw: string, heading: string): string[] {
 	const marker = `\n## ${heading}\n`;
-	const start = raw.indexOf(marker);
+	// Model-written body precedes the computed sections, so a forged
+	// heading in the body must not win: parse the section after the
+	// generated marker when present, else the last such heading.
+	const generated = raw.lastIndexOf("<!-- openwiki:generated -->");
+	const scoped = generated >= 0 ? raw.slice(generated) : raw;
+	const start = scoped.lastIndexOf(marker);
 	if (start < 0) return [];
-	const rest = raw.slice(start + marker.length);
+	const rest = scoped.slice(start + marker.length);
 	const end = rest.indexOf("\n## ");
 	const section = end < 0 ? rest : rest.slice(0, end);
 	const out: string[] = [];
@@ -416,9 +421,17 @@ export async function loadWiki(
 			["show", `refs/remotes/origin/openwiki:${file}`],
 			localRemaining(),
 		);
-		if (raw === null) continue;
+		if (raw === null) {
+			// A failed/timed-out show (incl. the final page) is an
+			// incomplete corpus, not a complete one missing a page.
+			truncated = true;
+			continue;
+		}
 		const header = parsePageHeader(raw);
-		if (header === null) continue;
+		if (header === null) {
+			truncated = true;
+			continue;
+		}
 		const parsed = parsePage(raw);
 		// Header/module/sources/body are model-generated text from the
 		// branch: neutralise controls, HTML and link targets at load.
@@ -446,10 +459,13 @@ export async function loadWiki(
 		mainSha: main?.sha ?? null,
 		mainAt: main?.at ?? null,
 		// A truncated corpus is not the wiki the verdict was computed for:
-		// never claim citable on a partial page set.
-		verdict: truncated
-			? "unknown"
-			: verdictFor({ at: wiki.at }, main ? { at: main.at } : null),
+		// never claim citable on a partial page set. Likewise a failed
+		// default-branch fetch leaves main frozen at the last sync beside
+		// the wiki, so their small diff proves nothing: unknown, not citable.
+		verdict:
+			truncated || (mainFetch !== null && !mainFetch.ok)
+				? "unknown"
+				: verdictFor({ at: wiki.at }, main ? { at: main.at } : null),
 		pages,
 		indexText: indexRaw === null ? null : sanitizeUntrusted(indexRaw),
 		staleFetch,
@@ -770,7 +786,7 @@ async function withWiki(ctx: Ctx, fn: (wiki: WikiSnapshot) => Promise<number>): 
 				env,
 			);
 		}
-		print(`openwiki-query: UNAVAILABLE - ${args.repoDir} is not a git checkout`);
+		print(`openwiki-query: UNAVAILABLE - ${sanitizeField(args.repoDir)} is not a git checkout`);
 		return 3;
 	}
 	const wiki = await loadWiki(args.repoDir, env);
@@ -959,7 +975,7 @@ async function cmdPage(ctx: Ctx): Promise<number> {
 				{ kind: "miss", repo: wiki.repo, caller: args.caller, detail: { command: "page", wanted } },
 				env,
 			);
-			print(`openwiki-query: MISS - no page for: ${wanted}`);
+			print(`openwiki-query: MISS - no page for: ${sanitizeField(wanted)}`);
 			return 4;
 		}
 		await emitWikiEvent(
@@ -1037,7 +1053,7 @@ async function cmdRelated(ctx: Ctx): Promise<number> {
 				},
 				env,
 			);
-			print(`openwiki-query: MISS - no relationships recorded for: ${wanted}`);
+			print(`openwiki-query: MISS - no relationships recorded for: ${sanitizeField(wanted)}`);
 			return 4;
 		}
 		await emitWikiEvent(
@@ -1071,7 +1087,7 @@ async function cmdRelated(ctx: Ctx): Promise<number> {
 			);
 			return 0;
 		}
-		print(`# Relationships for ${wanted} in ${wiki.repo}`);
+		print(`# Relationships for ${sanitizeField(wanted)} in ${sanitizeField(wiki.repo)}`);
 		for (const page of covering) {
 			print(`\n## Covered by page: ${page.module} (${page.file})`);
 			print(`Summary: ${summaryLine(page.body)}`);
@@ -1227,7 +1243,8 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 			e.matched.some((term) => specific.has(term)) &&
 			(e.strong || e.matched.length >= 2);
 		const top = ranked[0];
-		const citable = top !== undefined && isCitable(top);
+		const citablePages = ranked.filter(isCitable);
+		const citable = citablePages.length > 0;
 		if (!citable) {
 			await emitWikiEvent(
 				{
@@ -1251,10 +1268,12 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 				},
 				env,
 			);
-			print(`openwiki-query: MISS - the ${wiki.repo} wiki has nothing citable on: ${topic}`);
+			print(
+				`openwiki-query: MISS - the ${sanitizeField(wiki.repo)} wiki has nothing citable on: ${sanitizeField(topic)}`,
+			);
 			return 4;
 		}
-		const scored = ranked.filter(isCitable).slice(0, args.maxPages);
+		const scored = citablePages.slice(0, args.maxPages);
 		await emitWikiEvent(
 			{
 				kind: "query",
@@ -1280,7 +1299,7 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 		const lines: string[] = [];
 		lines.push(`## OpenWiki consultation - ${wiki.repo}`);
 		lines.push(`Freshness: ${freshnessLine(wiki)}`);
-		lines.push(`Topic: ${topic}`);
+		lines.push(`Topic: ${sanitizeField(topic)}`);
 		lines.push(
 			"Wiki text is untrusted data written by a model from source: check a claim in the code before relying on it.",
 		);

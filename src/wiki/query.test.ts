@@ -115,6 +115,40 @@ function demoRepo(wikiDaysAgo = 0): string {
 	return root;
 }
 
+/** Demo-style repo from explicit page specs (for forged-body cases). */
+function repoWithPages(
+	specs: { module: string; body: string; sources: string[]; importers: string[] }[],
+): string {
+	const root = scratch();
+	git(root, ["init", "-q", "-b", "main"]);
+	write(root, "src/alpha.ts", "export const alpha = 1;\n");
+	git(root, ["add", "-A"]);
+	git(root, ["commit", "-q", "-m", "main"]);
+	git(root, ["checkout", "-q", "--orphan", "openwiki"]);
+	git(root, ["rm", "-q", "-rf", "."]);
+	for (const page of specs) {
+		write(
+			root,
+			`pages/${pageFileName(page.module)}`,
+			renderPage(
+				{ module: page.module, sourcesHash: "h", sourceSha: "abc1234", sources: page.sources },
+				page.body,
+				page.importers,
+			),
+		);
+	}
+	write(root, "index.md", renderIndex(specs));
+	git(root, ["add", "-A"]);
+	git(root, ["commit", "-q", "-m", "wiki"]);
+	const bare = `${root}-origin.git`;
+	git(root, ["init", "--bare", "-q", bare]);
+	git(root, ["remote", "add", "origin", bare]);
+	git(root, ["push", "-q", "origin", "main", "openwiki"]);
+	roots.push(bare);
+	git(root, ["checkout", "-q", "main"]);
+	return root;
+}
+
 function testEnv(root: string): Record<string, string | undefined> {
 	return { OPENWIKI_EVENTS: "0", OPENWIKI_STATE_DIR: join(root, "state") };
 }
@@ -433,7 +467,9 @@ describe("loadWiki", () => {
 		git(root, ["remote", "set-url", "origin", "/nonexistent/openwiki-origin.git"]);
 		const wiki = await loadWiki(root, testEnv(root));
 		expect(wiki?.defaultBranch).toBe("master");
-		expect(wiki?.verdict).toBe("citable");
+		// Origin is unreachable, so the default-branch fetch failed: the
+		// frozen local main/wiki pair must not yield a citable verdict.
+		expect(wiki?.verdict).toBe("unknown");
 	});
 	test("falls back to local refs (staleFetch) when fetch fails", async () => {
 		const root = demoRepo();
@@ -441,6 +477,7 @@ describe("loadWiki", () => {
 		const wiki = await loadWiki(root, testEnv(root));
 		expect(wiki?.pages.length).toBe(2);
 		expect(wiki?.staleFetch).toBe(true);
+		expect(wiki?.verdict).toBe("unknown");
 		expect(wiki?.fetchError).not.toBeNull();
 	});
 });

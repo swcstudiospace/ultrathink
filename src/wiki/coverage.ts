@@ -81,7 +81,7 @@ export function verdictFor(
 /** Mapped checkout dir name for a repo, ignoring whether it exists right now. */
 function expectedCheckoutDir(repo: string): string | null {
 	if (!isSafeComponent(repo)) return null;
-	const dir = CHECKOUT_DIRS[repo] ?? repo;
+	const dir = Object.hasOwn(CHECKOUT_DIRS, repo) ? CHECKOUT_DIRS[repo]! : repo;
 	return isSafeComponent(dir) ? dir : null;
 }
 
@@ -213,7 +213,11 @@ async function fetchCoverageRows(reposRoot: string): Promise<CoverageRow[]> {
 				repo: node.name,
 				visibility: typeof node.visibility === "string" ? node.visibility : "unknown",
 				archived: node.isArchived,
-				pushedAt: typeof node.pushedAt === "string" ? node.pushedAt : "",
+				pushedAt:
+					typeof node.pushedAt === "string" &&
+					Number.isFinite(new Date(node.pushedAt).getTime())
+						? node.pushedAt
+						: "",
 				wikiHead,
 				mainHead,
 				checkout: checkoutDirFor(node.name, reposRoot),
@@ -256,7 +260,7 @@ function isValidRow(value: unknown): value is CoverageRow {
 		row.visibility.length > 0 &&
 		row.archived === false &&
 		typeof row.pushedAt === "string" &&
-		Number.isFinite(new Date(row.pushedAt).getTime()) &&
+		(row.pushedAt === "" || Number.isFinite(new Date(row.pushedAt).getTime())) &&
 		head(row.wikiHead) &&
 		head(row.mainHead) &&
 		// Checkout validity is a shape check (mapped dir name or null), NOT
