@@ -143,8 +143,18 @@ export async function emitWikiEvent(
 	// and anything else a caller adds) are dropped, so a new free-text
 	// field cannot leak to the plane by being forgotten here.
 	const ALLOWED_DETAIL = new Set([
-		"command", "result", "reason", "verdict", "pages", "from", "to",
-		"results", "repos", "citable", "covering", "dependents",
+		"command",
+		"result",
+		"reason",
+		"verdict",
+		"pages",
+		"from",
+		"to",
+		"results",
+		"repos",
+		"citable",
+		"covering",
+		"dependents",
 	]);
 	for (const [key, value] of Object.entries(event.detail)) {
 		if (!ALLOWED_DETAIL.has(key)) continue;
@@ -200,43 +210,9 @@ export function publish(
 		socket.on("error", () => done(null));
 		socket.on("close", () => {
 			if (settled) return;
-			// A complete ack payload may sit in buffer missing only its
-			// trailing CRLF when the peer closes: accept it (stray MSGs
-			// consumed by byte length first) instead of discarding it.
-			for (;;) {
-				const end = buffer.indexOf("\r\n");
-				if (end < 0) break;
-				const line = buffer.subarray(0, end).toString("utf8");
-				if (!line.startsWith("MSG ")) {
-					buffer = buffer.subarray(end + 2);
-					continue;
-				}
-				const parts = line.split(" ");
-				const size = Number(parts[parts.length - 1]);
-				if ((parts.length !== 4 && parts.length !== 5) || !Number.isInteger(size) || size < 0)
-					break;
-				const payloadStart = end + 2;
-				if (buffer.length < payloadStart + size) break;
-				if (parts[1] !== inbox) {
-					const after = payloadStart + size;
-					buffer = buffer.subarray(
-						buffer[after] === 0x0d && buffer[after + 1] === 0x0a ? after + 2 : after,
-					);
-					continue;
-				}
-				const body = buffer.subarray(payloadStart, payloadStart + size).toString("utf8");
-				try {
-					const ack = JSON.parse(body) as { stream?: string; seq?: number };
-					done(
-						typeof ack.stream === "string" && typeof ack.seq === "number"
-							? { stream: ack.stream, seq: ack.seq }
-							: null,
-					);
-				} catch {
-					done(null);
-				}
-				return;
-			}
+			// No salvage on close: a frame that never completed - an ack
+			// missing its trailing CRLF included - is not evidence the
+			// publish landed (F-4). Report failure, never a false ack.
 			done(null);
 		});
 		socket.on("data", (chunk: Buffer) => {
@@ -267,28 +243,42 @@ export function publish(
 						return;
 					}
 					const payloadStart = end + 2;
-					const total = payloadStart + size + 2;
-					if (buffer.length < total) return;
+					const after = payloadStart + size;
+					if (buffer.length < after) return;
 					if (parts[1] !== inbox) {
-						// Verify the trailing CRLF: eating junk bytes would
-						// desync the protocol and lose a real line.
-						const after = payloadStart + size;
-						if (buffer[after] !== 0x0d || buffer[after + 1] !== 0x0a) {
-							// Desynced stray frame: discard its payload (by
-							// byte length) and resync to the next MSG header
-							// instead of losing the real ack that follows.
-							const rest = buffer.subarray(after);
-							const nextMsg = rest.indexOf("MSG ");
-							if (nextMsg < 0) {
-								buffer = rest;
-								return;
-							}
-							buffer = rest.subarray(nextMsg);
+						// Stray message: consume exactly its payload bytes,
+						// plus the CRLF a conforming peer appends. When the
+						// trailing bytes are junk instead, the stream is
+						// desynced: resync to the next plausible MSG header
+						// rather than failing the publish outright or
+						// reparsing payload bytes as protocol lines.
+						if (buffer.length < after + 2) return;
+						if (buffer[after] === 0x0d && buffer[after + 1] === 0x0a) {
+							buffer = buffer.subarray(after + 2);
 							continue;
 						}
-						buffer = buffer.subarray(total);
+						const marker = Buffer.from("MSG ");
+						let scan = after;
+						let resumed = false;
+						for (;;) {
+							const at = buffer.indexOf(marker, scan);
+							if (at < 0) break;
+							const eol = buffer.indexOf("\r\n", at);
+							if (eol < 0) break;
+							const head = buffer.subarray(at, eol).toString("utf8").split(" ");
+							const sz = Number(head[head.length - 1]);
+							if ((head.length === 4 || head.length === 5) && Number.isInteger(sz) && sz >= 0) {
+								buffer = buffer.subarray(at);
+								resumed = true;
+								break;
+							}
+							scan = at + 1;
+						}
+						if (!resumed) return;
 						continue;
 					}
+					const total = after + 2;
+					if (buffer.length < total) return;
 					const body = buffer.subarray(payloadStart, payloadStart + size).toString("utf8");
 					buffer = buffer.subarray(total);
 					try {

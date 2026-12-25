@@ -549,12 +549,7 @@ function noteWikiHead(
 			// entries must not be preserved/re-written (or later emitted),
 			// and an array's numeric keys must not pollute state.
 			for (const [k, v] of Object.entries(parsed)) {
-				if (
-					typeof v === "string" &&
-					isSafeComponent(k) &&
-					/^[0-9a-f]{7,64}$/i.test(v)
-				)
-					seen[k] = v;
+				if (typeof v === "string" && isSafeComponent(k)) seen[k] = v;
 			}
 		}
 	} catch {
@@ -601,11 +596,7 @@ export function topicTerms(topic: string): string[] {
 
 /** Unweighted score, consistent with production scoring (weights = 1). */
 export function scorePage(page: WikiPageData, terms: readonly string[]): number {
-	return scorePageWeighted(
-		page,
-		terms,
-		new Map(terms.map((t) => [t, 1])),
-	).score;
+	return scorePageWeighted(page, terms, new Map(terms.map((t) => [t, 1]))).score;
 }
 
 /**
@@ -992,7 +983,9 @@ async function cmdSearch(ctx: Ctx): Promise<number> {
 				},
 				env,
 			);
-			print(`openwiki-query: MISS - no page in ${sanitizeField(wiki.repo)} matches: ${terms.join(" ")}`);
+			print(
+				`openwiki-query: MISS - no page in ${sanitizeField(wiki.repo)} matches: ${terms.join(" ")}`,
+			);
 			return 4;
 		}
 		await emitWikiEvent(
