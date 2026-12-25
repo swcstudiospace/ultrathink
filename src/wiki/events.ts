@@ -88,7 +88,10 @@ function substrateEnvUrl(): string | null {
 		if (value) {
 			const trimmed = value.trim();
 			const quote = trimmed[0];
-			return quote && (quote === '"' || quote === "'") && trimmed.endsWith(quote) && trimmed.length >= 2
+			return quote &&
+				(quote === '"' || quote === "'") &&
+				trimmed.endsWith(quote) &&
+				trimmed.length >= 2
 				? trimmed.slice(1, -1)
 				: trimmed;
 		}

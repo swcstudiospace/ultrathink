@@ -54,9 +54,7 @@ function emitWikiEvent(
 	for (const key of ["topic", "terms", "wanted"]) delete detail[key];
 	// Serialize publishes through one queue so an awaited query event lands
 	// before the following hit/miss on the plane (concurrent sockets raced).
-	const run = eventQueue.then(() =>
-		emitWikiEventRaw({ ...event, detail }, env).catch(() => null),
-	);
+	const run = eventQueue.then(() => emitWikiEventRaw({ ...event, detail }, env).catch(() => null));
 	eventQueue = run.then(
 		() => undefined,
 		() => undefined,
@@ -696,8 +694,8 @@ export function sanitizeUntrusted(text: string): string {
 				// Destination may contain one level of balanced parens and a
 				// quoted title containing ')' (e.g. [x](https://e "a)b")); a
 				// plain [^)]* stops at the title paren and leaves fragments.
-				.replace(/!\[((?:[^\[\]]|\[[^\]]*\])*)\]\((?:[^()"]|"[^"]*"|'[^']*'|\([^()]*\))*\)/g, "$1")
-				.replace(/\[((?:[^\[\]]|\[[^\]]*\])*)\]\((?:[^()"]|"[^"]*"|'[^']*'|\([^()]*\))*\)/g, "$1")
+				.replace(/!\[((?:[^[\]]|\[[^\]]*\])*)\]\((?:[^()"']|"[^"]*"|'[^']*'|\([^()]*\))*\)/g, "$1")
+				.replace(/\[((?:[^[\]]|\[[^\]]*\])*)\]\((?:[^()"']|"[^"]*"|'[^']*'|\([^()]*\))*\)/g, "$1")
 				.replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1")
 				.replace(/\b(?:javascript|data|vbscript|mailto|tel):\S*/gi, "")
 				// Bare URLs are a live instruction channel; strip them too:
@@ -1158,7 +1156,12 @@ async function cmdCoverage(ctx: Ctx): Promise<number> {
 			env,
 		);
 		print(
-			`openwiki-query: UNAVAILABLE - coverage derivation failed: ${String(error instanceof Error ? error.message : String(error)).replace(/[\0-\x1f\x7f-\x9f]/g, " ").replace(/\s+/g, " ").slice(0, 200)}`,
+			`openwiki-query: UNAVAILABLE - coverage derivation failed: ${String(
+				error instanceof Error ? error.message : String(error),
+			)
+				.replace(/[\0-\x1f\x7f-\x9f]/g, " ")
+				.replace(/\s+/g, " ")
+				.slice(0, 200)}`,
 		);
 		return 3;
 	}
