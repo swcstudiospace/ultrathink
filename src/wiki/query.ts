@@ -628,7 +628,7 @@ export function sanitizeUntrusted(text: string): string {
 				// any scheme:// form, www. hosts and protocol-relative //hosts.
 				.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "")
 				.replace(/\bwww\.\S+/gi, "")
-				.replace(/(^|[\s"'(`<\[=])\/\/\S+/g, "$1"),
+				.replace(/(^|[\s"'(`<[=])\/\/\S+/g, "$1"),
 		);
 		if (next === stripped) break;
 		stripped = next;
@@ -721,7 +721,11 @@ async function withWiki(ctx: Ctx, fn: (wiki: WikiSnapshot) => Promise<number>): 
 				kind: "query",
 				repo: repoName,
 				caller: args.caller,
-				detail: { command: args.command, result: hasOutcome ? "miss" : "unavailable", reason: "no-wiki" },
+				detail: {
+					command: args.command,
+					result: hasOutcome ? "miss" : "unavailable",
+					reason: "no-wiki",
+				},
 			},
 			env,
 		);

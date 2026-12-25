@@ -199,11 +199,7 @@ export function publish(
 					// reparsed as protocol lines.
 					const parts = line.split(" ");
 					const size = Number(parts[parts.length - 1]);
-					if (
-						(parts.length !== 4 && parts.length !== 5) ||
-						!Number.isInteger(size) ||
-						size < 0
-					) {
+					if ((parts.length !== 4 && parts.length !== 5) || !Number.isInteger(size) || size < 0) {
 						done(null);
 						return;
 					}

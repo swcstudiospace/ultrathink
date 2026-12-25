@@ -280,7 +280,7 @@ describe("sanitizeUntrusted variants", () => {
 			const started = Date.now();
 			const name = await repoNameOf(root, 100);
 			expect(Date.now() - started).toBeLessThan(3000);
-			expect(name).toBe(root.split("/").filter(Boolean).pop());
+			expect(name).toBe(root.split("/").filter(Boolean).pop() ?? "");
 		} finally {
 			if (prev === undefined) delete process.env.PATH;
 			else process.env.PATH = prev;
@@ -634,7 +634,7 @@ describe("review regressions", () => {
 		mkdirSync(stateDir, { recursive: true });
 		const seenPath = join(stateDir, "seen.json");
 		writeFileSync(seenPath, JSON.stringify(["polluted"]));
-		let res = await runQueryCli(["--repo-dir", root, "index"], () => {}, {
+		let res = await runQueryCli(["--repo-dir", root, "index"], () => undefined, {
 			...process.env,
 			...testEnv(root),
 		});
@@ -645,7 +645,7 @@ describe("review regressions", () => {
 			seenPath,
 			JSON.stringify({ "../evil": "abc", "/etc/passwd": "abc", "..": "abc", "good-repo": "old" }),
 		);
-		res = await runQueryCli(["--repo-dir", root, "index"], () => {}, {
+		res = await runQueryCli(["--repo-dir", root, "index"], () => undefined, {
 			...process.env,
 			...testEnv(root),
 		});

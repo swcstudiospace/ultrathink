@@ -142,7 +142,7 @@ function gh(args: string[], input?: string): Promise<string> {
 		);
 		// The query body goes to the child's stdin; execFile's return
 		// value (the ChildProcess) has no .end() of its own.
-		child.stdin?.on("error", () => {});
+		child.stdin?.on("error", () => undefined);
 		child.stdin?.end(input);
 	});
 }
@@ -155,7 +155,10 @@ export async function fetchCoverageRows(reposRoot: string): Promise<CoverageRow[
 	let cursor: string | null = null;
 	for (;;) {
 		if (cursor !== null && !isValidCursor(cursor)) throw new Error("openwiki coverage: bad cursor");
-		const body = JSON.stringify({ query: QUERY, variables: { login: ORG, ...(cursor ? { cursor } : {}) } });
+		const body = JSON.stringify({
+			query: QUERY,
+			variables: { login: ORG, ...(cursor ? { cursor } : {}) },
+		});
 		const parsed = JSON.parse(await gh(["api", "graphql", "--input", "-"], body)) as {
 			data?: {
 				organization: {
