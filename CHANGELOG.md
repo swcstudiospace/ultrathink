@@ -27,8 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The planner no longer deletes ordinary engineering sentences as selector steering: "because two ..." or "standalone branch" no longer read as spelled-out picks, and ordinary uses such as skipping empty rows or the cache, overriding a TTL, returning a status code or "last write wins" are kept. Other steering is judged as before.
-- Unrelated test and removal conclusions in neighbouring plan nodes are no longer both emptied as a split directive.
+- The planner no longer deletes sentences such as "because two ..." or "standalone branch" as spelled-out selector picks.
 - A planner graph whose strings contain ``` now parses instead of falling back to the boilerplate graph.
 - A selector reply wrapped in a code fence is accepted, so the node keeps its branches.
 - A graph longer than `think.maxNodes` keeps the reply's own synthesis node instead of relabelling another one.
