@@ -233,13 +233,13 @@ process.stdin.on("data", (chunk) => {
 	}, 10_000);
 
 	test("a server that leaves a request unanswered is killed, closed and its late reply dropped", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "ultrathink-hung-"));
-		const pidFile = join(dir, "pid");
 		// Survives SIGTERM and would answer the first request long after its deadline.
 		const stub = `process.on("SIGTERM", () => {});
-require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
 process.stdin.on("data", () => setTimeout(() => process.stdout.write('{"jsonrpc":"2.0","id":1,"result":"late"}\\n'), 5_000));`;
 		const mcp = StdioMcp.launch([process.execPath, "-e", stub], undefined, 1_000);
+		// The child is private; its pid is what proves it was killed.
+		const spawned = mcp as unknown as { child: { pid: number } };
+		const { pid } = spawned.child;
 		try {
 			const first = mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" });
 			const second = mcp.request({ jsonrpc: "2.0", id: 2, method: "tools/call" });
@@ -249,7 +249,6 @@ process.stdin.on("data", () => setTimeout(() => process.stdout.write('{"jsonrpc"
 			]);
 			expect(mcp.running).toBe(false);
 			await expect(mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" })).rejects.toThrow(/closed/);
-			const pid = Number(await Bun.file(pidFile).text());
 			const alive = () => {
 				try {
 					return process.kill(pid, 0);
@@ -261,7 +260,6 @@ process.stdin.on("data", () => setTimeout(() => process.stdout.write('{"jsonrpc"
 			while (alive()) await Bun.sleep(10);
 		} finally {
 			mcp.close();
-			rmSync(dir, { recursive: true, force: true });
 		}
 	}, 10_000);
 });

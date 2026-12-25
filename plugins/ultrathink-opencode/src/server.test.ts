@@ -68,7 +68,13 @@ describe("local MCP mode", () => {
 		const stuck = join(dir, "stuck");
 		writeFileSync(stub, STUB);
 		const launch = StdioMcp.launch.bind(StdioMcp);
-		const spy = spyOn(StdioMcp, "launch").mockImplementation((command, cwd) => launch(command, cwd, 1_000));
+		// Only a server that is meant to stay silent gets a short deadline, so a slow runner cannot time out a healthy one.
+		const launched: StdioMcp[] = [];
+		const spy = spyOn(StdioMcp, "launch").mockImplementation((command, cwd) => {
+			const mcp = launch(command, cwd, existsSync(stuck) ? 500 : undefined);
+			launched.push(mcp);
+			return mcp;
+		});
 		const { status, dispose } = await setupLocal([process.execPath, stub, pids, stuck]);
 		try {
 			writeFileSync(stuck, "");
@@ -78,11 +84,13 @@ describe("local MCP mode", () => {
 			);
 			rmSync(stuck);
 			const first = await status({});
+			// The deadline is private and fixed at launch; this server had to start under the long one.
+			const serving = launched.at(-1) as unknown as { timeoutMs: number };
+			serving.timeoutMs = 500;
 			await expect(status({ hang: true })).rejects.toThrow(/did not answer tools\/call/);
 			expect((await status({})).content).not.toBe(first.content);
 			// Tool listing, the stuck start, the server that hung, its replacement.
-			expect(readFileSync(pids, "utf8").trim().split("\n")).toHaveLength(4);
-			expect(existsSync(stuck)).toBe(false);
+			expect(launched).toHaveLength(4);
 		} finally {
 			spy.mockRestore();
 			await dispose();
