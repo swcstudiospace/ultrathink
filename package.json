@@ -92,6 +92,9 @@
 			"./src/host/omp.ts"
 		]
 	},
+	"optionalDependencies": {
+		"xstate": "5.33.5"
+	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.11",
 		"@oh-my-pi/pi-ai": "^19.8.2",

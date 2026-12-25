@@ -15,6 +15,9 @@
         "knip": "6.56.2",
         "yaml": "2.9.1",
       },
+      "optionalDependencies": {
+        "xstate": "5.33.5",
+      },
     },
   },
   "packages": {
