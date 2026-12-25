@@ -97,6 +97,25 @@ describe("closed notes stay closed", () => {
 		]);
 	});
 
+	test("a reworded repeat is judged again once lines were added to the file", () => {
+		const ledger = withNote();
+		waive(ledger);
+		const result = reconcileRound(
+			ledger,
+			[raw({ body: "Another copy of the loop spins too.", priorId: "F-1" })],
+			{ round: 2, headSha: B, ...since },
+		);
+		expect(result.repeats).toHaveLength(0);
+		expect(ledger.findings).toHaveLength(2);
+	});
+
+	test("identical wording stays closed while only other lines changed", () => {
+		const ledger = withNote();
+		waive(ledger);
+		const result = reconcileRound(ledger, [raw()], { round: 2, headSha: B, ...since });
+		expect(result.repeats).toHaveLength(1);
+	});
+
 	test("the closure does not cover code whose cited line changed", () => {
 		const ledger = withNote({ line: 41 });
 		waive(ledger);

@@ -1240,7 +1240,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				}),
 			);
 			// A reworded repeat that named its note binds by that id.
-			const bound = id ?? raised.find((finding) => finding.id === comment.priorId)?.id;
+			const bound =
+				id ??
+				raised.find(
+					(finding) =>
+						finding.id === comment.priorId && finding.provenance === INCUMBENT_PROVENANCE,
+				)?.id;
 			if (bound) comment.findingId = bound;
 		}
 		result.driverScore = computeDriverScore(ledger.findings, [
