@@ -256,6 +256,11 @@ const GIT_SAFE_PREFIX = [
 	"-c", "gc.auto=0",
 	"-c", "protocol.ext.allow=never",
 	"-c", "protocol.allow=user",
+	"-c", "log.showSignature=false",
+	"-c", "gpg.program=false",
+	"-c", "gpg.openpgp.program=false",
+	"-c", "gpg.ssh.program=false",
+	"-c", "gpg.x509.program=false",
 ];
 const GIT_SAFE_ENV = { GIT_ALLOW_PROTOCOL: "https:http:git:ssh:file" };
 
@@ -560,7 +565,7 @@ export async function loadWiki(
 		// branch: neutralise controls, HTML and link targets at load.
 		pages.push({
 			module: sanitizeField(header.module),
-			file,
+			file: sanitizeField(file),
 			sourceSha: header.sourceSha,
 			sources: header.sources.map(sanitizeField),
 			usedBy: sectionList(raw, "Used by").map(sanitizeField),
@@ -889,9 +894,11 @@ export function sanitizeField(text: string): string {
 		.trim()
 		.split(" ")
 		.filter((token) => {
-			if (token.startsWith("//")) return false;
-			const host = token.split("/")[0]!.replace(/^[([{<]+/, "").split(":")[0]!;
+			const stripped = token.replace(/^[^A-Za-z0-9]+/, "");
+			if (stripped.startsWith("//")) return false;
+			const host = stripped.split("/")[0]!.split(":")[0]!;
 			const labels = host.split(".");
+			while (labels.length > 0 && labels[labels.length - 1] === "") labels.pop();
 			if (labels.length < 2) return true;
 			const tld = labels[labels.length - 1]!.replace(/[^a-z0-9-].*$/i, "").toLowerCase();
 			return !(HOST_TLDS.has(tld) && labels.every((l) => /^[a-z0-9-]+$/i.test(l.replace(/[^a-z0-9-].*$/i, ""))));
