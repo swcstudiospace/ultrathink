@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
@@ -13,6 +20,7 @@ import {
 	fixMuseFindings,
 	MUSE_FIX_BOT_AUTHOR,
 	museFixPrompt,
+	outsideOf,
 	runMuseFixLoop,
 } from "./muse-fix-loop.ts";
 import { MUSE_OAUTH_TOKEN_ENV } from "../muse/complete.ts";
@@ -599,6 +607,41 @@ describe("fixMuseFindings", () => {
 		expect(omp?.[omp.indexOf("--tools") + 1]).toBe("read,edit,write,grep,glob");
 		expect(qwen?.[qwen.indexOf("--exclude-tools") + 1]).toContain("run_shell_command");
 		expect(qwen?.[qwen.indexOf("--include-directories") + 1]).toBe("/repo");
+	});
+
+	test("omp may not touch anything outside the tree", () => {
+		const base = mkdtempSync(join(tmpdir(), "fix-outside-"));
+		for (const path of ["home", "work/repo", "work/sibling"]) {
+			mkdirSync(join(base, path), { recursive: true });
+		}
+		const outside = outsideOf(join(base, "work/repo"));
+		const covers = (path: string) => outside.some((dir) => path === dir || path.startsWith(`${dir}/`));
+		expect(covers(join(realpathSync(base), "home/.netrc"))).toBe(true);
+		expect(covers(join(realpathSync(base), "work/sibling"))).toBe(true);
+		expect(covers(join(realpathSync(base), "work/repo/src/x.ts"))).toBe(false);
+		rmSync(base, { recursive: true, force: true });
+	});
+
+	test.each([
+		["base64", Buffer.from("leaked-key").toString("base64")],
+		["hex", Buffer.from("leaked-key").toString("hex")],
+		["reversed", "yek-dekael"],
+		["split across lines", "leaked\n+-key"],
+	])("never commits a credential written %s", async (_name, written) => {
+		const { run, calls } = fixRun({ statusOut: " M src/x.ts\0" });
+		const leaking: Run = (argv, opts) => {
+			const reply = run(argv, opts);
+			return argv.includes("--text") ? { ...reply, stdout: `+${written}` } : reply;
+		};
+		const saved = process.env.OPENROUTER_API_KEY;
+		process.env.OPENROUTER_API_KEY = "leaked-key";
+		try {
+			expect((await fixMuseFindings({ ...input, run: leaking })).ok).toBe(false);
+		} finally {
+			if (saved === undefined) delete process.env.OPENROUTER_API_KEY;
+			else process.env.OPENROUTER_API_KEY = saved;
+		}
+		expect(calls.some((argv) => argv.includes("commit"))).toBe(false);
 	});
 
 	test("never commits a change that carries a fixer's credential", async () => {

@@ -17,9 +17,18 @@
  * Every round records one ShipAttempt for the audit trail. Commits are authored
  * as github-actions[bot] unless the caller passes another identity.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	type Dirent,
+	existsSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	buildMuseChildEnv,
@@ -176,6 +185,41 @@ function storedLoginSecrets(): string[] {
 	return secrets;
 }
 
+/**
+ * Every entry beside `root` or beside one of its ancestors, which together are all of the
+ * filesystem but `root`. A symlink is left out: it resolves to an entry that is listed.
+ */
+export function outsideOf(root: string): string[] {
+	const outside: string[] = [];
+	let inside = existsSync(root) ? realpathSync(root) : resolve(root);
+	for (; inside !== dirname(inside); inside = dirname(inside)) {
+		const parent = dirname(inside);
+		let entries: Dirent[];
+		try {
+			entries = readdirSync(parent, { withFileTypes: true });
+		} catch {
+			continue; // Not listable, or a test's path that does not exist.
+		}
+		for (const entry of entries) {
+			if (entry.name !== basename(inside) && !entry.isSymbolicLink()) {
+				outside.push(join(parent, entry.name));
+			}
+		}
+	}
+	return outside;
+}
+
+/** The spellings of a credential the commit check refuses: itself and its plain encodings. */
+function encodings(value: string): string[] {
+	const bytes = Buffer.from(value);
+	return [
+		value,
+		bytes.toString("base64").replace(/=+$/, ""),
+		bytes.toString("hex"),
+		[...value].reverse().join(""),
+	];
+}
+
 /** One line of a failure message, secrets redacted, at most 200 chars. */
 function shortError(text: string): string {
 	const line = redactSecrets(text).replace(/\s+/g, " ").trim();
@@ -257,16 +301,10 @@ export async function fixMuseFindings(input: {
 	const task = `The repository is at ${input.cwd}. Finding paths are relative to it; edit files only there.\n\n${prompt}`;
 	try {
 		writeFileSync(promptFile, task, { encoding: "utf8", mode: 0o600 });
-		// omp's file tools are not confined to a workspace: without this they read the stored
-		// logins and /proc, and write git hooks. A restricted folder needs an approval, which
-		// a headless run cannot give. Its read tool also fetches URLs unless that is off.
-		const restrictedFolders = [
-			"/proc",
-			...[".config", ".local", ".muse", ".omp", ".qwen", ".ssh"].map((name) =>
-				join(homedir(), name),
-			),
-			join(input.cwd, ".git"),
-		];
+		// omp's file tools are not confined to a workspace, so everything outside the tree is
+		// restricted, and its git directory: a restricted folder needs an approval, which a
+		// headless run cannot give. Its read tool also fetches URLs unless that is off.
+		const restrictedFolders = [...outsideOf(input.cwd), join(input.cwd, ".git")];
 		writeFileSync(
 			ompConfigFile,
 			JSON.stringify({ fetch: { enabled: false }, tools: { restrictedFolders } }),
@@ -485,7 +523,9 @@ export async function fixMuseFindings(input: {
 		),
 		...storedLoginSecrets(),
 	];
-	if (credentials.some((value) => patch.stdout.includes(value))) {
+	// Joining the added lines catches a value split across them.
+	const texts = [patch.stdout, patch.stdout.replace(/\r?\n\+/g, "")];
+	if (credentials.flatMap(encodings).some((form) => texts.some((text) => text.includes(form)))) {
 		return failed("fixer wrote a credential into the change; nothing committed");
 	}
 	const commit = run(
