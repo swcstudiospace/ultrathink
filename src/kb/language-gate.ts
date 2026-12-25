@@ -33,17 +33,23 @@
  *   bun run src/kb/language-gate.ts <store-dir> [--quarantine <dir>] [--json]
  */
 import {
+	closeSync,
 	constants,
 	copyFileSync,
+	existsSync,
+	fstatSync,
 	linkSync,
 	lstatSync,
 	mkdirSync,
+	openSync,
 	readdirSync,
 	readFileSync,
+	readSync,
 	realpathSync,
 	unlinkSync,
+	writeSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /**
  * CJK ranges the gate counts: Han incl. Extensions A–H (U+20000–U+2EE5F,
@@ -52,7 +58,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
  * zero, so the ranges err wide rather than narrow.
  */
 export const CJK_PATTERN =
-	/[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFF66-\uFF9F\uAC00-\uD7AF\u1100-\u11FF\uA960-\uA97F\uD7B0-\uD7FF\u{20000}-\u{2A6DF}\u{2A700}-\u{2EE5F}\u{2F800}-\u{2FA1F}\u{30000}-\u{323AF}]/gu;
+	/[\u3000-\u303F\u3100-\u312F\u3130-\u318F\u31A0-\u31EF\u3200-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFE30-\uFE6F\uFF61-\uFF9F\uAC00-\uD7AF\u1100-\u11FF\uA960-\uA97F\uD7B0-\uD7FF\u{20000}-\u{2A6DF}\u{2A700}-\u{2EE5F}\u{2F800}-\u{2FA1F}\u{30000}-\u{323AF}]/gu;
 
 export function countCjk(text: string): number {
 	CJK_PATTERN.lastIndex = 0;
@@ -98,61 +104,116 @@ function stripFencedBlocks(markdown: string): string {
 	return kept.join("\n");
 }
 
+/** A valid link reference definition only: destination plus optional title,
+ * nothing else on the line. Anything looser is rendered prose. */
+const REF_DEF =
+	/^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*(?:\n[ \t]*)?(?:<[^>\n]*>|[^\s]+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\r?$/gm;
+
+function decodeNumericRefs(text: string): string {
+	return text.replace(/&#(?:x([0-9a-fA-F]+)|(\d+));?/g, (whole, hex: string | undefined, dec: string | undefined) => {
+		const cp = hex !== undefined ? Number.parseInt(hex, 16) : Number.parseInt(dec ?? "", 10);
+		return cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : whole;
+	});
+}
+
 /**
- * Drop inline code spans: a run of N backticks closes only on a run of
- * exactly N (CommonMark). A longer run does not close the span — its extra
- * backticks stay inside the would-be span — so an unmatched opener is prose.
+ * Single left-to-right pass: whichever construct starts first wins. So a
+ * backtick inside a comment/tag/link destination cannot pair with one in
+ * prose, an escaped \` is never a delimiter, and a code span opener closes
+ * only on an exact-length run within the same paragraph (no blank line).
+ * Link destinations/titles, tags (except img alt, which is prose),
+ * autolinks and comments are dropped; image/link text stays.
  */
-function stripInlineCode(text: string): string {
+function stripInlineAndMarkup(text: string): string {
 	let out = "";
 	let i = 0;
 	while (i < text.length) {
-		if (text[i] !== "`") {
-			out += text[i];
+		const ch = text[i] ?? "";
+		if (ch === "\\" && i + 1 < text.length) {
+			out += text.slice(i, i + 2);
+			i += 2;
+			continue;
+		}
+		if (ch === "`") {
+			let j = i;
+			while (j < text.length && text[j] === "`") j += 1;
+			const runLen = j - i;
+			const blank = text.slice(j).match(/\n[ \t]*\r?\n/);
+			const limit = blank ? j + blank.index : text.length;
+			let k = j;
+			let closeEnd = -1;
+			while (k < limit) {
+				if (text[k] === "\\") {
+					k += 2;
+					continue;
+				}
+				if (text[k] === "`") {
+					let m = k;
+					while (m < text.length && text[m] === "`") m += 1;
+					if (m - k === runLen && m <= limit) {
+						closeEnd = m;
+						break;
+					}
+					k = m;
+				} else k += 1;
+			}
+			if (closeEnd === -1) {
+				out += text.slice(i, j);
+				i = j;
+			} else {
+				out += " ";
+				i = closeEnd;
+			}
+			continue;
+		}
+		if (ch === "<") {
+			const rest = text.slice(i);
+			if (rest.startsWith("<!--")) {
+				const end = text.indexOf("-->", i + 4);
+				out += " ";
+				i = end === -1 ? text.length : end + 3;
+				continue;
+			}
+			const img = rest.match(/^<img\b[^>\n]*>/i);
+			if (img?.[0]) {
+				const alt = img[0].match(/\balt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+				out += ` ${alt?.[1] ?? alt?.[2] ?? alt?.[3] ?? ""} `;
+				i += img[0].length;
+				continue;
+			}
+			// CommonMark autolinks are <scheme:...> or <email>; a bare <…> span
+			// (e.g. a CJK comparison in prose) is prose, not an autolink.
+			const auto = rest.match(/^<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^>\s]*|[^>\s]+@[^>\s]+\.[^>\s]+)>/);
+			const tag = rest.match(/^<\/?[A-Za-z][^>\n]*>/);
+			const skip = auto?.[0] ?? tag?.[0];
+			if (skip) {
+				out += " ";
+				i += skip.length;
+				continue;
+			}
+			out += ch;
 			i += 1;
 			continue;
 		}
-		let j = i;
-		while (j < text.length && text[j] === "`") j += 1;
-		const runLen = j - i;
-		let k = j;
-		let closeEnd = -1;
-		while (k < text.length) {
-			if (text[k] === "`") {
-				let m = k;
-				while (m < text.length && text[m] === "`") m += 1;
-				if (m - k === runLen) {
-					closeEnd = m;
-					break;
-				}
-				k = m;
-			} else k += 1;
+		if (ch === "]" && text[i + 1] === "(") {
+			const dest = text
+				.slice(i)
+				.match(/^(\]\()\s*(?:<[^>\n]*>|[^\s)]+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\)/);
+			if (dest?.[0]) {
+				out += "]()";
+				i += dest[0].length;
+				continue;
+			}
 		}
-		if (closeEnd === -1) {
-			out += text.slice(i, j);
-			i = j;
-		} else {
-			out += " ";
-			i = closeEnd;
-		}
+		out += ch;
+		i += 1;
 	}
 	return out;
 }
 
 export function proseOf(markdown: string): string {
-	let text = stripInlineCode(stripFencedBlocks(markdown));
-	text = text
-		.replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
-		.replace(/^[ \t]{0,3}\[[^\]\n]+\]:[^\n]*$/gm, " ")
-		.replace(
-			/(\]\()\s*(?:<[^>\n]*>|[^\s)]+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\)/g,
-			"$1)",
-		)
-		.replace(/<\/?[A-Za-z][^>\n]*>/g, " ")
-		// CommonMark autolinks are <scheme:...> or <email>; a bare <…> span
-		// (e.g. a CJK comparison in prose) is prose, not an autolink.
-		.replace(/<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^>\s]*|[^>\s]+@[^>\s]+\.[^>\s]+)>/g, " ");
-	return text;
+	const text = stripFencedBlocks(markdown).replace(REF_DEF, " ");
+	return decodeNumericRefs(stripInlineAndMarkup(text));
 }
 
 export interface PageScan {
@@ -250,6 +311,188 @@ function moveNoOverwrite(from: string, to: string): void {
 	unlinkSync(from);
 }
 
+const O_NOFOLLOW = (constants as unknown as Record<string, number>).O_NOFOLLOW ?? 0;
+const O_DIRECTORY = (constants as unknown as Record<string, number>).O_DIRECTORY ?? 0;
+/** Per-component O_NOFOLLOW dirfd traversal (via /proc/self/fd) closes the
+ * check-to-move TOCTOU window on Linux; elsewhere fall back to path checks. */
+const SECURE_MOVE = O_NOFOLLOW !== 0 && existsSync("/proc/self/fd");
+
+function canonicalPath(abs: string): string {
+	let cur = abs;
+	const rest: string[] = [];
+	for (;;) {
+		try {
+			const real = realpathSync(cur);
+			return rest.length > 0 ? join(real, ...rest.reverse()) : real;
+		} catch {
+			const parent = dirname(cur);
+			if (parent === cur) return abs;
+			rest.push(basename(cur));
+			cur = parent;
+		}
+	}
+}
+
+function nearestExistingAncestor(abs: string): string {
+	let cur = abs;
+	for (;;) {
+		try {
+			lstatSync(cur);
+			return cur;
+		} catch {
+			const parent = dirname(cur);
+			if (parent === cur) return cur;
+			cur = parent;
+		}
+	}
+}
+
+/** Create the quarantine root component by component (single-level mkdirs),
+ * refusing a symlinked nearest existing ancestor, so a planted symlink can
+ * never redirect creation outside the quarantine tree. Returns its canonical path. */
+function ensureQuarantineRoot(quarantineAbs: string): string {
+	const anc = nearestExistingAncestor(quarantineAbs);
+	const ancStat = lstatSync(anc);
+	if (ancStat.isSymbolicLink()) throw new Error(`quarantine path traverses a symlink: ${quarantineAbs}`);
+	if (!ancStat.isDirectory()) throw new Error(`quarantine path is not a directory: ${quarantineAbs}`);
+	const ancReal = realpathSync(anc);
+	const remaining = relative(anc, quarantineAbs).split(sep).filter(Boolean);
+	let cur = ancReal;
+	for (const seg of remaining) {
+		cur = join(cur, seg);
+		let st: ReturnType<typeof lstatSync> | null = null;
+		try {
+			st = lstatSync(cur);
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		}
+		if (st) {
+			if (st.isSymbolicLink() || !st.isDirectory())
+				throw new Error(`quarantine path traverses a symlink: ${quarantineAbs}`);
+		} else mkdirSync(cur);
+	}
+	return remaining.length > 0 ? join(ancReal, ...remaining) : ancReal;
+}
+
+function errnoCode(err: unknown): string | undefined {
+	return (err as NodeJS.ErrnoException).code;
+}
+
+function openDirChain(baseAbs: string, segments: string[], create: boolean): number {
+	let fd = openSync(baseAbs, constants.O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+	try {
+		for (const seg of segments) {
+			const path = `/proc/self/fd/${fd}/${seg}`;
+			let next: number | null = null;
+			try {
+				next = openSync(path, constants.O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+			} catch (err) {
+				if (create && errnoCode(err) === "ENOENT") {
+					mkdirSync(path);
+					next = openSync(path, constants.O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+				} else if (errnoCode(err) === "ELOOP") {
+					throw new Error(`symlink component in path: ${seg}`);
+				} else throw err;
+			}
+			closeSync(fd);
+			fd = next;
+		}
+		return fd;
+	} catch (err) {
+		closeSync(fd);
+		throw err;
+	}
+}
+
+/** Move via dirfds held open with O_NOFOLLOW: a symlink swapped into any
+ * component after validation is not followed, and the destination is
+ * created O_EXCL relative to its parent dirfd. */
+function moveSecure(
+	rootBase: string,
+	fromSegs: string[],
+	quarantineBase: string,
+	toSegs: string[],
+	pagePath: string,
+): void {
+	const fromBase = fromSegs[fromSegs.length - 1] ?? "";
+	const toBase = toSegs[toSegs.length - 1] ?? "";
+	let srcDirFd = -1;
+	let dstDirFd = -1;
+	let srcFd = -1;
+	let dstFd = -1;
+	let dstCreated = false;
+	try {
+		srcDirFd = openDirChain(rootBase, fromSegs.slice(0, -1), false);
+		try {
+			srcFd = openSync(`/proc/self/fd/${srcDirFd}/${fromBase}`, constants.O_RDONLY | O_NOFOLLOW);
+		} catch (err) {
+			if (errnoCode(err) === "ELOOP")
+				throw new Error(`refusing to quarantine non-regular file: ${pagePath}`);
+			throw err;
+		}
+		const stat = fstatSync(srcFd);
+		if (!stat.isFile()) throw new Error(`refusing to quarantine non-regular file: ${pagePath}`);
+		dstDirFd = openDirChain(quarantineBase, toSegs.slice(0, -1), true);
+		dstFd = openSync(
+			`/proc/self/fd/${dstDirFd}/${toBase}`,
+			constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW,
+			stat.mode & 0o7777,
+		);
+		dstCreated = true;
+		const buf = Buffer.alloc(65536);
+		for (;;) {
+			const n = readSync(srcFd, buf, 0, buf.length, null);
+			if (n === 0) break;
+			let off = 0;
+			while (off < n) {
+				const w = writeSync(dstFd, buf, off, n - off, null);
+				if (w <= 0) throw new Error(`short write quarantining: ${pagePath}`);
+				off += w;
+			}
+		}
+		closeSync(dstFd);
+		dstFd = -1;
+		closeSync(srcFd);
+		srcFd = -1;
+		unlinkSync(`/proc/self/fd/${srcDirFd}/${fromBase}`);
+	} catch (err) {
+		if (dstCreated && dstDirFd >= 0) {
+			try {
+				unlinkSync(`/proc/self/fd/${dstDirFd}/${toBase}`);
+			} catch {
+				// Best-effort cleanup of the partial destination.
+			}
+		}
+		throw err;
+	} finally {
+		for (const fd of [dstFd, srcFd, dstDirFd, srcDirFd]) if (fd >= 0) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Already closed.
+			}
+		}
+	}
+}
+
+/** Single-level directory creation under `base`, refusing symlinked components. */
+function ensureDirPath(base: string, target: string): void {
+	const segs = relative(base, target).split(sep).filter(Boolean);
+	let cur = base;
+	for (const seg of segs) {
+		cur = join(cur, seg);
+		let st: ReturnType<typeof lstatSync> | null = null;
+		try {
+			st = lstatSync(cur);
+		} catch (err) {
+			if (errnoCode(err) !== "ENOENT") throw err;
+		}
+		if (st) {
+			if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`unsafe quarantine path: ${target}`);
+		} else mkdirSync(cur);
+	}
+}
+
 /**
  * Withhold failing pages: move each, relative path preserved, from the
  * store into `quarantineDir`. Returns the moved relative paths. A page
@@ -266,40 +509,47 @@ export function quarantinePages(
 	const moved: string[] = [];
 	const rootAbs = resolve(root);
 	const quarantineAbs = resolve(quarantineDir);
-	// Create the quarantine root before any realpath check so those checks
-	// never race a not-yet-created (or just-created) destination tree.
-	if (failing.length > 0) {
-		try {
-			mkdirSync(quarantineAbs, { recursive: true });
-		} catch (err) {
-			for (const page of failing)
-				onError?.(page.path, err instanceof Error ? err : new Error(String(err)));
-			return moved;
-		}
+	if (failing.length === 0) return moved;
+	const rootBase = canonicalPath(rootAbs);
+	const quarantineCanon = canonicalPath(quarantineAbs);
+	// Never serve withheld pages: a quarantine inside (or equal to) the
+	// store root stays under the scanned/served tree. Reject before mkdir.
+	if (isUnder(quarantineCanon, rootBase)) {
+		const err = new Error(`quarantine dir is inside the store root: ${quarantineDir}`);
+		for (const page of failing) onError?.(page.path, err);
+		return moved;
+	}
+	let quarantineBase: string;
+	try {
+		quarantineBase = ensureQuarantineRoot(quarantineAbs);
+	} catch (err) {
+		for (const page of failing)
+			onError?.(page.path, err instanceof Error ? err : new Error(String(err)));
+		return moved;
 	}
 	for (const page of failing) {
 		try {
 			const from = resolveUnder(rootAbs, page.path);
 			const to = resolveUnder(quarantineAbs, page.path);
 			if (!from || !to) throw new Error(`unsafe page path: ${page.path}`);
-			const stat = lstatSync(from);
-			if (stat.isSymbolicLink() || !stat.isFile())
-				throw new Error(`refusing to quarantine non-regular file: ${page.path}`);
-			if (!isUnder(realpathSync(from), realpathSync(rootAbs)))
-				throw new Error(`page path escapes store root: ${page.path}`);
-			mkdirSync(dirname(to), { recursive: true });
-			if (!isUnder(realpathSync(dirname(to)), realpathSync(quarantineAbs)))
-				throw new Error(`quarantine path escapes quarantine dir: ${page.path}`);
-			// Re-validate immediately before the move: narrows the window in
-			// which a planted symlink component could redirect the move.
-			const statAgain = lstatSync(from);
-			if (statAgain.isSymbolicLink() || !statAgain.isFile())
-				throw new Error(`refusing to quarantine non-regular file: ${page.path}`);
-			if (!isUnder(realpathSync(from), realpathSync(rootAbs)))
-				throw new Error(`page path escapes store root: ${page.path}`);
-			if (!isUnder(realpathSync(dirname(to)), realpathSync(quarantineAbs)))
-				throw new Error(`quarantine path escapes quarantine dir: ${page.path}`);
-			moveNoOverwrite(from, to);
+			if (SECURE_MOVE) {
+				// Re-canonicalize in case a component was swapped since setup;
+				// the dirfd/O_NOFOLLOW move below is what closes the race.
+				if (isUnder(canonicalPath(quarantineAbs), rootBase))
+					throw new Error(`quarantine dir is inside the store root: ${quarantineDir}`);
+				const segs = page.path.split(/[\\/]+/).filter((s) => s !== "" && s !== ".");
+				moveSecure(rootBase, segs, quarantineBase, segs, page.path);
+			} else {
+				const stat = lstatSync(from);
+				if (stat.isSymbolicLink() || !stat.isFile())
+					throw new Error(`refusing to quarantine non-regular file: ${page.path}`);
+				if (!isUnder(realpathSync(from), realpathSync(rootAbs)))
+					throw new Error(`page path escapes store root: ${page.path}`);
+				ensureDirPath(quarantineBase, dirname(to));
+				if (!isUnder(realpathSync(dirname(to)), quarantineBase))
+					throw new Error(`quarantine path escapes quarantine dir: ${page.path}`);
+				moveNoOverwrite(from, to);
+			}
 			moved.push(page.path);
 		} catch (err) {
 			onError?.(page.path, err instanceof Error ? err : new Error(String(err)));
@@ -343,9 +593,13 @@ export function parseArgs(argv: string[]): {
 }
 
 if (import.meta.main) {
-	let json = false;
+	const rawArgv = process.argv.slice(2);
+	// Detect --json before parsing so a parse failure after it still
+	// reports the machine-readable JSON error a --json caller expects.
+	const optEnd = rawArgv.indexOf("--");
+	let json = rawArgv.slice(0, optEnd === -1 ? undefined : optEnd).includes("--json");
 	try {
-		const parsed = parseArgs(process.argv.slice(2));
+		const parsed = parseArgs(rawArgv);
 		json = parsed.json;
 		const { root, quarantineDir } = parsed;
 		const result = evaluateGate(scanStore(root));

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
+import { spawnSync } from "node:child_process";
 import { describe, expect, test } from "bun:test";
 import {
 	existsSync,
@@ -217,5 +218,73 @@ describe("scanStore symlinks and quarantine safety", () => {
 			rmSync(quarantineDir, { recursive: true, force: true });
 			rmSync(root, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("review regressions F1-F8", () => {
+	test("F1 escaped, comment/tag and cross-paragraph backticks do not exempt prose", () => {
+		expect(countCjk(proseOf("\\`仓库\\`"))).toBe(2);
+		expect(countCjk(proseOf("<!-- ` --> 仓库 `x`"))).toBe(2);
+		expect(countCjk(proseOf('<span title="`">仓库</span>'))).toBe(2);
+		expect(countCjk(proseOf("`code\n\n仓库 `"))).toBe(2);
+		expect(countCjk(proseOf("`code 仓库` plain"))).toBe(0);
+	});
+	test("F2 numeric character references decode to CJK prose", () => {
+		expect(countCjk(proseOf("&#x4ED3;&#20179;"))).toBe(2);
+		expect(countCjk(proseOf("`&#x4ED3;`"))).toBe(0);
+	});
+	test("F3 omitted CJK blocks count", () => {
+		for (const ch of ["\u3002", "\u3105", "\u3131", "\u31A0", "\u31C0", "\u3200"])
+			expect(countCjk(ch)).toBe(1);
+	});
+	test("F4 invalid reference definition is prose; img alt is prose", () => {
+		expect(countCjk(proseOf("[a]: /url 仓库 words"))).toBe(2);
+		expect(countCjk(proseOf('[a]: /url "title"'))).toBe(0);
+		expect(countCjk(proseOf('<img alt="仓库" src="/x.png">'))).toBe(2);
+		expect(countCjk(proseOf('<span title="仓库">ok</span>'))).toBe(0);
+	});
+	test("F5/F6 symlinked quarantine subdir is refused and creates nothing outside", () => {
+		const root = fixtureStore();
+		const quarantineDir = mkdtempSync(join(tmpdir(), "kb-language-gate-q-"));
+		const outside = mkdtempSync(join(tmpdir(), "kb-language-gate-out-"));
+		try {
+			mkdirSync(join(root, "proj-b", "link", "sub"), { recursive: true });
+			writeFileSync(join(root, "proj-b", "link", "sub", "evil.md"), CHINESE_PROSE);
+			symlinkSync(outside, join(quarantineDir, "proj-b"));
+			const errors: string[] = [];
+			const moved = quarantinePages(root, [scanPage("x", "proj-b/link/sub/evil.md")], quarantineDir, (p) =>
+				errors.push(p),
+			);
+			expect(moved).toEqual([]);
+			expect(errors).toEqual(["proj-b/link/sub/evil.md"]);
+			expect(existsSync(join(outside, "link"))).toBe(false);
+			expect(existsSync(join(root, "proj-b", "link", "sub", "evil.md"))).toBe(true);
+		} finally {
+			rmSync(quarantineDir, { recursive: true, force: true });
+			rmSync(outside, { recursive: true, force: true });
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+	test("F7 quarantine inside or equal to the store root is rejected before creation", () => {
+		const root = fixtureStore();
+		try {
+			for (const q of [join(root, "quarantine"), root]) {
+				const errors: string[] = [];
+				const moved = quarantinePages(root, [scanPage("x", "proj-b/overview.md")], q, (p) => errors.push(p));
+				expect(moved).toEqual([]);
+				expect(errors).toEqual(["proj-b/overview.md"]);
+			}
+			expect(existsSync(join(root, "quarantine"))).toBe(false);
+			expect(existsSync(join(root, "proj-b", "overview.md"))).toBe(true);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+	test("F8 --json before a bad option still yields a JSON error on stdout", () => {
+		const res = spawnSync(process.execPath, [join(import.meta.dir, "language-gate.ts"), "store", "--json", "--bogus"], {
+			encoding: "utf8",
+		});
+		expect(res.status).toBe(1);
+		expect(JSON.parse(res.stdout).pass).toBe(false);
 	});
 });
