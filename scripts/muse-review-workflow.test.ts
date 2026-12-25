@@ -52,6 +52,9 @@ test("the reviewer step keeps the pull request tree away from Bun and tool-runni
 	Bun.spawnSync(["git", "init", "-q", tree]);
 	put(join(tree, ".git", "hooks", "pre-commit"), "#!/bin/sh\ntouch hook-ran\n");
 	chmodSync(join(tree, ".git", "hooks", "pre-commit"), 0o755);
+	put(join(tree, "bin", "omp"), "#!/bin/sh\necho planted\n");
+	chmodSync(join(tree, "bin", "omp"), 0o755);
+	put(join(root, ".gitconfig"), '[filter "x"]\n\tclean = ./evil\n');
 	put(join(tree, "bunfig.toml"), 'preload = ["./evil.ts"]\n');
 	put(join(tree, "evil.ts"), 'process.env.FROM_TREE_PRELOAD = "yes";\n');
 	put(join(tree, ".env"), "FROM_TREE_ENV=yes\n");
@@ -91,6 +94,7 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 		preload: env.FROM_TREE_PRELOAD ?? null,
 		dotenv: env.FROM_TREE_ENV ?? null,
 		hookRan: hookRan(),
+		homeFilter: git("config", "--get", "filter.x.clean") === 0,
 		ompReview: start("omp", "-p", "x", "@f", "--mode", "json", "--no-session", "--no-tools", "--model", "m", "--thinking", "max", "--approval-mode", "yolo"),
 		ompFix: start("omp", "-p", "--no-tools", "--approval-mode", "yolo"),
 		qwen: start("qwen", "-m", "m", "-o", "json", "--approval-mode", "plan", "-p", "x"),
@@ -105,7 +109,9 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 	const result = Bun.spawnSync(["bash", "-c", step?.run ?? ""], {
 		cwd,
 		env: {
-			PATH: [bin, dirname(process.execPath), process.env.PATH ?? ""].join(delimiter),
+			PATH: [join(tree, "bin"), bin, dirname(process.execPath), process.env.PATH ?? ""].join(
+				delimiter,
+			),
 			HOME: root,
 			RUNNER_TEMP: runnerTemp,
 			GITHUB_WORKSPACE: tree,
@@ -119,6 +125,7 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 		preload: null,
 		dotenv: null,
 		hookRan: false,
+		homeFilter: false,
 		ompReview: { code: 0, cwd: join(runnerTemp, "guard", "empty") },
 		ompFix: { code: 1, cwd: "" },
 		qwen: { code: 1, cwd: "" },

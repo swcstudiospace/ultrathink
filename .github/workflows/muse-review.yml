@@ -329,6 +329,9 @@ jobs:
         # .git/config key can name a command, so git refuses a config that has changed.
         run: |
           set -euo pipefail
+          # Nothing is run from the PR tree, and no git config kept in a reused runner's home applies.
+          PATH="$(printf %s "$PATH" | awk -v RS=: -v ORS=: -v tree="$GITHUB_WORKSPACE/" 'index($0, "/") == 1 && index($0 "/", tree) != 1')"
+          export PATH="${PATH%:}" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
           guard="$RUNNER_TEMP/guard"
           rm -rf "$guard"
           mkdir -p "$guard/empty"
