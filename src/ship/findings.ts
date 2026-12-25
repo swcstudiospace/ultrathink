@@ -336,10 +336,22 @@ function comparablePath(path: string | undefined): string {
 	return path ? normaliseFindingPath(path).toLowerCase() : "";
 }
 
+/** How far a re-raise may sit from a note's line and still be taken as the same point. */
+const SAME_POINT_LINES = 20;
+
+/** Whether a re-raise points near the note's line; an unlinked note only matches an unlinked re-raise. */
+function nearNote(raw: RawFinding, record: Finding): boolean {
+	const line = record.location?.lineStart;
+	return line === undefined
+		? raw.line === undefined
+		: raw.line !== undefined && Math.abs(raw.line - line) <= SAME_POINT_LINES;
+}
+
 /**
- * Whether a raw finding may be folded into an open record because the reviewer
- * named its id. Same file, same kind, same producer, and never a step up in
- * severity: a worse or different problem must stand as its own finding.
+ * Whether a raw finding may be folded into a record because the reviewer named
+ * its id. Same file, near the same line, same kind, same producer, and never a
+ * step up in severity: a worse or different problem must stand as its own
+ * finding.
  */
 function namesRecord(raw: RawFinding, record: Finding): boolean {
 	return (
@@ -347,29 +359,18 @@ function namesRecord(raw: RawFinding, record: Finding): boolean {
 		raw.provenance === record.provenance &&
 		raw.kind === record.kind &&
 		comparablePath(raw.path) === comparablePath(record.location?.path) &&
+		nearNote(raw, record) &&
 		SEVERITY_RANK[raw.severity] <= SEVERITY_RANK[record.severity]
 	);
 }
 
-/** How far a re-raise may sit from a closed note's line and still be taken as the same point. */
-const SAME_POINT_LINES = 20;
-
 /**
  * Whether naming a maintainer-closed note is enough to drop a re-raise. This
  * hides a comment, so it is stricter than folding into an open note: never a
- * blocker or a security finding (those are decided again), and only near the
- * line the note was about. Identical wording needs none of this.
+ * blocker or a security finding (those are decided again).
  */
 function repeatsClosedNote(raw: RawFinding, record: Finding): boolean {
-	const line = record.location?.lineStart;
-	return (
-		namesRecord(raw, record) &&
-		record.severity !== "blocker" &&
-		record.kind !== "security" &&
-		(line === undefined
-			? raw.line === undefined
-			: raw.line !== undefined && Math.abs(raw.line - line) <= SAME_POINT_LINES)
-	);
+	return namesRecord(raw, record) && record.severity !== "blocker" && record.kind !== "security";
 }
 
 /**
@@ -494,8 +495,9 @@ export function reconcileRound(
 			aliasByKey.get(key) ??
 			[...openByKey.values()].find((record) => namesRecord(raw, record));
 		if (!existing) {
-			// Identical wording needs the cited line unchanged; a reworded repeat
-			// that only names the note needs the whole file unchanged.
+			// Identical wording needs the cited line unchanged, and in a changed
+			// file the re-raise must still point near it, or it may be a copy of
+			// the problem. A reworded repeat needs the whole file unchanged.
 			const decided = closedByHuman.find((record) => {
 				const identical =
 					record.provenance === raw.provenance &&
@@ -505,7 +507,9 @@ export function reconcileRound(
 						kind: record.kind,
 						body: record.body,
 					}) === key;
-				if (identical) return stillSameCode(record);
+				if (identical) {
+					return stillSameCode(record) && (fileUntouched(record) || nearNote(raw, record));
+				}
 				return repeatsClosedNote(raw, record) && fileUntouched(record);
 			});
 			if (decided) {
@@ -657,7 +661,9 @@ export function reconcileRound(
 		if (
 			claim &&
 			closableByReviewer(finding) &&
-			comparablePath(claim.path) === comparablePath(finding.location?.path)
+			// Compared by exact case: the diff's paths are case-sensitive, so a
+			// look-alike file must never stand in for the cited one.
+			normaliseFindingPath(claim.path) === normaliseFindingPath(finding.location?.path ?? "")
 		) {
 			const path = normaliseFindingPath(claim.path);
 			if (addedCodeLine(input.addedSince?.(finding.headSha), path, claim.line)) {

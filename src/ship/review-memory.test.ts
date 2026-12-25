@@ -116,6 +116,14 @@ describe("closed notes stay closed", () => {
 		expect(result.repeats).toHaveLength(1);
 	});
 
+	test("identical wording far from the note is a new finding once the file changed", () => {
+		const ledger = withNote();
+		waive(ledger);
+		const result = reconcileRound(ledger, [raw({ line: 90 })], { round: 2, headSha: B, ...since });
+		expect(result.repeats).toHaveLength(0);
+		expect(ledger.findings).toHaveLength(2);
+	});
+
 	test("the closure does not cover code whose cited line changed", () => {
 		const ledger = withNote({ line: 41 });
 		waive(ledger);
@@ -173,6 +181,12 @@ describe("naming a note cannot hide a different problem", () => {
 		expect(ledger.findings).toHaveLength(2);
 	});
 
+	test("naming an open note does not fold in a problem far from it", () => {
+		const ledger = withNote();
+		reconcileRound(ledger, [raw({ ...reworded, line: 90 })], { round: 2, headSha: B });
+		expect(ledger.findings.map((f) => f.body)).toEqual([raw().body, reworded.body]);
+	});
+
 	test("an open note re-raised in new words shows the new words", () => {
 		const ledger = withNote();
 		reconcileRound(ledger, [raw(reworded)], { round: 2, headSha: B });
@@ -207,6 +221,7 @@ describe("old notes close only on evidence", () => {
 		["a line the diff did not add", { line: "if (items.length > 99) return items;" }],
 		["a comment", { line: "// this comment mentions the empty list case" }],
 		["another file", { path: "src/b.ts" }],
+		["a file that differs only in case", { path: "src/A.ts" }],
 	])("a claim quoting %s is refused", (_name, over) => {
 		const ledger = minorNote();
 		reconcileRound(ledger, [], {
