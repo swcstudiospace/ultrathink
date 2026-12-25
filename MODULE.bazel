@@ -26,6 +26,7 @@ http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "ht
 
 http_archive(
     name = "bun_linux_x64",
+    # Public by default, but x86_64 linux only: a new user needs BUN_PLATFORM too.
     build_file_content = 'exports_files(["bun"])',
     sha256 = "a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e",
     strip_prefix = "bun-linux-x64",

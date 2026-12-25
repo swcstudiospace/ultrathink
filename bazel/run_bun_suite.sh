@@ -20,5 +20,5 @@ mkdir -p "$WORK"
 # //:bun_tree): -h copies the files, so tests run beside their node_modules.
 (cd "$TEST_SRCDIR/$TEST_WORKSPACE" && tar -h -cf - .) | (cd "$WORK" && tar -xf -)
 cd "$WORK"
-bun install --frozen-lockfile >/dev/null
+bun install --frozen-lockfile
 exec sh scripts/run-tests.sh "$SCOPE"
