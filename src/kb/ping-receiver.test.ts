@@ -18,11 +18,7 @@ import {
 	kbPingSignatureHeader,
 	type PingEnvelope,
 } from "./ping-envelope.ts";
-import {
-	KB_PING_MAX_CONCURRENT_BODIES,
-	startPingReceiver,
-	type PingReceiverHandle,
-} from "./ping-receiver.ts";
+import { startPingReceiver, type PingReceiverHandle } from "./ping-receiver.ts";
 import { loadQueue, pingQueuePaths } from "./ping-queue.ts";
 
 const SECRET = "receiver-test-secret";
@@ -291,7 +287,7 @@ function stalledPost(url: string): Promise<Response> {
 	} as RequestInit);
 }
 
-test("stalled senders cannot lock a signed ping out: a full set drops one of them", async () => {
+test("stalled senders cannot lock a signed ping out", async () => {
 	const receiver = startPingReceiver({
 		dir: freshDir(),
 		secret: SECRET,
@@ -301,11 +297,7 @@ test("stalled senders cannot lock a signed ping out: a full set drops one of the
 	});
 	const url = `http://127.0.0.1:${receiver.port}/kb/ping`;
 	try {
-		const stalled = Array.from({ length: KB_PING_MAX_CONCURRENT_BODIES + 1 }, () =>
-			stalledPost(url),
-		);
-		// One more than fits: exactly one is given up on so the newest can be read.
-		expect((await Promise.race(stalled)).status).toBe(408);
+		const stalled = Array.from({ length: 32 }, () => stalledPost(url));
 		const ping = envelope();
 		const signed = await fetch(url, {
 			method: "POST",

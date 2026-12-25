@@ -1733,6 +1733,7 @@ async function runDaemon(deps: KbCliDeps, args: ParsedArgs, dir: string): Promis
 			drain: {
 				manifestPath: resolve(deps.cwd ?? process.cwd(), args.manifest ?? join("kb", "repos.json")),
 				env: deps.env,
+				embed: deps.embedClient,
 			},
 			build: () =>
 				defaultDaemonBuild(dir, {

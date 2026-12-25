@@ -339,6 +339,16 @@ describe("syncKb parent registry clear", () => {
 		expect(cleared.failed).toBeUndefined();
 	});
 
+	test("a registry another writer holds is left alone", async () => {
+		const parent = join(mkdtempSync(join(tmpdir(), "ultrathink-kb-parent-held-")), "kb");
+		mkdirSync(parent, { recursive: true });
+		const registry = JSON.stringify({ docCount: 0, repos: [], failed: ["acme/widgets"] });
+		writeFileSync(join(parent, "kb-state.json"), registry);
+		writeFileSync(join(parent, ".registry.lock"), "");
+		await syncKb(syncDeps(join(parent, "acme--widgets"), fakeFetch().fetch));
+		expect(readFileSync(join(parent, "kb-state.json"), "utf8")).toBe(registry);
+	});
+
 	test("a parent-registry write failure does not fail a completed sync (F-3)", async () => {
 		const root = mkdtempSync(join(tmpdir(), "ultrathink-kb-parent-ro-"));
 		const parent = join(root, "kb");

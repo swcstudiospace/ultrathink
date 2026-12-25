@@ -574,6 +574,20 @@ export interface SyncKbResult {
 	removedDocs: string[];
 }
 
+/** Held around every write of a multi-repo registry, so a clear cannot overwrite a newer one. */
+const REGISTRY_LOCK_FILE = ".registry.lock";
+
+/** Takes the registry lock and returns its release; null while another process holds it. */
+function acquireRegistryLock(baseDir: string): (() => void) | null {
+	const lockPath = join(baseDir, REGISTRY_LOCK_FILE);
+	try {
+		closeSync(openSync(lockPath, "wx"));
+	} catch {
+		return null;
+	}
+	return () => rmSync(lockPath, { force: true });
+}
+
 /**
  * Clear `repo` from the parent multi-repo registry's `failed` after a
  * successful single-repo sync. Only mutates the parent when `dir` is the
@@ -584,8 +598,8 @@ export interface SyncKbResult {
  * uses the same trimmed-string rule as `parseRegistry` (which drives
  * `computeStatus` staleness) and does not require a parseable `repos`
  * array, so a shape-different registry cannot leave `failed` stale forever.
- * Best-effort: a write failure never fails an already-completed sync (its
- * own state is already written); the next successful sync retries the clear.
+ * Best-effort: a held lock or a write failure never fails an already-completed
+ * sync (its own state is already written); the next successful sync retries.
  */
 function clearParentRegistryFailed(dir: string, repo: string): void {
 	let expected: string;
@@ -597,6 +611,17 @@ function clearParentRegistryFailed(dir: string, repo: string): void {
 	if (basename(dir) !== expected) return;
 	const registryPath = join(dirname(dir), KB_STATE_FILE);
 	if (!existsSync(registryPath)) return;
+	const release = acquireRegistryLock(dirname(dir));
+	if (release === null) return;
+	try {
+		removeRegistryFailure(registryPath, repo);
+	} finally {
+		release();
+	}
+}
+
+/** The read-modify-write of `clearParentRegistryFailed`; the caller holds the registry lock. */
+function removeRegistryFailure(registryPath: string, repo: string): void {
 	let parsed: Record<string, unknown> | null;
 	try {
 		parsed = asRecord(JSON.parse(readFileSync(registryPath, "utf8")) as unknown);
@@ -1062,7 +1087,18 @@ export async function syncAllKb(deps: SyncAllKbDeps) {
 		"\t",
 	)}\n`;
 	writeFileIfChanged(join(baseDir, KB_INDEX_FILE), mergedIndex);
-	writeFileIfChanged(join(baseDir, KB_STATE_FILE), registryState);
+	// A clear holds the lock for one small read and write; wait it out.
+	let release = acquireRegistryLock(baseDir);
+	for (let attempt = 0; release === null && attempt < 50; attempt += 1) {
+		await Bun.sleep(20);
+		release = acquireRegistryLock(baseDir);
+	}
+	if (release === null) throw new KbLockError(join(baseDir, REGISTRY_LOCK_FILE), "");
+	try {
+		writeFileIfChanged(join(baseDir, KB_STATE_FILE), registryState);
+	} finally {
+		release();
+	}
 	return { dir: baseDir, synced, failed, docCount };
 }
 

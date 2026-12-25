@@ -215,9 +215,6 @@ async function readPingBodyBounded(request: Request, abandon: AbortSignal): Prom
 	return { body: Buffer.concat(chunks, total).toString("utf8") };
 }
 
-/** Bodies read at once; with `maxRequestBodySize` this bounds what concurrent senders can make us hold. */
-export const KB_PING_MAX_CONCURRENT_BODIES = 8;
-
 /** A signed ping is a few KiB over loopback; a body still arriving after this is a stalled sender. */
 const KB_PING_BODY_TIMEOUT_MS = 5_000;
 
@@ -230,9 +227,6 @@ function createPingFetchHandler(
 	const log = opts.log ?? (() => undefined);
 	const kick = opts.kick ?? defaultKick;
 	const bodyTimeoutMs = opts.bodyTimeoutMs ?? KB_PING_BODY_TIMEOUT_MS;
-	// Oldest first. A full set drops its oldest read instead of refusing the new
-	// request, so stalled senders cannot lock out a real ping.
-	const reading = new Set<AbortController>();
 	return async (request: Request): Promise<Response> => {
 		const path = new URL(request.url).pathname;
 		if (request.method === "GET" && path === "/kb/ping/health") {
@@ -248,20 +242,16 @@ function createPingFetchHandler(
 			log({ event: "ping-reject", repo: "", code: "body-too-large" });
 			return json(413, { error: "body-too-large" });
 		}
-		if (reading.size >= KB_PING_MAX_CONCURRENT_BODIES) {
-			const [oldest] = reading;
-			reading.delete(oldest as AbortController);
-			oldest?.abort();
-		}
-		const slot = new AbortController();
-		reading.add(slot);
-		const timer = setTimeout(() => slot.abort(), bodyTimeoutMs);
+		// No limit on concurrent reads: the signature covers the body, so any such limit
+		// would be shared with unauthenticated senders, who could use it to shut a real
+		// ping out. Each read is bounded in size and time instead.
+		const deadline = new AbortController();
+		const timer = setTimeout(() => deadline.abort(), bodyTimeoutMs);
 		let read: PingBodyRead;
 		try {
-			read = await readPingBodyBounded(request, slot.signal);
+			read = await readPingBodyBounded(request, deadline.signal);
 		} finally {
 			clearTimeout(timer);
-			reading.delete(slot);
 		}
 		if ("code" in read) {
 			log({ event: "ping-reject", repo: "", code: read.code });
