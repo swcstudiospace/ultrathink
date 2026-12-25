@@ -705,19 +705,41 @@ describe("buildUnifiedIndex lock recovery", () => {
 		expect(failure).not.toContain("\u0007");
 	});
 
-	test("records its own process, not an injected pid", async () => {
+	test("leaves no lock behind when its note cannot be written", async () => {
 		const { root, dbPath, lockPath } = indexPaths();
-		let seen = "";
-		const inner = fakeEmbed();
-		const embed: EmbedClient = {
-			...inner,
-			embedBatch: async (texts) => {
-				seen = readFileSync(lockPath, "utf8");
-				return inner.embedBatch(texts);
-			},
-		};
-		await buildUnifiedIndex({ repoRoot: root, dbPath, embed, pid: 999999999 });
-		expect(seen).toStartWith(`pid=${process.pid} `);
+		const real = fs.writeFileSync;
+		const write = spyOn(fs, "writeFileSync").mockImplementation(((
+			path: never,
+			...rest: never[]
+		) => {
+			if (typeof path === "number") throw new Error("disk full");
+			return real(path, ...(rest as [never]));
+		}) as typeof fs.writeFileSync);
+		try {
+			await expect(build(root, dbPath)).rejects.toThrow("disk full");
+		} finally {
+			write.mockRestore();
+		}
+		expect(existsSync(lockPath)).toBe(false);
+	});
+
+	test("keeps a directory swapped in where an abandoned lock was judged", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		const target = join(root, "stale-note");
+		writeFileSync(target, "");
+		age(target);
+		mkdirSync(lockPath);
+		writeFileSync(join(lockPath, "kept"), "keep me");
+		// The checks see an old regular file, as they would just before the swap.
+		const real = fs.lstatSync;
+		const lstat = spyOn(fs, "lstatSync").mockImplementation(((path: string, options?: never) =>
+			real(path === lockPath ? target : path, options)) as typeof fs.lstatSync);
+		try {
+			await expect(build(root, dbPath)).rejects.toMatchObject({ name: "CodeIndexLockError" });
+		} finally {
+			lstat.mockRestore();
+		}
+		expect(readFileSync(join(lockPath, "kept"), "utf8")).toBe("keep me");
 	});
 
 	test("does not replace the index once its lock was taken over", async () => {

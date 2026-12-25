@@ -1986,8 +1986,6 @@ export interface BuildUnifiedIndexDeps {
 	pinnedHeadSymlinkPaths?: ReadonlySet<string>;
 	/** Overrides the clock (tests plant a fixed time). */
 	now?: () => Date;
-	/** Lock-holder label, defaulting to `process.pid`. */
-	pid?: number;
 	/**
 	 * Remote docs from the fetch-only GitHub source (`./github-source.ts`,
 	 * ADR-0026): already allowlisted, filtered, and decoded. They join the
@@ -2073,13 +2071,23 @@ function isAbandonedLock(note: string, mtimeMs: number): boolean {
 
 /** Creates the lock file with `note`; false when something is already at the path. */
 function createLock(lockPath: string, note: string): boolean {
+	let fd: number;
 	try {
-		writeFileSync(lockPath, `${note}\n`, { flag: "wx" });
-		return true;
+		fd = openSync(lockPath, "wx");
 	} catch (error) {
 		if (error instanceof Error && "code" in error && error.code === "EEXIST") return false;
 		throw error;
 	}
+	try {
+		writeFileSync(fd, `${note}\n`);
+	} catch (error) {
+		// A half-written note would hold the index for a build that never ran.
+		rmSync(lockPath, { force: true });
+		throw error;
+	} finally {
+		closeSync(fd);
+	}
+	return true;
 }
 
 /**
@@ -2093,6 +2101,11 @@ function removeLock(lockPath: string, note: string): void {
 	} catch (error) {
 		if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
 		throw error;
+	}
+	// A directory or link swapped in after the caller's check is not ours to delete.
+	if (!lstatSync(parked).isFile()) {
+		renameSync(parked, lockPath);
+		return;
 	}
 	try {
 		if (readLockHolder(parked) !== note) linkSync(parked, lockPath);
@@ -2135,9 +2148,14 @@ function takeBuildLock(
 				`ultrathink-kb: replacing abandoned index lock ${lockPath} (${printableHolder(found) || "no holder recorded"})\n`,
 			);
 			removeLock(lockPath, found);
+		} else if (stats?.isDirectory()) {
+			// Not a lock any build made, and its contents are not ours: moved aside.
+			const aside = `${lockPath}.rejected-${randomUUID()}`;
+			renameSync(lockPath, aside);
+			process.stderr.write(`ultrathink-kb: moved the directory at ${lockPath} to ${aside}\n`);
 		} else if (stats !== undefined) {
-			// Not a lock any build made. Moved aside: it may be a whole directory.
-			renameSync(lockPath, `${lockPath}.rejected-${randomUUID()}`);
+			process.stderr.write(`ultrathink-kb: removing ${lockPath}, which is not a lock file\n`);
+			rmSync(lockPath, { force: true });
 		}
 		return createLock(lockPath, note);
 	});
@@ -2208,12 +2226,11 @@ export async function buildUnifiedIndex(
 	// TEI max_client_batch_size is 32 (measured substrate-prod-tei /info); larger batches 422.
 	const batchSize = Math.max(1, Math.floor(deps.batchSize ?? 32));
 	const now = deps.now ?? (() => new Date());
-	const pid = deps.pid ?? process.pid;
 
 	mkdirSync(dirname(dbPath), { recursive: true });
 	const lock = takeBuildLock(dbPath, now().toISOString());
 	try {
-		const tmpDb = `${dbPath}.tmp-${pid}`;
+		const tmpDb = `${dbPath}.tmp-${process.pid}`;
 		const oldDb = `${dbPath}.old`;
 		try {
 			// Remote GitHub-source docs (ADR-0026): already allowlisted,
