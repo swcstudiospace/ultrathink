@@ -117,7 +117,7 @@ interface GhNode {
 
 function gh(args: string[], input?: string): Promise<string> {
 	return new Promise((resolvePromise, rejectPromise) => {
-		execFile(
+		const child = execFile(
 			"gh",
 			args,
 			{ timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
@@ -125,7 +125,11 @@ function gh(args: string[], input?: string): Promise<string> {
 				if (error) rejectPromise(error);
 				else resolvePromise(stdout);
 			},
-		).end(input);
+		);
+		// The query body goes to the child's stdin; execFile's return
+		// value (the ChildProcess) has no .end() of its own.
+		child.stdin?.on("error", () => {});
+		child.stdin?.end(input);
 	});
 }
 export function isValidCursor(value: unknown): value is string {
@@ -225,7 +229,7 @@ function isValidRow(value: unknown, reposRoot: string = defaultReposRoot()): val
 	);
 }
 
-function parseCache(text: string, now: Date): CoverageTable | null {
+function parseCache(text: string, now: Date, reposRoot: string): CoverageTable | null {
 	const value: unknown = JSON.parse(text);
 	if (typeof value !== "object" || value === null) return null;
 	const table = value as Partial<CoverageTable>;
@@ -234,7 +238,7 @@ function parseCache(text: string, now: Date): CoverageTable | null {
 	}
 	const age = now.getTime() - new Date(table.derivedAt).getTime();
 	if (!Number.isFinite(age) || age < 0 || age >= CACHE_TTL_MS) return null;
-	if (!table.rows.every(isValidRow)) return null;
+	if (!table.rows.every((row) => isValidRow(row, reposRoot))) return null;
 	return table as CoverageTable;
 }
 
@@ -251,7 +255,7 @@ export async function deriveCoverage(options?: {
 	const cachePath = join(cacheDir, "coverage.json");
 	if (options?.refresh !== true && existsSync(cachePath)) {
 		try {
-			const cached = parseCache(readFileSync(cachePath, "utf8"), now);
+			const cached = parseCache(readFileSync(cachePath, "utf8"), now, reposRoot);
 			if (cached !== null) return cached;
 		} catch {
 			// A corrupt cache is a cache miss, not an error.
