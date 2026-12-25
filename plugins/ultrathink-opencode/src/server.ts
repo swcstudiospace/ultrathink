@@ -26,6 +26,8 @@ export interface UltrathinkPluginOptions {
 interface McpCaller {
 	call(tool: string, args: Record<string, unknown>): Promise<string>;
 	dispose(): void;
+	/** False once a local server has exited or hung; the next call starts a new one. */
+	readonly running: boolean;
 }
 
 async function createRemoteCaller(url: string): Promise<McpCaller> {
@@ -38,13 +40,21 @@ async function createRemoteCaller(url: string): Promise<McpCaller> {
 			return formatToolResult(response);
 		},
 		dispose() {},
+		running: true,
 	};
 }
 
+/** A local server that has not answered `initialize` by now is hung; callers waiting on its start are released. */
+const STARTUP_TIMEOUT_MS = 30_000;
+
 async function createLocalCaller(command: string[], cwd?: string): Promise<McpCaller> {
 	const mcp = StdioMcp.launch(command, cwd);
-	const list = (await mcp.request({ jsonrpc: "2.0", id: "init", method: "initialize", params: {} })) as unknown;
-	void list;
+	try {
+		await mcp.request({ jsonrpc: "2.0", id: "init", method: "initialize", params: {} }, STARTUP_TIMEOUT_MS);
+	} catch (error) {
+		mcp.close();
+		throw error;
+	}
 	return {
 		async call(tool, args) {
 			const response = await mcp.request(
@@ -54,6 +64,9 @@ async function createLocalCaller(command: string[], cwd?: string): Promise<McpCa
 		},
 		dispose() {
 			mcp.close();
+		},
+		get running() {
+			return mcp.running;
 		},
 	};
 }
@@ -144,15 +157,37 @@ export default Plugin.define({
 			);
 		}
 
-		let caller: McpCaller | null = null;
+		// The creation is cached, not the caller, so calls that arrive while a server starts share it.
+		let caller: Promise<McpCaller> | undefined;
+		// Disposal is final: a later call must not start a server that nothing would stop.
+		let disposed = false;
+		const startCaller = (): Promise<McpCaller> => {
+			const starting =
+				target.kind === "remote" ? createRemoteCaller(target.url) : createLocalCaller(target.command, target.cwd);
+			// A failed start is not cached: the calls waiting on it get its error, the next one starts again.
+			starting.catch(() => {
+				if (caller === starting) caller = undefined;
+			});
+			return starting;
+		};
+		const refuseDisposed = () => {
+			if (disposed) throw new Error("the ultrathink plugin is disposed");
+		};
 		const getCaller = async (): Promise<McpCaller> => {
-			if (caller === null) {
-				caller =
-					target.kind === "remote"
-						? await createRemoteCaller(target.url)
-						: await createLocalCaller(target.command, target.cwd);
+			const cached = caller;
+			if (cached) {
+				const live = await cached;
+				refuseDisposed();
+				if (live.running) return live;
+				// A closed server is dropped once, by the first call that sees it.
+				if (caller === cached) caller = undefined;
 			}
-			return caller;
+			refuseDisposed();
+			caller ??= startCaller();
+			const started = await caller;
+			// Disposal may have happened while the server started.
+			refuseDisposed();
+			return started;
 		};
 
 		await ctx.tool.transform((editor) => {
@@ -235,9 +270,14 @@ export default Plugin.define({
 		});
 
 		return async () => {
+			disposed = true;
 			await hookRegistration.dispose();
-			caller?.dispose();
-			caller = null;
+			// Not awaited: a server still starting is disposed once it is up.
+			void caller?.then(
+				(started) => started.dispose(),
+				() => undefined,
+			);
+			caller = undefined;
 		};
 	},
 });

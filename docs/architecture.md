@@ -517,7 +517,7 @@ On Claude Code, 0 is not "unlimited": Claude Code would fall back to its 30 s de
 
 ### Bun is found even when the host's PATH lacks it
 
-Hosts often start hooks with a minimal `PATH`. Every hook and CLI runs through `bin/run-bun`, which tries, in order: `$BUN`, `PATH`, `$BUN_INSTALL/bin/bun`, `~/.bun/bin/bun`, `/usr/local/bin/bun`, `/opt/homebrew/bin/bun`, `~/.local/share/*/bun/bin/bun`. Bun 1.2 or later is required. It starts Bun with `--no-env-file`, so Bun 1.3.3 and later load no `.env*` files from the working directory (the project) into ultrathink; Bun 1.2.x ignores the flag and still loads them.
+Hosts often start hooks with a minimal `PATH`. Every hook and CLI runs through `bin/run-bun`, which tries, in order: `$BUN`, `PATH`, `$BUN_INSTALL/bin/bun`, `~/.bun/bin/bun`, `/usr/local/bin/bun`, `/opt/homebrew/bin/bun`, `~/.local/share/*/bun/bin/bun`. Bun 1.2 or later is required. It starts Bun with `--no-env-file` and `--env-file=/dev/null`, so no Bun version loads `.env*` files from the working directory (the project) into ultrathink, and with `--config=/dev/null`, so the project's `bunfig.toml` (and its `preload`) is never read.
 
 When Bun is not found, `run-bun` prints `ultrathink: bun not found. Install Bun 1.2 or later (https://bun.sh) or set BUN=/path/to/bun` to stderr. A **hook** then exits 0, so your prompt goes through unplanned. The **CLIs** (`bin/ultrathink`, `bin/ultrathink-mcp`, `bin/ultrathink-ship`) exit 127 instead, so a script can tell that they did not run.
 

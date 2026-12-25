@@ -37,15 +37,17 @@ jobs:
             echo "::error::cannot fetch origin/main; security gate refused" >&2
             exit 1
           fi
-      - name: Create trusted gate copy
-        run: git worktree add --detach "$RUNNER_TEMP/trusted-main" origin/main
+      # Every bun below ignores the checkout's .env and bunfig.toml, which could redirect the registry or run code, and
+      # the installs run no lifecycle scripts. The trusted copy is made after them.
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun --no-env-file --env-file=/dev/null --config=/dev/null install --frozen-lockfile --ignore-scripts
       - name: Install plugin dependencies
         working-directory: plugins/omp-token-opt
-        run: bun install --frozen-lockfile
+        run: bun --no-env-file --env-file=/dev/null --config=/dev/null install --frozen-lockfile --ignore-scripts
+      - name: Create trusted gate copy
+        run: git worktree add --detach "$RUNNER_TEMP/trusted-main" origin/main
       - name: Audit (high severity gate, both roots)
-        run: bun "$RUNNER_TEMP/trusted-main/scripts/security-gate.ts" audit --root . --root plugins/omp-token-opt --out security-evidence
+        run: bun --no-env-file --env-file=/dev/null --config=/dev/null "$RUNNER_TEMP/trusted-main/scripts/security-gate.ts" audit --root . --root plugins/omp-token-opt --out security-evidence
   license-policy:
     name: License policy
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -68,15 +70,16 @@ jobs:
             echo "::error::cannot fetch origin/main; security gate refused" >&2
             exit 1
           fi
-      - name: Create trusted gate copy
-        run: git worktree add --detach "$RUNNER_TEMP/trusted-main" origin/main
+      # As in dependency-audit: nothing in the checkout runs or redirects, and the trusted copy is made after the installs.
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun --no-env-file --env-file=/dev/null --config=/dev/null install --frozen-lockfile --ignore-scripts
       - name: Install plugin dependencies
         working-directory: plugins/omp-token-opt
-        run: bun install --frozen-lockfile
+        run: bun --no-env-file --env-file=/dev/null --config=/dev/null install --frozen-lockfile --ignore-scripts
+      - name: Create trusted gate copy
+        run: git worktree add --detach "$RUNNER_TEMP/trusted-main" origin/main
       - name: License policy (both roots)
-        run: bun "$RUNNER_TEMP/trusted-main/scripts/security-gate.ts" licenses --root . --root plugins/omp-token-opt --out security-evidence
+        run: bun --no-env-file --env-file=/dev/null --config=/dev/null "$RUNNER_TEMP/trusted-main/scripts/security-gate.ts" licenses --root . --root plugins/omp-token-opt --out security-evidence
   secret-scan:
     name: Secret scan (credential + PEM gate)
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -104,7 +107,7 @@ jobs:
       # Fails on credential shapes, private-key headers, and .key/.pem paths
       # outside the fixture allowlist in tooling/secret-scan/scan.ts.
       - name: Credential + private-key scan
-        run: bun "$RUNNER_TEMP/trusted-main/tooling/secret-scan/scan.ts" core adapters conformance tools tooling plugin docs/plugin-research docs/install test/golden
+        run: bun --no-env-file --env-file=/dev/null --config=/dev/null "$RUNNER_TEMP/trusted-main/tooling/secret-scan/scan.ts" core adapters conformance tools tooling plugin docs/plugin-research docs/install test/golden
   semgrep:
     name: Semgrep
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
