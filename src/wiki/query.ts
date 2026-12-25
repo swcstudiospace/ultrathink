@@ -406,7 +406,6 @@ function sectionList(raw: string, heading: string): string[] {
 		}
 		return heading === "Used by" ? usedBy : files;
 	}
-	return [];
 }
 
 export async function repoNameOf(repoDir: string, timeoutMs = 2_000): Promise<string> {
@@ -943,9 +942,11 @@ export function sanitizeField(text: string): string {
 			// user@evil.com/path and scheme:evil.com forms: judge the
 			// host after '@' / a scheme prefix, not the whole token.
 			if (stripped.includes("@")) stripped = stripped.slice(stripped.lastIndexOf("@") + 1);
-			stripped = stripped.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/^[a-z][a-z0-9+.-]*:/i, "");
+			stripped = stripped
+				.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
+				.replace(/^[a-z][a-z0-9+.-]*:/i, "");
 			stripped = stripped.replace(/^\/+/, "");
-			const host = stripped.split(/[\/?#]/)[0]!.split(":")[0]!;
+			const host = stripped.split(/[/?#]/)[0]!.split(":")[0]!;
 			const labels = host
 				.split(".")
 				.map((l) =>
@@ -957,9 +958,7 @@ export function sanitizeField(text: string): string {
 				.filter((l) => l.length > 0);
 			if (labels.length < 2) return true;
 			const tld = labels[labels.length - 1]!.toLowerCase();
-			return !(
-				HOST_TLDS.has(tld) && labels.every((l) => /^[a-z0-9-]+$/i.test(l))
-			);
+			return !(HOST_TLDS.has(tld) && labels.every((l) => /^[a-z0-9-]+$/i.test(l)));
 		})
 		.join(" ");
 }

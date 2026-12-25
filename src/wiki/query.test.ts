@@ -453,9 +453,16 @@ describe("loadWiki", () => {
 	});
 	test("loadWiki: a failed openwiki fetch is unknown verdict, not citable on the stale local ref", async () => {
 		const root = demoRepo();
-		// Deleting the remote openwiki branch fails only the wiki fetch;
-		// the default-branch fetch still succeeds from the same origin.
-		git(root, ["push", "-q", "origin", ":openwiki"]);
+		// Prime the local remote-tracking ref first (a real checkout
+		// carries one from earlier fetches; the fixture alone never
+		// fetches, so without this there is no stale ref to fall back on).
+		git(root, ["fetch", "-q", "origin", "+refs/heads/openwiki:refs/remotes/origin/openwiki"]);
+		// Delete the branch in the bare remote itself: a deletion made
+		// elsewhere. (A push-delete from this repo would also remove the
+		// local remote-tracking ref, leaving no stale ref to fall back
+		// on.) Only the wiki fetch fails; the default-branch fetch still
+		// succeeds from the same origin.
+		git(root, ["--git-dir", `${root}-origin.git`, "branch", "-D", "openwiki"]);
 		const wiki = await loadWiki(root, testEnv(root));
 		expect(wiki).not.toBeNull();
 		expect(wiki?.staleFetch).toBe(true);

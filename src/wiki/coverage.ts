@@ -361,8 +361,7 @@ export async function deriveCoverage(options?: {
 			// verdicts. Same-uid forgery remains out of scope (no
 			// signature is possible without a key), hence symlink+owner.
 			const st = lstatSync(cachePath);
-			const uidOk =
-				typeof process.getuid !== "function" || st.uid === process.getuid();
+			const uidOk = typeof process.getuid !== "function" || st.uid === process.getuid();
 			if (!st.isSymbolicLink() && st.isFile() && uidOk) {
 				const cached = parseCache(readFileSync(cachePath, "utf8"), now);
 				if (cached !== null) return cached;

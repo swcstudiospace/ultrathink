@@ -329,11 +329,34 @@ export function publish(
 							buffer = buffer.subarray(after + 2);
 							continue;
 						}
-						// Desynced stream: fail closed. Rescanning payload
-						// bytes for "MSG " can discard a real ack (or
-						// accept a forged one inside payload bytes).
-						done(null);
-						return;
+						// Desynced: scan the bytes after this payload for the
+						// next plausible MSG header (4 or 5 tokens, last a
+						// non-negative byte count) and resume there. Payload
+						// bytes themselves are never rescanned. No plausible
+						// header yet: wait for more bytes; the socket timeout
+						// fails closed.
+						const rest = buffer.subarray(after);
+						let scan = rest.indexOf("MSG ");
+						let resumed = false;
+						while (scan >= 0) {
+							const candidate = rest.subarray(scan);
+							const lineEnd = candidate.indexOf("\r\n");
+							if (lineEnd < 0) break;
+							const headerParts = candidate.subarray(0, lineEnd).toString("utf8").split(" ");
+							const headerSize = Number(headerParts[headerParts.length - 1]);
+							if (
+								(headerParts.length === 4 || headerParts.length === 5) &&
+								Number.isInteger(headerSize) &&
+								headerSize >= 0
+							) {
+								buffer = candidate;
+								resumed = true;
+								break;
+							}
+							scan = rest.indexOf("MSG ", scan + 1);
+						}
+						if (!resumed) return;
+						continue;
 					}
 					const total = after + 2;
 					if (buffer.length < total) return;
