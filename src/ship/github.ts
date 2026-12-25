@@ -109,6 +109,9 @@ const BOT_LOGINS_FOR: Record<ReviewThreadProvider, Record<string, true>> = {
 	greptile: GREPTILE_BOT_LOGINS,
 	coderabbit: CODERABBIT_BOT_LOGINS,
 };
+/** Commit-message markers that stop GitHub running CI for a head. */
+const CI_SKIP_MARKER =
+	/\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|^skip-checks: *true/im;
 const FAILED_CONCLUSIONS: Record<string, true> = {
 	FAILURE: true,
 	CANCELLED: true,
@@ -739,11 +742,27 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 			const mergeable = m === "MERGEABLE" || m === "CONFLICTING" ? m : "UNKNOWN";
 			const author = str(asObj(o.author)?.login);
 			const headRepo = str(asObj(o.headRepository)?.nameWithOwner);
+			let checks = classifyChecks(o.statusCheckRollup);
+			// An empty rollup can also mean CI was held back (a fork awaiting approval, a skip marker),
+			// so only a head known to have neither counts as having no CI.
+			if (checks === "none" && state === "OPEN") {
+				if (o.isCrossRepository === true) checks = "pending";
+				else {
+					const message = exec([
+						"gh",
+						"api",
+						`repos/{owner}/{repo}/commits/${headSha}`,
+						"--jq",
+						".commit.message",
+					]);
+					if (message.exitCode !== 0 || CI_SKIP_MARKER.test(message.stdout)) checks = "pending";
+				}
+			}
 			return {
 				state,
 				headSha,
 				mergeable,
-				checks: classifyChecks(o.statusCheckRollup),
+				checks,
 				url,
 				...(author ? { author } : {}),
 				...(str(o.baseRefName) ? { base: str(o.baseRefName) } : {}),
@@ -988,8 +1007,9 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 				};
 			if (status?.state === "pending") return { ok: true, reviewed: false };
 			// A skipped or rate-limited review also ends in "success"; only the description tells them apart.
-			if (status?.state === "success" && /^review completed/i.test(str(status.description) ?? ""))
-				return { ok: true, reviewed: true };
+			// It is CodeRabbit's verdict on the head, so no review on the commit can overrule it.
+			if (status?.state === "success")
+				return { ok: true, reviewed: /^review completed/i.test(str(status.description) ?? "") };
 			const reviews = api([
 				"--paginate",
 				`repos/{owner}/{repo}/pulls/${prNumber}/reviews?per_page=100`,

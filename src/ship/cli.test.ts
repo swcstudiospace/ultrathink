@@ -2365,26 +2365,42 @@ describe("ship gate strictness", () => {
 		expect(merges()).toEqual([]);
 	});
 
-	test("a project config that does not parse stops the ship CLI and names the file", () => {
-		const file = join(dir, ".claude", "ultrathink.json");
-		mkdirSync(dirname(file), { recursive: true });
-		writeFileSync(file, '{"ship":{"autoMerge":false,}}');
-		const result = Bun.spawnSync(
-			[process.execPath, join(import.meta.dir, "cli.ts"), "merge", "--cwd", dir],
-			{
-				env: {
-					...process.env,
-					XDG_CONFIG_HOME: join(dir, "xdg"),
-					CLAUDE_CONFIG_DIR: join(dir, "claude"),
-				},
-			},
-		);
-		expect(result.exitCode).not.toBe(0);
-		expect(JSON.parse(result.stdout.toString())).toMatchObject({
-			ok: false,
-			error: expect.stringContaining(file),
+	test("a no-CI clock that cannot be written is retried and never ages into a merge", async () => {
+		await waivedShip();
+		const unwritable = join(dir, `${"s".repeat(245)}.json`);
+		writeFileSync(unwritable, readFileSync(statePath));
+		// One call that polls for longer than the absence window.
+		const args = deps({
+			config: { reviewer: "none", waitMs: 180_000, pollMs: 20_000, mergeTimeoutMs: 600_000 },
+			status: { checks: "none" },
 		});
+		await runShip(["merge", "--state", unwritable, "--cwd", dir], args);
+		expect(merges()).toEqual([]);
 	});
+
+	test.each(['{"ship":{"autoMerge":false,}}', "[]", "null"])(
+		"a project config of %s stops the ship CLI and names the file",
+		(content) => {
+			const file = join(dir, ".claude", "ultrathink.json");
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(file, content);
+			const result = Bun.spawnSync(
+				[process.execPath, join(import.meta.dir, "cli.ts"), "merge", "--cwd", dir],
+				{
+					env: {
+						...process.env,
+						XDG_CONFIG_HOME: join(dir, "xdg"),
+						CLAUDE_CONFIG_DIR: join(dir, "claude"),
+					},
+				},
+			);
+			expect(result.exitCode).not.toBe(0);
+			expect(JSON.parse(result.stdout.toString())).toMatchObject({
+				ok: false,
+				error: expect.stringContaining(file),
+			});
+		},
+	);
 });
 
 describe("merge phase gate", () => {

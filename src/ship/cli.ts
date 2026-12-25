@@ -1826,8 +1826,10 @@ async function stepMerge(
 		const same = waiting?.headSha === headSha ? waiting : undefined;
 		const since = checks === "none" ? (same?.noChecksSince ?? now) : undefined;
 		if (since !== same?.noChecksSince) {
-			waiting = { headSha, since: same?.since ?? now, noChecksSince: since };
-			if (!writeShip(statePath, { waiting }, now)) return true;
+			// Kept only once written, so a failed write is retried and never ages into an established absence.
+			const next = { headSha, since: same?.since ?? now, noChecksSince: since };
+			if (!writeShip(statePath, { waiting: next }, now)) return true;
+			waiting = next;
 		}
 		return since !== undefined && now - since < NO_CHECKS_MIN_MS;
 	};
@@ -4962,7 +4964,10 @@ async function main(): Promise<number> {
 		const path = typeof source === "string" ? source : source.path;
 		if (!existsSync(path)) continue;
 		try {
-			JSON.parse(readFileSync(path, "utf8"));
+			// The loader also ignores a layer that parses to anything but an object.
+			const layer: unknown = JSON.parse(readFileSync(path, "utf8"));
+			if (typeof layer !== "object" || layer === null || Array.isArray(layer))
+				throw new Error("not a JSON object");
 		} catch (error) {
 			const message = `invalid config ${path}: ${error instanceof Error ? error.message : String(error)}`;
 			process.stdout.write(`${JSON.stringify({ ok: false, error: message })}\n`);

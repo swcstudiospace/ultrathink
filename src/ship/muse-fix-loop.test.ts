@@ -448,7 +448,9 @@ describe("fixMuseFindings", () => {
 			if (argv[0] === "git" && argv[1] === "status") {
 				return { exitCode: 0, stdout: opts.statusOut, stderr: "" };
 			}
-			if (argv[0] === "git" && argv[1] === "add") return { exitCode: 0, stdout: "", stderr: "" };
+			if (argv[0] === "git" && (argv[1] === "add" || argv[1] === "ls-files")) {
+				return { exitCode: 0, stdout: "", stderr: "" };
+			}
 			if (argv[0] === "git" && argv[1] === "diff") {
 				return { exitCode: 0, stdout: opts.stagedOut ?? "src/x.ts\0", stderr: "" };
 			}
@@ -521,6 +523,7 @@ describe("fixMuseFindings", () => {
 			.filter((argv) => argv[0] !== "env")
 			.map((argv) => (argv.includes("commit") ? "commit" : `${argv[0]} ${argv[1]}`));
 		expect(kinds).toEqual([
+			"git ls-files",
 			"git status",
 			"git add",
 			"git diff",
@@ -600,7 +603,12 @@ describe("fixMuseFindings", () => {
 
 describe("fixMuseFindings verified-code freeze + batching (fix-loop-overtake DESIGN §2)", () => {
 	/** Fake run with a scripted sequence of `git status` outputs; revert commands are recorded, not simulated. */
-	function freezeRun(opts: { statuses: string[]; museExit?: number; ompExit?: number }) {
+	function freezeRun(opts: {
+		statuses: string[];
+		ignored?: string;
+		museExit?: number;
+		ompExit?: number;
+	}) {
 		const calls: string[][] = [];
 		let statusCalls = 0;
 		const run: Run = (argv) => {
@@ -623,6 +631,9 @@ describe("fixMuseFindings verified-code freeze + batching (fix-loop-overtake DES
 			}
 			if (argv[0] === "git" && argv[1] === "rev-parse") {
 				return { exitCode: 0, stdout: "def456\n", stderr: "" };
+			}
+			if (argv[0] === "git" && argv[1] === "ls-files") {
+				return { exitCode: 0, stdout: opts.ignored ?? "", stderr: "" };
 			}
 			// Revert commands (restore / clean): recorded, succeeds.
 			if (argv[0] === "git") return { exitCode: 0, stdout: "", stderr: "" };
@@ -667,10 +678,10 @@ describe("fixMuseFindings verified-code freeze + batching (fix-loop-overtake DES
 		expect(calls.filter((argv) => argv[0] === "git" && argv.includes("commit"))).toHaveLength(1);
 	});
 
-	test.each([" M .gitignore\0?? .env\0", "?? certs/.gitignore\0?? certs/dev.key\0"])(
-		"touches nothing when the fixer changed an ignore file (%j)",
+	test.each([" M .gitignore\0?? .env\0", "?? certs/dev.key\0"])(
+		"touches nothing when a previously ignored file became visible (%j)",
 		async (changed) => {
-			const { run, calls } = freezeRun({ statuses: [changed] });
+			const { run, calls } = freezeRun({ statuses: [changed], ignored: ".env\0certs/\0" });
 			const result = await fixMuseFindings({
 				...freezeInput,
 				run,
@@ -915,7 +926,7 @@ describe("ship review with reviewer muse", () => {
 			if (argv[0] === "git" && argv[1] === "show")
 				return { exitCode: 128, stdout: "", stderr: "fatal: not a git repository" };
 			if (argv[0] === "gh") return { exitCode: 0, stdout: '{"baseRefName":"master"}', stderr: "" };
-			if (argv[0] === "git" && (argv[1] === "fetch" || argv[1] === "add")) {
+			if (argv[0] === "git" && ["fetch", "add", "ls-files"].includes(argv[1] ?? "")) {
 				return { exitCode: 0, stdout: "", stderr: "" };
 			}
 			if (argv[0] === "git" && argv[1] === "diff" && argv.includes("--cached")) {

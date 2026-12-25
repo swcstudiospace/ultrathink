@@ -583,6 +583,28 @@ describe("createGithub", () => {
 		}),
 	});
 
+	test.each([
+		["no marker", false, "fix: thing", "none"],
+		["a skip marker", false, "docs [skip ci]", "pending"],
+		["a skip-checks trailer", false, "docs\n\nskip-checks: true", "pending"],
+		["a fork head", true, "fix: thing", "pending"],
+	])("an empty check rollup with %s reads as %s", (_name, fork, message, checks) => {
+		const { run } = fakeRun((argv) =>
+			argv[1] === "api"
+				? { stdout: message }
+				: {
+						stdout: JSON.stringify({
+							state: "OPEN",
+							headRefOid: "sha1",
+							statusCheckRollup: [],
+							url: "u",
+							isCrossRepository: fork,
+						}),
+					},
+		);
+		expect(createGithub({ cwd: "/w", run }).prStatus(7)?.checks).toBe(checks as "none" | "pending");
+	});
+
 	test.each(["squash", "merge", "rebase"] as const)(
 		"merge --%s never deletes the branch and confirms MERGED",
 		(method) => {
@@ -737,6 +759,10 @@ describe("createGithub", () => {
 		expect(reviewed([], "old\tcoderabbitai[bot]\tCOMMENTED\t120\n")).toEqual(no);
 		expect(reviewed([], "abc\tcoderabbitai[bot]\tCOMMENTED\t0\n")).toEqual(no);
 		expect(reviewed([status("pending", "Review in progress")], "")).toEqual(no);
+		// A skip verdict is final, whatever review sits on the commit.
+		expect(
+			reviewed([status("success", "Review skipped")], "abc\tcoderabbitai[bot]\tCOMMENTED\t120\n"),
+		).toEqual(no);
 		// A failed review is a verification failure, not "not finished yet".
 		expect(reviewed([status("error", "Review failed")], "")).toMatchObject({ ok: false });
 		expect(reviewed([status("failure", "Review failed")], "")).toMatchObject({ ok: false });
