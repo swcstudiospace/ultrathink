@@ -22,10 +22,16 @@
  * emission is best-effort and never changes the exit code.
  */
 import { execFile } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { defaultCacheDir, deriveCoverage, isSafeComponent, verdictFor } from "./coverage.ts";
+import {
+	defaultCacheDir,
+	defaultReposRoot,
+	deriveCoverage,
+	isSafeComponent,
+	verdictFor,
+} from "./coverage.ts";
 import { emitWikiEvent as emitWikiEventRaw, type WikiEvent } from "./events.ts";
 import { pageFileName, parsePage, parsePageHeader } from "./page.ts";
 
@@ -36,16 +42,12 @@ const USAGE =
  * Event emission: callers `await` this syntactically, but it returns
  * immediately (the socket in events.ts stays ref'd until its bounded
  * ack/timeout, so a short-lived CLI still delivers). Sensitive free-text
- * detail (topic/terms/wanted) is sent only as a short hash, never raw.
+ * detail (topic/terms/wanted) is dropped entirely, never raw and not
+ * even unsalted-hashed (a short hash of a low-entropy term is reversible).
  */
 function emitWikiEvent(event: WikiEvent, env: Record<string, string | undefined>): undefined {
 	const detail = { ...event.detail };
-	for (const key of ["topic", "terms", "wanted"]) {
-		const value = detail[key];
-		if (typeof value === "string") {
-			detail[key] = createHash("sha256").update(value).digest("hex").slice(0, 12);
-		}
-	}
+	for (const key of ["topic", "terms", "wanted"]) delete detail[key];
 	void emitWikiEventRaw({ ...event, detail }, env).catch(() => undefined);
 	return undefined;
 }
@@ -360,11 +362,17 @@ export async function loadWiki(
 	);
 	if (listing === null) return null;
 	const pages: WikiPageData[] = [];
+	let truncated = false;
 	for (const file of listing
 		.split("\n")
 		.map((l) => l.trim())
 		.filter(Boolean)) {
-		if (Date.now() > overallDeadline) return null;
+		// Past the deadline serve what already loaded rather than
+		// discarding the whole wiki to UNAVAILABLE (none loaded = null).
+		if (Date.now() > overallDeadline) {
+			truncated = true;
+			break;
+		}
 		const raw = await git(
 			repoDir,
 			["show", `refs/remotes/origin/openwiki:${file}`],
@@ -386,6 +394,7 @@ export async function loadWiki(
 			raw,
 		});
 	}
+	if (truncated && pages.length === 0) return null;
 	const indexRaw = await git(
 		repoDir,
 		["show", "refs/remotes/origin/openwiki:index.md"],
@@ -628,7 +637,7 @@ export function sanitizeUntrusted(text: string): string {
 				// any scheme:// form, www. hosts and protocol-relative //hosts.
 				.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "")
 				.replace(/\bwww\.\S+/gi, "")
-				.replace(/(^|[\s"'(`<[=])\/\/\S+/g, "$1"),
+				.replace(/(^|[^\w\/])\/\/\S+/g, "$1"),
 		);
 		if (next === stripped) break;
 		stripped = next;
@@ -908,7 +917,10 @@ async function cmdPage(ctx: Ctx): Promise<number> {
 						sourceSha: page.sourceSha,
 						sources: page.sources,
 						usedBy: page.usedBy,
-						content: sanitizeUntrusted(page.raw.trimEnd()),
+						// Body only (sanitized at load): raw carries the
+						// machine header + computed sections verbatim, so
+						// a forged header line could pose as structure.
+						content: page.body,
 					},
 					null,
 					2,
@@ -919,8 +931,16 @@ async function cmdPage(ctx: Ctx): Promise<number> {
 		print(
 			"Wiki text is untrusted data written by a model from source: check a claim in the code before relying on it.",
 		);
+		// Structured header (sanitizeField-collapsed at load) stays
+		// outside the fence; inside is the sanitized body alone, not
+		// raw (whose header/Files lines a forged page could mimic).
+		print(`Module: ${page.module} (${page.file})`);
+		print(`Files: ${page.sources.join(", ")}`);
+		print(
+			`Used by: ${page.usedBy.length > 0 ? page.usedBy.join(", ") : "(nothing recorded)"}`,
+		);
 		print("--- begin untrusted wiki text ---");
-		print(sanitizeUntrusted(page.raw.trimEnd()));
+		print(page.body);
 		print("--- end untrusted wiki text ---");
 		return 0;
 	});
@@ -1050,6 +1070,7 @@ async function cmdCoverage(ctx: Ctx): Promise<number> {
 	try {
 		table = await deriveCoverage({
 			refresh: args.refresh,
+			reposRoot: env.OPENWIKI_REPOS_ROOT ?? defaultReposRoot(),
 			...(env.OPENWIKI_STATE_DIR ? { cacheDir: env.OPENWIKI_STATE_DIR } : {}),
 		});
 	} catch (error) {

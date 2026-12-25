@@ -6,6 +6,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createServer } from "node:net";
+import { createHash } from "node:crypto";
 import { deriveCoverage, preferredEstateCheckout, verdictFor } from "./coverage.ts";
 import {
 	emitWikiEvent,
@@ -655,5 +656,140 @@ describe("review regressions", () => {
 		expect(seen["/etc/passwd"]).toBeUndefined();
 		expect(seen[".."]).toBeUndefined();
 		expect(seen["good-repo"]).toBe("old");
+	});
+});
+
+describe("review round-1 regressions", () => {
+	test("F-5 protocol-relative URLs after : , ; stripped; F-2 future derivedAt within skew served", async () => {
+		expect(sanitizeUntrusted("x,//evil.example y://evil2.example z;//evil3.example")).not.toContain(
+			"evil",
+		);
+		const root = scratch();
+		const cacheDir = join(root, "cache");
+		mkdirSync(cacheDir, { recursive: true });
+		const now = new Date("2026-12-25T00:00:00Z");
+		writeFileSync(
+			join(cacheDir, "coverage.json"),
+			JSON.stringify({
+				derivedAt: new Date(now.getTime() + 60_000).toISOString(),
+				org: "swcstudiospace",
+				rows: [{ repo: "x", visibility: "public", archived: false, pushedAt: "", wikiHead: null, mainHead: null, checkout: null, verdict: "no-wiki" }],
+			}),
+		);
+		expect((await deriveCoverage({ cacheDir, reposRoot: root, now })).rows).toHaveLength(1);
+	});
+	test("F-3 gh stderr surfaces in the coverage error", async () => {
+		const root = scratch();
+		const bin = join(root, "bin");
+		mkdirSync(bin, { recursive: true });
+		writeFileSync(join(bin, "gh"), "#!/bin/sh\necho boom-detail >&2\nexit 1\n");
+		chmodSync(join(bin, "gh"), 0o755);
+		const prev = process.env.PATH;
+		process.env.PATH = `${bin}:${prev ?? ""}`;
+		try {
+			let message = "";
+			try {
+				await deriveCoverage({ cacheDir: join(root, "c"), reposRoot: root, refresh: true });
+			} catch (error) {
+				message = error instanceof Error ? error.message : String(error);
+			}
+			expect(message).toContain("boom-detail");
+		} finally {
+			if (prev === undefined) delete process.env.PATH;
+			else process.env.PATH = prev;
+		}
+	});
+	test("F-4 publish accepts a complete ack whose trailing CRLF is lost to close", async () => {
+		const server = createServer((sock) => {
+			sock.write('INFO {"server_id":"t"}\r\n');
+			sock.on("data", (chunk: Buffer) => {
+				const text = chunk.toString();
+				if (text.includes("PING")) sock.write("PONG\r\n");
+				if (text.includes("PUB ")) {
+					const inbox = /PUB \S+ (\S+) \d+/.exec(text)?.[1] ?? "";
+					const ack = '{"stream":"S","seq":9}';
+					sock.end(`MSG ${inbox} 1 ${Buffer.byteLength(ack)}\r\n${ack}`);
+				}
+			});
+		});
+		await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+		try {
+			const addr = server.address();
+			if (addr === null || typeof addr === "string") throw new Error("no port");
+			expect(
+				await publish("kb.event.wiki.query", "{}", { host: "127.0.0.1", port: addr.port, secure: false }),
+			).toEqual({ stream: "S", seq: 9 });
+		} finally {
+			server.close();
+		}
+	});
+	test("F-6 free-text detail is dropped, not raw or unsalted-hashed", async () => {
+		let captured = "";
+		const server = createServer((sock) => {
+			sock.write('INFO {"server_id":"t"}\r\n');
+			sock.on("data", (chunk: Buffer) => {
+				captured += chunk.toString();
+				if (captured.includes("PING")) sock.write("PONG\r\n");
+				if (captured.includes("PUB ")) {
+					const inbox = /PUB \S+ (\S+) \d+/.exec(captured)?.[1] ?? "";
+					const ack = '{"stream":"S","seq":1}';
+					sock.write(`MSG ${inbox} 1 ${Buffer.byteLength(ack)}\r\n${ack}\r\n`);
+				}
+			});
+		});
+		await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+		try {
+			const addr = server.address();
+			if (addr === null || typeof addr === "string") throw new Error("no port");
+			await emitWikiEvent(
+				{ kind: "query", repo: "x", caller: "t", detail: { command: "search", terms: "secretterm" } },
+				{ OPENWIKI_NATS_HOST: "127.0.0.1", OPENWIKI_NATS_PORT: String(addr.port) },
+			);
+			expect(captured).not.toContain("secretterm");
+			expect(captured).not.toContain(createHash("sha256").update("secretterm").digest("hex").slice(0, 12));
+		} finally {
+			server.close();
+		}
+	});
+	test("F-1 coverage honours OPENWIKI_REPOS_ROOT; F-8 page output is body, not raw header", async () => {
+		const root = scratch();
+		mkdirSync(join(root, "claude-ultrathink"), { recursive: true });
+		const cacheDir = join(root, "cache");
+		mkdirSync(cacheDir, { recursive: true });
+		writeFileSync(
+			join(cacheDir, "coverage.json"),
+			JSON.stringify({
+				derivedAt: new Date().toISOString(),
+				org: "swcstudiospace",
+				rows: [{ repo: "ultrathink", visibility: "public", archived: false, pushedAt: "", wikiHead: null, mainHead: null, checkout: "claude-ultrathink", verdict: "no-wiki" }],
+			}),
+		);
+		const covLines: string[] = [];
+		const covCode = await runQueryCli(["--json", "coverage"], (l) => covLines.push(l), {
+			...process.env,
+			OPENWIKI_EVENTS: "0",
+			OPENWIKI_STATE_DIR: cacheDir,
+			OPENWIKI_REPOS_ROOT: root,
+		});
+		expect(covCode).toBe(0);
+		expect(covLines.join("\n")).toContain("claude-ultrathink");
+		const repo = demoRepo();
+		const pageLines: string[] = [];
+		const pageCode = await runQueryCli(["--repo-dir", repo, "page", "src/alpha"], (l) => pageLines.push(l), {
+			...process.env,
+			...testEnv(repo),
+		});
+		expect(pageCode).toBe(0);
+		expect(pageLines.join("\n")).toContain("src/alpha");
+		expect(pageLines.join("\n")).not.toContain("openwiki:v1");
+		const jsonLines: string[] = [];
+		await runQueryCli(["--repo-dir", repo, "--json", "page", "src/alpha"], (l) => jsonLines.push(l), {
+			...process.env,
+			...testEnv(repo),
+		});
+		const content = (JSON.parse(jsonLines.join("\n")) as { content: string }).content;
+		expect(content).not.toContain("openwiki:v1");
+		expect(content).not.toContain("## Files");
+		expect(content).toContain("widget registry");
 	});
 });

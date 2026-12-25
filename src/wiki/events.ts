@@ -20,7 +20,7 @@
  *   127.0.0.1:4222, no token     (will fail auth on the estate plane)
  * OPENWIKI_EVENTS=0 disables emission entirely.
  */
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { connect as tlsConnect } from "node:tls";
@@ -125,13 +125,10 @@ export async function emitWikiEvent(
 	const detail: Record<string, string | number | boolean | null> = {};
 	for (const [key, value] of Object.entries(event.detail)) {
 		// Defense in depth (any caller, not just query.ts's wrapper):
-		// free-text fields are hashed here too, never sent raw.
-		detail[key] =
-			typeof value === "string"
-				? key === "topic" || key === "terms" || key === "wanted"
-					? createHash("sha256").update(sanitizeDetail(value)).digest("hex").slice(0, 12)
-					: sanitizeDetail(value)
-				: value;
+		// free-text fields are dropped entirely here - an unsalted hash of
+		// a short topic/term is dictionary-reversible on the published plane.
+		if (key === "topic" || key === "terms" || key === "wanted") continue;
+		detail[key] = typeof value === "string" ? sanitizeDetail(value) : value;
 	}
 	// Fixed fields spread last so a detail key can never spoof type/repo/etc.
 	const payload = JSON.stringify({
@@ -181,7 +178,44 @@ export function publish(
 		let phase: "info" | "pong" | "ack" = "info";
 		const inbox = `_INBOX.wiki.${randomUUID()}`;
 		socket.on("error", () => done(null));
-		socket.on("close", () => done(null));
+		socket.on("close", () => {
+			if (settled) return;
+			// A complete ack payload may sit in buffer missing only its
+			// trailing CRLF when the peer closes: accept it (stray MSGs
+			// consumed by byte length first) instead of discarding it.
+			for (;;) {
+				const end = buffer.indexOf("\r\n");
+				if (end < 0) break;
+				const line = buffer.subarray(0, end).toString("utf8");
+				if (!line.startsWith("MSG ")) {
+					buffer = buffer.subarray(end + 2);
+					continue;
+				}
+				const parts = line.split(" ");
+				const size = Number(parts[parts.length - 1]);
+				if ((parts.length !== 4 && parts.length !== 5) || !Number.isInteger(size) || size < 0) break;
+				const payloadStart = end + 2;
+				if (buffer.length < payloadStart + size) break;
+				if (parts[1] !== inbox) {
+					const after = payloadStart + size;
+					buffer = buffer.subarray(buffer.startsWith("\r\n", after) ? after + 2 : after);
+					continue;
+				}
+				const body = buffer.subarray(payloadStart, payloadStart + size).toString("utf8");
+				try {
+					const ack = JSON.parse(body) as { stream?: string; seq?: number };
+					done(
+						typeof ack.stream === "string" && typeof ack.seq === "number"
+							? { stream: ack.stream, seq: ack.seq }
+							: null,
+					);
+				} catch {
+					done(null);
+				}
+				return;
+			}
+			done(null);
+		});
 		socket.on("data", (chunk: Buffer) => {
 			buffer = Buffer.concat([buffer, chunk]);
 			for (;;) {

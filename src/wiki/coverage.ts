@@ -32,6 +32,8 @@ export function isSafeComponent(value: unknown): value is string {
 export const ORG = "swcstudiospace";
 export const FRESHNESS_BUDGET_DAYS = 7;
 const CACHE_TTL_MS = 60 * 60_000;
+/** Small future derivedAt (writer clock ahead of reader) is clamped to fresh, not rejected. */
+const CLOCK_SKEW_MS = 5 * 60_000;
 
 /** Texas checkout directory names that differ from the GitHub repo name. */
 export const CHECKOUT_DIRS: Record<string, string> = {
@@ -134,10 +136,14 @@ function gh(args: string[], input?: string): Promise<string> {
 		const child = execFile(
 			"gh",
 			args,
-			{ timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
-			(error, stdout) => {
-				if (error) rejectPromise(error);
-				else resolvePromise(stdout);
+			{ timeout: 60_000, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" },
+			(error, stdout, stderr) => {
+				if (error) {
+					const detail = String(stderr ?? "").trim();
+					rejectPromise(
+						new Error(detail ? `openwiki coverage: gh failed: ${detail}` : error.message),
+					);
+				} else resolvePromise(stdout);
 			},
 		);
 		// The query body goes to the child's stdin; execFile's return
@@ -254,7 +260,8 @@ function parseCache(text: string, now: Date, reposRoot: string): CoverageTable |
 		return null;
 	}
 	const age = now.getTime() - new Date(table.derivedAt).getTime();
-	if (!Number.isFinite(age) || age < 0 || age >= CACHE_TTL_MS) return null;
+	// age < 0 within CLOCK_SKEW_MS is clock skew: treat as just-written.
+	if (!Number.isFinite(age) || age < -CLOCK_SKEW_MS || age >= CACHE_TTL_MS) return null;
 	if (!table.rows.every((row) => isValidRow(row, reposRoot))) return null;
 	return table as CoverageTable;
 }

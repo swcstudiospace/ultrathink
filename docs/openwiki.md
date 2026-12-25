@@ -113,7 +113,9 @@ visibilities) - the old `kb/repos.json` list was PUBLIC-only and dated
 last of `ultrathink`/`realm`/`substrate` wins (`agent-substrate` over
 `agent-realm` over `claude-ultrathink`; see `preferredEstateCheckout`).
 Results cache for an hour under
-`~/.local/share/openwiki/`; the cache is shape-validated on read (including
+`~/.local/share/openwiki/` (checkout detection uses `OPENWIKI_REPOS_ROOT`
+when set, else `~/src/repos`; a `derivedAt` a few minutes in the future
+from clock skew is clamped to fresh, not rejected); the cache is shape-validated on read (including
 recomputing each row's verdict, so a tampered cache cannot upgrade a stale
 wiki to citable) and written atomically (owner-only, unpredictable temp name).
 A failed derivation reports
@@ -138,7 +140,8 @@ CLI does not exit before the publish lands; emission still never fails a
 query (exit code unchanged, worst case a bounded wait at exit). It
 never invokes `sudo`: the substrate env file is read directly only, and
 silently skipped when unreadable. Free-text query detail (topic, terms,
-wanted path) is sent only as a short hash, never raw.
+wanted path) is dropped entirely - never raw, and not even unsalted-hashed
+(a short hash of a low-entropy term is dictionary-reversible).
 `OPENWIKI_EVENTS=0` turns emission off.
 
 Wiki page text returned by `page`/`consult` is fenced as untrusted data
