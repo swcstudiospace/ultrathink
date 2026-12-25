@@ -664,7 +664,7 @@ export function relatedMatches(candidate: string, wanted: string): boolean {
 function summaryLine(body: string): string {
 	const line = body
 		.split("\n")
-		.find((text) => text.trim() !== "" && !/^\s*(?:#|-|\\*|\\||```|>)/.test(text));
+		.find((text) => text.trim() !== "" && !/^\s*(?:#|-|\*|\||```|>)/.test(text));
 	const text = (line ?? "").trim();
 	return text.length > 160 ? `${text.slice(0, 157)}...` : text;
 }

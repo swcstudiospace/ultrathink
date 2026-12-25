@@ -462,6 +462,7 @@ describe("runQueryCli", () => {
 		const hit = await run(root, ["search", "widget", "registry"]);
 		expect(hit.code).toBe(0);
 		expect(hit.out).toContain("src/alpha");
+		expect(hit.out).toContain("The alpha module owns the widget registry.");
 		const miss = await run(root, ["search", "iceberg", "catalog"]);
 		expect(miss.code).toBe(4);
 		expect(miss.out).toContain("MISS");
