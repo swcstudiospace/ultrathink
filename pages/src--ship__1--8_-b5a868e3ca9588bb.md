@@ -54,6 +54,7 @@ This part of `src/ship` implements the pull-request ship pipeline's readiness as
 - `src/claude/state.ts`
 - `src/config.ts`
 - `src/config/ship.ts`
+- `src/continuum/cli.ts`
 - `src/github-app/webhook.ts`
 - `src/host/grokbot-cli.ts`
 - `src/host/omp-lanes.ts`
@@ -63,7 +64,6 @@ This part of `src/ship` implements the pull-request ship pipeline's readiness as
 - `src/review/muse-ember.ts`
 - `src/review/omp-openrouter.ts`
 - `src/review/qwen.ts`
-- `src/ship/boot/pipeline.ts`
 
 ## Files
 
