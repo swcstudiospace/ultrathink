@@ -109,6 +109,19 @@ describe("closed notes stay closed", () => {
 		expect(ledger.findings).toHaveLength(2);
 	});
 
+	test("a reworded repeat of a note that cites no file is judged again on a new head", () => {
+		const unlocated = { path: undefined, line: undefined };
+		const ledger = withNote(unlocated);
+		waive(ledger);
+		const result = reconcileRound(
+			ledger,
+			[raw({ ...unlocated, body: "Different words, same spin.", priorId: "F-1" })],
+			{ round: 2, headSha: B, ...since },
+		);
+		expect(result.repeats).toHaveLength(0);
+		expect(ledger.findings).toHaveLength(2);
+	});
+
 	test("identical wording stays closed while only other lines changed", () => {
 		const ledger = withNote();
 		waive(ledger);
