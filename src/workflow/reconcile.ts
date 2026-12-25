@@ -333,12 +333,12 @@ export async function fetchLiveViews(
 				const statuses = listEntries(result)
 					.filter((e) => typeof e.description === "string" && hasJoinKey(e.description, key))
 					.map(statusOf);
-				// Done only when every issue of the loop is done; among known ones, a missing status is unknown.
+				const known = statuses.filter((s): s is string => s !== undefined);
+				// Done only when every issue of the loop is done. A gap beside known statuses is "unknown";
+				// no known status at all leaves the view absent.
 				const status =
-					statuses.find((s) => s !== undefined && !isDone(s)) ??
-					(statuses.includes(undefined) && statuses.some((s) => s !== undefined)
-						? "unknown"
-						: statuses[0]);
+					known.find((s) => !isDone(s)) ??
+					(known.length > 0 && known.length < statuses.length ? "unknown" : known[0]);
 				if (status !== undefined) (views[record.runtimeId] as ReconcileViews).linear = { status };
 			} catch (error) {
 				skip("linear", `linear: live read failed (${shortReason(error)})`);

@@ -182,7 +182,9 @@ async function check(
 		const key = resolveHindsightKey(storePath, env);
 		if (key) smoke = await roundtrip(config, readiness.url, key.key, deps, now);
 	}
-	const passed = !flags.roundtrip || (smoke !== undefined && smoke.steps.every((step) => step.ok));
+	// An unavailable round trip fails the check; so does a requested one that never ran.
+	const passed =
+		!unavailable && (smoke?.steps.every((step) => step.ok) ?? !flags.roundtrip);
 	if (flags.json) {
 		const payload: Record<string, unknown> = {
 			ok: passed,
