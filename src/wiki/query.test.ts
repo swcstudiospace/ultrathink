@@ -673,7 +673,18 @@ describe("review round-1 regressions", () => {
 			JSON.stringify({
 				derivedAt: new Date(now.getTime() + 60_000).toISOString(),
 				org: "swcstudiospace",
-				rows: [{ repo: "x", visibility: "public", archived: false, pushedAt: "", wikiHead: null, mainHead: null, checkout: null, verdict: "no-wiki" }],
+				rows: [
+					{
+						repo: "x",
+						visibility: "public",
+						archived: false,
+						pushedAt: "",
+						wikiHead: null,
+						mainHead: null,
+						checkout: null,
+						verdict: "no-wiki",
+					},
+				],
 			}),
 		);
 		expect((await deriveCoverage({ cacheDir, reposRoot: root, now })).rows).toHaveLength(1);
@@ -717,7 +728,11 @@ describe("review round-1 regressions", () => {
 			const addr = server.address();
 			if (addr === null || typeof addr === "string") throw new Error("no port");
 			expect(
-				await publish("kb.event.wiki.query", "{}", { host: "127.0.0.1", port: addr.port, secure: false }),
+				await publish("kb.event.wiki.query", "{}", {
+					host: "127.0.0.1",
+					port: addr.port,
+					secure: false,
+				}),
 			).toEqual({ stream: "S", seq: 9 });
 		} finally {
 			server.close();
@@ -742,11 +757,18 @@ describe("review round-1 regressions", () => {
 			const addr = server.address();
 			if (addr === null || typeof addr === "string") throw new Error("no port");
 			await emitWikiEvent(
-				{ kind: "query", repo: "x", caller: "t", detail: { command: "search", terms: "secretterm" } },
+				{
+					kind: "query",
+					repo: "x",
+					caller: "t",
+					detail: { command: "search", terms: "secretterm" },
+				},
 				{ OPENWIKI_NATS_HOST: "127.0.0.1", OPENWIKI_NATS_PORT: String(addr.port) },
 			);
 			expect(captured).not.toContain("secretterm");
-			expect(captured).not.toContain(createHash("sha256").update("secretterm").digest("hex").slice(0, 12));
+			expect(captured).not.toContain(
+				createHash("sha256").update("secretterm").digest("hex").slice(0, 12),
+			);
 		} finally {
 			server.close();
 		}
@@ -761,7 +783,18 @@ describe("review round-1 regressions", () => {
 			JSON.stringify({
 				derivedAt: new Date().toISOString(),
 				org: "swcstudiospace",
-				rows: [{ repo: "ultrathink", visibility: "public", archived: false, pushedAt: "", wikiHead: null, mainHead: null, checkout: "claude-ultrathink", verdict: "no-wiki" }],
+				rows: [
+					{
+						repo: "ultrathink",
+						visibility: "public",
+						archived: false,
+						pushedAt: "",
+						wikiHead: null,
+						mainHead: null,
+						checkout: "claude-ultrathink",
+						verdict: "no-wiki",
+					},
+				],
 			}),
 		);
 		const covLines: string[] = [];
@@ -775,18 +808,26 @@ describe("review round-1 regressions", () => {
 		expect(covLines.join("\n")).toContain("claude-ultrathink");
 		const repo = demoRepo();
 		const pageLines: string[] = [];
-		const pageCode = await runQueryCli(["--repo-dir", repo, "page", "src/alpha"], (l) => pageLines.push(l), {
-			...process.env,
-			...testEnv(repo),
-		});
+		const pageCode = await runQueryCli(
+			["--repo-dir", repo, "page", "src/alpha"],
+			(l) => pageLines.push(l),
+			{
+				...process.env,
+				...testEnv(repo),
+			},
+		);
 		expect(pageCode).toBe(0);
 		expect(pageLines.join("\n")).toContain("src/alpha");
 		expect(pageLines.join("\n")).not.toContain("openwiki:v1");
 		const jsonLines: string[] = [];
-		await runQueryCli(["--repo-dir", repo, "--json", "page", "src/alpha"], (l) => jsonLines.push(l), {
-			...process.env,
-			...testEnv(repo),
-		});
+		await runQueryCli(
+			["--repo-dir", repo, "--json", "page", "src/alpha"],
+			(l) => jsonLines.push(l),
+			{
+				...process.env,
+				...testEnv(repo),
+			},
+		);
 		const content = (JSON.parse(jsonLines.join("\n")) as { content: string }).content;
 		expect(content).not.toContain("openwiki:v1");
 		expect(content).not.toContain("## Files");

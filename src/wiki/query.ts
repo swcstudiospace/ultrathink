@@ -637,7 +637,7 @@ export function sanitizeUntrusted(text: string): string {
 				// any scheme:// form, www. hosts and protocol-relative //hosts.
 				.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "")
 				.replace(/\bwww\.\S+/gi, "")
-				.replace(/(^|[^\w\/])\/\/\S+/g, "$1"),
+				.replace(/(^|[^\w/])\/\/\S+/g, "$1"),
 		);
 		if (next === stripped) break;
 		stripped = next;
@@ -936,9 +936,7 @@ async function cmdPage(ctx: Ctx): Promise<number> {
 		// raw (whose header/Files lines a forged page could mimic).
 		print(`Module: ${page.module} (${page.file})`);
 		print(`Files: ${page.sources.join(", ")}`);
-		print(
-			`Used by: ${page.usedBy.length > 0 ? page.usedBy.join(", ") : "(nothing recorded)"}`,
-		);
+		print(`Used by: ${page.usedBy.length > 0 ? page.usedBy.join(", ") : "(nothing recorded)"}`);
 		print("--- begin untrusted wiki text ---");
 		print(page.body);
 		print("--- end untrusted wiki text ---");

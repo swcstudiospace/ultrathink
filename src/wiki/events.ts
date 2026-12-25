@@ -193,12 +193,15 @@ export function publish(
 				}
 				const parts = line.split(" ");
 				const size = Number(parts[parts.length - 1]);
-				if ((parts.length !== 4 && parts.length !== 5) || !Number.isInteger(size) || size < 0) break;
+				if ((parts.length !== 4 && parts.length !== 5) || !Number.isInteger(size) || size < 0)
+					break;
 				const payloadStart = end + 2;
 				if (buffer.length < payloadStart + size) break;
 				if (parts[1] !== inbox) {
 					const after = payloadStart + size;
-					buffer = buffer.subarray(buffer.startsWith("\r\n", after) ? after + 2 : after);
+					buffer = buffer.subarray(
+						buffer[after] === 0x0d && buffer[after + 1] === 0x0a ? after + 2 : after,
+					);
 					continue;
 				}
 				const body = buffer.subarray(payloadStart, payloadStart + size).toString("utf8");
