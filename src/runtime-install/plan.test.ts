@@ -17,7 +17,7 @@ function context(overrides: Partial<PlanContext> = {}): PlanContext {
 		scope: "global",
 		sources: { skills: ["ultrathink-plan", "ultrathink-teach"], commands: ["ultrathink-off"] },
 		exists: () => false,
-		installed: () => false,
+		installed: () => "none",
 		...overrides,
 	};
 }
@@ -63,9 +63,21 @@ describe("config root", () => {
 	test("a default that holds an install is preferred over an earlier one that only exists", () => {
 		const exists = () => true;
 		const installed = (manifestDir: string, id: string) =>
-			id === "fx" && manifestDir === "/home/user/.fx-two/ultrathink-runtime";
+			id === "fx" && manifestDir === "/home/user/.fx-two/ultrathink-runtime" ? "installed" : "none";
 		expect(planOf(descriptor, { exists, installed }).configRoot).toBe("/home/user/.fx-two");
 		expect(planOf(descriptor, { exists }).configRoot).toBe("/home/user/.fx-one");
+	});
+
+	test("an unreadable manifest never takes the place of a readable install, but wins over no install", () => {
+		const exists = () => true;
+		const probe = (two: "installed" | "none") => (manifestDir: string) =>
+			manifestDir.startsWith("/home/user/.fx-two/") ? two : "unreadable";
+		expect(planOf(descriptor, { exists, installed: probe("installed") }).configRoot).toBe(
+			"/home/user/.fx-two",
+		);
+		expect(planOf(descriptor, { exists, installed: probe("none") }).configRoot).toBe(
+			"/home/user/.fx-one",
+		);
 	});
 
 	test("a workspace-relative default is never a global root", () => {

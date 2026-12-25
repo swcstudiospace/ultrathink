@@ -2436,7 +2436,7 @@ describe("headless planner: calls queued for a plan slot", () => {
 });
 
 describe("headless planner: a backend that skips admission", () => {
-	test("an answer given without beforeSend is refused and stays charged", async () => {
+	test("an answer given without beforeSend is refused, stays charged and counts against the breaker", async () => {
 		const script = scriptedModel();
 		const calls: PlannerCall[] = [];
 		let sent = 0;
@@ -2448,13 +2448,18 @@ describe("headless planner: a backend that skips admission", () => {
 				return script(system, user);
 			},
 		};
-		const h = setup({}, { completer: undefined, planBackend, onCall: (call) => calls.push(call) });
+		const breaker = createCircuitBreaker(COUNT_BREAKER);
+		const h = setup(
+			{},
+			{ completer: undefined, planBackend, breaker, onCall: (call) => calls.push(call) },
+		);
 		const sessionId = randomUUID();
 		expect(await h.planner.start({ prompt: PROMPT, sessionId })).toEqual({
 			ok: true,
-			data: { sessionId, status: "failed", error: "engine_error" },
+			data: { sessionId, status: "failed", error: "upstream" },
 		});
-		expect(calls.map((call) => call.outcome)).toEqual(calls.map(() => "engine_error"));
+		expect(calls.map((call) => call.outcome)).toEqual(calls.map(() => "upstream"));
+		expect(breaker.state()).toBe("open");
 		const ledger = createLedger(h.store, { runTokenCeiling: 1, dailyTokenCeiling: 1 });
 		expect(sent).toBeGreaterThan(0);
 		expect(ledger.spentForRun(String(jobFile(h.stateDir, sessionId).runId))).toBeGreaterThan(0);
