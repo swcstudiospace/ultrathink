@@ -63,6 +63,11 @@ describe("call shapes", () => {
 		expect(isPureDelegatingSource(withBody(plain))).toBe(false);
 	});
 
+	test("a slash after x++ divides, so it hides no tag behind it", () => {
+		const text = "const a = /`/.source; const b = x++ / backend/*c*/`` / 1;";
+		expect(callsAnywhere(text)).toBe(true);
+	});
+
 	test("dividing an object by a template is no call", () => {
 		expect(callsAnywhere("{ a: 1 } / `x`")).toBe(false);
 	});

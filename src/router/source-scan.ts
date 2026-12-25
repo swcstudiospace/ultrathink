@@ -90,6 +90,10 @@ function hasTaggedTemplate(text: string, skipRegex: boolean): boolean {
 			word = "";
 			callable = true;
 			value = true;
+		} else if ((char === "+" || char === "-") && text[at + 1] === char) {
+			// `x++` is still a value and `++x` still waits for one: a slash reads as before.
+			at += 1;
+			callable = false;
 		} else if (!/\s/.test(char)) {
 			const depth = holes.at(-1);
 			if (depth !== undefined && char === "{") holes[holes.length - 1] = depth + 1;

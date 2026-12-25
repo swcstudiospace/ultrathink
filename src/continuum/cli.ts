@@ -301,9 +301,18 @@ function show(deps: CliDeps, at: Target): void {
 	}
 	deps.out("");
 	deps.out("Checks:");
-	// `gh pr checks` exits non-zero while anything is failing or pending.
-	const checks = deps.run(["gh", "pr", "checks", String(at.pr), "-R", at.repo], {});
-	for (const line of checks.stdout.trim().split("\n")) deps.out(`  ${plain(line)}`);
+	// `gh pr checks` exits non-zero while anything is failing or pending. JSON keeps a
+	// check name with a newline in it from passing for two checks.
+	const checks = deps.run(
+		["gh", "pr", "checks", String(at.pr), "-R", at.repo, "--json", "bucket,name,link"],
+		{},
+	);
+	if (checks.stdout.trim() === "") deps.out(`  ${oneLine(checks.stderr.trim())}`);
+	else {
+		for (const check of JSON.parse(checks.stdout) as Record<"bucket" | "name" | "link", string>[]) {
+			deps.out(`  ${oneLine(check.bucket)}\t${oneLine(check.name)}\t${oneLine(check.link)}`);
+		}
+	}
 	deps.out("");
 	deps.out("Rules:");
 	for (const rule of WAVE_RULES) deps.out(`- ${rule}`);

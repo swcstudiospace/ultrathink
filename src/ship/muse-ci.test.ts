@@ -921,7 +921,7 @@ describe("runMuseCiReview review continuum and waves", () => {
 			}),
 		);
 		expect(out.out.status).toBe("blocked");
-		expect(out.labels).toEqual([]);
+		expect(out.labels).toEqual([{ add: [], remove: ["wave:muse", "wave:duet", "wave:owner"] }]);
 	});
 
 	test("a waiver posted while a surface holds the PR does not count", async () => {
@@ -952,7 +952,7 @@ describe("runMuseCiReview review continuum and waves", () => {
 		});
 		const out = await runWaves(h, { run });
 		expect(out.body).not.toContain("wave-1");
-		expect(out.labels).toEqual([]);
+		expect(out.labels).toEqual([{ add: [], remove: ["wave:muse", "wave:duet", "wave:owner"] }]);
 	});
 
 	test("a muse:no-fix PR gets no work order in place of a wave", async () => {

@@ -34,6 +34,10 @@ function pullRequest(permission = "admin", fork = false, deleteError = "") {
 	const run: Run = (argv, opts) => {
 		const path = argv.find((arg) => arg.startsWith("repos/")) ?? "";
 		if (argv.includes("isCrossRepository")) return ok(`${fork}\n`);
+		if (argv[2] === "checks") {
+			const checks = [{ bucket: "fail", name: "lint\npass\tforged", link: "u" }];
+			return { exitCode: 1, stdout: JSON.stringify(checks), stderr: "" };
+		}
 		if (argv[1] === "api" && argv[2] === "user") return ok("owner\n");
 		if (path.endsWith("/permission")) {
 			lookups++;
@@ -90,6 +94,11 @@ describe("ultrathink-wave", () => {
 		expect(lines.join("\n")).toContain("a[2Jb forged");
 		expect(lines.join("\n")).not.toContain("\u001b");
 		expect(plain("a\u202eb\u2028c\u2066d")).toBe("abcd");
+	});
+
+	test("a check name cannot pass for a second check", () => {
+		const shown = pullRequest().cli("show", "o/r", "7");
+		expect(shown.text).toContain("  fail\tlint pass forged\tu");
 	});
 
 	test("shows the trace and the rules", () => {

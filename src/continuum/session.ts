@@ -193,11 +193,9 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 		},
 		labels() {
 			const current = openWave(continuum)?.assignee;
-			const waved =
-				(continuum.tried?.length ?? 0) > 0 || continuum.entries.some((entry) => entry.assignee);
-			// Once a PR has been waved, clear every other wave label: the CLI moves labels
-			// ahead of the driver, so one can name a wave this log never opened.
-			const others: WaveAssignee[] = waved ? ["muse", "duet", "owner"] : [];
+			// Surfaces find work by label, so every label but the open wave's goes: the CLI
+			// moves labels ahead of the driver, and anyone who can label a PR can add one.
+			const others: WaveAssignee[] = ["muse", "duet", "owner"];
 			return {
 				add: current ? [`${WAVE_LABEL_PREFIX}${current}`] : [],
 				remove: others
