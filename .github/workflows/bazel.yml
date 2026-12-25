@@ -1,0 +1,50 @@
+name: Bazel
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bazel:
+    name: Build and test with Bazel
+    # Like every workflow here, fork PRs do not run: the tests execute PR code
+    # with network access. Their changes get Bazel CI on the push to main.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bazel
+        uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+        with:
+          bazelisk-cache: true
+          repository-cache: true
+          # Pull request code runs in this job: restore caches, never save them.
+          cache-save: ${{ github.event_name != 'pull_request' }}
+
+      # Fails on a missing or stale MODULE.bazel.lock without rewriting it.
+      - name: Check the module lockfile
+        run: |
+          bazel mod deps --lockfile_mode=error || {
+            echo "::error file=MODULE.bazel.lock::Run 'bazel mod deps --lockfile_mode=update' locally and commit MODULE.bazel.lock."
+            exit 1
+          }
+
+      - name: Build
+        run: bazel build //... --config=ci
+
+      - name: Test
+        run: bazel test //... --config=ci
