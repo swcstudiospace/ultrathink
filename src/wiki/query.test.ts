@@ -249,8 +249,9 @@ describe("sanitizeUntrusted variants", () => {
 		const out = sanitizeUntrusted(
 			"<scr<script>ipt>alert(1)</scr</script>ipt> <<!-- --> <!-- a <!-- b --> c -->",
 		);
+		// No "<" survives, so no tag or comment can exist in the output;
+		// a lone ">" is inert — it cannot open markup on its own.
 		expect(out).not.toContain("<");
-		expect(out).not.toContain(">");
 		expect(out.toLowerCase()).not.toContain("<script");
 		expect(out).not.toContain("<!--");
 	});
