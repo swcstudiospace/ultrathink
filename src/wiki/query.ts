@@ -505,7 +505,7 @@ export function scorePage(page: WikiPageData, terms: readonly string[]): number 
  * is weighted down; a term rare in the corpus is what makes a match a
  * match. `strong` marks a module-path or covered-file hit.
  */
-export function termWeights(
+function termWeights(
 	pages: readonly WikiPageData[],
 	terms: readonly string[],
 ): Map<string, number> {
@@ -522,7 +522,7 @@ export function termWeights(
 	return weights;
 }
 
-export function scorePageWeighted(
+function scorePageWeighted(
 	page: WikiPageData,
 	terms: readonly string[],
 	weights: Map<string, number>,

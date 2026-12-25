@@ -29,14 +29,14 @@ export function isSafeComponent(value: unknown): value is string {
 		!value.includes("..")
 	);
 }
-export const ORG = "swcstudiospace";
-export const FRESHNESS_BUDGET_DAYS = 7;
+const ORG = "swcstudiospace";
+const FRESHNESS_BUDGET_DAYS = 7;
 const CACHE_TTL_MS = 60 * 60_000;
 /** Small future derivedAt (writer clock ahead of reader) is clamped to fresh, not rejected. */
 const CLOCK_SKEW_MS = 5 * 60_000;
 
 /** Texas checkout directory names that differ from the GitHub repo name. */
-export const CHECKOUT_DIRS: Record<string, string> = {
+const CHECKOUT_DIRS: Record<string, string> = {
 	ultrathink: "claude-ultrathink",
 	realm: "agent-realm",
 	substrate: "agent-substrate",
@@ -44,7 +44,7 @@ export const CHECKOUT_DIRS: Record<string, string> = {
 
 export type CoverageVerdict = "citable" | "stale" | "no-wiki" | "unknown";
 
-export interface CoverageRow {
+interface CoverageRow {
 	repo: string;
 	visibility: string;
 	archived: boolean;
@@ -78,7 +78,7 @@ export function verdictFor(
 	return behindMs <= FRESHNESS_BUDGET_DAYS * DAY_MS ? "citable" : "stale";
 }
 
-export function checkoutDirFor(repo: string, reposRoot: string): string | null {
+function checkoutDirFor(repo: string, reposRoot: string): string | null {
 	if (!isSafeComponent(repo)) return null;
 	const dir = CHECKOUT_DIRS[repo] ?? repo;
 	if (!isSafeComponent(dir)) return null;
@@ -152,11 +152,11 @@ function gh(args: string[], input?: string): Promise<string> {
 		child.stdin?.end(input);
 	});
 }
-export function isValidCursor(value: unknown): value is string {
+function isValidCursor(value: unknown): value is string {
 	return typeof value === "string" && /^[A-Za-z0-9+/=_-]+$/.test(value) && value.length <= 4096;
 }
 
-export async function fetchCoverageRows(reposRoot: string): Promise<CoverageRow[]> {
+async function fetchCoverageRows(reposRoot: string): Promise<CoverageRow[]> {
 	const rows: CoverageRow[] = [];
 	let cursor: string | null = null;
 	for (;;) {
