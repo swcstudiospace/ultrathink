@@ -651,6 +651,8 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 			return text;
 		} catch (error) {
 			release = releaseFor(failureCode(error));
+			// A backend that skipped admission and then failed still counts against the upstream.
+			if (!admitted && release === "failure") slot = opts.breaker?.tryAcquire();
 			throw error;
 		} finally {
 			if (slot?.ok) slot.release(release);
@@ -802,7 +804,9 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 				const report = readReport(error);
 				job.report = report;
 				emit(failure, cut, report?.attempts);
-				if (!dispatched) {
+				const aborted = code === undefined ? isAbortError(error) : code === "aborted";
+				// Without admission only a refusal or an abort proves nothing was sent; any other failure stays charged.
+				if (!dispatched && (aborted || error instanceof BreakerRefusal)) {
 					// A refusal spends no tokens: releasing it in full keeps an outage from eating the daily ceiling.
 					try {
 						ledger.settle(reservationId, 0);
@@ -818,7 +822,6 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 						// reason: the reservation keeps counting, which only errs on the safe side.
 					}
 				}
-				const aborted = code === undefined ? isAbortError(error) : code === "aborted";
 				if (error instanceof BreakerRefusal) job.refusal ??= { retryAfterMs: error.retryAfterMs };
 				else if (!aborted) job.firstError ??= code ?? "engine_error";
 				if (!aborted && code === undefined)

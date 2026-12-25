@@ -227,7 +227,8 @@ function holdsInstall(manifestDir: string, runtime: string): boolean {
 		text = readFileSync(file, "utf8");
 	} catch (error) {
 		// An unreadable manifest may be a real install: choose its root, so that loading it reports the error.
-		return !isMissing(error);
+		// A link loop is no install either: like a stray file, it must not win over a real one.
+		return !isMissing(error) && (error as NodeJS.ErrnoException).code !== "ELOOP";
 	}
 	try {
 		return parseManifest(text, file).runtime === runtime;

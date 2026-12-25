@@ -353,6 +353,23 @@ describe("a stray manifest directory", () => {
 	});
 });
 
+describe("a manifest directory that cannot hold a manifest", () => {
+	test("a file or a link loop in an earlier root does not win over the existing install", async () => {
+		const [base] = REGISTRY;
+		const runtimes = [{ ...base!, configRoot: { env: [], defaults: ["~/.first", "~/.second"] } }];
+		mkdirSync(join(home, ".second"));
+		await install({ runtimes });
+		mkdirSync(join(home, ".first"));
+		const stray = join(home, ".first/ultrathink-runtime");
+
+		put(stray, "not a directory\n");
+		expect((await install({ runtimes }))[0]?.configRoot).toBe(join(home, ".second"));
+		rmSync(stray);
+		symlinkSync(stray, stray);
+		expect((await install({ runtimes }))[0]?.configRoot).toBe(join(home, ".second"));
+	});
+});
+
 describe("an unreadable manifest", () => {
 	test.skipIf(process.getuid?.() === 0)(
 		"its root is still chosen, so the install fails there instead of writing a second copy",

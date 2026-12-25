@@ -2461,6 +2461,25 @@ describe("headless planner: a backend that skips admission", () => {
 	});
 });
 
+describe("headless planner: a backend that skips admission and fails", () => {
+	test("the failure stays charged and counts against the breaker", async () => {
+		const planBackend: PlanBackend = {
+			label: "plan:claude-haiku-5-5",
+			ready: () => ({ ok: true }),
+			complete: async () => {
+				throw new PlanCompleterError("upstream", "unavailable");
+			},
+		};
+		const breaker = createCircuitBreaker(COUNT_BREAKER);
+		const h = setup({}, { completer: undefined, planBackend, breaker });
+		const sessionId = randomUUID();
+		await h.planner.start({ prompt: PROMPT, sessionId });
+		const ledger = createLedger(h.store, { runTokenCeiling: 1, dailyTokenCeiling: 1 });
+		expect(ledger.spentForRun(String(jobFile(h.stateDir, sessionId).runId))).toBeGreaterThan(0);
+		expect(breaker.state()).toBe("open");
+	});
+});
+
 describe("headless planner: cancel, queue and drain", () => {
 	const owner: Admission = { principal: "owner", class: "owner" };
 	const connector = (principal: string): Admission => ({ principal, class: "connector" });
