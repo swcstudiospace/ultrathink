@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Token-opt plugin: with omp's rtk extension installed in the user's own omp directory, a plain `rtk ...` bash command (no chaining, redirection or shell expansion) is no longer blocked and goes to omp's approval flow. Without that extension it stays blocked, and a project's own copy of the extension does not count.
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
 - `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.
 - The Muse Review workflow runs a pinned reviewer commit rather than the default branch's driver.

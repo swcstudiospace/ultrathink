@@ -2,6 +2,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { setGraphifyBinForTests } from "./graph.ts";
+import { createTokenOpt } from "./core.ts";
+import { createOmpHost, ompCoreDeps, readLaunchEnv } from "./host/omp.ts";
 import {
 	cleanups,
 	drainCleanups,
@@ -9,6 +11,7 @@ import {
 	mount,
 	statusOf,
 	tempDir,
+	useEnv,
 	useHome,
 	type TextOut,
 } from "./index-test-helpers.ts";
@@ -584,4 +587,110 @@ describe("tokenOpt failure paths and bounded memory", () => {
 			"token-opt: repeated grep result omitted (250 chars)",
 		);
 	});
+});
+
+describe("rtk-prefixed commands and the omp rtk extension", () => {
+	const install = (...dir: string[]) => {
+		mkdirSync(join(...dir, "extensions"), { recursive: true });
+		writeFileSync(join(...dir, "extensions", "rtk.ts"), "export {};\n");
+	};
+	const call = (cwd: string, command: string, toolName = "bash") =>
+		mount((pi) =>
+			// The scratch HOME stands in for the one omp was started with.
+			createTokenOpt(createOmpHost(pi), ompCoreDeps({ HOME: process.env.HOME ?? "" }, [])),
+		).handlers.get("tool_call")?.({ toolName, cwd, input: { command } });
+
+	test("blocked without the extension, left to omp's approval once the user installs it", async () => {
+		const home = useHome();
+		const cwd = tempDir("token-opt-proj-");
+		expect(await call(cwd, "rtk git status")).toMatchObject({ block: true });
+		install(home, ".omp", "agent");
+		expect(await call(cwd, "rtk git status")).toBeUndefined();
+		expect(await call(cwd, 'rtk git commit -m "a; b"')).toBeUndefined();
+	});
+
+	test("the extension does not unblock compound, redirected or disguised commands, or other tools", async () => {
+		const home = useHome();
+		install(home, ".omp", "agent");
+		const cwd = tempDir("token-opt-proj-");
+		for (const command of [
+			"rtk git status && rm -rf x",
+			"rtk ls; id",
+			"rtk ls | sh",
+			"rtk ls > out",
+			"rtk ls $(id)",
+			"rtk ls\nid",
+			"rtk FOO=bar git status",
+			"'rtk' git status",
+			'rtk git commit -m "$(id)"',
+			'rtk git commit -m "`id`"',
+		])
+			expect(await call(cwd, command)).toMatchObject({ block: true });
+		expect(await call(cwd, "rtk git status", "shell")).toMatchObject({ block: true });
+	});
+
+	test("an extension shipped by the project checkout does not count", async () => {
+		useHome();
+		const cwd = tempDir("token-opt-proj-");
+		install(cwd, ".omp");
+		install(cwd, ".omp", "agent");
+		expect(await call(cwd, "rtk git status")).toMatchObject({ block: true });
+	});
+
+	const installed = (launch: Record<string, string> | null, argv: string[] = []) =>
+		ompCoreDeps(launch, argv).rtkExtensionInstalled?.();
+
+	test("HOME and directory overrides are the launch ones, whatever process.env says later", () => {
+		const home = useHome();
+		const elsewhere = tempDir("token-opt-elsewhere-");
+		install(home, ".omp", "agent");
+		// As a project `.env` would set them after launch.
+		useEnv("HOME", elsewhere);
+		useEnv("PI_CONFIG_DIR", ".other");
+		useEnv("PI_CODING_AGENT_DIR", elsewhere);
+		expect(installed({ HOME: home })).toBe(true);
+		expect(installed({ HOME: elsewhere })).toBe(false);
+		expect(installed(null)).toBe(false);
+
+		expect(installed({ HOME: home, PI_CODING_AGENT_DIR: elsewhere })).toBe(false);
+		install(elsewhere);
+		expect(installed({ HOME: elsewhere, PI_CODING_AGENT_DIR: elsewhere })).toBe(true);
+
+		// omp joins PI_CONFIG_DIR under home even when it is absolute, so detection does too.
+		install(elsewhere, "abs", "agent");
+		expect(installed({ HOME: elsewhere, PI_CONFIG_DIR: "/abs" })).toBe(true);
+	});
+
+	test("the profile is the launch flag or environment, and reads only its own extensions", () => {
+		const home = useHome();
+		install(home, ".omp", "profiles", "work", "agent");
+		useEnv("OMP_PROFILE", "work");
+		expect(installed({ HOME: home })).toBe(false);
+		expect(installed({ HOME: home, OMP_PROFILE: "work" })).toBe(true);
+		expect(installed({ HOME: home, PI_PROFILE: "work" })).toBe(true);
+		expect(installed({ HOME: home }, ["--profile", "work"])).toBe(true);
+		expect(installed({ HOME: home, OMP_PROFILE: "work" }, ["--profile=other"])).toBe(false);
+		expect(installed({ HOME: home }, ["--", "--profile=work"])).toBe(false);
+
+		install(home, ".omp", "agent");
+		expect(installed({ HOME: home, OMP_PROFILE: "other" })).toBe(false);
+		expect(installed({ HOME: home, OMP_PROFILE: "../work" })).toBe(false);
+	});
+
+	test.skipIf(process.platform === "win32")(
+		"without procfs the launch environment comes from ps, apart from the arguments",
+		() => {
+			const script = `
+				import { readLaunchEnv } from ${JSON.stringify(join(import.meta.dir, "host", "omp.ts"))};
+				process.env.PI_CONFIG_DIR = "injected-later";
+				console.log(JSON.stringify(readLaunchEnv("/nonexistent")));
+			`;
+			const env = { HOME: "/home/a b", PI_CODING_AGENT_DIR: "/custom/agent" };
+			const child = Bun.spawnSync([process.execPath, "-e", script, "OMP_PROFILE=argument"], {
+				env,
+			});
+			expect(JSON.parse(child.stdout.toString())).toEqual(env);
+			expect(readLaunchEnv()?.PATH).toBeDefined();
+		},
+	);
 });
