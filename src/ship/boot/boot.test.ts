@@ -1238,7 +1238,7 @@ describe("offline assembly proof: all three legs", () => {
 			expect((caught as Error).message).toMatch(/no spawn seam supplied/);
 			const names = stageNames(caught);
 			expect(names).toContain("spawn");
-			expect(names[names.length - 1]).toBe("spawn");
+			expect(names?.at(-1)).toBe("spawn");
 		}
 		// F-29: supplied-but-non-function (incl. falsy) spawn is a type failure.
 		for (const badSpawn of [0, false, "", "x"] as const) {

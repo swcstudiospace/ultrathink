@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import * as fs from "node:fs";
 import {
+	existsSync,
 	mkdtempSync,
 	mkdirSync,
 	readFileSync,
 	realpathSync,
 	rmSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { EmbedNetworkError } from "./embed.ts";
 import type { EmbedClient } from "./embed.ts";
 import {
@@ -166,6 +169,18 @@ describe("chunkDocsFile", () => {
 });
 
 describe("repoRealpathSync (F-19: backslash filenames)", () => {
+	test("`..` follows the filesystem, not the spelling", () => {
+		const base = realpathSync(mkdtempSync(join(tmpdir(), "kb-realpath-dots-")));
+		mkdirSync(join(base, "deep", "dir"), { recursive: true });
+		writeFileSync(join(base, "real.ts"), "x");
+		writeFileSync(join(base, "deep", "real.ts"), "y");
+		symlinkSync(join("deep", "dir"), join(base, "alias"));
+		expect(repoRealpathSync(`${base}/deep/../real.ts`)).toBe(join(base, "real.ts"));
+		expect(repoRealpathSync(`${base}/alias/../real.ts`)).toBe(join(base, "deep", "real.ts"));
+		expect(() => repoRealpathSync(`${base}/missing/../real.ts`)).toThrow(/ENOENT/);
+		expect(() => repoRealpathSync(`${base}/real.ts/../deep`)).toThrow(/ENOTDIR/);
+	});
+
 	test("resolves files, dirs, and symlinks whose names contain backslashes", () => {
 		if (sep !== "/") return;
 		const root = mkdtempSync(join(tmpdir(), "code-index-"));
@@ -235,7 +250,10 @@ describe("walkRepoSource", () => {
 			symlinkSync(join(root, "src", "real", "file.ts"), join(root, "src", "real", "link.ts"));
 			// "aaa-alias" sorts before "src", so the alias is walked first.
 			symlinkSync(join(root, "src", "real"), join(root, "aaa-alias"));
-			expect(walkRepoSource(root).map((f) => f.path)).toEqual(["src/real/file.ts", "src/real/link.ts"]);
+			expect(walkRepoSource(root).map((f) => f.path)).toEqual([
+				"src/real/file.ts",
+				"src/real/link.ts",
+			]);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -587,5 +605,218 @@ describe("buildUnifiedIndex", () => {
 			reusedChunks: 0,
 			embeddedChunks: 7,
 		});
+	});
+});
+
+describe("buildUnifiedIndex lock recovery", () => {
+	function indexPaths(): { root: string; dbPath: string; lockPath: string } {
+		const root = fixtureRoot();
+		const dbPath = join(root, ".ultrathink", "kb", "index.db");
+		mkdirSync(dirname(dbPath), { recursive: true });
+		return { root, dbPath, lockPath: `${dbPath}.lock` };
+	}
+
+	async function build(root: string, dbPath: string): Promise<number> {
+		const result = await buildUnifiedIndex({ repoRoot: root, dbPath, embed: fakeEmbed() });
+		return result.chunkCount;
+	}
+
+	function age(path: string): void {
+		const old = new Date(Date.now() - 24 * 60 * 60 * 1000);
+		utimesSync(path, old, old);
+	}
+
+	test.each([
+		["a process that is gone", "pid=999999999 startedAt=2026-12-06T17:17:55.493Z\n", false],
+		["a pid now used by another process", `pid=${process.pid} startedAt=x start=proc:1\n`, false],
+		["a pre-change build whose pid was reused long ago", `pid=${process.ppid} startedAt=x\n`, true],
+		["a planted note naming pid 1", "pid=1 startedAt=x\n", false],
+		["a holder that died before naming itself", "", true],
+	])("replaces a lock left by %s", async (_case, content, old) => {
+		const { root, dbPath, lockPath } = indexPaths();
+		writeFileSync(lockPath, content);
+		if (old) age(lockPath);
+		expect(await build(root, dbPath)).toBeGreaterThan(0);
+		expect(existsSync(lockPath)).toBe(false);
+	});
+
+	// A build from before this change holds the index by this file alone.
+	test.each([
+		["names a running process", `pid=${process.ppid} startedAt=2026-12-06T00:00:00.000Z\n`],
+		["has not named itself yet", ""],
+	])("honours a fresh lock from a pre-change build that %s", async (_case, content) => {
+		const { root, dbPath, lockPath } = indexPaths();
+		writeFileSync(lockPath, content);
+		await expect(build(root, dbPath)).rejects.toMatchObject({ name: "CodeIndexLockError" });
+		expect(readFileSync(lockPath, "utf8")).toBe(content);
+	});
+
+	test("moves a symlink planted as the lock aside without touching its target", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		const target = join(root, "untouched.txt");
+		writeFileSync(target, "keep me");
+		symlinkSync(target, lockPath);
+		expect(await build(root, dbPath)).toBeGreaterThan(0);
+		expect(readFileSync(target, "utf8")).toBe("keep me");
+	});
+
+	test("recovers when a directory or a file is planted on the lock paths", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		mkdirSync(lockPath);
+		writeFileSync(`${lockPath}.guard`, "planted");
+		expect(await build(root, dbPath)).toBeGreaterThan(0);
+		expect(existsSync(lockPath)).toBe(false);
+	});
+
+	test("does not read through a lock swapped for a symlink after its type check", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		const target = join(root, "private.txt");
+		writeFileSync(target, "not-for-logs");
+		symlinkSync(target, lockPath);
+		// The check sees a regular file, as it would just before the swap.
+		const real = fs.lstatSync;
+		const lstat = spyOn(fs, "lstatSync").mockImplementation(((path: string, options?: never) =>
+			real(path === lockPath ? target : path, options)) as typeof fs.lstatSync);
+		try {
+			const failure = await build(root, dbPath).catch((error: unknown) => String(error));
+			expect(failure).toContain("already in progress");
+			expect(failure).not.toContain("not-for-logs");
+			// Proves the stand-in was used, so the swap really got past the check.
+			expect(lstat).toHaveBeenCalledWith(lockPath);
+		} finally {
+			lstat.mockRestore();
+		}
+	});
+
+	test("replaces a lock dated far in the future", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		writeFileSync(lockPath, `pid=${process.ppid} startedAt=x\n`);
+		const future = new Date(Date.now() + 24 * 60 * 60 * 1000);
+		utimesSync(lockPath, future, future);
+		expect(await build(root, dbPath)).toBeGreaterThan(0);
+	});
+
+	test("keeps control characters from a planted note out of its error", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		writeFileSync(lockPath, `pid=${process.ppid} \u001b]52;c;eA==\u0007\n`);
+		const failure = await build(root, dbPath).catch((error: unknown) => String(error));
+		expect(failure).toContain(`pid=${process.ppid} ]52`);
+		expect(failure).not.toContain("\u001b");
+		expect(failure).not.toContain("\u0007");
+	});
+
+	test("leaves no lock behind when its note cannot be written", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		const real = fs.writeFileSync;
+		const write = spyOn(fs, "writeFileSync").mockImplementation(((
+			path: never,
+			...rest: never[]
+		) => {
+			if (typeof path === "number") throw new Error("disk full");
+			return real(path, ...(rest as [never]));
+		}) as typeof fs.writeFileSync);
+		try {
+			await expect(build(root, dbPath)).rejects.toThrow("disk full");
+		} finally {
+			write.mockRestore();
+		}
+		expect(existsSync(lockPath)).toBe(false);
+	});
+
+	test("keeps a directory swapped in where an abandoned lock was judged", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		const target = join(root, "stale-note");
+		writeFileSync(target, "");
+		age(target);
+		mkdirSync(lockPath);
+		writeFileSync(join(lockPath, "kept"), "keep me");
+		// The checks see an old regular file, as they would just before the swap.
+		const real = fs.lstatSync;
+		const lstat = spyOn(fs, "lstatSync").mockImplementation(((path: string, options?: never) =>
+			real(path === lockPath ? target : path, options)) as typeof fs.lstatSync);
+		try {
+			await expect(build(root, dbPath)).rejects.toMatchObject({ name: "CodeIndexLockError" });
+		} finally {
+			lstat.mockRestore();
+		}
+		expect(readFileSync(join(lockPath, "kept"), "utf8")).toBe("keep me");
+	});
+
+	test("does not replace the index once its lock was taken over", async () => {
+		const { root } = indexPaths();
+		// Outside the tree being indexed: a walked file must not change mid-build.
+		const dbPath = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
+		const lockPath = `${dbPath}.lock`;
+		await build(root, dbPath);
+		const before = readFileSync(dbPath);
+		writeFileSync(join(root, "src", "util.ts"), "export const gamma = 99;\n");
+		const inner = fakeEmbed();
+		const embed: EmbedClient = {
+			...inner,
+			embedBatch: async (texts) => {
+				writeFileSync(lockPath, "someone else\n");
+				return inner.embedBatch(texts);
+			},
+		};
+		await expect(buildUnifiedIndex({ repoRoot: root, dbPath, embed })).rejects.toThrow(
+			"was taken during the build",
+		);
+		expect(readFileSync(dbPath).equals(before)).toBe(true);
+		expect(readFileSync(lockPath, "utf8")).toBe("someone else\n");
+	});
+
+	test("refuses a second build in this process while the first is running", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		const gate = Promise.withResolvers<void>();
+		const entered = Promise.withResolvers<void>();
+		const inner = fakeEmbed();
+		const slow: EmbedClient = {
+			...inner,
+			embedBatch: async (texts) => {
+				entered.resolve();
+				await gate.promise;
+				return inner.embedBatch(texts);
+			},
+		};
+		const first = buildUnifiedIndex({ repoRoot: root, dbPath, embed: slow });
+		await entered.promise;
+		// However old the file, a verified live holder keeps it.
+		age(lockPath);
+		// Callers such as the daemon tell a held lock apart by this name.
+		await expect(build(root, dbPath)).rejects.toMatchObject({ name: "CodeIndexLockError" });
+		expect(readFileSync(lockPath, "utf8")).toContain(`pid=${process.pid} `);
+		gate.resolve();
+		expect((await first).chunkCount).toBeGreaterThan(0);
+		expect(existsSync(lockPath)).toBe(false);
+	});
+
+	test("blocks while another process is building and recovers once it is killed", async () => {
+		const { root, dbPath, lockPath } = indexPaths();
+		const script = `
+			const { buildUnifiedIndex } = await import(process.argv[1]);
+			const embed = {
+				model: "mini-1",
+				embedBatch: () => {
+					process.stdout.write("held");
+					return new Promise(() => {});
+				},
+			};
+			setInterval(() => {}, 1000);
+			await buildUnifiedIndex({ repoRoot: process.argv[2], dbPath: process.argv[3], embed });
+		`;
+		const module = join(import.meta.dir, "code-index.ts");
+		const holder = Bun.spawn([process.execPath, "-e", script, module, root, dbPath], {
+			stdout: "pipe",
+		});
+		try {
+			await holder.stdout.getReader().read();
+			await expect(build(root, dbPath)).rejects.toThrow(`pid=${holder.pid}`);
+		} finally {
+			holder.kill("SIGKILL");
+			await holder.exited;
+		}
+		expect(existsSync(lockPath)).toBe(true);
+		expect(await build(root, dbPath)).toBeGreaterThan(0);
+		expect(existsSync(lockPath)).toBe(false);
 	});
 });

@@ -142,6 +142,12 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 	),
 	killZero(
 		"plugin",
+		"ULTRATHINK_PLANE",
+		"Set to 0 to send no Plane request in this process, even with plane.workspace set.",
+		"trims",
+	),
+	killZero(
+		"plugin",
 		"ULTRATHINK_TEACH",
 		"Set to 0 to turn Teachable Moments off for this process (no capture, recall or promote).",
 	),
@@ -303,6 +309,16 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"string",
 		"RAGFLOW_API_KEY",
 		"RAGFlow API key, used when no ragflow key is stored. The stored key wins.",
+		{ secret: true },
+	),
+
+	// Plane: src/plane/settings.ts.
+	row(
+		"plugin",
+		"plane",
+		"string",
+		"PLANE_API_KEY",
+		"Plane API key, used when no plane key is stored. The stored key wins.",
 		{ secret: true },
 	),
 
@@ -1207,6 +1223,13 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"string",
 		"ULTRATHINK_CI_UPLIFT",
 		"Set to on to prepend the Ultrathink CI uplift prefix to review/fix prompts (no tracker writes from CI).",
+	),
+	row(
+		"service",
+		"review-app",
+		"string",
+		"ULTRATHINK_WIKI_CONTEXT",
+		"Set to on to give the CI reviewer the openwiki pages covering the pull request's files.",
 	),
 ];
 

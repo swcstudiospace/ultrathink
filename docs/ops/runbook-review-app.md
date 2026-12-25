@@ -208,6 +208,12 @@ broker-down and GitHub-5xx legs requeue retryable, publish nothing,
 write no review JSON). The queue drains after reset without operator
 replay; confirm `jobsQueued` falls and new check runs publish.
 
+A requeued ingestion or dispatch job is held (`review_jobs.held_until`)
+for 1, 2, 4 and 8 minutes, or longer (up to an hour) when GitHub sends a
+retry hint, before the next claim, and the fifth failed attempt ends `needs_human`.
+A requeued merge job is not held: the next merge tick checks it again,
+up to 240 attempts. Each of the three stages counts attempts separately.
+
 ## 6. Alert table
 
 | Alert / symptom | Likely cause | First check | Action |
@@ -215,6 +221,7 @@ replay; confirm `jobsQueued` falls and new check runs publish.
 | `/healthz` 503 or connection refused | Service down, sqlite `quickCheck` failing, bad env | `systemctl status ultrathink-review`; `journalctl -u ultrathink-review -n 50 --no-pager` | Fix env per error (names the variable), `daemon-reload`, restart; start-limit (5 in 60 s) means fix first, not restart-loop |
 | `webhook signature mismatch` burst | Secret rotated on one side only, or forged traffic | Compare rotation step (section 2); nginx source IPs vs hook ranges | Finish the secret cutover and redeliver (section 4); forged traffic stays 401 by design |
 | `installation token mint failed (401/403)` | Key rotated/deleted early, installation suspended, App id mismatch | `/healthz registered`, installation status page | Restore old key path (dual-key window, section 2) or unsuspend (section 3) |
+| `dispatch.lease_lost` event | The head was superseded, or the lease was taken over, mid-review | The job's `job_events` | None for a superseded head; the newer job reviews it |
 | `jobsQueued` grows, `published: 0, requeued: N` | Broker down / GitHub 5xx / quota rest | Worker journal; `dispatch.retryable` event details (status code in detail) | Wait out transient 5xx; quota rest degrades closed (section 5); do not force-publish |
 | `sandbox-violation` / witness `could not run` / exit 137 | Bubblewrap denied, worker OOM (1 G cap) | `ultrathink-review-worker.service` journal; `systemd-cgtop` | Host/user-namespace or memory fix; witnesses stay unproven, never proven, by construction |
 | nginx 429 on `/github/webhook` | `limit_req` 120r/m per peer bursting (bulk redelivery) | nginx error log | Pace redeliveries; prefer the reconciler for bulk gaps |

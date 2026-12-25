@@ -33,6 +33,7 @@ Read by the hooks, `bin/ultrathink` and the other plugin commands, on every host
 | `ULTRATHINK_TRACK` | — | no | bool01 (disabled by 0) | — | Set to 0 so the planner creates no tracker rows in this process. |
 | `ULTRATHINK_SHIP` | — | no | bool01 (disabled by 0) | — | Set to 0 for no ship instruction in the plan and no ship nudge, even with ship.enabled. |
 | `ULTRATHINK_RAGFLOW` | — | no | bool01 (disabled by 0) | — | Set to 0 to send no RAGFlow request in this process; whitespace around the 0 is trimmed. |
+| `ULTRATHINK_PLANE` | — | no | bool01 (disabled by 0) | — | Set to 0 to send no Plane request in this process, even with plane.workspace set. |
 | `ULTRATHINK_TEACH` | — | no | bool01 (disabled by 0) | — | Set to 0 to turn Teachable Moments off for this process (no capture, recall or promote). |
 | `ULTRATHINK_GATEWAY` | — | no | bool01 (disabled by 0) | — | Set to 0 to force Hindsight, RAGFlow and the Substrate brief back to their direct backends. |
 | `ULTRATHINK_PSTACK` | — | no | bool01 (disabled by 0) | — | Set to 0 so the Cursor pstack hook injects nothing for this process. |
@@ -44,6 +45,7 @@ Read by the hooks, `bin/ultrathink` and the other plugin commands, on every host
 | `ULTRATHINK_SUBSTRATE_BACKEND` | — | no | enum (one of direct, gateway) | — | Chooses the Substrate brief backend and wins over substrate.backend unless ULTRATHINK_GATEWAY is 0. |
 | `RAGFLOW_URL` | — | no | url | — | RAGFlow base URL, used only when ragflow.url is empty. |
 | `RAGFLOW_API_KEY` | — | yes | string | — | RAGFlow API key, used when no ragflow key is stored. The stored key wins. |
+| `PLANE_API_KEY` | — | yes | string | — | Plane API key, used when no plane key is stored. The stored key wins. |
 | `DESK_GATEWAY_URL` | — | no | url | — | Desk gateway base URL. It wins over gateway.url in the config file. |
 | `DESK_GATEWAY_SEAT` | — | no | string | — | Desk gateway seat name; a name that does not match [a-z][a-z0-9-]{0,31} is ignored. |
 | `DESK_GATEWAY_TOKEN` | — | yes | string | — | Desk gateway token, used when no gateway token is stored. The stored token wins. |
@@ -161,6 +163,7 @@ Read only by the hosted service (`services/ultrathink`) at start. A bad value st
 | `MUSE_KB_FEED` | — | no | string | — | Set to on to feed KB pack chunks to the ember review adapter in CI. |
 | `REALM_SOCKET` | — | no | string | — | Realm daemon socket path enabling live TREX sandbox execution in CI; absent records trex skipped. |
 | `ULTRATHINK_CI_UPLIFT` | — | no | string | — | Set to on to prepend the Ultrathink CI uplift prefix to review/fix prompts (no tracker writes from CI). |
+| `ULTRATHINK_WIKI_CONTEXT` | — | no | string | — | Set to on to give the CI reviewer the openwiki pages covering the pull request's files. |
 
 ## Stack variables
 

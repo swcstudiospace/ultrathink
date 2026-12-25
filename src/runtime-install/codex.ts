@@ -13,9 +13,10 @@ const CODEX_HOOK_FILE = "hooks.json";
 const CODEX_HOOK_EVENT = "UserPromptSubmit";
 export const CODEX_HOOK_TIMEOUT_SECONDS = 600;
 
-/** Absolute path of the Codex prompt wrapper inside the clone. */
+/** The shell command that runs the Codex prompt wrapper inside the clone: its path, single-quoted. */
 export function codexHookCommand(cloneRoot: string): string {
-	return join(resolve(cloneRoot), "hooks", "codex-prompt");
+	const path = join(resolve(cloneRoot), "hooks", "codex-prompt");
+	return `'${path.replaceAll("'", "'\\''")}'`;
 }
 
 /** The keyed edit that registers the Codex UserPromptSubmit command hook. */

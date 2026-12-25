@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
-// Register the central ultrathink MCP gateway (notion, linear, greptile) in every host's user config.
+// Register the central ultrathink MCP gateway (notion, linear, greptile) and, when asked for, ultrathink's own Plane MCP
+// server in every host's user config.
 // Usage: see USAGE below (`bun scripts/mcp-register.ts --help`).
 import { constants, copyFileSync, existsSync, readFileSync, renameSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -13,16 +14,21 @@ const HOSTS = ["claude", "grok", "hermes", "muse", "omp"] as const;
 type Host = (typeof HOSTS)[number];
 /** MCP servers only: API-key providers such as openrouter are never registered with a host. */
 export const PROVIDER_IDS = ["notion", "linear", "greptile"] as const;
+/** ultrathink's own MCP servers. Registered only when `--providers` names them: they need their own configuration first. */
+const LOCAL_SERVER_IDS = ["plane"] as const;
 
-const USAGE = `Usage: bun scripts/mcp-register.ts [--hosts claude,grok,hermes,muse,omp] [--providers notion,linear,greptile] [--replace | --remove] [--dry-run]
+const USAGE = `Usage: bun scripts/mcp-register.ts [--hosts claude,grok,hermes,muse,omp] [--providers notion,linear,greptile,plane] [--replace | --remove] [--dry-run]
 
 Registers notion, linear and greptile entries that run <clone>/bin/ultrathink-mcp serve <provider>
-in each host's user config. Every file it changes is backed up as <file>.bak-ultrathink-mcp-<timestamp>.
+in each host's user config. The plane provider is ultrathink's own server: an entry named ultrathink-plane that runs
+<clone>/bin/ultrathink-plane serve. Every file it changes is backed up as <file>.bak-ultrathink-mcp-<timestamp>.
 
   --hosts      hosts to change (default: all)
-  --providers  providers to register or remove (default: all)
+  --providers  providers to register or remove (default: notion,linear,greptile;
+               --remove also covers plane)
   --replace    also overwrite same-named entries that are not ultrathink's (by default they are kept)
-  --remove     delete ultrathink's entries (command ends with /bin/ultrathink-mcp); other entries are kept
+  --remove     delete ultrathink's entries (command ends with /bin/ultrathink-mcp or
+               /bin/ultrathink-plane); other entries are kept
   --dry-run    print what would change without writing a file or changing a host (the hosts' read-only list/get commands still run)`;
 
 export interface Entry {
@@ -93,7 +99,7 @@ interface Found {
 
 type Json = Record<string, unknown>;
 
-const OURS_SUFFIX = "/bin/ultrathink-mcp";
+const OURS_SUFFIXES = ["/bin/ultrathink-mcp", "/bin/ultrathink-plane"];
 const KEPT_ON_ADD = "existing entry is not ultrathink's; rerun with --replace to overwrite it";
 const KEPT_ON_REMOVE = "existing entry is not ultrathink's; left in place";
 const ABSENT: Found = { present: false, ours: false, matches: false, disabled: false };
@@ -110,9 +116,11 @@ function sameJson(a: unknown, b: unknown): boolean {
 	return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** An entry is ultrathink's when its command is some clone's bin/ultrathink-mcp. */
+/** An entry is ultrathink's when its command is some clone's bin/ultrathink-mcp or bin/ultrathink-plane. */
 function isOurs(command: unknown): boolean {
-	return typeof command === "string" && command.trim().endsWith(OURS_SUFFIX);
+	return (
+		typeof command === "string" && OURS_SUFFIXES.some((suffix) => command.trim().endsWith(suffix))
+	);
 }
 
 function decide(id: string, found: Found, mode: Mode): Change {
@@ -654,6 +662,13 @@ function list(value: string | undefined, allowed: readonly string[], name: strin
 	return items;
 }
 
+/** The host entry of one provider: the gateway relaying a hosted server, or ultrathink's own server. */
+function entryFor(id: string, root: string): Entry {
+	return (LOCAL_SERVER_IDS as readonly string[]).includes(id)
+		? { id: `ultrathink-${id}`, command: join(root, "bin", `ultrathink-${id}`), args: ["serve"] }
+		: { id, command: join(root, "bin", "ultrathink-mcp"), args: ["serve", id] };
+}
+
 function argValue(argv: string[], name: string): string | undefined {
 	const index = argv.indexOf(name);
 	return index >= 0 ? argv[index + 1] : undefined;
@@ -662,7 +677,7 @@ function argValue(argv: string[], name: string): string | undefined {
 export interface MainDeps {
 	run: Run;
 	env: Record<string, string | undefined>;
-	/** Repository root whose bin/ultrathink-mcp gets registered. */
+	/** Repository root whose bin/ scripts get registered. */
 	root: string;
 	log: (line: string) => void;
 	now: () => Date;
@@ -686,9 +701,11 @@ export function main(argv: string[], deps: Partial<MainDeps> = {}): number {
 			: "add";
 	const dryRun = argv.includes("--dry-run");
 	const hosts = list(argValue(argv, "--hosts"), HOSTS, "host") as Host[];
-	const providers = list(argValue(argv, "--providers"), PROVIDER_IDS, "provider");
-	const command = join(root, "bin", "ultrathink-mcp");
-	const entries: Entry[] = providers.map((id) => ({ id, command, args: ["serve", id] }));
+	const chosen = argValue(argv, "--providers");
+	const known = [...PROVIDER_IDS, ...LOCAL_SERVER_IDS];
+	const providers =
+		chosen || mode === "remove" ? list(chosen, known, "provider") : [...PROVIDER_IDS];
+	const entries = providers.map((id) => entryFor(id, root));
 	const stamp = backupSuffix((deps.now ?? (() => new Date()))());
 	const home = env.HOME?.trim() || homedir();
 	const config = env.XDG_CONFIG_HOME?.trim() || join(home, ".config");

@@ -110,6 +110,25 @@ describe("runMuseFixLoop", () => {
 		]);
 	});
 
+	test("never consults stop once a round passes", async () => {
+		let asked = 0;
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["src/x.ts: unchecked input"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async (headSha) => completed(5, [], headSha),
+			fix: async () => ({ ok: true, headSha: "h1", committed: true }),
+			passes,
+			stop: () => {
+				asked++;
+				return asked > 1 ? "handed off" : undefined;
+			},
+		});
+		expect(outcome.status).toBe("passed");
+		expect(asked).toBe(1);
+	});
+
 	test("runs past 10 rounds while productive, then stops when the fixer commits nothing", async () => {
 		const reviewCalls: string[] = [];
 		const fixCalls: string[] = [];
@@ -511,7 +530,10 @@ describe("fixMuseFindings", () => {
 	});
 
 	test("formats exactly the staged files with the checkout's biome before committing", async () => {
-		const { run, calls } = fixRun({ statusOut: " M a.ts\n", stagedOut: "a.ts\0dir/b.tsx\0" });
+		const { run, calls } = fixRun({
+			statusOut: " M src/x.ts\0",
+			stagedOut: "src/x.ts\0dir/b.tsx\0",
+		});
 		const result = await fixMuseFindings({ ...input, run });
 		expect(result).toMatchObject({ ok: true, committed: true });
 		const kinds = calls
@@ -527,11 +549,11 @@ describe("fixMuseFindings", () => {
 			"git rev-parse",
 		]);
 		const biome = calls.find((argv) => argv[0] === "node_modules/.bin/biome");
-		expect(biome?.slice(-3)).toEqual(["--", "a.ts", "dir/b.tsx"]);
+		expect(biome?.slice(-3)).toEqual(["--", "src/x.ts", "dir/b.tsx"]);
 	});
 
 	test("unfixable lint errors from biome do not block the fix commit", async () => {
-		const { run } = fixRun({ statusOut: " M a.ts\n", biomeExit: 1 });
+		const { run } = fixRun({ statusOut: " M src/x.ts\0", biomeExit: 1 });
 		const result = await fixMuseFindings({ ...input, run });
 		expect(result).toMatchObject({ ok: true, committed: true });
 	});

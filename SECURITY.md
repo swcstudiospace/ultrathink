@@ -52,7 +52,7 @@ The same store holds the Hindsight and RAGFlow API keys, under the key-only prov
 
 ultrathink does not store an Anthropic or xAI key: the planning engine uses your existing `claude` or `grok` login.
 
-`bin/run-bun`, which starts Bun for every hook and CLI, passes `--no-env-file`, so Bun 1.3.3 and later do not load the `.env*` files of the repository you work in into ultrathink. Such a file could otherwise set `OPENROUTER_API_KEY`, `AI_GATEWAY_API_KEY`, `ULTRATHINK_DECISIONS_URL` or any other variable ultrathink reads. Bun 1.2.x ignores the flag and still loads them: on Bun 1.2, check a repository's `.env*` files before you work in it, or upgrade Bun. The Hermes plugin starts Bun in the ultrathink clone, not in your repository.
+`bin/run-bun`, which starts Bun for every hook and CLI, passes `--no-env-file` and `--env-file=/dev/null`, so no Bun version loads the `.env*` files of the repository you work in into ultrathink. Such a file could otherwise set `OPENROUTER_API_KEY`, `AI_GATEWAY_API_KEY`, `ULTRATHINK_DECISIONS_URL` or any other variable ultrathink reads, or a `BUN_OPTIONS` preload that runs the repository's code. It also passes `--config=/dev/null`, so the repository's `bunfig.toml` is not read and its `preload` scripts never run inside ultrathink. The Hermes plugin starts Bun in the ultrathink clone, not in your repository.
 
 ## What leaves your machine
 

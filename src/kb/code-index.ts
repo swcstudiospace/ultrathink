@@ -11,13 +11,13 @@
  *
  * Atomicity mirrors `syncKb` in `./lifecycle.ts`: the build assembles a
  * sibling temp DB and swaps it into place; any failure deletes the temp DB
- * and leaves the existing index byte-untouched (last-known-good). A
- * `<dbPath>.lock` file (O_EXCL) serializes builders. Embed failures propagate
+ * and leaves the existing index byte-untouched (last-known-good). An
+ * exclusive SQLite transaction on a guard file serializes builders. Embed failures propagate
  * as the client's typed errors, never converted or swallowed.
  */
-import { Database } from "bun:sqlite";
+import { Database, type SQLQueryBindings, type Statement } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
 	closeSync,
 	constants,
@@ -26,6 +26,7 @@ import {
 	mkdirSync,
 	openSync,
 	readdirSync,
+	linkSync,
 	lstatSync,
 	readFileSync,
 	readSync,
@@ -36,9 +37,10 @@ import {
 	statSync,
 	type Stats,
 	writeFileSync,
-	writeSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { withLockMutation } from "../claude/atomic.ts";
+import { processIdentity } from "../swarm/lane.ts";
 import type { EmbedClient } from "./embed.ts";
 
 /** Chunk source kind: repo source, markdown docs, or an ADR. */
@@ -462,15 +464,19 @@ function rawRepoJoin(rootReal: string, segs: string[]): string {
  * components and spuriously throws ENOENT for files that exist (node's
  * does not), which would wedge containment resolution for legitimately
  * named repo files (F-19: a tracked `src/with\back.ts` must stay
- * walkable/readable by the full builder). On Windows (backslash is the
- * separator) and for backslash-free POSIX paths this is exactly
+ * walkable/readable by the full builder). It also collapses `..` lexically
+ * before expanding symlinks, so `missing/../real.ts` resolves although the
+ * kernel answers ENOENT, and `linkdir/../file` lands beside the link instead
+ * of beside its target. On Windows (backslash is the separator) and for POSIX
+ * paths with neither a backslash nor a `..` component this is exactly
  * realpathSync; otherwise it resolves component-by-component with
  * lstat/readlink under POSIX realpath semantics: symlinks expand in
  * place, `..` applies to the resolved physical prefix, and a cycle
  * fails closed with ELOOP after 40 expansions, like the kernel.
  */
 export function repoRealpathSync(path: string): string {
-	if (sep !== "/" || !path.includes("\\")) return realpathSync(path);
+	if (sep !== "/" || !(path.includes("\\") || path.split("/").includes("..")))
+		return realpathSync(path);
 	// F-28: never resolve() a relative path: it lexically collapses
 	// `.`/`..` before symlink expansion, so `linkdir/../file` pops the
 	// link name instead of the target's parent. Prefix cwd raw and let
@@ -483,7 +489,13 @@ export function repoRealpathSync(path: string): string {
 		const seg = stack.shift() as string;
 		if (seg === "" || seg === ".") continue;
 		if (seg === "..") {
-			if (resolved.length > 0) resolved.pop();
+			const parent = `/${resolved.join("/")}`;
+			if (!lstatSync(parent).isDirectory()) {
+				const err = new Error(`ENOTDIR: not a directory, realpath '${path}'`);
+				(err as Error & { code?: string }).code = "ENOTDIR";
+				throw err;
+			}
+			resolved.pop();
 			continue;
 		}
 		const cand = `/${[...resolved, seg].join("/")}`;
@@ -1083,9 +1095,7 @@ export function walkRepoSource(
 			if (realpathFailed) return;
 			throw error;
 		}
-		entries = entries
-			.slice()
-			.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+		entries = entries.slice().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 		for (const entry of entries) {
 			// F-32: mirror isWalkIndexablePath: C0/LF/CR-bearing names are not indexed by the full builder.
 			if (/[\x00-\x08\x0a-\x1f\x7f]/.test(entry.name)) continue;
@@ -1534,6 +1544,53 @@ export function migrateIndexDb(db: Database): void {
 	db.exec("PRAGMA user_version = 1;");
 }
 
+type PreparedStatement<Row, Params extends SQLQueryBindings | SQLQueryBindings[]> = ReturnType<
+	typeof Database.prototype.prepare<Row, Params>
+>;
+type Finalizable = Pick<Statement, "finalize">;
+
+/**
+ * A connection that is gone once `close()` returns.
+ *
+ * SQLite keeps a closed connection, with its file handle and its lock on the
+ * inode, until the last statement prepared on it is finalized. Bun 1.2, which
+ * `engines` allows, finalizes only the first 20 distinct `query()` texts on
+ * close, not later ones and not the statements behind `transaction()`. A
+ * published bundle then stayed open in this process: no later writer was the
+ * last one out, so its writes stayed in a `-wal` sidecar.
+ */
+class IndexDatabase extends Database {
+	readonly #byText = new Map<string, Finalizable>();
+	readonly #prepared = new Set<Finalizable>();
+
+	override query<Row, Params extends SQLQueryBindings | SQLQueryBindings[]>(
+		sql: string,
+	): PreparedStatement<Row, Params> {
+		// Cached without a limit: an index has a fixed set of query texts.
+		const known = this.#byText.get(sql);
+		if (known !== undefined) return known as PreparedStatement<Row, Params>;
+		const statement = this.prepare<Row, Params>(sql);
+		this.#byText.set(sql, statement);
+		return statement;
+	}
+
+	override prepare<Row, Params extends SQLQueryBindings | SQLQueryBindings[]>(
+		sql: string,
+		params?: Params,
+	): PreparedStatement<Row, Params> {
+		const statement = super.prepare<Row, Params>(sql, params);
+		this.#prepared.add(statement);
+		return statement;
+	}
+
+	override close(throwOnError?: boolean): void {
+		for (const statement of this.#prepared) statement.finalize();
+		this.#prepared.clear();
+		this.#byText.clear();
+		super.close(throwOnError);
+	}
+}
+
 /**
  * Opens `dbPath` in WAL mode, failing fast on corruption before migrations run.
  * With `{ readonly: true }` (F-16) the DB is opened read-only instead: no
@@ -1542,7 +1599,7 @@ export function migrateIndexDb(db: Database): void {
  */
 export function openIndexDb(dbPath: string, options?: { readonly?: boolean }): Database {
 	if (options?.readonly) {
-		const db = new Database(dbPath, { readonly: true });
+		const db = new IndexDatabase(dbPath, { readonly: true });
 		try {
 			const check = quickCheck(db);
 			if (!check.ok) throw new CodeIndexCorruptError(dbPath, check.detail);
@@ -1553,7 +1610,7 @@ export function openIndexDb(dbPath: string, options?: { readonly?: boolean }): D
 		return db;
 	}
 	mkdirSync(dirname(dbPath), { recursive: true });
-	const db = new Database(dbPath, { create: true });
+	const db = new IndexDatabase(dbPath, { create: true });
 	try {
 		db.exec("PRAGMA journal_mode = WAL;");
 		db.exec("PRAGMA busy_timeout = 5000;");
@@ -1929,8 +1986,6 @@ export interface BuildUnifiedIndexDeps {
 	pinnedHeadSymlinkPaths?: ReadonlySet<string>;
 	/** Overrides the clock (tests plant a fixed time). */
 	now?: () => Date;
-	/** Lock-holder label, defaulting to `process.pid`. */
-	pid?: number;
 	/**
 	 * Remote docs from the fetch-only GitHub source (`./github-source.ts`,
 	 * ADR-0026): already allowlisted, filtered, and decoded. They join the
@@ -1951,6 +2006,175 @@ export interface BuildUnifiedIndexResult {
 	embeddedChunks: number;
 	/** Files skipped by the exclusion set (deterministic, sorted). */
 	skipped: string[];
+}
+
+/** A lock naming no process is a build still writing its note, up to this age. */
+const UNNAMED_LOCK_MAX_AGE_MS = 60_000;
+
+/**
+ * A running pid with no start identity to compare (a build from before the lock
+ * recorded one) keeps its lock up to this age: past it the pid was reused.
+ */
+const UNVERIFIED_LOCK_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+
+/** Best-effort lock content: who holds it, or "" when there is no plain file to read. */
+function readLockHolder(lockPath: string): string {
+	let fd: number | undefined;
+	try {
+		// A symlink is not our note, and its target must not reach errors or logs.
+		if (!lstatSync(lockPath).isFile()) return "";
+		// The path can be swapped after that check: open without following a
+		// symlink or waiting on a pipe, then check the file actually opened.
+		fd = openSync(
+			lockPath,
+			constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+		);
+		if (!fstatSync(fd).isFile()) return "";
+		// Bounded: whatever was planted here must not be loaded whole.
+		const head = Buffer.alloc(512);
+		const length = readSync(fd, head, 0, head.length, 0);
+		return head.toString("utf8", 0, length).trim().replace(/\s+/g, " ");
+	} catch {
+		return "";
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+}
+
+/** A note as shown to people: whatever was planted there must not drive their terminal. */
+function printableHolder(note: string): string {
+	return note.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 200);
+}
+
+/** True when whoever wrote `note` can no longer be building. */
+function isAbandonedLock(note: string, mtimeMs: number): boolean {
+	// Either side of now: a time set in the future must not extend a lock.
+	const age = Math.abs(Date.now() - mtimeMs);
+	const pid = Number(/^pid=(\d+)\b/.exec(note)?.[1] ?? 0);
+	if (pid === 0) return age >= UNNAMED_LOCK_MAX_AGE_MS;
+	let signalable = true;
+	try {
+		process.kill(pid, 0);
+	} catch (error) {
+		// EPERM means the process exists under another user; only ESRCH proves it is gone.
+		if (error instanceof Error && "code" in error && error.code === "ESRCH") return true;
+		signalable = false;
+	}
+	// Pids are reused: a different start identity is a different process.
+	const recorded = / start=(.+)$/.exec(note)?.[1];
+	const current = recorded === undefined ? undefined : processIdentity(pid);
+	if (current !== undefined) return current !== recorded;
+	// Unverifiable, so pid 1 and other users' processes, which anyone can name, hold nothing.
+	if (recorded === undefined && (pid === 1 || !signalable)) return true;
+	return age >= UNVERIFIED_LOCK_MAX_AGE_MS;
+}
+
+/** Creates the lock file with `note`; false when something is already at the path. */
+function createLock(lockPath: string, note: string): boolean {
+	let fd: number;
+	try {
+		fd = openSync(lockPath, "wx");
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === "EEXIST") return false;
+		throw error;
+	}
+	try {
+		writeFileSync(fd, `${note}\n`);
+	} catch (error) {
+		// A half-written note would hold the index for a build that never ran.
+		rmSync(lockPath, { force: true });
+		throw error;
+	} finally {
+		closeSync(fd);
+	}
+	return true;
+}
+
+/**
+ * Removes the lock only if it still carries `note`. It is renamed out of the way
+ * first, so a lock created meanwhile is judged, and put back, rather than lost.
+ */
+function removeLock(lockPath: string, note: string): void {
+	const parked = `${lockPath}.stale-${randomUUID()}`;
+	try {
+		renameSync(lockPath, parked);
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+		throw error;
+	}
+	// A directory or link swapped in after the caller's check is not ours to delete.
+	if (!lstatSync(parked).isFile()) {
+		renameSync(parked, lockPath);
+		return;
+	}
+	try {
+		if (readLockHolder(parked) !== note) linkSync(parked, lockPath);
+	} catch (error) {
+		// Someone else holds the path by now: theirs stays.
+		if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+	} finally {
+		rmSync(parked, { force: true });
+	}
+}
+
+/**
+ * Takes `<dbPath>.lock`. The file, created exclusively, is the whole lock:
+ * builds from before this one create it the same way, so the two exclude each
+ * other. A lock whose builder is gone is replaced, so a killed build never
+ * blocks the next one. A live holder throws `CodeIndexLockError`.
+ */
+function takeBuildLock(
+	dbPath: string,
+	startedAt: string,
+): { held: () => boolean; release: () => void } {
+	const lockPath = `${dbPath}.lock`;
+	// The pid and identity are this process's own: it is the one holding the lock.
+	const identity = processIdentity(process.pid);
+	const holder = `pid=${process.pid} startedAt=${startedAt}`;
+	const note = identity === undefined ? holder : `${holder} start=${identity}`;
+	// The mutation guard is a directory; anything else at its name would wedge every build.
+	const guardPath = `${lockPath}.guard`;
+	if (lstatSync(guardPath, { throwIfNoEntry: false })?.isDirectory() === false) {
+		rmSync(guardPath, { force: true });
+	}
+	// Under the guard, so two builds cannot both replace one abandoned lock.
+	const taken = withLockMutation(lockPath, () => {
+		if (createLock(lockPath, note)) return true;
+		const stats = lstatSync(lockPath, { throwIfNoEntry: false });
+		if (stats?.isFile()) {
+			const found = readLockHolder(lockPath);
+			if (!isAbandonedLock(found, stats.mtimeMs)) return false;
+			process.stderr.write(
+				`ultrathink-kb: replacing abandoned index lock ${lockPath} (${printableHolder(found) || "no holder recorded"})\n`,
+			);
+			removeLock(lockPath, found);
+		} else if (stats?.isDirectory()) {
+			// Not a lock any build made, and its contents are not ours: moved aside.
+			const aside = `${lockPath}.rejected-${randomUUID()}`;
+			renameSync(lockPath, aside);
+			process.stderr.write(`ultrathink-kb: moved the directory at ${lockPath} to ${aside}\n`);
+		} else if (stats !== undefined) {
+			process.stderr.write(`ultrathink-kb: removing ${lockPath}, which is not a lock file\n`);
+			rmSync(lockPath, { force: true });
+		}
+		return createLock(lockPath, note);
+	});
+	if (taken !== true)
+		throw new CodeIndexLockError(lockPath, printableHolder(readLockHolder(lockPath)));
+	return {
+		held: () => readLockHolder(lockPath) === note,
+		release: () => {
+			try {
+				// Only our own note: anything else at that path is not ours to remove.
+				if (readLockHolder(lockPath) === note) removeLock(lockPath, note);
+			} catch (error) {
+				// Release runs in a finally: it must not replace the build's outcome.
+				process.stderr.write(
+					`ultrathink-kb: could not remove the index lock ${lockPath}: ${error instanceof Error ? error.message : String(error)}\n`,
+				);
+			}
+		},
+	};
 }
 
 /**
@@ -2002,34 +2226,11 @@ export async function buildUnifiedIndex(
 	// TEI max_client_batch_size is 32 (measured substrate-prod-tei /info); larger batches 422.
 	const batchSize = Math.max(1, Math.floor(deps.batchSize ?? 32));
 	const now = deps.now ?? (() => new Date());
-	const pid = deps.pid ?? process.pid;
 
 	mkdirSync(dirname(dbPath), { recursive: true });
-	const lockPath = `${dbPath}.lock`;
-	let lockFd: number;
+	const lock = takeBuildLock(dbPath, now().toISOString());
 	try {
-		lockFd = openSync(lockPath, "wx");
-	} catch (error) {
-		const errnoCode = error instanceof Error && "code" in error ? error.code : undefined;
-		if (errnoCode === "EEXIST") {
-			let holder = "";
-			try {
-				holder = readFileSync(lockPath, "utf8").trim().replace(/\s+/g, " ");
-			} catch {
-				holder = "";
-			}
-			throw new CodeIndexLockError(lockPath, holder.slice(0, 200));
-		}
-		throw error;
-	}
-	try {
-		try {
-			writeSync(lockFd, `pid=${pid} startedAt=${now().toISOString()}\n`);
-		} catch {
-			// Lock is held regardless; holder info is best-effort.
-		}
-
-		const tmpDb = `${dbPath}.tmp-${pid}`;
+		const tmpDb = `${dbPath}.tmp-${process.pid}`;
 		const oldDb = `${dbPath}.old`;
 		try {
 			// Remote GitHub-source docs (ADR-0026): already allowlisted,
@@ -2066,37 +2267,37 @@ export async function buildUnifiedIndex(
 						const targetReal = repoRealpathSync(join(rootReal, ...path.split("/")));
 						const canonicalRel = relative(rootReal, targetReal).split(sep).join("/");
 						// F-25: lexical path must still exist; a parent swapped to a symlink to a walked in-tree dir must not exempt a genuinely deleted pinned file.
-					const ancestorsOk = !hasUnrecordedSymlinkAncestor(
-						rootReal,
-						path,
-						deps.pinnedHeadSymlinkPaths,
-					);
-					// An out-of-tree canonical path (../...) is not a walk-excluded
-					// in-tree path: only a contained target may exempt via the
-					// !isWalkIndexablePath branch, else a pinned path swapped to
-					// an out-of-tree symlink silently escapes the HEAD-text check.
-					// F-28: an on-disk final-component symlink only exempts when HEAD
-					// recorded that path as a symlink (when the recorded set is
-					// supplied); a swapped-in final symlink to a walked/excluded
-					// target must fail the pin check below. A regular final
-					// component under recorded ancestor symlinks stays exempt.
-					let finalSymlinkOk = true;
-					try {
-						const finalSt = lstatSync(rawRepoJoin(rootReal, repoRelSegs(path)));
-						if (
-							finalSt.isSymbolicLink() &&
-							deps.pinnedHeadSymlinkPaths !== undefined &&
-							!deps.pinnedHeadSymlinkPaths.has(path)
-						)
+						const ancestorsOk = !hasUnrecordedSymlinkAncestor(
+							rootReal,
+							path,
+							deps.pinnedHeadSymlinkPaths,
+						);
+						// An out-of-tree canonical path (../...) is not a walk-excluded
+						// in-tree path: only a contained target may exempt via the
+						// !isWalkIndexablePath branch, else a pinned path swapped to
+						// an out-of-tree symlink silently escapes the HEAD-text check.
+						// F-28: an on-disk final-component symlink only exempts when HEAD
+						// recorded that path as a symlink (when the recorded set is
+						// supplied); a swapped-in final symlink to a walked/excluded
+						// target must fail the pin check below. A regular final
+						// component under recorded ancestor symlinks stays exempt.
+						let finalSymlinkOk = true;
+						try {
+							const finalSt = lstatSync(rawRepoJoin(rootReal, repoRelSegs(path)));
+							if (
+								finalSt.isSymbolicLink() &&
+								deps.pinnedHeadSymlinkPaths !== undefined &&
+								!deps.pinnedHeadSymlinkPaths.has(path)
+							)
+								finalSymlinkOk = false;
+						} catch {
 							finalSymlinkOk = false;
-					} catch {
-						finalSymlinkOk = false;
-					}
-					canonicalCovered =
-						ancestorsOk &&
-						finalSymlinkOk &&
-						isContainedPath(rootReal, targetReal) &&
-						(localPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel));
+						}
+						canonicalCovered =
+							ancestorsOk &&
+							finalSymlinkOk &&
+							isContainedPath(rootReal, targetReal) &&
+							(localPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel));
 					} catch {
 						// Missing/dangling at coverage time: not covered.
 					}
@@ -2344,8 +2545,7 @@ export async function buildUnifiedIndex(
 							if (
 								expectedRemote === null
 									? collidesHeadPath
-									: normalizedHash !==
-										contentHashOf(normalizeLineEndings(expectedRemote))
+									: normalizedHash !== contentHashOf(normalizeLineEndings(expectedRemote))
 							)
 								throw new Error(
 									`remote file ${file.path} content does not match its HEAD blob; refusing to stamp it under the build head`,
@@ -2543,8 +2743,7 @@ export async function buildUnifiedIndex(
 						for (const chunk of perFileChunks.get(path) ?? []) {
 							const idx = chunks.indexOf(chunk);
 							if (idx < 0) continue;
-							if (hitIndices.includes(idx) && !mismatchedIndices.includes(idx))
-								reusedChunks -= 1;
+							if (hitIndices.includes(idx) && !mismatchedIndices.includes(idx)) reusedChunks -= 1;
 							else embeddedChunks -= 1;
 						}
 						db.query(
@@ -2612,10 +2811,7 @@ export async function buildUnifiedIndex(
 					// zero-chunk). Unpinned builds stamp no kb_files rows,
 					// so keep the legacy contract: distinct chunk-bearing
 					// paths only, with no inventory rows implied.
-					docCount:
-						deps.pinnedHeadText !== undefined
-							? fileHashByPath.size
-							: perFileChunks.size,
+					docCount: deps.pinnedHeadText !== undefined ? fileHashByPath.size : perFileChunks.size,
 					source: repoRoot,
 					reusedChunks,
 					embeddedChunks,
@@ -2684,6 +2880,11 @@ export async function buildUnifiedIndex(
 				db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
 				db.close();
 
+				// Two builders would share `oldDb`: one whose lock was taken must not swap.
+				if (!lock.held())
+					throw new Error(
+						`ultrathink-kb: the index lock for ${dbPath} was taken during the build; not replacing the index`,
+					);
 				swapDbIntoPlace(dbPath, tmpDb, oldDb);
 				writeFileSync(
 					`${dbPath}.state.json`,
@@ -2711,12 +2912,7 @@ export async function buildUnifiedIndex(
 			throw error;
 		}
 	} finally {
-		try {
-			closeSync(lockFd);
-		} catch {
-			// Already closed; still try to unlink below.
-		}
-		rmSync(lockPath, { force: true });
+		lock.release();
 	}
 }
 

@@ -77,6 +77,12 @@ const ARGON = "$argon2id$v=19$m=65536,t=3,p=4$Q0FOQVJZc2FsdA$CANARYhashCANARYhas
 
 SHAPES.push(
 	{ name: "Linear API key", planted: LIN, canary: CANARY, keepsTail: true },
+	{
+		name: "Plane API key",
+		planted: "plane_api_CANARYCANARYCANARY1234",
+		canary: CANARY,
+		keepsTail: true,
+	},
 	{ name: "Notion ntn_ token", planted: NOTION_NTN, canary: CANARY, keepsTail: true },
 	{ name: "Notion secret_ token", planted: NOTION_SECRET, canary: CANARY, keepsTail: true },
 	{ name: "argon2id hash", planted: ARGON, canary: "CANARYhash", keepsTail: true },

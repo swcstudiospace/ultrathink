@@ -95,7 +95,7 @@ function stripDispositionMarkerLines(text: string): string {
  */
 function safeVerdictText(text: string): string {
 	return stripDispositionMarkerLines(text)
-		.replace(/<!--|--!?>|muse-findings-ledger|muse-disposition:/g, "_")
+		.replace(/<!--|--!?>|muse-findings-ledger|muse-disposition:|review-continuum:/g, "_")
 		.replace(/\s+/g, " ")
 		.trim();
 }
@@ -300,6 +300,12 @@ function ciSuitesLines(info: CiSuitesVerdictInfo): string[] {
 }
 
 /** The KB-feed line: fed to the panel ember lens, or not fed with its reason. */
+function wikiLine(wiki: { pages: readonly string[]; reason?: string }): string {
+	return wiki.pages.length > 0
+		? `**Codebase wiki:** ${wiki.pages.length} page(s) given to the reviewer: ${wiki.pages.map(kbToken).join(", ")}.`
+		: `**Codebase wiki:** not given to the reviewer (${kbToken(wiki.reason ?? "unavailable")}).`;
+}
+
 function kbFeedLine(info: CiSuitesVerdictInfo): string {
 	return info.kbFed
 		? "**KB feed:** fed to the panel ember lens."
@@ -339,6 +345,8 @@ export function buildVerdictComment(input: {
 	 * list): the verdict then carries no KB section at all.
 	 */
 	kb?: KbVerdictInfo;
+	/** Codebase wiki pages the review was given; absent when the feed is off. */
+	wiki?: { pages: readonly string[]; reason?: string };
 	/**
 	 * Security-stage run records for the final round (Greptile-Parity
 	 * Phase 4): rendered as the stage line under the driver score. Absent
@@ -360,6 +368,8 @@ export function buildVerdictComment(input: {
 	 * produced under a different reviewer than the verdict names.
 	 */
 	configDrift?: string;
+	/** The review continuum: its visible trace and hidden log, already rendered. */
+	continuum?: readonly string[];
 	/**
 	 * The driver checkout's own HEAD, read by the driver itself. Rendered
 	 * on every verdict that carries it, so the reviewer that graded the PR
@@ -377,6 +387,8 @@ export function buildVerdictComment(input: {
 	readjudicated?: readonly Finding[];
 	/** Disposition markers ignored this run (DESIGN §4), rendered human-visibly. */
 	ignoredMarkers?: readonly { findingId: string; reason: string }[];
+	/** Closed notes the reviewer raised again on unchanged code, so not counted. */
+	repeatedClosed?: readonly string[];
 }): string {
 	const rounds = input.rounds;
 	const last = rounds.at(-1);
@@ -421,6 +433,7 @@ export function buildVerdictComment(input: {
 	if (input.stages && input.stages.length > 0)
 		lines.push("", securityStagesLine(input.stages, ledger));
 	if (input.kb) lines.push("", kbContextLine(input.kb));
+	if (input.wiki) lines.push("", wikiLine(input.wiki));
 	if (input.cp02) lines.push("", cp02Line(input.cp02));
 	if (input.ciSuites) lines.push("", ...ciSuitesLines(input.ciSuites));
 	if (input.readjudicated && input.readjudicated.length > 0) {
@@ -439,6 +452,24 @@ export function buildVerdictComment(input: {
 				`Disposition marker ignored: ${evidenceToken(marker.findingId)}: ${safeVerdictText(marker.reason)}`,
 			);
 		}
+	}
+	if (input.repeatedClosed && input.repeatedClosed.length > 0) {
+		lines.push(
+			"",
+			`Raised again after being closed, on unchanged code, so not counted: ${input.repeatedClosed.map(evidenceToken).join(", ")}.`,
+		);
+	}
+	const confirmed = (ledger?.findings ?? []).filter(
+		(f) => f.disposition.status === "addressed" && f.resolution,
+	);
+	if (confirmed.length > 0) {
+		lines.push("", "Closed because the reviewer pointed at the fixing line:");
+		for (const finding of confirmed.slice(0, 50)) {
+			lines.push(
+				`- **[${evidenceToken(finding.id)}]** fixed in \`${evidenceToken(finding.resolution?.path ?? "")}\``,
+			);
+		}
+		if (confirmed.length > 50) lines.push(`- … and ${confirmed.length - 50} more`);
 	}
 	if (ledger) {
 		if (openFindings.length > 0) {
@@ -470,12 +501,22 @@ export function buildVerdictComment(input: {
 		}
 	}
 	if (input.stopNote) lines.push("", `**Fix loop:** ${safeVerdictText(input.stopNote)}`);
+	const logAt = lines.length;
 	lines.push(
 		"",
 		`**Outcome:** ${outcomeLine(input.outcome)}`,
 		"",
 		"<sub>One living comment, updated in place after every review by Muse Code Review. The gating artifact is the `Ultrathink Muse Review` check run.</sub>",
 	);
+	// Only the driver's own block may carry the continuum marker: the next run restores
+	// its state from it. Every other line, PR-influenced text included, is neutralised
+	// here in one place before the block goes in.
+	for (const [index, line] of lines.entries()) {
+		lines[index] = line.replaceAll("review-continuum:", "review-continuum_");
+	}
+	if (input.continuum && input.continuum.length > 0) {
+		lines.splice(logAt, 0, "", ...input.continuum);
+	}
 	if (ledger) lines.push("", ledgerCommentBlock(ledger));
 	return lines.join("\n");
 }

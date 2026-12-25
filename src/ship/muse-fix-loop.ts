@@ -24,6 +24,7 @@ import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
 import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
 import { normaliseFindingPath } from "./findings.ts";
+import { SAFE_DIFF_FLAGS } from "./git-safe-diff.ts";
 import { MUSE_REVIEW_MODEL } from "./muse-review.ts";
 import { defaultRun } from "./run.ts";
 import type { ReviewComment, ReviewResult, Run, ShipAttempt } from "./types.ts";
@@ -411,10 +412,13 @@ export async function fixMuseFindings(input: {
  * fixer wrote them (CI reports them); only a git failure is returned.
  */
 function formatStagedFiles(run: Run, cwd: string, timeoutMs: number): string | undefined {
-	const staged = run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"], {
-		cwd,
-		timeoutMs,
-	});
+	const staged = run(
+		["git", "diff", ...SAFE_DIFF_FLAGS, "--cached", "--name-only", "--diff-filter=ACMR", "-z"],
+		{
+			cwd,
+			timeoutMs,
+		},
+	);
 	if (staged.exitCode !== 0) return `git diff --cached failed: ${staged.stderr}`;
 	const files = staged.stdout.split("\0").filter(Boolean);
 	if (files.length === 0) return undefined;
@@ -454,6 +458,12 @@ export interface MuseFixLoopInput {
 	passes: (result: ReviewResult) => boolean;
 	/** One-line audit detail per round; defaults to the review's error. */
 	detail?: (result: ReviewResult) => string | undefined;
+	/**
+	 * Asked before each fix: a reason why another automated round would not be a
+	 * meaningful attempt stops the loop (the caller hands the PR to a surface).
+	 * This is a convergence bound like the cycle checks, never a round cap.
+	 */
+	stop?: () => string | undefined;
 }
 
 export interface MuseFixLoopOutcome {
@@ -581,6 +591,10 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 				status: "needs-fixes",
 				reason: "review did not list a finding to fix",
 			};
+		}
+		const stopped = input.stop?.();
+		if (stopped !== undefined) {
+			return { rounds, attempts, headSha: head, status: "needs-fixes", reason: stopped };
 		}
 		const fixed = await fix(current.comments, head, rounds.length);
 		if (!fixed.ok) {
