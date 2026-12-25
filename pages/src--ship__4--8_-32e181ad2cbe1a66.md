@@ -1,49 +1,47 @@
-<!-- openwiki:v1 {"module":"src/ship (4/8)","sourcesHash":"73ad1a073d1e796926f0071059556ea24c26ef5f446de5a4437cd56fc1efc693","sourceSha":"64c69c7076302d830db21c11dc4a0be65faf178b","sources":["src/ship/enforcement.ts","src/ship/finding-comments.ts","src/ship/finding-evidence.ts","src/ship/findings.ts","src/ship/git-safe-diff.ts","src/ship/github.ts","src/ship/greptile.ts"]} -->
+<!-- openwiki:v1 {"module":"src/ship (4/8)","sourcesHash":"009b68f9b81f08ad09db5136f4e029bd1deb8db12626376a8ba79ad31ee1cfa3","sourceSha":"c33dec7bab793eda6d4739bba6530903e78a9b49","sources":["src/ship/enforcement.ts","src/ship/finding-comments.ts","src/ship/finding-evidence.ts","src/ship/findings.ts","src/ship/git-safe-diff.ts","src/ship/github.ts"]} -->
 # src/ship (4/8)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase implements the ship workflow's finding ledger, driver scoring, stage-enforcement decisions, and GitHub and Greptile integrations for pull requests.
+This part of `src/ship` decides whether ship stages may enforce, manages review findings and their ledger, derives change evidence from diffs, and wraps `git` and `gh` operations used by the driver.
 
 ## Interface
 
-- `src/ship/enforcement.ts` exports `decideEnforcement`, `stageEnforcement`, `isStageEnforcing`, constants `PILOT_EVIDENCE_SCHEMA` and `DEFAULT_PILOT_MAX_AGE_MS`, and types including `PilotEvidenceRecord`, `PilotStageEvidence`, `EnforcementInput`, `EnforcementDecision`, `StageEnforcement`, `EnforcementMode`, and `EnforcementReasonCode`. No caller is shown in the provided sources.
-- `src/ship/findings.ts` exports the ledger model and operations: `Finding`, `FindingLedger`, `RawFinding`, `createLedger`, `reconcileRound`, `readjudicateLedger`, `applyDispositionMarkers`, `rederiveImportedDispositions`, `commentHasVisibleDispositionMarker`, `serialiseLedger`, `ledgerCommentBlock`, `parseLedgerFromComment`, `computeDriverScore`, `isOpenForScoring`, `normaliseSeverity`, `normaliseKind`, `findingTitle`, `findingMatchKey`, `normaliseFindingPath`, and `evidenceToken`, plus rubric and severity constants. Within the provided sources, `src/ship/finding-comments.ts` calls `isOpenForScoring`.
-- `src/ship/finding-evidence.ts` exports `ChangedRanges`, `changedRangesFromDiff`, and `locationChanged`; `reconcileRound` in `src/ship/findings.ts` uses `locationChanged`.
-- `src/ship/finding-comments.ts` exports `findingCommentBody`, `PostFindingCommentsResult`, and `postFindingLineComments`.
-- `src/ship/git-safe-diff.ts` exports `SAFE_DIFF_FLAGS` and `withSafeDiffFlags`. No caller is shown in the provided sources.
-- `src/ship/github.ts` exports `Github`, `ReviewThread`, `ReviewThreads`, `LocalBranchDelete`, `ReviewThreadsOptions`, `CODERABBIT_BOT_LOGINS`, `classifyChecks`, `failedCheckNames`, `parseThreadsPage`, and `createGithub`. Within the provided sources, `src/ship/greptile.ts` imports its `ReviewThread` and `ReviewThreads` types.
-- `src/ship/greptile.ts` exports `GreptileRepo`, `GreptileLookup`, `findGreptileRepo`, `parseScore`, `openThreadComments`, `reviewPr`, `reviewCli`, `GREPTILE_SETUP`, and `runReview`.
+- `src/ship/enforcement.ts` exports `PILOT_EVIDENCE_SCHEMA`, `DEFAULT_PILOT_MAX_AGE_MS`, `PilotStageEvidence`, `PilotEvidenceRecord`, `EnforcementMode`, `EnforcementReasonCode`, `EnforcementReason`, `StageEnforcement`, `EnforcementDecision`, `EnforcementInput`, `decideEnforcement`, `stageEnforcement`, and `isStageEnforcing`.
+- `src/ship/finding-comments.ts` exports `findingCommentBody`, `PostFindingCommentsResult`, and `postFindingLineComments`, which posts through an injected or default `Run`.
+- `src/ship/finding-evidence.ts` exports `ChangedRanges`, `changedRangesFromDiff`, `locationChanged`, `addedLinesFromDiff`, and `addedCodeLine`.
+- `src/ship/findings.ts` exports the finding and ledger types, `RUBRIC_VERSION`, `RUBRIC_V2`, severity and kind constants, `isOpenForScoring`, `computeDriverScore`, `normaliseSeverity`, `normaliseKind`, `findingTitle`, `findingMatchKey`, `createLedger`, `reconcileRound`, `normaliseFindingPath`, `evidenceToken`, `readjudicateLedger`, `commentHasVisibleDispositionMarker`, `applyDispositionMarkers`, `rederiveImportedDispositions`, `FINDINGS_LEDGER_MARKER`, `serialiseLedger`, `ledgerCommentBlock`, and `parseLedgerFromComment`.
+- `src/ship/git-safe-diff.ts` exports `SAFE_DIFF_FLAGS` and `withSafeDiffFlags`.
+- `src/ship/github.ts` exports `ReviewThread`, `ReviewThreads`, `LocalBranchDelete`, `Github`, `ReviewThreadsOptions`, `CODERABBIT_BOT_LOGINS`, `classifyChecks`, `failedCheckNames`, `parseThreadsPage`, and `createGithub`. External callers are not shown in the provided sources.
 
 ## Contracts
 
-- `decideEnforcement` returns stages in `SHIP_STAGE_KEYS` order. A stage is `enforcing` only when its accumulated reasons list is empty; otherwise it is `advisory`. Structurally invalid `now` or `maxPilotAgeMs` makes every stage advisory. Missing or invalid certificates, ledgers, or pilot records add global typed reasons; non-eligible certificate stages and live-ledger ineligibility also add reasons. Pilot checks add per-stage reasons for missing, duplicate, malformed, future, or stale evidence, and pilot evidence is checked against the validated certificate hash when that hash is available.
-- `changedRangesFromDiff` records old-side ranges only when the old-side count is greater than zero; `locationChanged` returns `false` for missing ranges, a missing file entry, or an undefined line.
-- `isOpenForScoring` treats `open` and `disputed` as open, treats `waived` and `false-positive` as open when no non-empty reason is present, and treats `addressed` and `superseded` as resolved. `computeDriverScore` deducts for open majors, deducts for open minors subject to `RUBRIC_V2.minorDeductionCap`, applies blocker and missing-required-stage caps in that order, and clamps the result to a minimum of zero after rounding to half-points.
-- `reconcileRound` mutates the supplied ledger: matching open findings are re-raised, unmatched raw findings receive sequential `F-<​n>` ids, and unseen open findings become `addressed` only when the head differs and the cited line falls inside the changed ranges for their raising head. `ledger.lastRound` is raised to at least the supplied round.
-- `readjudicateLedger` returns no closures when `snapshot.treeFiles` is undefined. It mutates only findings whose disposition is `open` and which have a location path, applying the rename, relocation-candidate, and confirmed-deletion branches shown in the source; it does not close a finding solely from file content.
-- `applyDispositionMarkers` mutates matching findings and `ledger.appliedDispositionCommentIds` according to the visible-marker, author, reason, comment-id, and prior-disposition checks in the code. `rederiveImportedDispositions` reopens imported closures that its checks do not verify and rewrites `ledger.appliedDispositionCommentIds` from the retained set.
-- `parseLedgerFromComment` returns `undefined` for missing, malformed, or invalid ledger blocks; when it succeeds, it recomputes `nextId` and `lastRound`, normalises stored location paths, prunes applied comment ids to those cited by marker closures, and omits imported `priorPaths`.
-- `postFindingLineComments` skips findings that are not open for scoring, already have `lineCommentId`, or lack a path or starting line; it counts a posting as failed when the runner result has a non-zero exit code or does not yield a positive integer id, and otherwise assigns that id to the finding.
-- `withSafeDiffFlags` returns an unchanged copy for non-`git` argv or non-patch subcommands; for listed patch subcommands it inserts both flags after the subcommand, removes existing ext-diff or textconv switches before any `--`, and leaves arguments from `--` onward unchanged.
-- `classifyChecks` returns `"none"` for a non-array or empty rollup and when only gate checks are present, `"failing"` on the first failed non-gate entry, otherwise `"pending"` or `"passing"`. `failedCheckNames` collects names only from failed non-gate entries.
-- `reviewPr` and `reviewCli` return `ReviewResult` values with statuses including `completed`, `failed`, `pending`, `unverified`, and `blocked` according to the branches shown; `runReview` selects the PR or CLI path based on the supplied client, lookup result, and CLI setup check.
+- `decideEnforcement` returns `advisory` for a stage whenever any collected reason applies; `enforcing` occurs only when certificate, live-ledger, and per-stage pilot checks produce no reasons. Invalid `now` or `maxPilotAgeMs`, missing or malformed certificate, ledger, or pilot data, certificate-stage ineligibility, pilot hash mismatch, and missing, malformed, duplicate, stale, or future pilot evidence each add typed reasons. Certificate validation rejects unknown or duplicate stages, missing required stages, inconsistent `certified` and ledger flags, and values whose hash computation throws.
+- `isOpenForScoring` treats `open` and `disputed` findings as open; `waived` and `false-positive` findings count as resolved only with a non-empty reason; `addressed` and `superseded` do not score. `computeDriverScore` deducts for open majors and minors, caps the minor deduction, applies blocker and missing-required-stage caps, clamps below at zero, and rounds to half-point steps.
+- `reconcileRound` allocates new IDs from `ledger.nextId`, reuses open or disputed records by match key or prior paths, and marks an unseen open finding `addressed` only when its head changed and either its cited line changed or a permitted reviewer claim matches an added code line. Findings without a line are not auto-addressed by that line check, and findings carrying unverified-relocation evidence are excluded from silence-based closure.
+- `readjudicateLedger` returns no closures when `treeFiles` is absent. It supersedes an open located finding only when its path is absent from the tree and confirmed deleted, with no same-basename added relocation candidate; confirmed renames retarget the finding, while relocation candidates add aliases and leave it open.
+- `applyDispositionMarkers` ignores markers inside the visibility rules implemented by `linesOutsideFences`, skips verdict comments, requires allowlisted authors, and requires waived or false-positive reasons of at least 10 characters and two words. Comment IDs are recorded only when a marker from that comment applied or was already satisfied and no marker in the comment was ignored.
+- `parseLedgerFromComment` uses the last ledger block, rejects malformed records and closure evidence shapes, recomputes `nextId` and `lastRound`, prunes applied marker IDs to cited IDs, normalises locations, and drops imported `priorPaths`.
+- `changedRangesFromDiff` records only old-side ranges with count greater than zero; pure insertions record none. `addedCodeLine` requires an exact added-line match, at least 12 non-whitespace characters, and a non-comment-only line.
+- `withSafeDiffFlags` changes only listed patch-rendering subcommands, inserts the two flags after the subcommand, removes earlier ext-diff or textconv switches before `--`, and returns other argv arrays unchanged.
+- `createGithub` methods generally return `undefined` or `{ ok: false, error }` on failed or unparseable commands rather than throwing in the shown code. `reviewThreads` fails on malformed pages, repeated cursors, deadline expiry, or more than 20 pages.
 
 ## Connections
 
-- `src/ship/enforcement.ts` depends on `eligibility` and `CalibrationRecord` from `src/review/calibration.ts`, certificate helpers from `src/ship/calibration/certificate.ts`, `SHIP_STAGE_KEYS` from `src/ship/stage-toggles.ts`, and `isRecord` from `src/shared.ts`.
-- `src/ship/findings.ts` depends on `src/ship/finding-evidence.ts` and `GREPTILE_MAX_SCORE` from `src/ship/types.ts`.
-- `src/ship/finding-comments.ts` depends on `src/ship/findings.ts`, `defaultRun` from `src/ship/run.ts`, and types from `src/ship/types.ts`.
-- `src/ship/github.ts` depends on Node `fs` and `path`, `src/redact.ts`, `src/shared.ts`, `src/ship/muse-check.ts`, `src/ship/run.ts`, and `src/ship/types.ts`; its methods invoke the injected runner with `git` and `gh` argument arrays.
-- `src/ship/greptile.ts` depends on `src/ship/github.ts` types, `defaultRun`, `src/ship/types.ts`, `src/greptile/tenant.ts`, `src/redact.ts`, `src/resilience/sleep.ts`, `src/shared.ts`, and `ToolCaller` from `src/track/create.ts`; it calls Greptile through that client or through the injected runner.
+- `src/ship/enforcement.ts` depends on `eligibility` and `CalibrationRecord` from `src/review/calibration.ts`, certificate hashing and schema from `src/ship/calibration/certificate.ts`, stage keys from `src/ship/stage-toggles.ts`, and `isRecord` from `src/shared.ts`.
+- `src/ship/finding-comments.ts` depends on `src/ship/findings.ts`, `src/ship/run.ts`, and `src/ship/types.ts`.
+- `src/ship/findings.ts` depends on `node:zlib`, `src/ship/finding-evidence.ts`, and `GREPTILE_MAX_SCORE` from `src/ship/types.ts`.
+- `src/ship/github.ts` depends on `node:fs`, `node:path`, `src/redact.ts`, `src/shared.ts`, `src/ship/muse-check.ts`, `src/ship/run.ts`, and `src/ship/types.ts`, and invokes `git` and `gh` through `Run`.
+- `src/ship/finding-evidence.ts` and `src/ship/git-safe-diff.ts` have no imports in the provided sources.
 
 ## Review notes
 
-- Check that any new enforcement reason uses the closed `EnforcementReasonCode` vocabulary and reaches the correct global or per-stage list, and that roster order and `SHIP_STAGE_KEYS` membership remain consistent across certificate, pilot, and decision code.
-- Check changes to matching, path normalisation, relocation aliases, or disposition-marker parsing against duplicate allocation, stale closures, replayed comments, and the imported-ledger validation and re-derivation paths.
-- Check scoring changes against the caps' application order, rounding, required-stage roster, and the waived or false-positive reason requirement in both `isOpenForScoring` and ledger parsing.
-- Check GitHub changes for the gate-check exclusion in both `classifyChecks` and `failedCheckNames`, the `prStatus` field-dropping retries, pagination and deadline exits in `reviewThreads`, and the worktree, dirty-state, operation-marker, and tip checks before local branch deletion.
-- Check Greptile changes for stale-review handling, restart behaviour, thread-scan failure handling, score parsing bounds, and the distinction between statuses returned for listing failures, review failures, timeout, and setup problems.
+- Check that any new enforcement failure adds a closed-vocabulary reason and still yields `advisory`, and that pilot checks remain bound to stage, certificate hash, and freshness window.
+- Check scoring changes against `RUBRIC_V2`, disposition-reason handling, and the distinction between disappearance and diff-backed closure in `reconcileRound`.
+- Check path normalisation, case handling, prior-path aliases, and relocation-candidate handling together; they jointly determine identity and closure.
+- Check marker visibility, author allowlisting, reason sufficiency, verdict-comment exclusion, and applied-ID recording together when changing disposition parsing.
+- Check ledger serialisation size fallbacks and strict parse validation together so emitted ledgers remain readable and imported fields remain recomputed or pruned.
+- Check `withSafeDiffFlags` against global git options, `--` separators, and non-patch subcommands; check `isGateCheck`, check classification, thread pagination, deadline handling, and branch-deletion guards when changing `src/ship/github.ts`.
 
 <!-- openwiki:generated -->
 
@@ -78,4 +76,3 @@ This part of the codebase implements the ship workflow's finding ledger, driver 
 - `src/ship/findings.ts`
 - `src/ship/git-safe-diff.ts`
 - `src/ship/github.ts`
-- `src/ship/greptile.ts`

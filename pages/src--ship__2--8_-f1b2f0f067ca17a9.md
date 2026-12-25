@@ -1,31 +1,41 @@
-<!-- openwiki:v1 {"module":"src/ship (2/8)","sourcesHash":"cdd93e8ad89718dac2375dcf0d03988b368fd6a3f446c527952a7801d6d29890","sourceSha":"c3e94e43ec126b96d2ea2c513404b1e86756d933","sources":["src/ship/claude-review.ts","src/ship/cli.ts"]} -->
+<!-- openwiki:v1 {"module":"src/ship (2/8)","sourcesHash":"0944725057f921edbe001b87c6887f59cec0832ee710ac13e6c685ebe21e72ce","sourceSha":"c33dec7bab793eda6d4739bba6530903e78a9b49","sources":["src/ship/claude-review.ts","src/ship/cli.ts"]} -->
 # src/ship (2/8)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of `src/ship` implements the ship workflow driver and one interchangeable PR reviewer that returns a scored, structured verdict for the merge gate.
+This part of the codebase implements the `ship` flow that assesses work, opens and reviews a pull request, and merges it only after gated checks, including a Claude-based diff reviewer.
 
 ## Interface
 
-`src/ship/claude-review.ts` exports `CLAUDE_REVIEW_MODEL`, `CLAUDE_REVIEW_TIMEOUT_MS` (600_000), `MAX_DIFF_BYTES` (2 MiB), `claudeReviewPrompt(nonce)`, `parseReview(stdout)`, `baseBranch(stdout)`, `fenceDiff(diff, nonce)`, `reviewWithClaude(input)`, `usesClaudeReviewer(config)`, and the `ParsedComment`/`ParsedReview` types. `stepReview` in `src/ship/cli.ts` calls `reviewWithClaude` only when `usesClaudeReviewer` matches, passing `CLAUDE_REVIEW_TIMEOUT_MS`.
-
-`src/ship/cli.ts` exports the `ShipDeps` dependency bag (config, `run`, `now`, `github`, `review`, injectable `museReview`/`hierarchyReview`, `assess`, `signals`, `diff`, judge `engine`, `greptile`, `sleep`, optional `decisions` and `phaseLoopStore`), the `PreflightCredential`, `PreflightThreads`, and `PrPreflight` types, and `prPreflight(input)`, which `stepPr` invokes immediately before PR creation. Internal steps visible here are `stepAssess`, `stepPr`, `stepReview`, `stepMerge`, `stepRun` (which chains assess → pr → review → merge), `stepResolve`, `stepRepairRuntime`, and `stepVerifyPhase`, plus merge helpers `mergeOnce`, `confirmPhaseMerge`, `blockMerge`, and `finishMerge`.
+- `src/ship/claude-review.ts` exports `CLAUDE_REVIEW_MODEL`, `CLAUDE_REVIEW_TIMEOUT_MS`, `MAX_DIFF_BYTES`, `claudeReviewPrompt(nonce)`, `parseReview(stdout)`, `baseBranch(stdout)`, `fenceDiff(diff, nonce)`, `reviewWithClaude(input)`, `usesClaudeReviewer(config)`, and types `ParsedComment` and `ParsedReview`.
+- `usesClaudeReviewer` returns true only for `config.reviewer === "claude"`. In the provided part of `src/ship/cli.ts`, `stepReview` selects `reviewWithClaude` on that predicate, alongside app, Muse, hierarchy, CodeRabbit, Greptile, and `"none"` branches.
+- `src/ship/cli.ts` exports `ShipDeps`, `PreflightCredential`, `PreflightThreads`, `PrPreflight`, and `prPreflight(input)`. `prPreflight` is called by `stepPr` immediately before PR creation.
+- Internal steps visible in this part of `src/ship/cli.ts` include `stepAssess`, `stepPr`, `stepReview`, `stepMerge`, `stepRun`, `stepResolve`, `stepRepairRuntime`, and `stepVerifyPhase`. No dispatcher beyond these definitions was shown.
 
 ## Contracts
 
-In `src/ship/claude-review.ts`, `reviewWithClaude` never throws to its caller in the paths shown: every failure returns a `ReviewResult` with `source: "cli"`, `status: "failed"`, `score: null`, empty comments, the input `headSha`, and a redacted single-line error truncated to 200 chars by `shortError`. It fails when `gh pr view` fails or yields no usable base branch, when `git fetch` or `git diff` fails, when the diff is empty, or when it exceeds `MAX_DIFF_BYTES`. `baseBranch` returns `undefined` for non-JSON, missing, blank, or `-`-prefixed names. The diff is taken as `origin/<​base>...<​headSha>` with `SAFE_DIFF_FLAGS`, and is fenced by `fenceDiff` using a per-call 16-byte hex nonce; any `<​<​<​UNTRUSTED_PR_DIFF_` inside the diff is replaced so it cannot close the fence. `parseReview` strips at most one surrounding code fence, requires a JSON object with an integer score in `0..GREPTILE_MAX_SCORE` and a comments array, drops blank string entries, converts bare strings via `normaliseSeverity`/`normaliseKind` defaults, and fails the whole parse on any other unusable entry. `reviewWithClaude` additionally rejects a maximum score with comments, or a lower score with none.
-
-In `src/ship/cli.ts`, `writeReviewRound` re-reads state under `withFileLock` and carries prior rounds/ship fields only when the prior origin seal verifies, or when the prior is seal-absent and the anchor key is provably absent (`null`, not corrupt/`undefined`); `reviewWithClaude`'s result is recorded through it with `replaces` matching on `at`/`headSha`/`status`. `countFailedRounds` counts only `completed` rounds failing `reviewPasses`. `stepReview` reuses a prior completed round only for the same head, otherwise requires local `HEAD` to equal the PR head. Reviewer `"none"` fabricates no round; it records a `ReviewWaiver` and a phase audit under `review-waiver:<​sha>`. Failed/timed-out reviews do not count toward `maxRounds` but are retried up to `reviewRetries` per head. `mergeOnce` merges only when the latest review passes for the exact current head, re-reading current PR threads for `source: "pr"` rounds; `confirmPhaseMerge` blocks when the phase record is quarantined, unreadable, or confirmed for a different head. State-write failures surface as explicit errors rather than success.
+- `parseReview` accepts one JSON object, optionally inside a single code fence. It requires an integer score in `0..GREPTILE_MAX_SCORE` and a `comments` array; blank string comments are skipped, and any other unusable comment entry fails the whole parse. Malformed `resolved` entries are dropped individually.
+- `reviewWithClaude` returns `ReviewResult` with `source: "cli"`. Failures from `gh pr view`, `git fetch`, `git diff`, empty diff, diff over `MAX_DIFF_BYTES`, non-zero `claude` exit, or unparsable output become `status: "failed"`, `score: null`, and a redacted one-line error truncated to 200 chars by `shortError`.
+- A completed result must be consistent: score `GREPTILE_MAX_SCORE` with any comment fails, and a lower score with zero comments fails.
+- `baseBranch` returns `undefined` for non-JSON, missing `baseRefName`, empty names, and names starting with `-`. The diff is `origin/<​base>...<​headSha>` using `SAFE_DIFF_FLAGS`.
+- `fenceDiff` generates delimiters containing a per-call nonce and replaces `<​<​<​UNTRUSTED_PR_DIFF_` prefixes inside the diff with `[escaped]`.
+- In `src/ship/cli.ts`, `stepReview` requires local `HEAD` to equal the PR head unless reusing a completed round for that head. `mergeOnce` requires the latest passing review, or a valid waiver, for the exact current head.
+- State-write failures are surfaced as failures. `writeReviewRound` runs under `withFileLock` and carries prior rounds or ship fields forward only for a verified origin seal, or for a seal-absent record when the anchor key is `null`.
+- Reviewer `"none"` records a `ReviewWaiver` and a `review-waiver:<​sha>` phase audit; it does not fabricate a completed round. Completed reviews record `review:<​sha>` audits.
+- `stepVerifyPhase` performs checks on transition sequence contiguity and `transitionStats` consistency without writing, based on the shown implementation.
 
 ## Connections
 
-`src/ship/claude-review.ts` depends on `redactSecrets` from `../redact.ts`, finding normalisers from `src/ship/findings.ts`, `SAFE_DIFF_FLAGS` from `src/ship/git-safe-diff.ts`, `defaultRun` from `src/ship/run.ts`, and `GREPTILE_MAX_SCORE`, `ReviewResult`, `Run`, `ShipConfig` from `src/ship/types.ts`; it shells out via the injected `Run` to `gh`, `git`, `env`, and `claude -p` with `--tools ""`, `--setting-sources ""`, and `ANTHROPIC_API_KEY` unset.
-
-`src/ship/cli.ts` depends on the other `src/ship` reviewers (`app-review.ts`, `muse-review.ts`, `review-hierarchy.ts`, `coderabbit-review.ts`, `greptile.ts`), `merge.ts` (`mergeGate`, `reviewPasses`, `isReviewWaiver`), `github.ts`, `state.ts`, `signals.ts`, `pr-body.ts`, and `assess.ts`, plus `../claude/atomic.ts`, `../claude/state.ts`, `../claude/origin-seal.ts`, `../config.ts`, `../decisions/gate.ts`, `../host/engine.ts`, `../host/omp-phase.ts`, `../mcp/client.ts`, `../workflow/phase-loop.ts`, and `../workflow/phase-loop-store.ts`.
+- `src/ship/claude-review.ts` depends on `../redact.ts` (`redactSecrets`), `./findings.ts`, `./git-safe-diff.ts`, `./run.ts`, and `./types.ts`, and invokes `gh`, `git`, and `claude` through the injected `Run`.
+- The provided part of `src/ship/cli.ts` depends on ship modules for assessment, PR body, GitHub access, Greptile, merge gating, state, signals, and each reviewer, plus `../claude/*`, `../config.ts`, `../decisions/gate.ts`, `../host/*`, `../mcp/*`, and `../workflow/phase-loop*`.
 
 ## Review notes
 
-When changing `src/ship/claude-review.ts`, check that nonce generation, fence escaping, and the size/empty-diff guards stay before the model call, that `parseReview` still fails closed on malformed entries rather than dropping them, and that the score/comments consistency check is preserved. When changing `src/ship/cli.ts`, check the seal-carry conditions in `writeReviewRound`, reuse-versus-fresh round selection and head equality in `stepReview`, that failed rounds stay out of `countFailedRounds`, that `mergeOnce` re-checks threads and exact head before merging, and that every state write is checked before any PR comment is posted.
+- Check any change to parsing against score range, score/comment consistency, bare-string comments, `priorId` matching `/^F-\d+$/`, and bounded `resolved` claims.
+- Check diff handling for nonce generation, fence escaping, empty-diff and byte-limit failures, and rejection of `-`-prefixed base names.
+- Check reviewer selection, head-SHA equality, round reuse, retry counting, and that failed or timed-out rounds do not count as failed completed rounds in `countFailedRounds`.
+- Check ordering around state writes, stopped comments, phase audits, and merge confirmation; several paths return failure when a write or audit does not land.
+- Check origin-seal, session-anchor, owner-allowlist, and waiver logic for fail-closed behaviour on missing, invalid, or mismatched values.
 
 <!-- openwiki:generated -->
 

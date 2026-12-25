@@ -1,44 +1,36 @@
-<!-- openwiki:v1 {"module":"src/ship (6/8)","sourcesHash":"198e18536315e3745339fdbdc564b65815bf8af7f9899ccb85fb5369e8c4b604","sourceSha":"6888b1150fa09cbd49c6a7d31abef62b8c36d231","sources":["src/ship/muse-ci.ts"]} -->
+<!-- openwiki:v1 {"module":"src/ship (6/8)","sourcesHash":"e7e5479e93ba8abe9c9185d8f9622d0c00573763d8f25c8581f05bd968a448af","sourceSha":"c33dec7bab793eda6d4739bba6530903e78a9b49","sources":["src/ship/muse-ci.ts"]} -->
 # src/ship (6/8)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module is the CI driver in `src/ship/muse-ci.ts` that reviews a pull request, optionally drives a fix loop, publishes the verdict, and arms auto-merge only after its gates pass.
+This module is the CI driver in `src/ship/muse-ci.ts` that reviews a pull request, optionally drives a fix loop, publishes the verdict, and arms auto-merge only after the gates pass.
 
-Interface
+## Interface
 
-- `MuseCiInput` and `MuseCiOutcome` define the driver inputs and the four terminal outcomes: `merged`, `armed`, `blocked`, and `failed`, each carrying the final head SHA and all review rounds.
-- `runMuseCiReview(input)` is the main orchestration function, called by `main` with cwd, repo, PR number, optional head ref, bot identity, config-drift note, and reviewer SHA.
-- `main(env, seams?)` is the env-driven entry point, invoked when `import.meta.main` is true. It requires `REPO` and a positive integer `PR_NUMBER`, reads `HEAD_REF`, and returns 0 for `merged`/`armed`, 1 for other outcomes, and 2 for missing input, missing credentials, or bot-token mint failure.
-- `failedCheckNamesWithGh(...)` queries the PR `statusCheckRollup` via `gh` and delegates classification to `failedCheckNames`; it is the default `failedChecks` seam.
-- `parseConfigDriftNote(raw)` returns the note only if it matches `CONFIG_DRIFT_NOTE_PATTERN`, otherwise `undefined`; `main` logs and drops malformed values.
-- `readReviewerSha(revParse?)` returns the driver checkout HEAD only when it is exactly 40 lowercase hex characters.
+- `MuseCiInput` / `MuseCiOutcome` — input carries `cwd`, `repo`, `prNumber`, optional `headRef`, `config`, `bot`, and many injectable seams (`run`, `github`, `review`, `postCheck`, `postVerdict`, `readVerdict`, `readDispositionComments`, `markerAuthorPermission`, `securityStages`, `ciSuites`, `armAutoMerge`, `sleepMs`, `inFlightReviewRuns`, `prHeadOid`, etc.); outcome is `merged | armed | blocked | failed`, each with `headSha` and `rounds`, plus `reason` except for `merged`.
+- `runMuseCiReview(input)` — the main driver; called by `main` in this file.
+- `main(env, seams?)` — env entry point reading `REPO` / `PR_NUMBER` / `HEAD_REF`; invoked directly when `import.meta.main` is true. Returns `0` for merged/armed, `1` for blocked/failed outcomes, `2` for missing inputs, missing credentials, or a bot token that cannot be minted.
+- `failedCheckNamesWithGh(...)`, `parseConfigDriftNote(raw)`, `readReviewerSha(revParse?)` — exported helpers for failed-check names, validating the drift-note string against a fixed pattern, and reading a 40-hex reviewer SHA.
 
-Contracts
+## Contracts
 
-- If the initial PR status cannot be read, `runMuseCiReview` returns `failed` with an empty head SHA and no rounds.
-- Verdict publication precedes merging: if `postCheck` fails, the outcome is `failed` and auto-merge is not armed. A non-`completed` final review also returns `failed`.
-- If the five-suite session reports blocked, or `ciSuitesBlocked` was set by TREX quarantine checks, the outcome is `blocked` before `mergeGate` is consulted.
-- A passing review on the starting head with passing checks arms immediately. Otherwise the driver re-checks that the review passes, the reviewed head equals the current head, the PR is open, and it is not conflicting, then polls via `waitForCiGreen`. Failing checks, timeout, head movement, closure, or conflicts produce `blocked`; after a green wait it re-reads status and re-runs `mergeGate` before arming.
-- `waitForCiGreen` treats `passing` plus `MERGEABLE` as green. A `none` check state counts as green only after 60 seconds of sustained absence, and never when `allowNoChecks` is false for a head pushed by this run. `failing` returns immediately.
-- Disposition markers are deferred to the first reconcile and honoured only for authors whose resolved collaborator permission is `admin` or `maintain`; unresolved permission yields no authorisation. Prior ledger data is imported only when repo and PR match, then re-derived; on failure, imported non-open dispositions are reopened and their cited comment ids removed from the applied set.
-- The fix loop is skipped when `HEAD_REF` is absent (returning `failed`), when the PR touches workflow files, when it carries the `muse:no-fix` label, when there are no findings, or when every finding targets review artifacts. Before pushing, it requires TREX patch-collection checks, review quiescence, and an expected-head lease; pushes use `--force-with-lease` against the exact fixed SHA. Deferred and unknown-observation cycles are separately budgeted at `FIX_LOOP_MAX_DEFERRED_CYCLES` (3), reset after a successful push.
-- Fix pushes are refused when TREX digests, thread counts, remote URLs, HEAD, tree state, forbidden files, binary patches, or the secret-content audit (verbatim, decoded, fragmented, XOR, and host-secret forms, with deadline or incomplete decode treated as failure) do not pass. In `main`, no credentialed hierarchy leg, or no Muse token with the hierarchy off, exits via the degraded path returning 2; a configured bot that cannot mint also returns 2.
+- If the initial `prStatus` cannot be read, or the verdict check cannot be posted, the outcome is `failed` and no merge is armed.
+- Merge requires `mergeGate` to pass, the review to pass on the current head, the PR to be open and non-conflicting, and CI to be green via `waitForCiGreen`; a head pushed by this run gets no “no checks” grace (`allowNoChecks: false`), while an untouched head needs a sustained 60 s absence.
+- Disposition markers are honoured only from authors whose resolved permission is `admin` or `maintain`; unresolved permission yields no authorisation. Imported ledger closures are re-derived against live comments and reopened on failure.
+- The fix loop is skipped for workflow-file PRs and for the `muse:no-fix` label, escalates via a work order instead, and is quiesced after 3 deferred or 3 unobservable cycles; budgets reset only after a successful push.
+- Push is guarded by TREX tree/git-surface/thread checks and a secret-content audit of every commit in `base..tip`; any mismatch, binary patch, forbidden path, or audit deadline sets `ciSuitesBlocked` and refuses collection or push. Push uses `--force-with-lease` against the exact validated commit.
+- `postVerdict`, line comments, and the CP02 summary are best-effort after the check is posted; their failures are logged and do not change the outcome.
 
-Connections
+## Connections
 
-- Review and fixing: `src/ship/muse-review.ts`, `src/ship/review-hierarchy.ts`, `src/ship/muse-fix-loop.ts`, `src/ship/muse-work-order.ts`, and `../wiki/context.ts`.
-- Findings and scoring: `src/ship/findings.ts`, `src/ship/finding-evidence.ts`, `src/ship/finding-comments.ts`, `src/ship/security.ts`, `src/ship/sca.ts`, and `src/ship/deep-decode.ts` with `../redact.ts`.
-- GitHub and verdict surfaces: `src/ship/github.ts`, `src/ship/muse-check.ts`, `src/ship/muse-verdict-comment.ts`, `src/ship/muse-bot.ts`, `../github-app/oauth-store.ts`, and `src/ship/merge.ts`.
-- Guard and context subsystems: `src/ship/trex/loop/loop.ts`, `src/ship/ci-suites.ts`, `src/ship/kb-context.ts`, `src/ship/git-safe-diff.ts`, `src/ship/run.ts`, `src/ship/types.ts`, and `src/ship/cp02/export.ts` (type only).
+Depends on `src/github-app/oauth-store.ts`, `src/redact.ts`, and `src/wiki/context.ts`, plus siblings in `src/ship/` including `findings.ts`, `finding-evidence.ts`, `github.ts`, `merge.ts`, `muse-bot.ts`, `muse-check.ts`, `muse-fix-loop.ts`, `muse-review.ts`, `muse-verdict-comment.ts`, `muse-work-order.ts`, `ci-suites.ts`, `review-hierarchy.ts`, `security.ts`, `sca.ts`, `kb-context.ts`, `deep-decode.ts`, `git-safe-diff.ts`, `run.ts`, `types.ts`, and `trex/loop/loop.ts`. It shells out through the injected `Run` seam to `gh` and `git`.
 
-Review notes
+## Review notes
 
-- Check any change to the wrapped `run` function: every `git` argv must keep the safe-config injection and the stripping of caller `-c`/`--config`/`--config-env` forms, and non-git argv must pass through the bot-aware runner unchanged.
-- Verify SHA handling stays strict: only full SHAs reach fetch, diff, snapshot, and audit paths, with canonical lowercasing and per-pair caching in `changedSince`.
-- Confirm publication order is preserved — check run first and gating, verdict comment and line comments best-effort afterwards — and that `ciSuites` results remain recorded without altering the gate except for the explicit blocked check.
-- Re-check the pushed-head rule: heads pushed by this run must not gain the 60-second no-checks grace.
-- When touching markers, confirm permission resolution still only considers authors of marker-carrying comments, caches per author, and fails closed on any error.
+- Check any change to the `git` argv wrapper: safe `-c` overrides must stay unconditional and caller-supplied dangerous config keys must still be stripped in every position.
+- Verify baseline capture order stays early: git-surface, remote-URL, and native-thread baselines are taken before the ci-suites/TREX window and never re-adopted afterwards.
+- Audit terminal paths for exactly-one publication: `finish` posts the check, then the verdict, then closes the ci-suites session; early returns such as the missing-`headRef` path bypass `finish`.
+- Re-examine fail-closed branches in the secret audit and tiling checks: deadline or incomplete decode must still read as a leak, and before-text suppression must use the base tree, not the pushed range.
 
 <!-- openwiki:generated -->
 
