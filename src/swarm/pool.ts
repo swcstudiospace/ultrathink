@@ -27,7 +27,7 @@ export const STAGE_SKILLS: Readonly<Record<PoolStage, readonly string[]>> = {
 
 const STAGE_ORDER: readonly PoolStage[] = ["discuss", "plan", "execute", "review"];
 
-export interface PoolWorker {
+interface PoolWorker {
 	id: number;
 	stage: PoolStage;
 	skill: string;
@@ -45,7 +45,7 @@ export interface PoolOptions {
 	stages?: readonly PoolStage[];
 }
 
-export interface WorkerPool {
+interface WorkerPool {
 	skillsDir: string;
 	size: number;
 	workers: readonly PoolWorker[];

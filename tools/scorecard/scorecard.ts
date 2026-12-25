@@ -18,7 +18,7 @@ import type { StartupEntry } from "../../src/pstack/startup.ts";
 import type { AttemptPlan } from "../../src/workflow/phase-loop.ts";
 
 /** The recorded replay data of one run; `workbookStates` and `compiledGraph` are optional. */
-export interface RunReplayRecord {
+interface RunReplayRecord {
 	runId: string;
 	recordedOutcome: string | null;
 	workbookStates?: ReadonlyArray<{
