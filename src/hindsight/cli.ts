@@ -182,7 +182,7 @@ async function check(
 		const key = resolveHindsightKey(storePath, env);
 		if (key) smoke = await roundtrip(config, readiness.url, key.key, deps, now);
 	}
-	const passed = flags.roundtrip ? (smoke?.steps.every((step) => step.ok) ?? false) : true;
+	const passed = !flags.roundtrip || (smoke !== undefined && smoke.steps.every((step) => step.ok));
 	if (flags.json) {
 		const payload: Record<string, unknown> = {
 			ok: passed,

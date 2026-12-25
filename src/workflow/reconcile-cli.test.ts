@@ -190,14 +190,21 @@ describe("reconcile CLI", () => {
 			const records = join(stateDir, "phase-loop");
 			mkdirSync(records);
 			writeFileSync(join(records, "a.json"), JSON.stringify(record("rt-cli-both")));
-			writeFileSync(join(stateDir, "a.json"), JSON.stringify(record("rt-cli-both")));
+			// The stale root copy is closed: had it won, the open view below would be drift.
+			const stale = record("rt-cli-both", { closedBy: { kind: "audit", recordId: "audit-1" } });
+			writeFileSync(join(stateDir, "a.json"), JSON.stringify(stale));
 			writeFileSync(join(stateDir, "b.json"), JSON.stringify(record("rt-cli-root")));
 			const viewsPath = join(root, "views.json");
-			writeFileSync(viewsPath, JSON.stringify({ "rt-cli-root": { linear: { status: "Done" } } }));
+			const views = {
+				"rt-cli-both": { linear: { status: "In Progress" } },
+				"rt-cli-root": { linear: { status: "Done" } },
+			};
+			writeFileSync(viewsPath, JSON.stringify(views));
 			const run = runCli(["--all", "--state-dir", stateDir, "--views-json", viewsPath]);
 			expect(run.exitCode).toBe(1);
 			expect(run.stdout).toContain("- rt-cli-root [linear.status]: fsm=Open view=Done");
 			expect(run.stderr).toContain("2 loop record(s)");
+			expect(run.stdout).not.toContain("rt-cli-both");
 		});
 	});
 });
