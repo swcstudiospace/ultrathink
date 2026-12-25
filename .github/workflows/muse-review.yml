@@ -246,14 +246,15 @@ jobs:
       # repository's own git operations (status, the fix loop's add) never see it.
       #
       # The pin is the reviewer this organisation's other repositories run,
-      # c197f778 (branch pin/reviewer-5a16401-waivers), plus only the codebase
-      # wiki feed (branch pin/reviewer-c197f778-wiki; keep both branches). The
-      # repository owner chose it on 2026-12-25. Move it only to a driver commit
-      # that has graded a pull request.
+      # c197f778 (branch pin/reviewer-5a16401-waivers), plus the codebase wiki
+      # feed and the earlier-note memory that lets a score settle (branch
+      # pin/reviewer-c197f778-settle; keep both branches). The repository owner
+      # chose it on 2026-12-25. Move it only to a driver commit that has graded a
+      # pull request.
       - name: Check out the trusted driver (pinned)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 2ec3c5a72a53f628eed253f315bd0c6e2ae1846c
+          ref: e256704c24d6f0bc2f999a7b74202ccc758034a9
           path: .trusted-driver
           fetch-depth: 1
           persist-credentials: false
