@@ -558,7 +558,7 @@ describe("failure semantics (§5, offline equivalents)", () => {
 		expect(outcome.status === "drained" && outcome.skipped).toEqual(["acme/widget"]);
 		expect(loadQueue(dir).find("acme/widget", fixture.shas.merge as string)?.status).toBe("queued");
 		expect(existsSync(pingQueuePaths(dir).incidentsDir)).toBe(false);
-		expect(logs).toEqual([]);
+		expect(logs.map((event) => event.event)).toEqual(["ping-unwired"]);
 	});
 
 	test("wrong-base recovery: diverged pointer re-chains onto the live pointer next tick, never forces", async () => {
@@ -630,6 +630,26 @@ describe("without a live pointer", () => {
 	});
 });
 
+describe("manifest clone URLs", () => {
+	test("a local path or file: URL is never cloned", async () => {
+		for (const url of [fixture.root, `file://${fixture.root}`]) {
+			const dir = freshKbDir();
+			const stack = makeStubStack(dir);
+			stack.setPointer({
+				repo: "acme/widget",
+				currentGeneration: 0,
+				headSha: fixture.shas.seed as string,
+			});
+			const manifestPath = join(dir, "repos.json");
+			writeFileSync(manifestPath, JSON.stringify({ repos: [{ repo: "acme/widget", url }] }));
+			enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "t0");
+			await drainPings(dir, stack, { log: () => undefined, manifestPath });
+			expect(stack.applies.length).toBe(0);
+			expect(existsSync(join(pingQueuePaths(dir).pingDir, "mirrors"))).toBe(false);
+		}
+	});
+});
+
 describe("mirror failures", () => {
 	test("a clone that keeps failing is counted and writes an incident", async () => {
 		const dir = freshKbDir();
@@ -681,15 +701,6 @@ describe("defaultGitRunner transports", () => {
 });
 
 describe("drainPingsIfWired with the real generation stack", () => {
-	test("an unconfigured embed endpoint is reported and leaves the ping queued", async () => {
-		const dir = freshKbDir();
-		enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "t0");
-		const logs: { event: string }[] = [];
-		const outcome = await drainPingsIfWired(dir, { log: (event) => logs.push(event), env: {} });
-		expect(outcome).toEqual({ status: "failed" });
-		expect(logs.map((event) => event.event)).toEqual(["ping-unwired"]);
-		expect(loadQueue(dir).find("acme/widget", fixture.shas.merge as string)?.status).toBe("queued");
-	});
 	const embed: EmbedClient = {
 		config: { url: "http://mini:5265", model: "mini-1" },
 		embedBatch: async (texts: string[]) => ({
@@ -710,11 +721,19 @@ describe("drainPingsIfWired with the real generation stack", () => {
 			manifestPath,
 			JSON.stringify({
 				repos: [
-					{ repo: "acme/widget", url: fixture.root },
-					{ repo: "acme/other", url: fixture.root },
+					{ repo: "acme/widget", url: "https://kb.invalid/widget.git" },
+					{ repo: "acme/other", url: "https://kb.invalid/widget.git" },
 				],
 			}),
 		);
+		// The manifest only takes remote URLs; git itself redirects this one to the fixture.
+		const redirect: Record<string, string> = {
+			GIT_CONFIG_COUNT: "1",
+			GIT_CONFIG_KEY_0: `url.${fixture.root}.insteadOf`,
+			GIT_CONFIG_VALUE_0: "https://kb.invalid/widget.git",
+		};
+		const saved = Object.keys(redirect).map((key) => [key, process.env[key]] as const);
+		Object.assign(process.env, redirect);
 		enqueuePing(dir, mergeEnvelope(fixture.shas.merge), "t0");
 		enqueuePing(dir, mergeEnvelope(fixture.shas.later, { repo: "acme/other" }), "t1");
 
@@ -723,6 +742,11 @@ describe("drainPingsIfWired with the real generation stack", () => {
 			log: (event) => logs.push(event),
 			manifestPath,
 			embed,
+		}).finally(() => {
+			for (const [key, value] of saved) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
 		});
 
 		// The tiny fixture trips the oversize escalation (an incident), never a failure.

@@ -148,6 +148,18 @@ describe("Linear sub-issue (env-gated, second consecutive failure)", () => {
 		ULTRATHINK_LINEAR_KB_PARENT_ID: "parent-1",
 	};
 
+	test("a response without data degrades instead of throwing", async () => {
+		for (const body of ["{}", '{"data":null,"errors":[]}']) {
+			const transport = { fetch: (async () => new Response(body)) as unknown as typeof fetch };
+			const result = await raiseLinearApplyFailure(
+				{ repo: "acme/widget", mergeSha: MERGE_SHA, incidentFile: "/tmp/x.json" },
+				ENV,
+				transport,
+			);
+			expect(result.degraded).toBe("linear-error");
+		}
+	});
+
 	test("missing env degrades silently - no fetch, no throw, degraded marker", async () => {
 		const calls: unknown[] = [];
 		const transport = {

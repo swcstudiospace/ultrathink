@@ -3426,7 +3426,12 @@ export async function applyGeneration(
 		// One pointer per KB dir: a caller chaining for a different repo must
 		// refuse here, never chain its SHA onto this repo's generation chain.
 		const expectedRepo = opts.repo ?? deps.repo;
-		if (expectedRepo !== undefined && expectedRepo !== pointer.repo)
+		// GitHub names ignore case, and clone URLs often end in `.git`.
+		if (
+			expectedRepo !== undefined &&
+			expectedRepo.toLowerCase().replace(/\.git$/, "") !==
+				pointer.repo.toLowerCase().replace(/\.git$/, "")
+		)
 			throw new WrongRepoError(expectedRepo, pointer.repo);
 		const current = pointer.generations.find((e) => e.generation === pointer.currentGeneration);
 		if (current === undefined || !isLiveGenerationEntry(current))

@@ -274,18 +274,58 @@ describe("ping receiver on 127.0.0.1 (port 0)", () => {
 	});
 });
 
-/** A POST whose body sends one byte and then stalls. */
-function stalledPost(url: string): Promise<Response> {
+/** A POST whose body sends `bytes` bytes and then stalls. */
+function stalledPost(url: string, bytes = 1, signal?: AbortSignal): Promise<Response> {
 	return fetch(url, {
 		method: "POST",
 		body: new ReadableStream<Uint8Array>({
 			start(controller) {
-				controller.enqueue(new Uint8Array(1));
+				controller.enqueue(new Uint8Array(bytes));
 			},
 		}),
 		duplex: "half",
+		signal,
 	} as RequestInit);
 }
+
+test("stalled bodies past the shared byte budget are dropped before their deadline", async () => {
+	const receiver = startPingReceiver({
+		dir: freshDir(),
+		secret: SECRET,
+		port: 0,
+		bodyTimeoutMs: 60_000,
+	});
+	const url = `http://127.0.0.1:${receiver.port}/kb/ping`;
+	try {
+		const stalled = Array.from({ length: 40 }, () => stalledPost(url, KB_PING_MAX_BODY_BYTES - 1));
+		expect((await Promise.race(stalled)).status).toBe(408);
+		for (const request of stalled) request.catch(() => undefined);
+	} finally {
+		receiver.stop();
+	}
+});
+
+test("a sender that goes away mid-body is logged as a reject", async () => {
+	const rejected = Promise.withResolvers<string>();
+	const receiver = startPingReceiver({
+		dir: freshDir(),
+		secret: SECRET,
+		port: 0,
+		log: (event) => rejected.resolve(event.code),
+	});
+	const sender = new AbortController();
+	try {
+		const url = `http://127.0.0.1:${receiver.port}/kb/ping`;
+		const request = stalledPost(url, 1, sender.signal).catch(() => undefined);
+		// A second round trip lets the server take up the first request before it is dropped.
+		await fetch(`${url}/health`);
+		sender.abort();
+		await request;
+		expect(await rejected.promise).toBe("body-aborted");
+	} finally {
+		receiver.stop();
+	}
+});
 
 test("stalled senders cannot lock a signed ping out", async () => {
 	const receiver = startPingReceiver({

@@ -28,6 +28,7 @@ import {
 	renameSync,
 	rmdirSync,
 	rmSync,
+	statSync,
 	writeFileSync,
 	writeSync,
 } from "node:fs";
@@ -577,12 +578,22 @@ export interface SyncKbResult {
 /** Held around every write of a multi-repo registry, so a clear cannot overwrite a newer one. */
 const REGISTRY_LOCK_FILE = ".registry.lock";
 
+/** The holder only reads and writes one small file, so a lock this old was left by a dead process. */
+const REGISTRY_LOCK_STALE_MS = 30_000;
+
 /** Takes the registry lock and returns its release; null while another process holds it. */
 function acquireRegistryLock(baseDir: string): (() => void) | null {
 	const lockPath = join(baseDir, REGISTRY_LOCK_FILE);
 	try {
 		closeSync(openSync(lockPath, "wx"));
 	} catch {
+		try {
+			// Cleared for the next attempt.
+			if (Date.now() - statSync(lockPath).mtimeMs > REGISTRY_LOCK_STALE_MS)
+				rmSync(lockPath, { force: true });
+		} catch {
+			// Released between the two calls.
+		}
 		return null;
 	}
 	return () => rmSync(lockPath, { force: true });
@@ -608,7 +619,8 @@ function clearParentRegistryFailed(dir: string, repo: string): void {
 	} catch {
 		return;
 	}
-	if (basename(dir) !== expected) return;
+	// Case-insensitive file systems keep whichever spelling the dir was made with.
+	if (basename(dir).toLowerCase() !== expected.toLowerCase()) return;
 	const registryPath = join(dirname(dir), KB_STATE_FILE);
 	if (!existsSync(registryPath)) return;
 	const release = acquireRegistryLock(dirname(dir));
@@ -780,8 +792,16 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 			if (existingState.docHashes !== undefined) {
 				for (const rel of Object.keys(existingState.docHashes)) owned.add(rel);
 			} else {
-				for (const link of (previousIndex ?? "").matchAll(/ -> \[`([^`]+)`\]\(/g))
-					owned.add(link[1] as string);
+				// Trusted only while every line is still as `renderIndex` wrote it for this repo.
+				const [header, ...lines] = (previousIndex ?? "").split("\n");
+				const links = lines
+					.filter((line) => line !== "")
+					.map((line) => /^- .* -> \[`([^`]+)`\]\(\1\)$/.exec(line)?.[1]);
+				if (
+					header === `# Knowledge Base - ${existingState.repo}` &&
+					links.every((link) => link !== undefined)
+				)
+					for (const link of links) owned.add(link);
 			}
 		}
 		const removedDocs = listLocalDocs(dir).filter(

@@ -196,7 +196,7 @@ export async function raiseLinearApplyFailure(
 			errors?: unknown[];
 		};
 		if (payload.errors && payload.errors.length > 0) throw new Error("linear graphql errors");
-		if (payload.data === undefined)
+		if (payload.data === undefined || payload.data === null)
 			throw new Error("linear graphql errors: response carries no data");
 		return payload.data;
 	};

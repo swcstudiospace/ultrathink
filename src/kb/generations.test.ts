@@ -278,6 +278,21 @@ describe("applyGeneration changed-set derivation", () => {
 		expect(metaValue(dbPath, "kb.base_sha")).toBe(base);
 	});
 
+	test("another spelling of the pointer's repo still applies", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change");
+		const repo = `${readGenerationPointer(dir)?.repo.toUpperCase()}.git`;
+		await applyGeneration(
+			dir,
+			{ repo, repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(readGenerationPointer(dir)?.headSha).toBe(head);
+	});
+
 	test("apply for a different repo than the pointer chain is refused (WrongRepoError)", async () => {
 		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1 });
 		const dir = kbDir();

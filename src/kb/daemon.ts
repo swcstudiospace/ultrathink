@@ -489,6 +489,7 @@ export type DaemonLogEvent =
 	| { event: "ping-apply-fail"; repo: string; error: string }
 	| { event: "ping-incident"; repo: string; error: string }
 	| { event: "ping-unwired"; repo: string; error: string }
+	| { event: "follow-up-fail"; dir: string; error: string }
 	| { event: "ping-reject"; repo: string; code: string }
 	| { event: "skip-locked"; dir: string; holder: string; nextRunAt: string }
 	| { event: "parked"; dir: string; reason: string; resume: string }
@@ -927,7 +928,11 @@ export class Daemon {
 			// A kick or ping unparks, the same as one arriving just after the park.
 			if (parked && pending === "trigger") this.kick("coalesced");
 			// Run the coalesced follow-up, but this call's caller observes THIS run's outcome.
-			else if (!parked) await this.runOnce();
+			// Its failure is its own: it must not replace this run's outcome.
+			else if (!parked)
+				await this.runOnce().catch((error: unknown) => {
+					this.log({ event: "follow-up-fail", dir: this.dir, error: oneLineError(error) });
+				});
 		}
 		return outcome;
 	}

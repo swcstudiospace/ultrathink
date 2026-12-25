@@ -99,6 +99,9 @@ export interface DrainDeps {
 	embed?: EmbedClient;
 }
 
+/** Manifest URLs are data: only remote https and ssh sources, never a local path or `file:`. */
+const REMOTE_CLONE_URL = /^(?:https:\/\/|ssh:\/\/|[\w.-]+@[\w.-]+:)/;
+
 /** Clone source lookup in the `kb/repos.json` manifest shape (§3.1). */
 function repoUrlFromManifest(manifestPath: string, repo: string): string | null {
 	try {
@@ -110,8 +113,9 @@ function repoUrlFromManifest(manifestPath: string, repo: string): string | null 
 			if (entry === null || typeof entry !== "object") continue;
 			const item = entry as Record<string, unknown>;
 			const name = item.repo ?? item.name ?? item.full_name;
-			if (name === repo && typeof item.url === "string") return item.url;
-			if (name === repo && typeof item.cloneUrl === "string") return item.cloneUrl;
+			if (name !== repo) continue;
+			const url = typeof item.url === "string" ? item.url : item.cloneUrl;
+			if (typeof url === "string" && REMOTE_CLONE_URL.test(url)) return url;
 		}
 		return null;
 	} catch {
@@ -425,6 +429,7 @@ export async function drainPings(
 			if (error instanceof Error && error.name === "EmbedConfigError") {
 				// Embed unconfigured is not an apply failure: the record stays
 				// queued, with no incident or counter.
+				deps.log({ event: "ping-unwired", repo, error: error.message });
 				skipped.push(repo);
 				continue;
 			}
@@ -489,31 +494,15 @@ export async function drainPingsIfWired(
 	deps: DrainDeps = { log: () => undefined },
 ): Promise<DrainOutcome> {
 	try {
-		// An idle queue never needs an embed client, so an unconfigured endpoint is
-		// only reported when there is work; it is not an apply failure.
-		if (
-			!loadQueue(dir)
-				.all()
-				.some((record) => record.status === "queued")
-		) {
-			return { status: "empty" };
-		}
-		let embed: EmbedClient;
-		try {
-			embed = deps.embed ?? createEmbedClient(resolveEmbedConfig(deps.env ?? process.env));
-		} catch (error) {
-			deps.log({
-				event: "ping-unwired",
-				repo: "*",
-				error: error instanceof Error ? error.message : String(error),
-			});
-			return { status: "failed" };
-		}
 		return await drainPings(
 			dir,
 			{
 				readGenerationPointer,
-				applyGeneration: async (target, opts) => applyGeneration(target, opts, { embed }),
+				// The embed client is built per apply, so only a repo with work needs one.
+				applyGeneration: async (target, opts) =>
+					applyGeneration(target, opts, {
+						embed: deps.embed ?? createEmbedClient(resolveEmbedConfig(deps.env ?? process.env)),
+					}),
 			},
 			deps,
 		);

@@ -349,6 +349,23 @@ describe("syncKb parent registry clear", () => {
 		expect(readFileSync(join(parent, "kb-state.json"), "utf8")).toBe(registry);
 	});
 
+	test("a lock left by a dead process is cleared and the next sync gets through", async () => {
+		const parent = join(mkdtempSync(join(tmpdir(), "ultrathink-kb-parent-stale-")), "kb");
+		mkdirSync(parent, { recursive: true });
+		writeFileSync(
+			join(parent, "kb-state.json"),
+			JSON.stringify({ docCount: 0, repos: [], failed: ["acme/widgets"] }),
+		);
+		writeFileSync(join(parent, ".registry.lock"), "");
+		const old = new Date("2020-01-01T00:00:00.000Z");
+		utimesSync(join(parent, ".registry.lock"), old, old);
+		const dir = join(parent, "acme--widgets");
+		await syncKb(syncDeps(dir, fakeFetch().fetch));
+		await syncKb(syncDeps(dir, fakeFetch().fetch));
+		const cleared = JSON.parse(readFileSync(join(parent, "kb-state.json"), "utf8"));
+		expect(cleared.failed).toBeUndefined();
+	});
+
 	test("a parent-registry write failure does not fail a completed sync (F-3)", async () => {
 		const root = mkdtempSync(join(tmpdir(), "ultrathink-kb-parent-ro-"));
 		const parent = join(root, "kb");
@@ -481,6 +498,27 @@ describe("syncKb", () => {
 		const result = await syncKb(syncDeps(dir, fetchFn));
 
 		expect(result.removedDocs).toEqual(["guide/setup.md"]);
+		expect(existsSync(join(dir, "notes.md"))).toBe(true);
+	});
+
+	test("a state without docHashes deletes nothing once index.md was edited by hand", async () => {
+		const dir = tmpKbDir();
+		await syncKb(syncDeps(dir, fakeFetch().fetch));
+		const state = readState(dir);
+		delete state?.docHashes;
+		writeFileSync(join(dir, "kb-state.json"), JSON.stringify(state));
+		writeFileSync(join(dir, "notes.md"), "hand written\n");
+		const index = readFileSync(join(dir, "index.md"), "utf8");
+		writeFileSync(join(dir, "index.md"), `${index}- see [notes](notes.md)\n`);
+
+		const { fetch: fetchFn } = fakeFetch({
+			catalog: catalogBody([
+				{ title: "Overview", path: "overview", order: 0, hasContent: true, children: [] },
+			]),
+		});
+		const result = await syncKb(syncDeps(dir, fetchFn));
+
+		expect(result.removedDocs).toEqual([]);
 		expect(existsSync(join(dir, "notes.md"))).toBe(true);
 	});
 

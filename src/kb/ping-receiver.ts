@@ -38,13 +38,20 @@ import { enqueuePing, NonceLedger, pingHealth, pingQueuePaths } from "./ping-que
 type PingRejectCode =
 	| "body-too-large"
 	| "body-timeout"
+	| "body-aborted"
 	| "malformed"
 	| "bad-signature"
 	| "ts-skew"
 	| "nonce-replay";
 
 /** A whole body, or the reason it was not read. */
-type PingBodyRead = { body: string } | { code: "body-too-large" | "body-timeout" };
+type PingBodyRead = { body: string } | { code: "body-too-large" | "body-timeout" | "body-aborted" };
+
+/** One body being read: what it holds, and how to give up on it. */
+interface PingBodySlot {
+	held: number;
+	abandon: AbortController;
+}
 
 /** Log sink matching the daemon's event contract (§5 `ping-reject`). */
 type PingReceiverLog = (event: {
@@ -187,9 +194,14 @@ function defaultKick(dir: string): void {
  * Stream the body under the app cap instead of buffering it whole: a
  * chunked/undeclared body just over the cap is refused as soon as the cap is
  * crossed, rather than after `request.text()` has buffered it under Bun's
- * larger limit. Aborting `abandon` gives up on a body that has not finished.
+ * larger limit. Aborting `abandon` gives up on a body that has not finished;
+ * `hold` is told of every chunk kept.
  */
-async function readPingBodyBounded(request: Request, abandon: AbortSignal): Promise<PingBodyRead> {
+async function readPingBodyBounded(
+	request: Request,
+	abandon: AbortSignal,
+	hold: (bytes: number) => void,
+): Promise<PingBodyRead> {
 	if (request.body === null) return { body: "" };
 	const reader = request.body.getReader();
 	// Cancelling settles a pending `read()` as done.
@@ -199,8 +211,11 @@ async function readPingBodyBounded(request: Request, abandon: AbortSignal): Prom
 	let total = 0;
 	try {
 		for (;;) {
-			const { done, value } = await reader.read();
+			// A rejected read is the sender going away mid-body.
+			const next = await reader.read().catch(() => null);
 			if (abandon.aborted) return { code: "body-timeout" };
+			if (next === null) return { code: "body-aborted" };
+			const { done, value } = next;
 			if (done) break;
 			total += value.byteLength;
 			if (total > KB_PING_MAX_BODY_BYTES) {
@@ -208,12 +223,16 @@ async function readPingBodyBounded(request: Request, abandon: AbortSignal): Prom
 				return { code: "body-too-large" };
 			}
 			chunks.push(value);
+			hold(value.byteLength);
 		}
 	} finally {
 		abandon.removeEventListener("abort", cancel);
 	}
 	return { body: Buffer.concat(chunks, total).toString("utf8") };
 }
+
+/** Unfinished bodies may hold this much between them: thirty-two at the size cap. */
+const KB_PING_MAX_BUFFERED_BYTES = 32 * KB_PING_MAX_BODY_BYTES;
 
 /** A signed ping is a few KiB over loopback; a body still arriving after this is a stalled sender. */
 const KB_PING_BODY_TIMEOUT_MS = 5_000;
@@ -227,6 +246,21 @@ function createPingFetchHandler(
 	const log = opts.log ?? (() => undefined);
 	const kick = opts.kick ?? defaultKick;
 	const bodyTimeoutMs = opts.bodyTimeoutMs ?? KB_PING_BODY_TIMEOUT_MS;
+	const reading = new Set<PingBodySlot>();
+	// Over budget, the read holding the most is dropped. Senders are never refused a
+	// turn, and a ping of a few KiB is the last to go.
+	const hold = (slot: PingBodySlot, bytes: number): void => {
+		slot.held += bytes;
+		let total = 0;
+		let largest = slot;
+		for (const other of reading) {
+			total += other.held;
+			if (other.held > largest.held) largest = other;
+		}
+		if (total <= KB_PING_MAX_BUFFERED_BYTES) return;
+		reading.delete(largest);
+		largest.abandon.abort();
+	};
 	return async (request: Request): Promise<Response> => {
 		const path = new URL(request.url).pathname;
 		if (request.method === "GET" && path === "/kb/ping/health") {
@@ -242,20 +276,23 @@ function createPingFetchHandler(
 			log({ event: "ping-reject", repo: "", code: "body-too-large" });
 			return json(413, { error: "body-too-large" });
 		}
-		// No limit on concurrent reads: the signature covers the body, so any such limit
-		// would be shared with unauthenticated senders, who could use it to shut a real
-		// ping out. Each read is bounded in size and time instead.
-		const deadline = new AbortController();
-		const timer = setTimeout(() => deadline.abort(), bodyTimeoutMs);
+		// No limit on how many read at once: the signature covers the body, so such a
+		// limit would be shared with unauthenticated senders, who could use it to shut a
+		// real ping out. Size, time and the shared byte budget bound them instead.
+		const slot: PingBodySlot = { held: 0, abandon: new AbortController() };
+		reading.add(slot);
+		const timer = setTimeout(() => slot.abandon.abort(), bodyTimeoutMs);
 		let read: PingBodyRead;
 		try {
-			read = await readPingBodyBounded(request, deadline.signal);
+			read = await readPingBodyBounded(request, slot.abandon.signal, (bytes) => hold(slot, bytes));
 		} finally {
 			clearTimeout(timer);
+			reading.delete(slot);
 		}
 		if ("code" in read) {
 			log({ event: "ping-reject", repo: "", code: read.code });
-			return json(read.code === "body-timeout" ? 408 : 413, { error: read.code });
+			const status = { "body-too-large": 413, "body-timeout": 408, "body-aborted": 400 };
+			return json(status[read.code], { error: read.code });
 		}
 		return handlePingBody(
 			{

@@ -530,6 +530,39 @@ describe("Daemon coalescing", () => {
 		expect(builds).toBe(2);
 	});
 
+	test("a coalesced call during a run that fails without parking still gets its run", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "kb-daemon-coalesce-fail-"));
+		let builds = 0;
+		const daemon = new Daemon({
+			dir,
+			build: async () => {
+				builds += 1;
+				if (builds === 1) throw new Error("boom");
+				return { buildSha: SHA, model: "m", chunkCount: 0, docCount: 0 };
+			},
+			log: () => undefined,
+		});
+		const first = daemon.runOnce();
+		expect(await daemon.runOnce()).toEqual({ outcome: "coalesced" });
+		expect((await first).outcome).toBe("failed");
+		expect(builds).toBe(2);
+	});
+
+	test("a follow-up that throws leaves the first run's outcome in place", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "kb-daemon-followup-throw-"));
+		let starts = 0;
+		const daemon = new Daemon({
+			dir,
+			build: async () => ({ buildSha: SHA, model: "m", chunkCount: 0, docCount: 0 }),
+			log: (event) => {
+				if (event.event === "run-start" && ++starts === 2) throw new Error("log sink down");
+			},
+		});
+		const first = daemon.runOnce();
+		await daemon.runOnce();
+		expect((await first).outcome).toBe("ok");
+	});
+
 	test("a kick during the build that parks the daemon still gets its run", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "kb-daemon-park-kick-"));
 		const gate = Promise.withResolvers<void>();
