@@ -244,6 +244,8 @@ export interface ReviewComment {
 	severity?: string;
 	/** Finding kind (findings.ts FINDING_KINDS) the reviewer stamped; absent for providers that do not classify. */
 	kind?: string;
+	/** Ledger id the reviewer says this repeats, before reconciliation checks it. */
+	priorId?: string;
 	/**
 	 * Ledger id of the finding this comment was reconciled into (Greptile-Parity
 	 * Phase 2), stamped by the CI driver after the round; absent outside the
@@ -296,6 +298,8 @@ export interface ReviewResult {
 	/** Which review core produced this result (Muse: "muse-ember"); absent for providers without one. */
 	signalSource?: string;
 	comments: ReviewComment[];
+	/** Earlier notes the reviewer says are fixed; the ledger checks each against the diff. */
+	resolved?: Array<{ id: string; path: string; line: string }>;
 	headSha?: string;
 	reviewId?: string;
 	url?: string;
