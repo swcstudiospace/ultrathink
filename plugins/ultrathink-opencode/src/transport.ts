@@ -158,7 +158,8 @@ export class StdioMcp {
 		pending.resolve(message);
 	}
 
-	async request(payload: JsonRpcRequest): Promise<JsonRpcResponse> {
+	/** `capMs` shortens the server's deadline for this one request. */
+	async request(payload: JsonRpcRequest, capMs = Number.POSITIVE_INFINITY): Promise<JsonRpcResponse> {
 		if (this.closed) throw new Error("MCP stdio server is closed");
 		const id = payload.id;
 		const stdin = this.child.stdin;
@@ -168,10 +169,11 @@ export class StdioMcp {
 		const { promise, resolve, reject } = Promise.withResolvers<JsonRpcResponse>();
 		this.pending.set(id, { resolve, reject });
 		// A hung server is killed, not reused: closing also drops any reply it sends late.
+		const timeoutMs = Math.min(this.timeoutMs, capMs);
 		const timer = setTimeout(() => {
-			this.child.kill("SIGKILL");
-			this.shutdown(new Error(`MCP stdio server did not answer ${payload.method} within ${this.timeoutMs} ms`));
-		}, this.timeoutMs);
+			reject(new Error(`MCP stdio server did not answer ${payload.method} within ${timeoutMs} ms`));
+			this.shutdown(new Error(`MCP stdio server closed after ${payload.method} went unanswered`));
+		}, timeoutMs);
 		try {
 			try {
 				stdin.write(`${JSON.stringify(payload)}\n`);
@@ -198,6 +200,7 @@ export class StdioMcp {
 		this.closed = true;
 		for (const pending of this.pending.values()) pending.reject(reason);
 		this.pending.clear();
-		this.child.kill();
+		// SIGKILL: a hung server may ignore SIGTERM and would outlive the instance.
+		this.child.kill("SIGKILL");
 	}
 }

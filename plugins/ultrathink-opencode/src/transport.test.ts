@@ -217,6 +217,26 @@ process.stdin.on("data", (chunk) => {
 		expect((await mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" })).result).toBe("last words");
 	}, 10_000);
 
+	test("close kills a server that ignores SIGTERM", async () => {
+		const stub = `process.on("SIGTERM", () => {});
+process.stdin.on("data", () => process.stdout.write('{"jsonrpc":"2.0","id":1,"result":"ready"}\\n'));`;
+		const mcp = StdioMcp.launch([process.execPath, "-e", stub]);
+		// The child is private; awaiting its exit is what proves it was killed.
+		const spawned = mcp as unknown as { child: { exited: Promise<number> } };
+		// The reply proves the SIGTERM handler is installed.
+		await mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+		mcp.close();
+		await spawned.child.exited;
+	}, 10_000);
+
+	test("a request can shorten the server's deadline", async () => {
+		const mcp = StdioMcp.launch([process.execPath, "-e", "process.stdin.resume()"]);
+		await expect(mcp.request({ jsonrpc: "2.0", id: 1, method: "initialize" }, 200)).rejects.toThrow(
+			/did not answer initialize within 200 ms/,
+		);
+		expect(mcp.running).toBe(false);
+	}, 10_000);
+
 	test("a failed write closes the server and says so", async () => {
 		const mcp = StdioMcp.launch([process.execPath, "-e", "process.stdin.resume()"]);
 		// The pipe itself cannot be made to throw on demand, so the child is stood in for.
@@ -245,7 +265,7 @@ process.stdin.on("data", () => setTimeout(() => process.stdout.write('{"jsonrpc"
 			const second = mcp.request({ jsonrpc: "2.0", id: 2, method: "tools/call" });
 			await Promise.all([
 				expect(first).rejects.toThrow(/did not answer tools\/list within 1000 ms/),
-				expect(second).rejects.toThrow(/did not answer/),
+				expect(second).rejects.toThrow(/closed after tools\/list went unanswered/),
 			]);
 			expect(mcp.running).toBe(false);
 			await expect(mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" })).rejects.toThrow(/closed/);

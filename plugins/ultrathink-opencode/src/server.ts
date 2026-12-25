@@ -44,10 +44,13 @@ async function createRemoteCaller(url: string): Promise<McpCaller> {
 	};
 }
 
+/** A local server that has not answered `initialize` by now is hung; callers waiting on its start are released. */
+const STARTUP_TIMEOUT_MS = 30_000;
+
 async function createLocalCaller(command: string[], cwd?: string): Promise<McpCaller> {
 	const mcp = StdioMcp.launch(command, cwd);
 	try {
-		await mcp.request({ jsonrpc: "2.0", id: "init", method: "initialize", params: {} });
+		await mcp.request({ jsonrpc: "2.0", id: "init", method: "initialize", params: {} }, STARTUP_TIMEOUT_MS);
 	} catch (error) {
 		mcp.close();
 		throw error;

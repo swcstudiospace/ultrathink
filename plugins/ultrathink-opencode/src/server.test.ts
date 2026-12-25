@@ -124,7 +124,10 @@ describe("local MCP mode", () => {
 			const [first, second] = await Promise.all([status({}), status({})]);
 			expect(second.content).toBe(first.content);
 			await expect(status({ crash: true })).rejects.toThrow(/exited with code 1/);
-			expect((await status({})).content).not.toBe(first.content);
+			// Both see the dead server; only one replacement starts.
+			const [third, fourth] = await Promise.all([status({}), status({})]);
+			expect(third.content).not.toBe(first.content);
+			expect(fourth.content).toBe(third.content);
 			// One server listed the tools, one served the first calls, one replaced it.
 			expect(readFileSync(pids, "utf8").trim().split("\n")).toHaveLength(3);
 		} finally {

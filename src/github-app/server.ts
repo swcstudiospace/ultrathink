@@ -34,6 +34,8 @@ const DISPATCH_REF_ENV = "ULTRATHINK_APP_DISPATCH_REF";
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
 /** Bytes held across all bodies still arriving; past it the oldest arrival is dropped. */
 const MAX_BUFFERED_BYTES = 4 * MAX_BODY_BYTES;
+/** GitHub gives a delivery 10 seconds; a body still arriving after that is dropped. */
+const BODY_DEADLINE_MS = 10_000;
 
 export interface WebhookHttpRequest {
 	method: string;
@@ -195,11 +197,15 @@ export function createGithubDispatch(input: {
  * The host's `fetch`: reads a delivery's body, then runs the handler on its bytes. A request without a
  * signature is answered unread. A signature can only be checked once the body is whole, so the bytes still
  * arriving are capped in total, and past the cap the oldest arrival is dropped: slow senders cannot shut
- * out a new delivery.
+ * out a new delivery. Each body also has a deadline, so no sender holds a connection open.
  */
 export function createHostFetch(
 	handler: (request: WebhookHttpRequest) => Promise<WebhookHttpResponse>,
-	limits = { body: MAX_BODY_BYTES, buffered: MAX_BUFFERED_BYTES },
+	{
+		body: maxBody = MAX_BODY_BYTES,
+		buffered: maxBuffered = MAX_BUFFERED_BYTES,
+		deadline = BODY_DEADLINE_MS,
+	} = {},
 ): (request: Request) => Promise<Response> {
 	// Bodies still arriving, oldest first, with the bytes held for each.
 	// Only what is used of a reader: the DOM and node typings of one do not agree.
@@ -222,25 +228,27 @@ export function createHostFetch(
 		arriving.set(reader, 0);
 		const chunks: Uint8Array[] = [];
 		let size = 0;
+		const expiry = setTimeout(() => release(reader), deadline);
 		try {
 			for (;;) {
 				const { done, value } = await reader.read();
-				// Dropped by a later delivery while this one waited for bytes.
+				// Dropped, by a later delivery or the deadline, while this one waited for bytes.
 				if (!arriving.has(reader)) return new Response("busy", { status: 503 });
 				if (done || !value) return Buffer.concat(chunks);
 				// Bun 1.2 holds only a declared Content-Length to maxRequestBodySize, so a chunked body is counted here.
 				size += value.byteLength;
-				if (size > limits.body) return new Response("payload too large", { status: 413 });
+				if (size > maxBody) return new Response("payload too large", { status: 413 });
 				arriving.set(reader, size);
 				buffered += value.byteLength;
 				chunks.push(value);
 				for (const [oldest, held] of arriving) {
-					if (buffered <= limits.buffered) break;
+					if (buffered <= maxBuffered) break;
 					if (held > 0) release(oldest);
 				}
 				if (!arriving.has(reader)) return new Response("busy", { status: 503 });
 			}
 		} finally {
+			clearTimeout(expiry);
 			release(reader);
 		}
 	};

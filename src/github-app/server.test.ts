@@ -235,6 +235,14 @@ describe("createHostFetch", () => {
 		expect(cancelled).toBe(true);
 	});
 
+	test("a body still arriving at its deadline is dropped", async () => {
+		const stalled = new ReadableStream({
+			pull: () => Promise.withResolvers<never>().promise, // no byte ever arrives
+		});
+		const host = createHostFetch(echo, { deadline: 50 });
+		expect((await host(delivery(stalled, "sha256=x"))).status).toBe(503);
+	});
+
 	test("past the total held, the oldest slow body is dropped and a new delivery is served", async () => {
 		const host = createHostFetch(echo, { body: 8, buffered: 10 });
 		// With no read-ahead, the second pull means the host took the first chunk and wants more.
