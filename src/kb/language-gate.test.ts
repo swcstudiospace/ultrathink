@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	countCjk,
 	evaluateGate,
+	parseArgs,
 	proseOf,
 	quarantinePages,
 	scanPage,
@@ -61,21 +70,121 @@ describe("scanPage", () => {
 describe("the gate over a store", () => {
 	test("withholds the Chinese page and then passes", () => {
 		const root = fixtureStore();
+		const quarantineDir = mkdtempSync(join(tmpdir(), "kb-language-gate-quarantine-"));
 		try {
 			const first = evaluateGate(scanStore(root));
 			expect(first.pass).toBe(false);
 			expect(first.failing.map((f) => f.path)).toEqual(["proj-b/overview.md"]);
-
-			const quarantineDir = join(root, "..", "kb-language-gate-quarantine");
 			const moved = quarantinePages(root, first.failing, quarantineDir);
 			expect(moved).toEqual(["proj-b/overview.md"]);
 			expect(existsSync(join(quarantineDir, "proj-b", "overview.md"))).toBe(true);
 			expect(existsSync(join(root, "proj-b", "overview.md"))).toBe(false);
-
-			const second = evaluateGate(scanStore(root));
-			expect(second.pass).toBe(true);
-			rmSync(quarantineDir, { recursive: true, force: true });
+			expect(evaluateGate(scanStore(root)).pass).toBe(true);
 		} finally {
+			rmSync(quarantineDir, { recursive: true, force: true });
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("countCjk ranges", () => {
+	test("counts extension and halfwidth characters", () => {
+		expect(countCjk("\u{2A700}")).toBe(1);
+		expect(countCjk("\u{30000}")).toBe(1);
+		expect(countCjk("\uFF71")).toBe(1);
+	});
+});
+
+describe("proseOf edge cases", () => {
+	test("multi-backtick, multi-line spans, long/unclosed/indented fences are exempt", () => {
+		expect(countCjk(proseOf("a ``code `x` 仓库`` b"))).toBe(0);
+		expect(countCjk(proseOf("a `one\n仓库\ntwo` b"))).toBe(0);
+		expect(countCjk(proseOf("```\n仓库\n````\nplain"))).toBe(0);
+		expect(countCjk(proseOf("```\n仓库\nplain"))).toBe(0);
+		expect(countCjk(proseOf("  - item\n    ```\n    仓库\n    ```\n    plain"))).toBe(0);
+		expect(countCjk(proseOf("~~~text\n仓库 `x`\n~~~"))).toBe(0);
+	});
+	test("unmatched backtick and info-with-backtick fence are not code", () => {
+		expect(countCjk(proseOf("a ` 仓库"))).toBe(2);
+		expect(countCjk(proseOf("```bad`info\n仓库"))).toBe(2);
+	});
+	test("link destinations/titles, autolinks and tags are not prose; bare quotes are", () => {
+		expect(countCjk(proseOf("[Overview](/wiki/仓库/overview.md \"标题仓库\")"))).toBe(0);
+		expect(countCjk(proseOf("<https://example.com/仓库>"))).toBe(0);
+		expect(countCjk(proseOf('<!-- 仓库 --><span title="仓库">ok</span>'))).toBe(0);
+		expect(countCjk(proseOf('The "仓库" file'))).toBe(2);
+		expect(countCjk(proseOf("[仓库](/x.md)"))).toBe(2);
+	});
+});
+
+describe("parseArgs", () => {
+	test("rejects missing --quarantine value, unknown options and extra positionals", () => {
+		expect(() => parseArgs(["store", "--quarantine"])).toThrow();
+		expect(() => parseArgs(["store", "--quarantine", "--json"])).toThrow();
+		expect(() => parseArgs(["store", "--bogus"])).toThrow();
+		expect(() => parseArgs(["a", "b"])).toThrow();
+		expect(parseArgs(["store", "--quarantine", "q", "--json"])).toEqual({
+			root: "store",
+			quarantineDir: "q",
+			json: true,
+		});
+	});
+});
+
+describe("scanStore symlinks and quarantine safety", () => {
+	test("does not follow symlinked files/dirs or loops", () => {
+		const root = fixtureStore();
+		const outside = mkdtempSync(join(tmpdir(), "kb-language-gate-outside-"));
+		try {
+			writeFileSync(join(outside, "evil.md"), CHINESE_PROSE);
+			symlinkSync(join(outside, "evil.md"), join(root, "proj-a", "evil.md"));
+			symlinkSync(outside, join(root, "proj-a", "linked-dir"));
+			symlinkSync(root, join(root, "proj-a", "loop"));
+			expect(scanStore(root).map((s) => s.path)).not.toContain("proj-a/evil.md");
+			expect(scanStore(root).some((s) => s.path.includes("linked-dir"))).toBe(false);
+		} finally {
+			rmSync(outside, { recursive: true, force: true });
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+	test("rejects traversal/absolute paths, refuses overwrite, continues after failures", () => {
+		const root = fixtureStore();
+		const quarantineDir = mkdtempSync(join(tmpdir(), "kb-language-gate-quarantine-"));
+		try {
+			const errors: string[] = [];
+			const onError = (p: string) => errors.push(p);
+			mkdirSync(join(quarantineDir, "proj-b"), { recursive: true });
+			writeFileSync(join(quarantineDir, "proj-b", "exists.md"), "sentinel");
+			writeFileSync(join(root, "proj-b", "exists.md"), CHINESE_PROSE);
+			const scans = [
+				scanPage("x", "../evil.md"),
+				scanPage("x", "/tmp/evil.md"),
+				scanPage("x", "proj-b/exists.md"),
+				scanPage("x", "proj-b/overview.md"),
+			];
+			const moved = quarantinePages(root, scans, quarantineDir, onError);
+			expect(moved).toEqual(["proj-b/overview.md"]);
+			expect(errors).toEqual(["../evil.md", "/tmp/evil.md", "proj-b/exists.md"]);
+			expect(readFileSync(join(quarantineDir, "proj-b", "exists.md"), "utf8")).toBe("sentinel");
+			expect(existsSync(join(root, "proj-b", "exists.md"))).toBe(true);
+		} finally {
+			rmSync(quarantineDir, { recursive: true, force: true });
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+	test("refuses to quarantine a symlinked page", () => {
+		const root = fixtureStore();
+		const quarantineDir = mkdtempSync(join(tmpdir(), "kb-language-gate-quarantine-"));
+		try {
+			symlinkSync(join(root, "proj-a", "overview.md"), join(root, "proj-b", "link.md"));
+			const errors: string[] = [];
+			const moved = quarantinePages(root, [scanPage("x", "proj-b/link.md")], quarantineDir, (p) =>
+				errors.push(p),
+			);
+			expect(moved).toEqual([]);
+			expect(errors).toEqual(["proj-b/link.md"]);
+		} finally {
+			rmSync(quarantineDir, { recursive: true, force: true });
 			rmSync(root, { recursive: true, force: true });
 		}
 	});
