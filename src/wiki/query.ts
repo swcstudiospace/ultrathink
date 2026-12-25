@@ -556,6 +556,40 @@ export function specificTerms(
 	return out;
 }
 
+/**
+ * Remove HTML comments and tags with a single left-to-right scan.
+ * A regex removal pass can assemble a new tag from the text around a
+ * removed one (`<scr<script>ipt>` -> `<script>`); a scanner cannot —
+ * each `<` consumes through its own `>`, and a `<` with no `>` after
+ * it anywhere is inert literal text, kept as-is.
+ */
+function stripMarkup(text: string): string {
+	let out = "";
+	let i = 0;
+	while (i < text.length) {
+		if (text.startsWith("<!--", i)) {
+			const end = text.indexOf("-->", i + 4);
+			if (end !== -1) {
+				i = end + 3;
+				continue;
+			}
+		}
+		if (text[i] === "<") {
+			const end = text.indexOf(">", i + 1);
+			if (end === -1) {
+				out += text[i];
+				i++;
+			} else {
+				i = end + 1;
+			}
+			continue;
+		}
+		out += text[i];
+		i++;
+	}
+	return out;
+}
+
 /** Neutralise model-generated wiki text before it enters agent context. */
 export function sanitizeUntrusted(text: string): string {
 	const prepped = text
@@ -565,19 +599,8 @@ export function sanitizeUntrusted(text: string): string {
 		// in any dash-count/spacing/case variant.
 		.replace(/-{2,}\s*(?:begin|end)\s+untrusted wiki text\s*-{2,}/gi, "")
 		.replace(/[- ]*(?:begin|end) untrusted wiki text[- ]*/gi, "");
-	// Removing one comment or tag can assemble another from the text
-	// around it (`<scr<script>ipt>` -> `<script>`), so strip comments
-	// and tags until the text is stable, then drop any angle bracket
-	// left unpaired: no markup marker can survive without one.
-	let stripped = prepped;
-	for (;;) {
-		const next = stripped.replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]*>/g, "");
-		if (next === stripped) break;
-		stripped = next;
-	}
 	return (
-		stripped
-			.replace(/[<>]/g, "")
+		stripMarkup(prepped)
 			// HTML entities can smuggle URLs/brackets past the rules below.
 			.replace(/&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/g, " ")
 			// Images, inline and reference links: keep the label, drop the target.
