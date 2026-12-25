@@ -36,7 +36,7 @@ import { emitWikiEvent as emitWikiEventRaw, type WikiEvent } from "./events.ts";
 import { pageFileName, parsePage, parsePageHeader } from "./page.ts";
 
 const USAGE =
-	"usage: openwiki-query --repo-dir <dir> [--caller <name>] [--json] <index|search|page|related|freshness|coverage|consult> [args]";
+	"usage: openwiki-query --repo-dir <dir> [--caller <name>] [--json] <index|search|page|related|freshness|coverage|consult> [args] (flags except --repo-dir/--caller may follow the command; use -- before literal --terms)";
 
 /**
  * Event emission: callers `await` this syntactically, but it returns
@@ -54,12 +54,20 @@ function emitWikiEvent(
 	for (const key of ["topic", "terms", "wanted"]) delete detail[key];
 	// Serialize publishes through one queue so an awaited query event lands
 	// before the following hit/miss on the plane (concurrent sockets raced).
-	const run = eventQueue.then(() =>
-		Promise.race([
-			emitWikiEventRaw({ ...event, detail }, env).catch(() => null),
-			new Promise<null>((res) => setTimeout(() => res(null), 3_500)),
-		]),
-	);
+	// The race timer is cleared on settle and unref'd so a fast ack does
+	// not keep the event loop alive for the full 3.5s.
+	const run = eventQueue.then(() => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timeout = new Promise<null>((res) => {
+			timer = setTimeout(() => res(null), 3_500);
+			timer.unref?.();
+		});
+		return Promise.race([emitWikiEventRaw({ ...event, detail }, env).catch(() => null), timeout]).finally(
+			() => {
+				if (timer) clearTimeout(timer);
+			},
+		);
+	});
 	eventQueue = run.then(
 		() => undefined,
 		() => undefined,
@@ -146,7 +154,7 @@ export function parseQueryArgs(
 			// a spaced next token starting with "--" is a missing value,
 			// never silently consumed as one (which would swallow the
 			// next flag, e.g. --repo-dir --json).
-			if (inlineValue === undefined && argv[i + 1]?.startsWith("-")) {
+			if (inlineValue === undefined && argv[i + 1]?.startsWith("--")) {
 				return { error: `${flag} needs a value (use ${flag}=<value> for values starting with --)` };
 			}
 			const value = inlineValue ?? argv[++i];
@@ -154,7 +162,7 @@ export function parseQueryArgs(
 			// A --flag-like value for a non-topic option is a usage error
 			// (exit 2), not a bogus path that later fails as unavailable.
 			// --topic alone may carry a leading-dash value via = form.
-			if (flag !== "--topic" && value.startsWith("-")) {
+			if (flag !== "--topic" && value.startsWith("--")) {
 				return { error: `${flag} needs a value (got ${value})` };
 			}
 			if (flag === "--repo-dir") args.repoDir = value;
@@ -217,6 +225,7 @@ export function parseQueryArgs(
 // ---------------------------------------------------------------------------
 
 function git(repoDir: string, args: string[], timeoutMs = 15_000): Promise<string | null> {
+	if (timeoutMs <= 0) return Promise.resolve(null);
 	return new Promise((resolvePromise) => {
 		execFile(
 			"git",
@@ -239,6 +248,7 @@ function gitFetch(
 	args: string[],
 	timeoutMs: number,
 ): Promise<{ ok: boolean; error: string | null }> {
+	if (timeoutMs <= 0) return Promise.resolve({ ok: false, error: "fetch deadline exceeded" });
 	return new Promise((resolvePromise) => {
 		execFile(
 			"git",
@@ -249,11 +259,13 @@ function gitFetch(
 					error
 						? {
 								ok: false,
-								// git stderr is untrusted: first line only, controls stripped, bounded.
+								// git stderr is untrusted: first non-empty line only,
+								// controls stripped, bounded.
 								error:
 									String(stderr ?? "")
-										.trim()
-										.split("\n")[0]
+										.split("\n")
+										.map((l) => l.trim())
+										.find(Boolean)
 										?.replace(/[\0-\x1f\x7f-\x9f]/g, "")
 										.slice(0, 200) || "fetch failed",
 							}
@@ -292,31 +304,46 @@ export interface WikiSnapshot {
 
 /** Section list (`- \`path\`` lines) under a `## Heading` in a rendered page. */
 function sectionList(raw: string, heading: string): string[] {
-	const marker = `\n## ${heading}\n`;
-	// Model-written body precedes the computed sections, so a forged
-	// heading in the body must not win: parse the section after the
-	// generated marker when present, else the last such heading.
-	const generated = raw.lastIndexOf("<!-- openwiki:generated -->");
-	// No generated marker: the lists are body text, not the computed
-	// sections renderPage appends - do not present them as such.
-	if (generated < 0) return [];
-	const scoped = raw.slice(generated);
-	const start = scoped.lastIndexOf(marker);
-	if (start < 0) return [];
-	const rest = scoped.slice(start + marker.length);
-	const end = rest.indexOf("\n## ");
-	const section = end < 0 ? rest : rest.slice(0, end);
-	const out: string[] = [];
-	for (const line of section.split("\n")) {
-		const match = /^- `([^`]+)`\s*$/.exec(line.trim());
-		const item = match?.[1];
-		if (item) out.push(item);
+	const GENERATED = "<!-- openwiki:generated -->";
+	// Model-written body precedes the computed sections and may itself
+	// contain a forged generated marker + heading. lastIndexOf would let
+	// a late forged marker win. Instead accept only a marker whose tail
+	// is exactly the rendered tail: optional Used-by list, then Files
+	// heading, then list lines only. A forged marker in body prose fails
+	// that shape (prose/other markers intervene) and yields no lists.
+	const listLines = (text: string): string[] | null => {
+		const out: string[] = [];
+		for (const line of text.split("\n")) {
+			if (line.trim() === "") continue;
+			const match = /^- `([^`]+)`\s*$/.exec(line.trim());
+			if (!match?.[1]) return null;
+			out.push(match[1]);
+		}
+		return out;
+	};
+	for (let at = raw.indexOf(GENERATED); at >= 0; at = raw.indexOf(GENERATED, at + 1)) {
+		const scoped = raw.slice(at);
+		const filesAt = scoped.indexOf("\n\n## Files\n");
+		if (filesAt < 0) continue;
+		const head = scoped.slice(GENERATED.length, filesAt);
+		const tail = scoped.slice(filesAt + "\n\n## Files\n".length);
+		const files = listLines(tail);
+		if (files === null) continue;
+		// Head must be empty or exactly the Used-by section.
+		let usedBy: string[] = [];
+		if (head.trim() !== "") {
+			if (!head.startsWith("\n\n## Used by\n")) continue;
+			const parsed = listLines(head.slice("\n\n## Used by\n".length));
+			if (parsed === null) continue;
+			usedBy = parsed;
+		}
+		return heading === "Used by" ? usedBy : files;
 	}
-	return out;
+	return [];
 }
 
 export async function repoNameOf(repoDir: string, timeoutMs = 2_000): Promise<string> {
-	const remote = await git(repoDir, ["remote", "get-url", "origin"], timeoutMs);
+	const remote = timeoutMs > 0 ? await git(repoDir, ["remote", "get-url", "origin"], timeoutMs) : null;
 	if (remote !== null) {
 		const url = remote.trim().replace(/\/+$/, "");
 		const match = /[:/]([^/\s\x00-\x1f\x7f-\x9f]+?)(?:\.git)?$/.exec(url);
@@ -357,7 +384,7 @@ export async function loadWiki(
 	// local allowance): every git() below gets the time left, never a fresh
 	// 15 s per call, so a hung local git cannot stall far past the budget.
 	const overallDeadline = deadline + 5_000;
-	const localRemaining = (): number => Math.max(1, overallDeadline - Date.now());
+	const localRemaining = (): number => Math.max(0, overallDeadline - Date.now());
 	const validBranch = (value: string | undefined): string | null => {
 		const branch = value?.trim();
 		return branch &&
@@ -495,7 +522,9 @@ export async function loadWiki(
 			raw,
 		});
 	}
-	if (truncated && pages.length === 0) return null;
+	// Truncated with zero pages loaded still returns a snapshot (verdict
+	// unknown below, never citable): the wiki ref exists, so this is a
+	// recorded partial-corpus miss, not UNAVAILABLE/no-wiki.
 	const indexRaw = await git(
 		repoDir,
 		["show", "refs/remotes/origin/openwiki:index.md"],
@@ -665,7 +694,7 @@ export function specificTerms(
 		}
 		// A term in (nearly) every page discriminates nothing, whatever the
 		// corpus size - the old floor of 2 made tiny wikis behave unlike large ones.
-		if (df >= 1 && df <= bar && (pages.length <= 1 || df < pages.length)) out.add(term);
+		if (df >= 1 && df <= bar && df < pages.length) out.add(term);
 	}
 	return out;
 }
@@ -756,7 +785,8 @@ export function sanitizeUntrusted(text: string): string {
 				// Scheme-less hosts (example.com/path, evil.example) are live
 				// targets too: known-TLD hosts anywhere, and any dotted
 				// host followed by a path. Bare filenames (query.ts) are
-				// neither a listed TLD nor followed by a path.
+				// neither a listed TLD nor followed by a path. Stripping
+				// example.com/path in code examples is intentional.
 				.replace(
 					/\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|app|info|biz|xyz|example|test|invalid|localhost|local|gg|ai|me|co)\b\S*/gi,
 					"",
@@ -776,7 +806,31 @@ export function sanitizeUntrusted(text: string): string {
  * `Files:`/`Used by:` lines, fake `### [n]` citations).
  */
 export function sanitizeField(text: string): string {
-	return sanitizeUntrusted(text).replace(/\s+/g, " ").trim();
+	// Structured fields: strip markup/links/controls and collapse to one
+	// line, but do NOT apply sanitizeUntrusted's scheme-less-host rules:
+	// dotted repo paths (example.com.ts/src/a.ts, src/wiki/query.ts) are
+	// legitimate sources/modules and must not be blanked as hosts.
+	const stripFences = (value: string): string =>
+		value
+			.replace(/-{2,}\s*(?:begin|end)[-\s_]+untrusted[-\s_]+wiki[-\s_]+text\s*-{2,}/gi, "")
+			.replace(/[-\s_]*(?:begin|end)[-\s_]+untrusted[-\s_]+wiki[-\s_]+text[-\s_]*/gi, "");
+	let v = stripFences(text.replace(/[\0-\x08\x0b\x0c\x0d-\x1f\x7f-\x9f\u200b-\u200f\ufeff]/g, ""));
+	for (let pass = 0; pass < 3; pass++) {
+		const next = stripFences(
+			stripMarkup(v)
+				.replace(/[<>]/g, "")
+				.replace(/&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/g, " ")
+				.replace(/!\[((?:[^[\]]|\[[^\]]*\])*)\]\((?:[^()"']|"[^"]*"|'[^']*'|\([^()]*\))*\)/g, "$1")
+				.replace(/\[((?:[^[\]]|\[[^\]]*\])*)\]\((?:[^()"']|"[^"]*"|'[^']*'|\([^()]*\))*\)/g, "$1")
+				.replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1")
+				.replace(/\b(?:java\s*script|vb\s*script|data|mailto|tel)\s*:\S*/gi, "")
+				.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "")
+				.replace(/\bwww\.\S+/gi, ""),
+		);
+		if (next === v) break;
+		v = next;
+	}
+	return v.replace(/\s+/g, " ").trim();
 }
 
 /** Exact match, or a `/`-delimited suffix (bare filenames never suffix-match). */
@@ -1417,13 +1471,37 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 					const keep = Math.max(0, budget - trailer.length - 1);
 					block = `${sliceSafe([header, summary].join("\n"), keep)}\n${trailer}`;
 				} else {
-					block = sliceSafe(trailer, budget);
+					// Header (citation) first: never let the trailer alone
+					// evict module/file/citation for the top hit.
+					const head = sliceSafe(header, Math.min(header.length, Math.max(0, budget - 1)));
+					const room = budget - head.length - 1;
+					block = room > 0 ? `${head}\n${sliceSafe(trailer, room)}` : head;
 				}
 			}
 			lines.push(block);
 			budget -= block.length;
 		}
 		lines.push("--- end untrusted wiki text ---");
+		// JSON mode shares the text mode total budget (7000 chars of
+		// excerpts), not merely 1400 per page up to maxPages pages.
+		let jsonBudget = 7000;
+		const jsonPages = scored.map((e) => {
+			const excerpt = sliceSafe(
+				e.page.body.split("\n").slice(0, 30).join("\n"),
+				Math.min(1400, Math.max(0, jsonBudget)),
+			);
+			jsonBudget -= excerpt.length;
+			return {
+				module: e.page.module,
+				file: e.page.file,
+				citation: `${wiki.repo}@openwiki:${e.page.file}`,
+				sourceSha: e.page.sourceSha,
+				sources: e.page.sources,
+				usedBy: e.page.usedBy,
+				summary: summaryLine(e.page.body),
+				excerpt,
+			};
+		});
 		if (args.json) {
 			print(
 				JSON.stringify(
@@ -1433,18 +1511,7 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 						freshness: freshnessLine(wiki),
 						verdict: wiki.verdict,
 						wikiSha: wiki.wikiSha,
-						pages: scored.map((e) => ({
-							module: e.page.module,
-							file: e.page.file,
-							citation: `${wiki.repo}@openwiki:${e.page.file}`,
-							sourceSha: e.page.sourceSha,
-							sources: e.page.sources,
-							usedBy: e.page.usedBy,
-							summary: summaryLine(e.page.body),
-							// Same bound as text mode (30 lines / 1400 chars):
-							// a huge page must not blow up JSON/agent context.
-							excerpt: sliceSafe(e.page.body.split("\n").slice(0, 30).join("\n"), 1400),
-						})),
+						pages: jsonPages,
 					},
 					null,
 					2,

@@ -215,9 +215,12 @@ describe("verdictFor", () => {
 		expect(endpointFromUrl("nats://user:pass@h:99999")).toBeNull();
 		expect(endpointFromUrl("nats://user:pass@h:4222")?.password).toBe("pass");
 		expect(endpointFromUrl("https://h:4222")).toBeNull();
-		expect(resolveEndpoint({ OPENWIKI_NATS_HOST: "h", OPENWIKI_NATS_PORT: "bogus" }).port).toBe(
-			4222,
-		);
+		expect(resolveEndpoint({ OPENWIKI_NATS_HOST: "h", OPENWIKI_NATS_PORT: "bogus" })).toBeNull();
+		expect(resolveEndpoint({ OPENWIKI_NATS_HOST: "h", OPENWIKI_NATS_PORT: "" })).toBeNull();
+		expect(resolveEndpoint({ OPENWIKI_NATS_HOST: "h" })?.port).toBe(4222);
+		expect(endpointFromUrl("nats://h")?.port).toBe(4222);
+		expect(sanitizeDetail("a".repeat(199) + "\u{1F600}")).toHaveLength(199);
+		expect(sanitizeField("example.com.ts/src/a.ts")).toContain("example.com.ts/src/a.ts");
 		// Disabled emission resolves null without any network use (no sudo either).
 		expect(
 			await emitWikiEvent(
@@ -349,6 +352,9 @@ describe("sanitizeUntrusted variants", () => {
 	});
 	test("spaced flag values starting with -- are a usage error, duplicate --json too", () => {
 		expect("error" in parseQueryArgs(["--repo-dir", "--json", "index"], {})).toBe(true);
+		// Single-dash spaced values are values, not flags.
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic", "-foo"], {})).toBe(false);
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--caller", "-x", "index"], {})).toBe(false);
 		expect("error" in parseQueryArgs(["--repo-dir", "/x", "--json", "--json", "index"], {})).toBe(
 			true,
 		);
@@ -731,7 +737,7 @@ describe("review round-1 regressions", () => {
 		expect(served.rows[0]?.visibility).toBe("PUBLIC");
 		expect(served.derivedAt).toBe(now.toISOString());
 	});
-	test("F-4 cache derivedAt exactly at the clock-skew boundary is rejected", async () => {
+	test("F-16 cache derivedAt exactly at the clock-skew boundary is served and clamped", async () => {
 		const root = scratch();
 		const cacheDir = join(root, "cache");
 		mkdirSync(cacheDir, { recursive: true });
@@ -755,8 +761,7 @@ describe("review round-1 regressions", () => {
 				],
 			}),
 		);
-		// Rejection falls through to live derivation; a failing gh proves
-		// the boundary cache was not served.
+		// Boundary is inclusive: served (clamped) without live derivation.
 		const bin = join(root, "bin");
 		mkdirSync(bin, { recursive: true });
 		writeFileSync(join(bin, "gh"), "#!/bin/sh\necho boom-detail >&2\nexit 1\n");
@@ -770,7 +775,7 @@ describe("review round-1 regressions", () => {
 			} catch (error) {
 				message = error instanceof Error ? error.message : String(error);
 			}
-			expect(message).toContain("boom-detail");
+			expect(message).toBe("");
 		} finally {
 			if (prev === undefined) delete process.env.PATH;
 			else process.env.PATH = prev;
@@ -797,7 +802,7 @@ describe("review round-1 regressions", () => {
 			else process.env.PATH = prev;
 		}
 	});
-	test("F-4 publish accepts a complete ack whose trailing CRLF is lost to close", async () => {
+	test("F-4 publish rejects an ack whose trailing CRLF is lost to close", async () => {
 		const server = createServer((sock) => {
 			sock.write('INFO {"server_id":"t"}\r\n');
 			sock.on("data", (chunk: Buffer) => {
@@ -820,7 +825,7 @@ describe("review round-1 regressions", () => {
 					port: addr.port,
 					secure: false,
 				}),
-			).toEqual({ stream: "S", seq: 9 });
+			).toBeNull();
 		} finally {
 			server.close();
 		}

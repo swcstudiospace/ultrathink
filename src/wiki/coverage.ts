@@ -26,7 +26,8 @@ export function isSafeComponent(value: unknown): value is string {
 		value !== "." &&
 		value !== ".." &&
 		/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value) &&
-		!value.includes("..")
+		!value.includes("..") &&
+		!value.endsWith(".")
 	);
 }
 const ORG = "swcstudiospace";
@@ -70,6 +71,8 @@ export function verdictFor(
 ): CoverageVerdict {
 	if (wikiHead === null) return "no-wiki";
 	if (mainHead === null) return "unknown";
+	// Non-string `at` (malformed cache/object) is unknown, never a date diff.
+	if (typeof wikiHead.at !== "string" || typeof mainHead.at !== "string") return "unknown";
 	const behindMs = new Date(mainHead.at).getTime() - new Date(wikiHead.at).getTime();
 	if (!Number.isFinite(behindMs)) return "unknown";
 	// A wiki more than a day ahead of its default branch is not citable:
@@ -167,9 +170,12 @@ function gh(args: string[], input?: string, timeoutMs = 60_000): Promise<string>
 			},
 		);
 		// The query body goes to the child's stdin; execFile's return
-		// value (the ChildProcess) has no .end() of its own.
+		// value (the ChildProcess) has no .end() of its own. Always end
+		// stdin (even with no input) so a child awaiting EOF cannot hang
+		// until timeout; a stdin error (EPIPE on early exit) is left to
+		// the execFile callback, which rejects with gh's stderr.
 		child.stdin?.on("error", () => undefined);
-		if (input !== undefined) child.stdin?.end(input);
+		if (child.stdin) child.stdin.end(input);
 	});
 }
 function isValidCursor(value: unknown): value is string {
@@ -247,7 +253,9 @@ async function fetchCoverageRows(reposRoot: string): Promise<CoverageRow[]> {
 		}
 		cursor = next;
 	}
-	return rows.sort((a, b) => a.repo.localeCompare(b.repo));
+	// Code-unit order, not localeCompare: locale/ICU ordering differs by
+	// environment and would make cache/live outputs non-deterministic.
+	return rows.sort((a, b) => (a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0));
 }
 
 export function defaultCacheDir(): string {
@@ -266,12 +274,18 @@ function isValidRow(value: unknown): value is CoverageRow {
 		(typeof h === "object" &&
 			validOid((h as { oid?: unknown }).oid) &&
 			validDate((h as { at?: unknown }).at));
-	const wikiHead = row.wikiHead as { at: string } | null;
-	const mainHead = row.mainHead as { at: string } | null;
+	// Validate heads to typed {at:string} before any verdict recomputation:
+	// never cast unvalidated cache objects into verdictFor.
+	const typedHead = (h: unknown): { at: string } | null | undefined =>
+		h === null ? null : validDate((h as { at?: unknown }).at) ? { at: (h as { at: string }).at } : undefined;
+	const wikiHead = typedHead(row.wikiHead);
+	const mainHead = typedHead(row.mainHead);
+	if (wikiHead === undefined || mainHead === undefined) return false;
+	const visibility = typeof row.visibility === "string" ? row.visibility.trim().toUpperCase() : "";
 	return (
 		isSafeComponent(row.repo) &&
 		typeof row.visibility === "string" &&
-		(VISIBILITIES.has(row.visibility.toUpperCase()) || row.visibility.toUpperCase() === "UNKNOWN") &&
+		(VISIBILITIES.has(visibility) || visibility === "UNKNOWN") &&
 		row.archived === false &&
 		typeof row.pushedAt === "string" &&
 		(row.pushedAt === "" || Number.isFinite(new Date(row.pushedAt).getTime())) &&
@@ -300,17 +314,16 @@ function parseCache(text: string, now: Date): CoverageTable | null {
 		return null;
 	}
 	const age = now.getTime() - new Date(table.derivedAt).getTime();
-	// age < 0 within CLOCK_SKEW_MS is clock skew: treat as just-written.
-	// Exactly at the skew boundary is rejected, not served: serving it
-	// would extend the effective TTL by the full skew from a future stamp.
-	if (!Number.isFinite(age) || age <= -CLOCK_SKEW_MS || age >= CACHE_TTL_MS) return null;
+	// age < 0 within CLOCK_SKEW_MS (boundary inclusive) is clock skew:
+	// treat as just-written and clamp derivedAt to now below.
+	if (!Number.isFinite(age) || age < -CLOCK_SKEW_MS || age >= CACHE_TTL_MS) return null;
 	if (!table.rows.every((row) => isValidRow(row))) return null;
 	// isValidRow accepts visibility case-insensitively; serve the canonical
 	// stored form, and clamp a future derivedAt to now so the served table
 	// never claims a derivation that has not happened yet.
 	for (const row of table.rows) {
-		row.visibility =
-			row.visibility.toUpperCase() === "UNKNOWN" ? "unknown" : row.visibility.toUpperCase();
+		const vis = row.visibility.trim().toUpperCase();
+		row.visibility = vis === "UNKNOWN" ? "unknown" : vis;
 	}
 	if (age < 0) table.derivedAt = now.toISOString();
 	return table as CoverageTable;

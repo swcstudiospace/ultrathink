@@ -46,7 +46,11 @@ const CONNECT_TIMEOUT_MS = 2_000;
 const MAX_BUFFER_BYTES = 1024 * 1024;
 
 function validPort(raw: string | undefined): number | null {
-	if (raw === undefined || raw === "") return 4222;
+	// undefined = no port configured (default 4222). An explicitly set
+	// empty/bogus port is invalid (null), never silently the default:
+	// that would mask misconfiguration and could hit a plaintext
+	// endpoint when TLS was expected via env.
+	if (raw === undefined) return 4222;
 	if (!/^\d+$/.test(raw)) return null;
 	const port = Number(raw);
 	return port >= 1 && port <= 65535 ? port : null;
@@ -75,7 +79,16 @@ export function endpointFromUrl(raw: string): Endpoint | null {
 	}
 }
 
+let substrateCache: string | null | undefined;
 function substrateEnvUrl(): string | null {
+	// Read once per process: emit paths are per-query and must not
+	// re-read /etc/substrate/substrate.env on every event.
+	if (substrateCache !== undefined) return substrateCache;
+	const result = substrateEnvUrlUncached();
+	substrateCache = result;
+	return result;
+}
+function substrateEnvUrlUncached(): string | null {
 	let text: string;
 	try {
 		text = readFileSync("/etc/substrate/substrate.env", "utf8");
@@ -99,14 +112,17 @@ function substrateEnvUrl(): string | null {
 	return null;
 }
 
-export function resolveEndpoint(env: Record<string, string | undefined>): Endpoint {
+export function resolveEndpoint(env: Record<string, string | undefined>): Endpoint | null {
 	const fromUrl = env.OPENWIKI_NATS_URL ? endpointFromUrl(env.OPENWIKI_NATS_URL) : null;
 	if (fromUrl) return fromUrl;
 	if (env.OPENWIKI_NATS_HOST || env.OPENWIKI_NATS_TOKEN) {
 		const port = validPort(env.OPENWIKI_NATS_PORT);
+		// Explicitly set but invalid port (incl. ""): fail closed (null =
+		// no publish) instead of silently using 4222/plaintext.
+		if (port === null) return null;
 		const endpoint: Endpoint = {
 			host: env.OPENWIKI_NATS_HOST ?? "127.0.0.1",
-			port: port ?? 4222,
+			port,
 			secure: env.OPENWIKI_NATS_TLS === "1",
 		};
 		// One auth method only (as the NATS client sends): token wins, so
@@ -127,7 +143,11 @@ export function resolveEndpoint(env: Record<string, string | undefined>): Endpoi
 }
 
 export function sanitizeDetail(value: string): string {
-	return value.replace(/[\0-\x1f\x7f-\x9f]/g, "").slice(0, 200);
+	const clean = value.replace(/[\0-\x1f\x7f-\x9f]/g, "");
+	const cut = clean.slice(0, 200);
+	const last = cut.charCodeAt(cut.length - 1);
+	// Never split a surrogate pair at the cut (lone surrogates in JSON).
+	return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
 
 /** Publish one wiki event; resolves to the JetStream ack or null. Never throws. */
@@ -137,6 +157,7 @@ export async function emitWikiEvent(
 ): Promise<{ stream: string; seq: number } | null> {
 	if (env.OPENWIKI_EVENTS === "0") return null;
 	const endpoint = resolveEndpoint(env);
+	if (endpoint === null) return null;
 	const subject = `kb.event.wiki.${event.kind}`;
 	const detail: Record<string, string | number | boolean | null> = {};
 	// Allowlist, not denylist: unknown/future keys (topic, terms, wanted
@@ -228,11 +249,14 @@ export function publish(
 					break;
 				const payloadStart = end + 2;
 				if (buffer.length < payloadStart + size) break;
+				// Require the terminating CRLF (bounds-checked): a frame
+				// truncated at close is not a complete ack. Production
+				// NATS always terminates MSG with CRLF.
+				const after = payloadStart + size;
+				if (buffer.length < after + 2 || buffer[after] !== 0x0d || buffer[after + 1] !== 0x0a)
+					break;
 				if (parts[1] !== inbox) {
-					const after = payloadStart + size;
-					buffer = buffer.subarray(
-						buffer[after] === 0x0d && buffer[after + 1] === 0x0a ? after + 2 : after,
-					);
+					buffer = buffer.subarray(after + 2);
 					continue;
 				}
 				const body = buffer.subarray(payloadStart, payloadStart + size).toString("utf8");
