@@ -337,6 +337,33 @@ describe("moving rows as work goes on", () => {
 		expect(calls).toEqual(["linear"]);
 	});
 
+	test("a slow Plane does not delay the Linear write", async () => {
+		const { plane } = await track();
+		const calls: string[] = [];
+		const { promise: held, resolve: release } = Promise.withResolvers<void>();
+		const real = mover();
+		const closing = runSubIssueCloseout(
+			{ refs: { ...both, plane }, nodeId: "n1", step: 1 },
+			{
+				linear: caller(calls, "linear"),
+				plane: {
+					...real,
+					complete: async (...args) => {
+						await held;
+						return await real.complete(...args);
+					},
+				},
+			},
+		);
+		await Bun.sleep(0);
+		expect(calls).toEqual(["linear"]);
+		release();
+		expect(await closing).toMatchObject({
+			status: "closed",
+			result: { closedInOrder: ["linear", "plane"] },
+		});
+	});
+
 	test("an issue stays open while one of its steps has no row yet", async () => {
 		const plane = planeOf(await track());
 		expect(plane.planned).toEqual({ n1: 2, n2: 2 });
@@ -352,7 +379,7 @@ describe("moving rows as work goes on", () => {
 			request.method === "PATCH" && request.path.includes(issue)
 				? Response.json({ detail: "no" }, { status: 403 })
 				: undefined;
-		expect(mover().start(plane, "n1", 1)).rejects.toThrow("issue n1 not moved");
+		await expect(mover().start(plane, "n1", 1)).rejects.toThrow("issue n1 not moved");
 		await mover().start(plane, "n2", 1);
 		bench.plane.fault = undefined;
 		await mover().start(plane, "n1", 1);

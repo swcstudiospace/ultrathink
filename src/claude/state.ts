@@ -610,7 +610,7 @@ export function degradedNodeIds(record: Pick<SessionRecord, "degraded"> | undefi
 }
 
 /** A checkpoint's refs: everything the record already holds stays, the live refs are added over it. Never fewer refs. */
-const MOVE_RANK: Record<MoveMark, number> = { started: 1, paired: 2, completed: 3 };
+export const MOVE_RANK: Record<MoveMark, number> = { started: 1, paired: 2, completed: 3 };
 
 /** Both records' moves. A move only advances, so for one key the further mark wins whichever record holds it. */
 function mergeMoves(

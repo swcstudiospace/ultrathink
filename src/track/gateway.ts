@@ -645,14 +645,14 @@ export async function runSubIssueCloseout(
 			};
 		}
 	}
-	// Plane does not wait for the pair, nor the pair for Plane: a tracker that is down holds up only its own row.
-	const plane = on.plane ? await closeInPlane(input, deps) : undefined;
-	const alsoPlane =
-		plane === undefined
-			? ""
-			: plane.ok
-				? `; Plane ${plane.identifier} is Done`
-				: `; Plane: ${plane.reason}`;
+	// Plane does not wait for the pair, nor the pair for Plane: both writes run together under the caller's deadline, so
+	// a tracker that is slow or down holds up only its own row. `closeInPlane` never rejects, so it is safe to await late.
+	const planeWrite = on.plane ? closeInPlane(input, deps) : undefined;
+	const alsoPlane = async (): Promise<string> => {
+		const done = await planeWrite;
+		if (done === undefined) return "";
+		return done.ok ? `; Plane ${done.identifier} is Done` : `; Plane: ${done.reason}`;
+	};
 	let result: CloseSubIssueResult = { key, closedInOrder: [] };
 	// An earlier closeout wrote the pair and was held by Plane alone: only Plane is left to write.
 	if ((on.linear || on.notion) && input.refs.moved?.[key] !== "paired") {
@@ -662,17 +662,18 @@ export async function runSubIssueCloseout(
 				status: "blocked",
 				key: plan.key,
 				reasons: plan.reasons,
-				holdText: `HTIL hold: Sub-Issue ${key} not closed, ${plan.reasons.join("; ")}${alsoPlane}`,
+				holdText: `HTIL hold: Sub-Issue ${key} not closed, ${plan.reasons.join("; ")}${await alsoPlane()}`,
 			};
 		}
 		try {
 			result = await closeSubIssue(input, deps);
 		} catch (error) {
-			const holdText = `HTIL hold: ${error instanceof Error ? error.message : String(error)}${alsoPlane}`;
+			const holdText = `HTIL hold: ${error instanceof Error ? error.message : String(error)}${await alsoPlane()}`;
 			log(holdText);
 			return { status: "held", key, holdText };
 		}
 	}
+	const plane = await planeWrite;
 	if (plane && !plane.ok) {
 		const elsewhere =
 			result.closedInOrder.length > 0

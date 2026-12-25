@@ -144,6 +144,7 @@ import type { PhaseDispatchRecord, PhaseType } from "../pstack/outcome.ts";
 import { JEV_PLAN_SKIP, planGate } from "./plan-gate.ts";
 import { shipApplies } from "../ship/policy.ts";
 import {
+	MOVE_RANK,
 	clearSkipOnce,
 	type ControlState,
 	hostSessionId,
@@ -2999,13 +3000,16 @@ function markMoved(
 		updateSession(
 			deps.stateDir,
 			session.sessionId,
-			(record) =>
-				record.tracking?.graphId === graphId
-					? {
-							...record,
-							tracking: { ...record.tracking, moved: { ...record.tracking.moved, [key]: to } },
-						}
-					: undefined,
+			(record) => {
+				if (record.tracking?.graphId !== graphId) return undefined;
+				// A move only advances: two todos can name one row, and a late "started" must not undo "completed".
+				const held = record.tracking.moved?.[key];
+				if (held !== undefined && MOVE_RANK[held] >= MOVE_RANK[to]) return undefined;
+				return {
+					...record,
+					tracking: { ...record.tracking, moved: { ...record.tracking.moved, [key]: to } },
+				};
+			},
 			HOOK_LOCK,
 		);
 	} catch (error) {
