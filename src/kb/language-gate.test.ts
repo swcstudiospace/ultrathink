@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, test } from "bun:test";
 import {
 	existsSync,
+	chmodSync,
 	mkdtempSync,
 	mkdirSync,
 	readFileSync,
@@ -16,6 +17,7 @@ import { join } from "node:path";
 import {
 	countCjk,
 	evaluateGate,
+	moveNoOverwrite,
 	parseArgs,
 	proseOf,
 	quarantinePages,
@@ -316,5 +318,62 @@ describe("review regressions round 2 F1-F6", () => {
 		expect(scan.cjkProse).toBe(2);
 		expect(scan.cjkQuoted).toBe(0);
 		expect(scanPage("`&#x4ED3;`", "p.md").cjkQuoted).toBe(1);
+	});
+});
+
+describe("review fix round: F-7 inline link title after a newline", () => {
+	test("a title on the line after the destination is part of the link, not prose", () => {
+		expect(countCjk(proseOf('[a](/url\n"仓库")'))).toBe(0);
+		expect(countCjk(proseOf("[a](/url\n'仓库')"))).toBe(0);
+		expect(countCjk(proseOf("[a](/url\n(仓库))"))).toBe(0);
+	});
+	test("a title after a blank line is not a link title and stays prose", () => {
+		expect(countCjk(proseOf('[a](/url\n\n"仓库")'))).toBeGreaterThan(0);
+	});
+});
+
+describe("review fix round: uppercase .MD cannot evade the scan", () => {
+	test("a Chinese page named .MD is scanned and fails the gate", () => {
+		const root = mkdtempSync(join(tmpdir(), "kb-language-gate-"));
+		try {
+			mkdirSync(join(root, "proj-x"), { recursive: true });
+			writeFileSync(join(root, "proj-x", "PAGE.MD"), CHINESE_PROSE);
+			writeFileSync(join(root, "proj-x", "notes.Md"), ENGLISH_PAGE);
+			const scans = scanStore(root);
+			expect(scans.map((s) => s.path)).toContain("proj-x/PAGE.MD");
+			const gate = evaluateGate(scans);
+			expect(gate.pass).toBe(false);
+			expect(gate.failing.map((f) => f.path)).toEqual(["proj-x/PAGE.MD"]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("review fix round: F-18 moveNoOverwrite unlink-failure rollback", () => {
+	test("when the source cannot be unlinked after linking, the destination is rolled back", () => {
+		const root = mkdtempSync(join(tmpdir(), "kb-language-gate-"));
+		const srcDir = join(root, "src");
+		const dstDir = join(root, "dst");
+		mkdirSync(srcDir);
+		mkdirSync(dstDir);
+		const from = join(srcDir, "page.md");
+		const to = join(dstDir, "page.md");
+		writeFileSync(from, ENGLISH_PAGE);
+		chmodSync(srcDir, 0o500);
+		try {
+			expect(() => moveNoOverwrite(from, to)).toThrow();
+			expect(existsSync(to)).toBe(false);
+			expect(existsSync(from)).toBe(true);
+			chmodSync(srcDir, 0o700);
+			moveNoOverwrite(from, to);
+			expect(existsSync(to)).toBe(true);
+			expect(existsSync(from)).toBe(false);
+		} finally {
+			try {
+				chmodSync(srcDir, 0o700);
+			} catch {}
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });

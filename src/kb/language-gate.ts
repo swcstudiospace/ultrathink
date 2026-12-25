@@ -214,7 +214,7 @@ function stripInlineAndMarkup(text: string): string {
 		if (ch === "]" && text[i + 1] === "(") {
 			const dest = text
 				.slice(i)
-				.match(/^(\]\()[ \t]*(?:\r?\n[ \t]*)?(?:<[^>\n]*>|[^\s)]+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\)/);
+				.match(/^(\]\()[ \t]*(?:\r?\n[ \t]*)?(?:<[^>\n]*>|[^\s)]+)(?:(?:[ \t]+|\r?\n[ \t]*)(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\)/);
 			if (dest?.[0]) {
 				out += "]()";
 				i += dest[0].length;
@@ -267,7 +267,7 @@ function walkMarkdown(dir: string, out: string[]): void {
 		if (entry.isSymbolicLink()) continue;
 		const full = join(dir, entry.name);
 		if (entry.isDirectory()) walkMarkdown(full, out);
-		else if (entry.isFile() && entry.name.endsWith(".md")) out.push(full);
+		else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) out.push(full);
 	}
 }
 
@@ -317,8 +317,11 @@ function isUnder(child: string, parent: string): boolean {
 	return child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
 }
 
-/** Move without overwriting: hardlink (fails if dest exists), copy across devices. */
-function moveNoOverwrite(from: string, to: string): void {
+/** Move without overwriting: hardlink (fails if dest exists), copy across
+ * devices. If the source unlink fails after the destination was created,
+ * the destination is removed again before the error propagates: the page
+ * must never sit at both paths, and a retry must not die on EEXIST. */
+export function moveNoOverwrite(from: string, to: string): void {
 	try {
 		linkSync(from, to);
 	} catch (err) {
@@ -326,7 +329,16 @@ function moveNoOverwrite(from: string, to: string): void {
 		if (code !== "EXDEV") throw err;
 		copyFileSync(from, to, constants.COPYFILE_EXCL);
 	}
-	unlinkSync(from);
+	try {
+		unlinkSync(from);
+	} catch (err) {
+		try {
+			unlinkSync(to);
+		} catch {
+			// Destination rollback failed too; the original error governs.
+		}
+		throw err;
+	}
 }
 
 const O_NOFOLLOW = (constants as unknown as Record<string, number>).O_NOFOLLOW ?? 0;
