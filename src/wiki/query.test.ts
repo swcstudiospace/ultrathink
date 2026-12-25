@@ -25,6 +25,7 @@ import {
 	sanitizeField,
 	sanitizeUntrusted,
 	scorePage,
+	sliceSafe,
 	specificTerms,
 	topicTerms,
 } from "./query.ts";
@@ -260,6 +261,11 @@ describe("sanitizeUntrusted variants", () => {
 		expect(out).not.toContain("<");
 		expect(out.toLowerCase()).not.toContain("<script");
 		expect(out).not.toContain("<!--");
+	});
+	test("lone '<' does not swallow legitimate text; sliceSafe never splits a surrogate pair", () => {
+		expect(sanitizeUntrusted("a < b and c > d")).toContain("b and c");
+		expect(sliceSafe("ab\u{1F600}cd", 3)).toBe("ab");
+		expect(sliceSafe("ab\u{1F600}cd", 4)).toBe("ab\u{1F600}");
 	});
 	test("fence markers reassembled by tag/link stripping do not survive; non-http bare URLs are stripped", () => {
 		for (const input of [

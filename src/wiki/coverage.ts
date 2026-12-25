@@ -139,12 +139,12 @@ interface GhNode {
 	main: { target: { oid: string; committedDate: string } | null } | null;
 }
 
-function gh(args: string[], input?: string): Promise<string> {
+function gh(args: string[], input?: string, timeoutMs = 60_000): Promise<string> {
 	return new Promise((resolvePromise, rejectPromise) => {
 		const child = execFile(
 			"gh",
 			args,
-			{ timeout: 60_000, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024, encoding: "utf8" },
+			{ timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024, encoding: "utf8" },
 			(error, stdout, stderr) => {
 				if (error) {
 					// gh stderr is untrusted (PATH-controlled binary): strip
@@ -186,14 +186,20 @@ function validDate(v: unknown): v is string {
 async function fetchCoverageRows(reposRoot: string): Promise<CoverageRow[]> {
 	const rows: CoverageRow[] = [];
 	let cursor: string | null = null;
-	// Bound pagination: a looping/compromised gh must not hang derivation.
+	// Bound pagination AND total time: a looping/compromised/trickling gh
+	// must not hang derivation for 20 pages * the per-page timeout.
+	const deadline = Date.now() + 120_000;
 	for (let pageNum = 0; pageNum < 20; pageNum++) {
 		if (cursor !== null && !isValidCursor(cursor)) throw new Error("openwiki coverage: bad cursor");
+		const remainingMs = deadline - Date.now();
+		if (remainingMs <= 0) throw new Error("openwiki coverage: derivation deadline exceeded");
 		const body = JSON.stringify({
 			query: QUERY,
 			variables: { login: ORG, ...(cursor ? { cursor } : {}) },
 		});
-		const parsed = JSON.parse(await gh(["api", "graphql", "--input", "-"], body)) as {
+		const parsed = JSON.parse(
+			await gh(["api", "graphql", "--input", "-"], body, Math.min(60_000, remainingMs)),
+		) as {
 			data?: {
 				organization: {
 					repositories: {
@@ -265,7 +271,7 @@ function isValidRow(value: unknown): value is CoverageRow {
 	return (
 		isSafeComponent(row.repo) &&
 		typeof row.visibility === "string" &&
-		(VISIBILITIES.has(row.visibility.toUpperCase()) || row.visibility === "unknown") &&
+		(VISIBILITIES.has(row.visibility.toUpperCase()) || row.visibility.toUpperCase() === "UNKNOWN") &&
 		row.archived === false &&
 		typeof row.pushedAt === "string" &&
 		(row.pushedAt === "" || Number.isFinite(new Date(row.pushedAt).getTime())) &&
@@ -303,7 +309,8 @@ function parseCache(text: string, now: Date): CoverageTable | null {
 	// stored form, and clamp a future derivedAt to now so the served table
 	// never claims a derivation that has not happened yet.
 	for (const row of table.rows) {
-		row.visibility = row.visibility === "unknown" ? "unknown" : row.visibility.toUpperCase();
+		row.visibility =
+			row.visibility.toUpperCase() === "UNKNOWN" ? "unknown" : row.visibility.toUpperCase();
 	}
 	if (age < 0) table.derivedAt = now.toISOString();
 	return table as CoverageTable;

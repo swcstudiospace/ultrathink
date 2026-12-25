@@ -691,8 +691,12 @@ function stripMarkup(text: string): string {
 			}
 		}
 		if (text[i] === "<") {
-			const end = text.indexOf(">", i + 1);
-			if (end === -1) {
+			// Only a plausible tag start (letter, '/', '!', '?') with a
+			// nearby '>' consumes through it: in "a < b and c > d" the
+			// '<' is literal and must not swallow " b and c ".
+			const next = text[i + 1];
+			const end = next !== undefined && /[A-Za-z!?/]/.test(next) ? text.indexOf(">", i + 1) : -1;
+			if (end === -1 || end - i > 1000) {
 				out += text[i];
 				i++;
 			} else {
@@ -1392,7 +1396,7 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 		for (let i = 0; i < scored.length && budget > 0; i++) {
 			const entry = scored[i];
 			if (entry === undefined) break;
-			const excerpt = entry.page.body.split("\n").slice(0, 30).join("\n").slice(0, 1400);
+			const excerpt = sliceSafe(entry.page.body.split("\n").slice(0, 30).join("\n"), 1400);
 			const header = `### [${i + 1}] ${entry.page.module} - ${wiki.repo}@openwiki:${entry.page.file} (written from ${entry.page.sourceSha.slice(0, 8)})`;
 			const summary = summaryLine(entry.page.body);
 			const trailer = [
@@ -1439,7 +1443,7 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 							summary: summaryLine(e.page.body),
 							// Same bound as text mode (30 lines / 1400 chars):
 							// a huge page must not blow up JSON/agent context.
-							excerpt: e.page.body.split("\n").slice(0, 30).join("\n").slice(0, 1400),
+							excerpt: sliceSafe(e.page.body.split("\n").slice(0, 30).join("\n"), 1400),
 						})),
 					},
 					null,
