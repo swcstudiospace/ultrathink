@@ -6,15 +6,18 @@ import { MUSE_BOT_SECRET_ENVS } from "./muse-bot.ts";
 import type { Run } from "./types.ts";
 
 /**
- * Secrets this process reads itself: the Claude and DeepSeek leg keys and the
- * panel HMAC secret. With the Jev keys `dropJevKeys` removes (the OpenRouter key
- * is one; the Qwen and omp legs pass it in the env they build), no child inherits
- * one: a child sees a key only when its caller passes it in `opts.env`.
+ * Model credentials and the panel HMAC secret. With the Jev keys `dropJevKeys`
+ * removes (the OpenRouter key is one), no child inherits one: a child sees a key
+ * only when its caller passes it in `opts.env`.
  */
 const IN_PROCESS_SECRET_ENVS = [
 	CLAUDE_API_KEY_ENV,
 	DEEPSEEK_API_KEY_ENV,
 	"MUSE_PANEL_SECRET",
+	"MUSE_OAUTH_TOKEN",
+	"MUSE_AUTH_JSON",
+	"QWEN_API_KEY",
+	"OPENAI_API_KEY",
 ] as const;
 
 /** Exit code of a child killed at its deadline (the GNU `timeout` convention): a failure, never a clean exit 1. */

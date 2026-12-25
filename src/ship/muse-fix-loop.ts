@@ -17,9 +17,10 @@
  * Every round records one ShipAttempt for the audit trail. Commits are authored
  * as github-actions[bot] unless the caller passes another identity.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
 	buildMuseChildEnv,
 	MUSE_OAUTH_TOKEN_ENV,
@@ -152,6 +153,29 @@ type MuseFix = (
 	round: number,
 ) => Promise<MuseFixResult>;
 
+/** The driver's Biome: the PR tree's copy is PR-controlled and fixer-writable. */
+const BIOME_BIN = fileURLToPath(new URL("../../node_modules/.bin/biome", import.meta.url));
+
+/** The token strings of the file logins a fixer runs on, which no env variable carries. */
+function storedLoginSecrets(): string[] {
+	const secrets: string[] = [];
+	const collect = (value: unknown, key: string): void => {
+		if (typeof value === "string") {
+			if (value.length >= 16 && /token|key|secret/i.test(key)) secrets.push(value);
+		} else if (value !== null && typeof value === "object") {
+			for (const [name, child] of Object.entries(value)) collect(child, name);
+		}
+	};
+	for (const file of [".config/muse/auth.json", ".qwen/subscription_credentials.json"]) {
+		try {
+			collect(JSON.parse(readFileSync(join(process.env.HOME || homedir(), file), "utf8")), "");
+		} catch {
+			// No such login on this host.
+		}
+	}
+	return secrets;
+}
+
 /** One line of a failure message, secrets redacted, at most 200 chars. */
 function shortError(text: string): string {
 	const line = redactSecrets(text).replace(/\s+/g, " ").trim();
@@ -233,8 +257,21 @@ export async function fixMuseFindings(input: {
 	const task = `The repository is at ${input.cwd}. Finding paths are relative to it; edit files only there.\n\n${prompt}`;
 	try {
 		writeFileSync(promptFile, task, { encoding: "utf8", mode: 0o600 });
-		// omp's read tool also fetches URLs unless this is off.
-		writeFileSync(ompConfigFile, "fetch:\n  enabled: false\n", { mode: 0o600 });
+		// omp's file tools are not confined to a workspace: without this they read the stored
+		// logins and /proc, and write git hooks. A restricted folder needs an approval, which
+		// a headless run cannot give. Its read tool also fetches URLs unless that is off.
+		const restrictedFolders = [
+			"/proc",
+			...[".config", ".local", ".muse", ".omp", ".qwen", ".ssh"].map((name) =>
+				join(homedir(), name),
+			),
+			join(input.cwd, ".git"),
+		];
+		writeFileSync(
+			ompConfigFile,
+			JSON.stringify({ fetch: { enabled: false }, tools: { restrictedFolders } }),
+			{ mode: 0o600 },
+		);
 	} catch (error) {
 		rmSync(dir, { recursive: true, force: true });
 		return failed(
@@ -435,11 +472,19 @@ export async function fixMuseFindings(input: {
 		timeoutMs,
 	});
 	if (patch.exitCode !== 0) return failed(`git diff --cached failed: ${patch.stderr}`);
-	const credentials = attempts.flatMap((attempt) =>
-		Object.entries(attempt.env)
-			.filter(([name, value]) => /_(KEY|TOKEN)$/.test(name) && value.trim())
-			.map(([, value]) => value.trim()),
-	);
+	const credentials = [
+		...attempts.flatMap((attempt) =>
+			Object.entries(attempt.env)
+				// A proxy URL with userinfo is a credential too.
+				.filter(
+					([name, value]) =>
+						/_(KEY|TOKEN)$/.test(name) || (/_proxy$/i.test(name) && value.includes("@")),
+				)
+				.map(([, value]) => value.trim())
+				.filter(Boolean),
+		),
+		...storedLoginSecrets(),
+	];
 	if (credentials.some((value) => patch.stdout.includes(value))) {
 		return failed("fixer wrote a credential into the change; nothing committed");
 	}
@@ -471,7 +516,7 @@ export async function fixMuseFindings(input: {
 }
 
 /**
- * Formats the fixer's staged files with the checkout's own Biome so a bot commit
+ * Formats the fixer's staged files with this driver's Biome so a bot commit
  * never turns the format gate red, then re-stages them. Best effort by design:
  * a missing binary or lint errors Biome cannot auto-fix leave the files as the
  * fixer wrote them (CI reports them); only a git failure is returned.
@@ -487,9 +532,11 @@ function formatStagedFiles(run: Run, cwd: string, timeoutMs: number): string | u
 	if (staged.exitCode !== 0) return `git diff --cached failed: ${staged.stderr}`;
 	const files = staged.stdout.split("\0").filter(Boolean);
 	if (files.length === 0) return undefined;
+	// Only a checkout that uses Biome is formatted, and never by a binary of its own.
+	if (!["biome.json", "biome.jsonc"].some((name) => existsSync(join(cwd, name)))) return undefined;
 	run(
 		[
-			"node_modules/.bin/biome",
+			BIOME_BIN,
 			"check",
 			"--write",
 			"--no-errors-on-unmatched",
@@ -497,7 +544,7 @@ function formatStagedFiles(run: Run, cwd: string, timeoutMs: number): string | u
 			"--",
 			...files,
 		],
-		// The binary comes from the PR's lockfile: it gets none of this process's secrets.
+		// The child gets none of this process's secrets.
 		{ cwd, timeoutMs, env: buildMuseChildEnv(process.env), exactEnv: true },
 	);
 	const add = run(["git", "add", "-A"], { cwd, timeoutMs });

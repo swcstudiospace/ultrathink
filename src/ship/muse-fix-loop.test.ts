@@ -452,7 +452,7 @@ describe("fixMuseFindings", () => {
 			if (argv[0] === "git" && argv[1] === "diff") {
 				return { exitCode: 0, stdout: opts.stagedOut ?? "src/x.ts\0", stderr: "" };
 			}
-			if (argv[0] === "node_modules/.bin/biome") {
+			if (argv[0]?.endsWith("/.bin/biome")) {
 				return { exitCode: opts.biomeExit ?? 0, stdout: "", stderr: "lint error" };
 			}
 			if (argv[0] === "git" && argv.includes("commit")) {
@@ -476,6 +476,13 @@ describe("fixMuseFindings", () => {
 		round: 1,
 		timeoutMs: 1000,
 	};
+
+	/** A checkout that uses Biome. */
+	function biomeRepo(): string {
+		const dir = mkdtempSync(join(tmpdir(), "fix-biome-"));
+		writeFileSync(join(dir, "biome.json"), "{}");
+		return dir;
+	}
 
 	test("commits fixer changes as github-actions[bot] by default", async () => {
 		const { run, calls, prompt } = fixRun({ statusOut: " M src/x.ts\0" });
@@ -512,33 +519,35 @@ describe("fixMuseFindings", () => {
 		expect(commit?.at(-1)).toBe("ship: address muse review findings (round 1)");
 	});
 
-	test("formats exactly the staged files with the checkout's biome before committing", async () => {
+	test("formats exactly the staged files with the driver's biome before committing", async () => {
 		const { run, calls } = fixRun({
 			statusOut: " M src/x.ts\0",
 			stagedOut: "src/x.ts\0dir/b.tsx\0",
 		});
-		const result = await fixMuseFindings({ ...input, run });
+		const result = await fixMuseFindings({ ...input, cwd: biomeRepo(), run });
 		expect(result).toMatchObject({ ok: true, committed: true });
 		const kinds = calls
 			.filter((argv) => argv[0] !== "env")
-			.map((argv) => (argv.includes("commit") ? "commit" : `${argv[0]} ${argv[1]}`));
+			.map((argv) =>
+				argv.includes("commit") ? "commit" : `${argv[0]?.split("/").at(-1)} ${argv[1]}`,
+			);
 		expect(kinds).toEqual([
 			"git status",
 			"git add",
 			"git diff",
-			"node_modules/.bin/biome check",
+			"biome check",
 			"git add",
 			"git diff",
 			"commit",
 			"git rev-parse",
 		]);
-		const biome = calls.find((argv) => argv[0] === "node_modules/.bin/biome");
+		const biome = calls.find((argv) => argv[0]?.endsWith("/.bin/biome"));
 		expect(biome?.slice(-3)).toEqual(["--", "src/x.ts", "dir/b.tsx"]);
 	});
 
 	test("unfixable lint errors from biome do not block the fix commit", async () => {
 		const { run } = fixRun({ statusOut: " M src/x.ts\0", biomeExit: 1 });
-		const result = await fixMuseFindings({ ...input, run });
+		const result = await fixMuseFindings({ ...input, cwd: biomeRepo(), run });
 		expect(result).toMatchObject({ ok: true, committed: true });
 	});
 

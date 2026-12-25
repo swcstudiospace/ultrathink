@@ -80,6 +80,13 @@ const QWEN_AUTH_ENV_NAMES = [
 	"OPENAI_BASE_URL",
 	"OPENAI_MODEL",
 	"OPENROUTER_API_KEY",
+	// Endpoint and account settings.
+	"OPENAI_API_BASE",
+	"OPENAI_ORG_ID",
+	"OPENAI_PROJECT_ID",
+	"QWEN_API_BASE",
+	"QWEN_BASE_URL",
+	"QWEN_MODEL",
 ] as const;
 
 /** The variables of `source` a Qwen child may use as its credentials. */

@@ -29,14 +29,18 @@ describe("defaultRun", () => {
 			"ULTRATHINK_OPENROUTER_KEY",
 			"AI_GATEWAY_API_KEY",
 			"MUSE_PANEL_SECRET",
+			"MUSE_OAUTH_TOKEN",
+			"MUSE_AUTH_JSON",
+			"QWEN_API_KEY",
+			"OPENAI_API_KEY",
 		];
 		const saved = names.map((name) => [name, process.env[name]] as const);
 		const printed = ["sh", "-c", `printf "%s|" ${names.map((name) => `"$${name}"`).join(" ")}`];
 		try {
 			for (const name of names) process.env[name] = `parent-${name}`;
-			expect(defaultRun(printed).stdout).toBe("||||||");
+			expect(defaultRun(printed).stdout).toBe("||||||||||");
 			expect(defaultRun(printed, { env: { OPENROUTER_API_KEY: "leg-key" } }).stdout).toBe(
-				"||leg-key||||",
+				"||leg-key||||||||",
 			);
 		} finally {
 			for (const [name, value] of saved) {

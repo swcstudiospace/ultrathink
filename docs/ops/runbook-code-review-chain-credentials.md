@@ -20,7 +20,7 @@ Semantics:
 - **Fail closed.** When no leg can run or every leg fails, the review result is `failed` with `score: null` and an error naming each leg's redacted reason. A score is never fabricated.
 - **Model ids are configurable and validated.** Defaults live in `src/review/api-providers.ts` (`CLAUDE_REVIEW_API_DEFAULT_MODEL`, `DEEPSEEK_REVIEW_API_DEFAULT_MODEL`). An invalid id fails the leg naming the variable; the driver never substitutes a different model.
 - **Secrets are redacted.** API keys never reach argv, logs, comments, artifacts or thrown errors (`redactSecrets`).
-- **Each leg holds only its own key.** `defaultRun` removes `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY` and `OPENROUTER_API_KEY` from every child's inherited environment, so an agent reading the PR diff gets a key only when its own leg passes it (Qwen and omp pass OpenRouter's). Claude and DeepSeek call their APIs in the driver process.
+- **Each leg holds only its own key.** `defaultRun` removes the model credentials (`ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `QWEN_API_KEY`, `OPENAI_API_KEY`, `MUSE_OAUTH_TOKEN`) from every child's inherited environment, so an agent reading the PR diff gets a key only when its own leg passes it (Qwen and omp pass OpenRouter's). Claude and DeepSeek call their APIs in the driver process.
 
 ## Exact keys the workflows read
 
