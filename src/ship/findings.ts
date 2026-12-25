@@ -491,6 +491,8 @@ export function reconcileRound(
 	const fileUntouched = (finding: Finding): boolean => {
 		if (finding.headSha === input.headSha) return true;
 		const path = comparablePath(finding.location?.path);
+		// A note that cites no file has nothing to show as untouched.
+		if (!path) return false;
 		const added = input.addedSince?.(finding.headSha);
 		const ranges = input.changedSince?.(finding.headSha);
 		if (!added || !ranges) return false;
