@@ -113,8 +113,13 @@ function substrateEnvUrlUncached(): string | null {
 }
 
 export function resolveEndpoint(env: Record<string, string | undefined>): Endpoint | null {
-	const fromUrl = env.OPENWIKI_NATS_URL ? endpointFromUrl(env.OPENWIKI_NATS_URL) : null;
-	if (fromUrl) return fromUrl;
+	if (env.OPENWIKI_NATS_URL !== undefined) {
+		// Explicitly configured but invalid (bad scheme/port/host, incl.
+		// ""): fail closed (null = no publish) instead of silently
+		// downgrading to the substrate URL or plaintext 127.0.0.1:4222,
+		// mirroring the invalid OPENWIKI_NATS_PORT branch below.
+		return endpointFromUrl(env.OPENWIKI_NATS_URL);
+	}
 	if (env.OPENWIKI_NATS_HOST || env.OPENWIKI_NATS_TOKEN) {
 		const port = validPort(env.OPENWIKI_NATS_PORT);
 		// Explicitly set but invalid port (incl. ""): fail closed (null =

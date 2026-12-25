@@ -583,7 +583,7 @@ export async function loadWiki(
 		pages.push({
 			module: sanitizeField(header.module),
 			file: sanitizeField(file),
-			sourceSha: header.sourceSha,
+			sourceSha: /^[0-9a-fA-F]+$/.test(header.sourceSha) ? header.sourceSha : "",
 			sources: header.sources.map(sanitizeField),
 			usedBy: sectionList(raw, "Used by").map(sanitizeField),
 			body: sanitizeUntrusted(parsed?.body ?? ""),

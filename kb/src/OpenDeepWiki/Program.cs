@@ -398,7 +398,7 @@ try
         catch (UnsupportedWikiLanguageException ex) when (!httpContext.Response.HasStarted)
         {
             httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
-            await httpContext.Response.WriteAsJsonAsync(new { error = true, message = ex.Message });
+            await httpContext.Response.WriteAsJsonAsync(new { error = true, message = ex.Message }, StatusCodes.Status400BadRequest);
         }
     });
 

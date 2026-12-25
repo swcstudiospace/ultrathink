@@ -1426,7 +1426,21 @@ export function serialiseLedger(ledger: FindingLedger): string {
 	// of notes the machine already closed.
 	const trimmed = encodeGzip(trimBodies(sanitised, isMachineClosed));
 	if (trimmed.length <= LEDGER_PACKED_MAX_CHARS) return trimmed;
-	return encodeGzip(trimBodies(sanitised, () => true));
+	// Still too big with every body cut to its opening: cut bodies
+	// further (then to nothing) for all records until within budget.
+	for (const limit of [100, 0]) {
+		const further = encodeGzip(trimBodies(sanitised, () => true, limit));
+		if (further.length <= LEDGER_PACKED_MAX_CHARS) return further;
+	}
+	// Residual bulk is in the records themselves, not the bodies: drop
+	// tail records (halving) until the packed block fits, rather than
+	// returning an over-budget block the comment write will reject.
+	let shrunk = trimBodies(sanitised, () => true, 0);
+	while (shrunk.findings.length > 0) {
+		shrunk = { ...shrunk, findings: shrunk.findings.slice(0, Math.floor(shrunk.findings.length / 2)) };
+		if (encodeGzip(shrunk).length <= LEDGER_PACKED_MAX_CHARS) return encodeGzip(shrunk);
+	}
+	return encodeGzip(shrunk);
 }
 
 function isMachineClosed(finding: Finding): boolean {
@@ -1434,11 +1448,15 @@ function isMachineClosed(finding: Finding): boolean {
 }
 
 /** Cuts the chosen records' text to its opening; ids, places and states stay. */
-function trimBodies(ledger: FindingLedger, chosen: (f: Finding) => boolean): FindingLedger {
+function trimBodies(
+	ledger: FindingLedger,
+	chosen: (f: Finding) => boolean,
+	limit: number = BODY_OPENING_CHARS,
+): FindingLedger {
 	return {
 		...ledger,
 		findings: ledger.findings.map((f) =>
-			chosen(f) ? { ...f, body: f.body.slice(0, BODY_OPENING_CHARS), evidence: undefined } : f,
+			chosen(f) ? { ...f, body: f.body.slice(0, limit), evidence: undefined } : f,
 		),
 	};
 }
