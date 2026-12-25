@@ -68,6 +68,9 @@ export function endpointFromUrl(raw: string): Endpoint | null {
 		} else if (url.username) {
 			endpoint.token = decodeURIComponent(url.username);
 		}
+		const loopback =
+			endpoint.host === "127.0.0.1" || endpoint.host === "localhost" || endpoint.host === "::1";
+		if (!endpoint.secure && !loopback && (endpoint.token || endpoint.password)) return null;
 		return endpoint;
 	} catch {
 		return null;

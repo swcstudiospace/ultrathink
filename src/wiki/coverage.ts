@@ -19,6 +19,16 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+/** A single safe path component (no separators, traversal or leading dash/dot). */
+export function isSafeComponent(value: unknown): value is string {
+	return (
+		typeof value === "string" &&
+		value !== "." &&
+		value !== ".." &&
+		/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value) &&
+		!value.includes("..")
+	);
+}
 export const ORG = "swcstudiospace";
 export const FRESHNESS_BUDGET_DAYS = 7;
 const CACHE_TTL_MS = 60 * 60_000;
@@ -67,7 +77,9 @@ export function verdictFor(
 }
 
 export function checkoutDirFor(repo: string, reposRoot: string): string | null {
+	if (!isSafeComponent(repo)) return null;
 	const dir = CHECKOUT_DIRS[repo] ?? repo;
+	if (!isSafeComponent(dir)) return null;
 	return existsSync(join(reposRoot, dir)) ? dir : null;
 }
 
@@ -103,22 +115,30 @@ interface GhNode {
 	main: { target: { oid: string; committedDate: string } | null } | null;
 }
 
-function gh(args: string[]): Promise<string> {
+function gh(args: string[], input?: string): Promise<string> {
 	return new Promise((resolvePromise, rejectPromise) => {
-		execFile("gh", args, { timeout: 60_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
-			if (error) rejectPromise(error);
-			else resolvePromise(stdout);
-		});
+		execFile(
+			"gh",
+			args,
+			{ timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
+			(error, stdout) => {
+				if (error) rejectPromise(error);
+				else resolvePromise(stdout);
+			},
+		).end(input);
 	});
+}
+export function isValidCursor(value: unknown): value is string {
+	return typeof value === "string" && /^[A-Za-z0-9+/=_-]+$/.test(value) && value.length <= 4096;
 }
 
 export async function fetchCoverageRows(reposRoot: string): Promise<CoverageRow[]> {
 	const rows: CoverageRow[] = [];
 	let cursor: string | null = null;
 	for (;;) {
-		const args = ["api", "graphql", "-f", `query=${QUERY}`, "-f", `login=${ORG}`];
-		if (cursor !== null) args.push("-f", `cursor=${cursor}`);
-		const parsed = JSON.parse(await gh(args)) as {
+		if (cursor !== null && !isValidCursor(cursor)) throw new Error("openwiki coverage: bad cursor");
+		const body = JSON.stringify({ query: QUERY, variables: { login: ORG, ...(cursor ? { cursor } : {}) } });
+		const parsed = JSON.parse(await gh(["api", "graphql", "--input", "-"], body)) as {
 			data?: {
 				organization: {
 					repositories: {
@@ -175,7 +195,7 @@ export function defaultReposRoot(): string {
 	return join(homedir(), "src", "repos");
 }
 
-function isValidRow(value: unknown): value is CoverageRow {
+function isValidRow(value: unknown, reposRoot: string = defaultReposRoot()): value is CoverageRow {
 	if (typeof value !== "object" || value === null) return false;
 	const row = value as Record<string, unknown>;
 	const head = (h: unknown): boolean =>
@@ -187,19 +207,20 @@ function isValidRow(value: unknown): value is CoverageRow {
 	const wikiHead = row.wikiHead as { at: string } | null;
 	const mainHead = row.mainHead as { at: string } | null;
 	return (
-		typeof row.repo === "string" &&
+		isSafeComponent(row.repo) &&
 		typeof row.visibility === "string" &&
-		typeof row.archived === "boolean" &&
+		row.archived === false &&
 		typeof row.pushedAt === "string" &&
 		head(row.wikiHead) &&
 		head(row.mainHead) &&
-		(row.checkout === null || typeof row.checkout === "string") &&
+		(row.checkout === null || isSafeComponent(row.checkout)) &&
 		(row.verdict === "citable" ||
 			row.verdict === "stale" ||
 			row.verdict === "no-wiki" ||
 			row.verdict === "unknown") &&
-		// Shape alone is not enough: a tampered/corrupt row must not be
-		// able to upgrade itself to citable. Recompute the verdict.
+		row.checkout === checkoutDirFor(row.repo as string, reposRoot) &&
+		// Consistency only (same-uid cache is trusted; this does not prove
+		// authenticity): recompute the verdict from the stored heads.
 		verdictFor(wikiHead, mainHead) === row.verdict
 	);
 }

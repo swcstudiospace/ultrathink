@@ -293,7 +293,12 @@ export async function loadWiki(
 	const localRemaining = (): number => Math.max(1, overallDeadline - Date.now());
 	const validBranch = (value: string | undefined): string | null => {
 		const branch = value?.trim();
-		return branch && /^[A-Za-z0-9][A-Za-z0-9._/+~-]*$/.test(branch) && !branch.includes("..")
+		return branch &&
+			/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(branch) &&
+			!branch.includes("..") &&
+			!branch.includes("@{") &&
+			!branch.endsWith(".lock") &&
+			!branch.endsWith(".")
 			? branch
 			: null;
 	};
@@ -360,7 +365,7 @@ export async function loadWiki(
 		.split("\n")
 		.map((l) => l.trim())
 		.filter(Boolean)) {
-		if (Date.now() > overallDeadline) break;
+		if (Date.now() > overallDeadline) return null;
 		const raw = await git(
 			repoDir,
 			["show", `refs/remotes/origin/openwiki:${file}`],
