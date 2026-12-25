@@ -139,7 +139,7 @@ npm note: the CLI package `@swcstudio/ultrathink-cli` is publish-ready, but the 
 
 ## Quickstart
 
-Clone the repository once; every host loads ultrathink from the clone, written `<clone>` below. The runtime has no npm dependencies, so `bun install` is only needed for development.
+Clone the repository once; every host loads ultrathink from the clone, written `<clone>` below. The runtime has no npm dependencies apart from the review continuum (`bin/ultrathink-wave` and the review driver, which need `xstate`), so `bun install` is otherwise only needed for development.
 
 ```bash
 git clone https://github.com/swcstudiospace/claude-ultrathink.git <clone>

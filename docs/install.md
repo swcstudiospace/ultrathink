@@ -64,7 +64,7 @@ ultrathink runs on Linux and macOS. On Windows, run it and your host inside WSL;
    git clone https://github.com/swcstudiospace/claude-ultrathink.git <clone>
    ```
 
-   ultrathink has no runtime dependencies, so `bun install` is not needed to run it. It only installs type definitions for development. (If you plan to use Muse, see the note on symlinks in [Muse Code](#muse-code).) A Claude Code install from the GitHub marketplace does not need a clone. The other hosts and the MCP gateway do. Keep the clone where it is: several hosts store its path. If you move it later, follow [Upgrade and move](how-to/upgrade-and-move.md#move-the-clone-to-another-directory).
+   ultrathink has no runtime dependencies apart from the review continuum (`bin/ultrathink-wave` and the review driver need `xstate`), so `bun install` is not otherwise needed to run it. It otherwise only installs type definitions for development. (If you plan to use Muse, see the note on symlinks in [Muse Code](#muse-code).) A Claude Code install from the GitHub marketplace does not need a clone. The other hosts and the MCP gateway do. Keep the clone where it is: several hosts store its path. If you move it later, follow [Upgrade and move](how-to/upgrade-and-move.md#move-the-clone-to-another-directory).
 
 3. **An engine login.** Planning runs its own model calls, apart from the host's work.
    - Claude (the default on Claude Code and Hermes): the `claude` CLI must be on `PATH` and logged in. The engine runs `claude -p` headless.
