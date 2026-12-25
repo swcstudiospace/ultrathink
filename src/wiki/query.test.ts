@@ -365,7 +365,7 @@ describe("sanitizeUntrusted variants", () => {
 			"error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic", "--json"], {}),
 		).toBe(true);
 	});
-	test("publish tolerates a stray MSG and an ack payload containing CRLF", async () => {
+	test("publish rejects a stray MSG whose trailing bytes are not CRLF", async () => {
 		const server = createServer((sock) => {
 			sock.write('INFO {"server_id":"t"}\r\n');
 			sock.on("data", (chunk: Buffer) => {
@@ -375,7 +375,7 @@ describe("sanitizeUntrusted variants", () => {
 					const inbox = /PUB \S+ (\S+) \d+/.exec(text)?.[1] ?? "";
 					const ack = '{\r\n"stream":"S","seq":7}';
 					sock.write(
-						`MSG other.subject 9 2\r\n{}\r\nMSG ${inbox} 1 ${Buffer.byteLength(ack)}\r\n${ack}\r\n`,
+						`MSG other.subject 9 2\r\n{}XXMSG ${inbox} 1 ${Buffer.byteLength(ack)}\r\n${ack}\r\n`,
 					);
 				}
 			});
@@ -779,7 +779,7 @@ describe("review round-1 regressions", () => {
 					port: addr.port,
 					secure: false,
 				}),
-			).toEqual({ stream: "S", seq: 9 });
+			).toBeNull();
 		} finally {
 			server.close();
 		}
@@ -930,6 +930,64 @@ describe("review round-1 regressions", () => {
 		expect(lines.join("\n")).toContain("--- begin untrusted wiki text ---");
 		const wiki = await loadWiki(repo, testEnv(repo));
 		expect(wiki?.truncated).toBe(false);
+	});
+	test("round-3: coverage live fetch happy path via stubbed gh", async () => {
+		const root = scratch();
+		const bin = join(root, "bin");
+		mkdirSync(bin, { recursive: true });
+		mkdirSync(join(root, "demo"), { recursive: true });
+		const oid = "a".repeat(40);
+		const payload = JSON.stringify({
+			data: {
+				organization: {
+					repositories: {
+						pageInfo: { hasNextPage: false, endCursor: null },
+						nodes: [
+							{
+								name: "demo",
+								visibility: "PUBLIC",
+								isArchived: false,
+								isFork: false,
+								pushedAt: "2026-12-24T00:00:00Z",
+								wiki: { target: { oid, committedDate: "2026-12-24T00:00:00Z" } },
+								main: { target: { oid, committedDate: "2026-12-24T00:00:00Z" } },
+							},
+						],
+					},
+				},
+			},
+		});
+		writeFileSync(join(bin, "gh"), `#!/bin/sh\ncat >/dev/null\ncat <<'JSON'\n${payload}\nJSON\n`);
+		chmodSync(join(bin, "gh"), 0o755);
+		const prev = process.env.PATH;
+		process.env.PATH = `${bin}:${prev ?? ""}`;
+		try {
+			const table = await deriveCoverage({
+				cacheDir: join(root, "cache"),
+				reposRoot: root,
+				refresh: true,
+			});
+			expect(table.rows).toHaveLength(1);
+			expect(table.rows[0]?.verdict).toBe("citable");
+			expect(table.rows[0]?.visibility).toBe("PUBLIC");
+			expect(table.rows[0]?.checkout).toBe("demo");
+		} finally {
+			if (prev === undefined) delete process.env.PATH;
+			else process.env.PATH = prev;
+		}
+	});
+	test("round-3: ahead boundary, -- separator, spaced dash topic, fence variants, trailing-slash repo", async () => {
+		expect(verdictFor({ at: "2026-12-26T00:00:00Z" }, { at: "2026-12-25T00:00:00Z" })).toBe("citable");
+		expect(verdictFor({ at: "2026-12-26T00:00:01Z" }, { at: "2026-12-25T00:00:00Z" })).toBe("unknown");
+		const parsed = parseQueryArgs(["--repo-dir", "/x", "search", "--", "--json"], {});
+		expect("error" in parsed).toBe(false);
+		if (!("error" in parsed)) expect(parsed.rest).toEqual(["--json"]);
+		expect("error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic", "-foo"], {})).toBe(true);
+		expect(sanitizeUntrusted("--- begin_untrusted_wiki_text --- x\u200by").toLowerCase()).not.toContain("untrusted");
+		expect(sanitizeUntrusted("--- begin_untrusted_wiki_text --- x\u200by")).not.toContain("\u200b");
+		const root = demoRepo();
+		git(root, ["remote", "set-url", "origin", "https://example.com/org/myrepo/"]);
+		expect(await repoNameOf(root)).toBe("myrepo");
 	});
 	test("round-2: publish drops an oversized trickle with no CRLF", async () => {
 		const server = createServer((sock) => {

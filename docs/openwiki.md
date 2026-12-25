@@ -102,8 +102,10 @@ answer - the wiki has nothing on the topic - and is recorded as one.
 **Freshness.** A repo's wiki is *citable* iff the `openwiki` branch exists
 and its head is no more than 7 days older than the repo's default branch
 head (whatever that branch is called - it is discovered, not assumed to be
-`main`). A wiki far *ahead* of its default branch, or with unparseable
-dates, is `unknown`, not citable. `consult` refuses a non-citable wiki
+`main`). A wiki more than 1 day *ahead* of its default branch (exactly
+1 day ahead is still citable; the wiki workflow legitimately runs after
+the push it answers), or with unparseable dates, is `unknown`, not
+citable. `consult` refuses a non-citable wiki
 rather than dressing guesses up as citations.
 
 **Coverage.** `src/wiki/coverage.ts` derives the estate coverage table
@@ -118,8 +120,11 @@ when set, else `~/src/repos`; cache validation is a shape check only - a
 checkout created or deleted since caching does not invalidate a fresh
 cache; a `derivedAt` a few minutes in the future
 from clock skew is clamped to fresh, not rejected); the cache is shape-validated on read (including
-recomputing each row's verdict, so a tampered cache cannot upgrade a stale
-wiki to citable) and written atomically (owner-only, unpredictable temp name).
+recomputing each row's verdict from the stored heads, which catches
+inconsistent rows only) and written atomically (owner-only, unpredictable temp name). The cache
+lives in a same-uid directory and is trusted as such: a same-uid writer who
+rewrites head dates consistently is outside this threat model, and no
+verdict is claimed against such a writer.
 A failed derivation reports
 `UNAVAILABLE` (exit 3), never a stack trace.
 
@@ -128,8 +133,9 @@ when a session starts: `consult` returns a bounded block of the top
 matching pages with citations (`<repo>@openwiki:<page>`, the commit each
 page was written from, its Files and Used by), which the run's plan
 record carries. A miss or an unavailable wiki is recorded in the record
-and the run proceeds without the context - a consultation can never
-stall a planning run.
+and the run proceeds without the context. A consultation is time-bounded
+(default fetch budget 8s, hard env cap 15s, plus a bounded local allowance
+and per-publish event timeouts) rather than a stall-free guarantee.
 
 **Events.** Queries, hits, misses and observed re-indexes (a wiki head
 that moved since the last look) are published as `kb.event.wiki.*` to

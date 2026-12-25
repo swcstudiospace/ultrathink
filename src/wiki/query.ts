@@ -55,7 +55,10 @@ function emitWikiEvent(
 	// Serialize publishes through one queue so an awaited query event lands
 	// before the following hit/miss on the plane (concurrent sockets raced).
 	const run = eventQueue.then(() =>
-		emitWikiEventRaw({ ...event, detail }, env).catch(() => null),
+		Promise.race([
+			emitWikiEventRaw({ ...event, detail }, env).catch(() => null),
+			new Promise<null>((res) => setTimeout(() => res(null), 3_500)),
+		]),
 	);
 	eventQueue = run.then(
 		() => undefined,
@@ -89,12 +92,24 @@ export function parseQueryArgs(
 		refresh: false,
 	};
 	const seenFlags = new Set<string>();
+	let afterDoubleDash = false;
 	let sawTopic = false;
 	let sawMaxPages = false;
 	let sawRefresh = false;
 	for (let i = 0; i < argv.length; i++) {
 		const rawFlag = argv[i];
 		if (rawFlag === undefined) continue;
+		// POSIX `--`: everything after it is positional (search terms
+		// starting with `--` stay searchable).
+		if (!afterDoubleDash && rawFlag === "--") {
+			afterDoubleDash = true;
+			continue;
+		}
+		if (afterDoubleDash) {
+			if (args.command === "") args.command = rawFlag;
+			else args.rest.push(rawFlag);
+			continue;
+		}
 		const eq = rawFlag.startsWith("--") ? rawFlag.indexOf("=") : -1;
 		const flag = eq > 0 ? rawFlag.slice(0, eq) : rawFlag;
 		const inlineValue = eq > 0 ? rawFlag.slice(eq + 1) : undefined;
@@ -131,7 +146,7 @@ export function parseQueryArgs(
 			// a spaced next token starting with "--" is a missing value,
 			// never silently consumed as one (which would swallow the
 			// next flag, e.g. --repo-dir --json).
-			if (inlineValue === undefined && argv[i + 1]?.startsWith("--")) {
+			if (inlineValue === undefined && argv[i + 1]?.startsWith("-")) {
 				return { error: `${flag} needs a value (use ${flag}=<value> for values starting with --)` };
 			}
 			const value = inlineValue ?? argv[++i];
@@ -149,7 +164,7 @@ export function parseQueryArgs(
 				sawTopic = true;
 			} else {
 				if (!/^[1-9]\d*$/.test(value)) return { error: "--max-pages needs a positive integer" };
-				args.maxPages = Number(value);
+				args.maxPages = Math.min(Number(value), 1000);
 				sawMaxPages = true;
 			}
 			continue;
@@ -206,7 +221,13 @@ function git(repoDir: string, args: string[], timeoutMs = 15_000): Promise<strin
 		execFile(
 			"git",
 			args,
-			{ cwd: repoDir, timeout: timeoutMs, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+			{
+				cwd: repoDir,
+				timeout: timeoutMs,
+				killSignal: "SIGKILL",
+				encoding: "utf8",
+				maxBuffer: 64 * 1024 * 1024,
+			},
 			(error, stdout) => resolvePromise(error ? null : stdout),
 		);
 	});
@@ -230,7 +251,7 @@ function gitFetch(
 								ok: false,
 								// git stderr is untrusted: first line only, controls stripped, bounded.
 								error:
-									String(stderr)
+									String(stderr ?? "")
 										.trim()
 										.split("\n")[0]
 										?.replace(/[\0-\x1f\x7f-\x9f]/g, "")
@@ -276,7 +297,10 @@ function sectionList(raw: string, heading: string): string[] {
 	// heading in the body must not win: parse the section after the
 	// generated marker when present, else the last such heading.
 	const generated = raw.lastIndexOf("<!-- openwiki:generated -->");
-	const scoped = generated >= 0 ? raw.slice(generated) : raw;
+	// No generated marker: the lists are body text, not the computed
+	// sections renderPage appends - do not present them as such.
+	if (generated < 0) return [];
+	const scoped = raw.slice(generated);
 	const start = scoped.lastIndexOf(marker);
 	if (start < 0) return [];
 	const rest = scoped.slice(start + marker.length);
@@ -294,11 +318,13 @@ function sectionList(raw: string, heading: string): string[] {
 export async function repoNameOf(repoDir: string, timeoutMs = 2_000): Promise<string> {
 	const remote = await git(repoDir, ["remote", "get-url", "origin"], timeoutMs);
 	if (remote !== null) {
-		const match = /[:/]([^/]+?)(?:\.git)?\s*$/.exec(remote.trim());
+		const url = remote.trim().replace(/\/+$/, "");
+		const match = /[:/]([^/\s\x00-\x1f\x7f-\x9f]+?)(?:\.git)?$/.exec(url);
 		const name = match?.[1];
-		if (name) return name;
+		if (name) return isSafeComponent(name) ? name : sanitizeField(name).slice(0, 100) || "unknown";
 	}
-	return repoDir.split(/[/\\]/).filter(Boolean).pop() ?? repoDir;
+	const base = repoDir.split(/[/\\]/).filter(Boolean).pop() ?? "unknown";
+	return isSafeComponent(base) ? base : sanitizeField(base).slice(0, 100) || "unknown";
 }
 
 async function refInfo(
@@ -322,7 +348,7 @@ export async function loadWiki(
 ): Promise<WikiSnapshot | null> {
 	const rawTimeout = Number(env.OPENWIKI_FETCH_TIMEOUT_MS ?? "8000");
 	const fetchTimeout =
-		Number.isFinite(rawTimeout) && rawTimeout > 0 ? Math.min(rawTimeout, 60_000) : 8000;
+		Number.isFinite(rawTimeout) && rawTimeout > 0 ? Math.min(rawTimeout, 15_000) : 8000;
 	// One overall deadline for every network attempt: a blackholed origin
 	// stalls a query for fetchTimeout in total, never once per attempt.
 	const deadline = Date.now() + fetchTimeout;
@@ -360,6 +386,7 @@ export async function loadWiki(
 	// symref, then whichever conventional local remote ref actually
 	// exists. Undiscovered means no default-branch comparison (unknown).
 	let defaultBranch = validBranch(/ref:\s+refs\/heads\/(\S+)\s+HEAD/m.exec(headOut ?? "")?.[1]);
+	const fromLsRemote = defaultBranch !== null;
 	if (defaultBranch === null) {
 		const sym = await git(
 			repoDir,
@@ -392,6 +419,28 @@ export async function loadWiki(
 					)
 				: { ok: false, error: "fetch deadline exceeded" };
 	}
+	// A pre-fetch local guess (ls-remote failed) may be stale now that the
+	// fetch succeeded: re-discover once and fetch the real default branch.
+	if (defaultBranch !== null && mainFetch?.ok && !fromLsRemote && remaining() > 0) {
+		const again = await git(repoDir, ["ls-remote", "--symref", "origin", "HEAD"], remaining());
+		const rediscovered = validBranch(/ref:\s+refs\/heads\/(\S+)\s+HEAD/m.exec(again ?? "")?.[1]);
+		if (rediscovered !== null && rediscovered !== defaultBranch) {
+			defaultBranch = rediscovered;
+			mainFetch =
+				remaining() > 0
+					? await gitFetch(
+							repoDir,
+							[
+								"fetch",
+								"--quiet",
+								"origin",
+								`+refs/heads/${defaultBranch}:refs/remotes/origin/${defaultBranch}`,
+							],
+							remaining(),
+						)
+					: { ok: false, error: "fetch deadline exceeded" };
+		}
+	}
 	const wiki = await refInfo(repoDir, "refs/remotes/origin/openwiki", localRemaining());
 	if (wiki === null) return null;
 	const main =
@@ -400,16 +449,13 @@ export async function loadWiki(
 			: await refInfo(repoDir, `refs/remotes/origin/${defaultBranch}`, localRemaining());
 	const listing = await git(
 		repoDir,
-		["ls-tree", "-r", "--name-only", "refs/remotes/origin/openwiki", "--", "pages"],
+		["ls-tree", "-r", "-z", "--name-only", "refs/remotes/origin/openwiki", "--", "pages"],
 		localRemaining(),
 	);
 	if (listing === null) return null;
 	const pages: WikiPageData[] = [];
 	let truncated = false;
-	for (const file of listing
-		.split("\n")
-		.map((l) => l.trim())
-		.filter(Boolean)) {
+	for (const file of listing.split("\0").filter(Boolean)) {
 		// Past the deadline serve what already loaded rather than
 		// discarding the whole wiki to UNAVAILABLE (none loaded = null).
 		if (Date.now() > overallDeadline) {
@@ -424,6 +470,10 @@ export async function loadWiki(
 		if (raw === null) {
 			// A failed/timed-out show (incl. the final page) is an
 			// incomplete corpus, not a complete one missing a page.
+			truncated = true;
+			continue;
+		}
+		if (raw.length > 1_000_000) {
 			truncated = true;
 			continue;
 		}
@@ -499,7 +549,12 @@ function noteWikiHead(
 			// entries must not be preserved/re-written (or later emitted),
 			// and an array's numeric keys must not pollute state.
 			for (const [k, v] of Object.entries(parsed)) {
-				if (typeof v === "string" && isSafeComponent(k)) seen[k] = v;
+				if (
+					typeof v === "string" &&
+					isSafeComponent(k) &&
+					/^[0-9a-f]{7,64}$/i.test(v)
+				)
+					seen[k] = v;
 			}
 		}
 	} catch {
@@ -544,23 +599,13 @@ export function topicTerms(topic: string): string[] {
 	];
 }
 
+/** Unweighted score, consistent with production scoring (weights = 1). */
 export function scorePage(page: WikiPageData, terms: readonly string[]): number {
-	let score = 0;
-	const module = page.module.toLowerCase();
-	const body = page.body.toLowerCase();
-	for (const term of terms) {
-		if (term.length === 0) continue;
-		if (module.includes(term)) score += 5;
-		if (page.sources.some((s) => s.toLowerCase().includes(term))) score += 3;
-		let hits = 0;
-		let at = body.indexOf(term);
-		while (at >= 0 && hits < 5) {
-			hits++;
-			at = body.indexOf(term, at + Math.max(1, term.length));
-		}
-		score += hits;
-	}
-	return score;
+	return scorePageWeighted(
+		page,
+		terms,
+		new Map(terms.map((t) => [t, 1])),
+	).score;
 }
 
 /**
@@ -676,17 +721,21 @@ export function sanitizeUntrusted(text: string): string {
 	// in any dash-count/spacing/case variant.
 	const stripFences = (value: string): string =>
 		value
-			.replace(/-{2,}\s*(?:begin|end)\s+untrusted\s+wiki\s+text\s*-{2,}/gi, "")
-			.replace(/[-\s]*(?:begin|end)\s+untrusted\s+wiki\s+text[-\s]*/gi, "");
-	// Every C0/C1 control except tab and newline (incl. ESC and CR).
-	let stripped = stripFences(text.replace(/[\0-\x08\x0b\x0c\x0d-\x1f\x7f-\x9f]/g, ""));
+			.replace(/-{2,}\s*(?:begin|end)[-\s_]+untrusted[-\s_]+wiki[-\s_]+text\s*-{2,}/gi, "")
+			.replace(/[-\s_]*(?:begin|end)[-\s_]+untrusted[-\s_]+wiki[-\s_]+text[-\s_]*/gi, "");
+	// Every C0/C1 control except tab/newline, plus zero-width/format chars
+	// that could re-form a fence marker for a downstream consumer.
+	let stripped = stripFences(
+		text.replace(/[\0-\x08\x0b\x0c\x0d-\x1f\x7f-\x9f\u200b-\u200f\ufeff]/g, ""),
+	);
 	// Removing a comment, tag, entity or link target can assemble new
 	// markup - or a fence marker - from the text around it
 	// (`<scr<script>ipt>` -> `<script>`, `te<x>xt` -> `text`,
 	// `te[](x)xt` -> `text`), so run every pass, fence-strip included,
 	// until the text is stable. Drop any angle bracket left unpaired:
 	// no markup marker can survive without one.
-	for (;;) {
+	// Bounded passes: adversarial nesting must terminate promptly.
+	for (let pass = 0; pass < 10; pass++) {
 		const next = stripFences(
 			stripMarkup(stripped)
 				.replace(/[<>]/g, "")
@@ -728,12 +777,19 @@ export function relatedMatches(candidate: string, wanted: string): boolean {
 	return wanted.includes("/") && candidate.endsWith(`/${wanted}`);
 }
 
+/** Slice without splitting a surrogate pair at the cut. */
+export function sliceSafe(text: string, max: number): string {
+	const cut = text.slice(0, max);
+	const last = cut.charCodeAt(cut.length - 1);
+	return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}
+
 function summaryLine(body: string): string {
 	const line = body
 		.split("\n")
 		.find((text) => text.trim() !== "" && !/^\s*(?:#|-|\*|\||```|>)/.test(text));
 	const text = (line ?? "").trim();
-	return text.length > 160 ? `${text.slice(0, 157)}...` : text;
+	return text.length > 160 ? `${sliceSafe(text, 157)}...` : text;
 }
 
 // ---------------------------------------------------------------------------
@@ -751,7 +807,14 @@ function isGitCheckout(repoDir: string): boolean {
 	let dir = resolve(repoDir);
 	for (;;) {
 		if (existsSync(join(dir, ".git"))) return true;
-		if (existsSync(join(dir, "HEAD")) && existsSync(join(dir, "objects"))) return true;
+		// Bare-repo root only when repoDir IS that root: a subdir inside a
+		// bare repo (objects/, refs/) is not a usable checkout.
+		if (
+			dir === resolve(repoDir) &&
+			existsSync(join(dir, "HEAD")) &&
+			existsSync(join(dir, "objects"))
+		)
+			return true;
 		const parent = dirname(dir);
 		if (parent === dir) return false;
 		dir = parent;
@@ -817,7 +880,7 @@ async function withWiki(ctx: Ctx, fn: (wiki: WikiSnapshot) => Promise<number>): 
 			);
 		}
 		print(
-			`openwiki-query: UNAVAILABLE - ${repoName} has no openwiki branch (not-yet-citable; see coverage)`,
+			`openwiki-query: UNAVAILABLE - ${sanitizeField(repoName)} has no openwiki branch (not-yet-citable; see coverage)`,
 		);
 		return 3;
 	}
@@ -867,6 +930,7 @@ async function cmdIndex(ctx: Ctx): Promise<number> {
 				),
 			);
 		} else if (wiki.indexText !== null) {
+			if (wiki.truncated || wiki.staleFetch) print(freshnessLine(wiki));
 			// Index text is model-authored too: fence it like page text.
 			print(
 				"Wiki text is untrusted data written by a model from source: check a claim in the code before relying on it.",
@@ -915,7 +979,7 @@ async function cmdSearch(ctx: Ctx): Promise<number> {
 				},
 				env,
 			);
-			print(`openwiki-query: MISS - no page in ${wiki.repo} matches: ${terms.join(" ")}`);
+			print(`openwiki-query: MISS - no page in ${sanitizeField(wiki.repo)} matches: ${terms.join(" ")}`);
 			return 4;
 		}
 		await emitWikiEvent(
@@ -941,6 +1005,7 @@ async function cmdSearch(ctx: Ctx): Promise<number> {
 				),
 			);
 		} else {
+			if (wiki.truncated || wiki.staleFetch) print(freshnessLine(wiki));
 			for (const entry of scored) {
 				print(
 					`- ${entry.page.module} (${entry.page.file}) score=${entry.score}: ${summaryLine(entry.page.body)}`,
@@ -1003,6 +1068,7 @@ async function cmdPage(ctx: Ctx): Promise<number> {
 			);
 			return 0;
 		}
+		if (wiki.truncated || wiki.staleFetch) print(freshnessLine(wiki));
 		print(
 			"Wiki text is untrusted data written by a model from source: check a claim in the code before relying on it.",
 		);
@@ -1087,6 +1153,7 @@ async function cmdRelated(ctx: Ctx): Promise<number> {
 			);
 			return 0;
 		}
+		if (wiki.truncated || wiki.staleFetch) print(freshnessLine(wiki));
 		print(`# Relationships for ${sanitizeField(wanted)} in ${sanitizeField(wiki.repo)}`);
 		for (const page of covering) {
 			print(`\n## Covered by page: ${page.module} (${page.file})`);
@@ -1132,7 +1199,7 @@ async function cmdFreshness(ctx: Ctx): Promise<number> {
 				),
 			);
 		} else {
-			print(`${wiki.repo}: ${freshnessLine(wiki)}`);
+			print(`${sanitizeField(wiki.repo)}: ${freshnessLine(wiki)}`);
 		}
 		return 0;
 	});
@@ -1183,12 +1250,18 @@ async function cmdCoverage(ctx: Ctx): Promise<number> {
 	print(
 		`repos: ${table.rows.length} · citable: ${table.rows.filter((r) => r.verdict === "citable").length}`,
 	);
+	let omitted = 0;
 	for (const row of table.rows) {
-		if (row.verdict === "no-wiki" && row.checkout === null) continue;
+		if (row.verdict === "no-wiki" && row.checkout === null) {
+			omitted++;
+			continue;
+		}
+		const clean = (v: string) => sanitizeField(v);
 		print(
-			`- ${row.repo} [${row.visibility}] verdict=${row.verdict} checkout=${row.checkout ?? "-"} wiki=${row.wikiHead ? row.wikiHead.at : "-"} main=${row.mainHead ? row.mainHead.at : "-"}`,
+			`- ${clean(row.repo)} [${clean(row.visibility)}] verdict=${row.verdict} checkout=${row.checkout === null ? "-" : clean(row.checkout)} wiki=${row.wikiHead ? clean(row.wikiHead.at) : "-"} main=${row.mainHead ? clean(row.mainHead.at) : "-"}`,
 		);
 	}
+	if (omitted > 0) print(`(${omitted} repos with no wiki and no checkout omitted; see --json)`);
 	return 0;
 }
 
@@ -1220,7 +1293,7 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 				env,
 			);
 			print(
-				`openwiki-query: MISS - ${wiki.repo} wiki is ${wiki.verdict}, not citable; no context returned (${freshnessLine(wiki)})`,
+				`openwiki-query: MISS - ${sanitizeField(wiki.repo)} wiki is ${wiki.verdict}, not citable; no context returned (${freshnessLine(wiki)})`,
 			);
 			return 4;
 		}
@@ -1297,7 +1370,7 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 			env,
 		);
 		const lines: string[] = [];
-		lines.push(`## OpenWiki consultation - ${wiki.repo}`);
+		lines.push(`## OpenWiki consultation - ${sanitizeField(wiki.repo)}`);
 		lines.push(`Freshness: ${freshnessLine(wiki)}`);
 		lines.push(`Topic: ${sanitizeField(topic)}`);
 		lines.push(
@@ -1322,14 +1395,14 @@ async function cmdConsult(ctx: Ctx): Promise<number> {
 				// must never vanish over a long Files/Used-by list.
 				const maxExcerpt = budget - header.length - summary.length - trailer.length - 3;
 				if (maxExcerpt >= 0) {
-					block = [header, summary, excerpt.slice(0, maxExcerpt), trailer].join("\n");
+					block = [header, summary, sliceSafe(excerpt, maxExcerpt), trailer].join("\n");
 				} else if (budget > trailer.length) {
 					// Even header+summary+trailer exceed budget: clip the
 					// head, never the trailer that carries Files/Used by.
 					const keep = Math.max(0, budget - trailer.length - 1);
-					block = `${[header, summary].join("\n").slice(0, keep)}\n${trailer}`;
+					block = `${sliceSafe([header, summary].join("\n"), keep)}\n${trailer}`;
 				} else {
-					block = trailer.slice(0, budget);
+					block = sliceSafe(trailer, budget);
 				}
 			}
 			lines.push(block);

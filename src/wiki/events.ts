@@ -82,15 +82,18 @@ function substrateEnvUrl(): string | null {
 	} catch {
 		return null;
 	}
-	for (const line of text.split("\n")) {
-		const match = /^SUBSTRATE_NATS_URL=(.+)$/.exec(line.trim());
+	for (const rawLine of text.split("\n")) {
+		const line = rawLine.trim().replace(/^export\s+/, "");
+		const match = /^SUBSTRATE_NATS_URL=(.+)$/.exec(line);
 		const value = match?.[1];
 		if (value) {
 			const trimmed = value.trim();
 			const quote = trimmed[0];
-			return quote && (quote === '"' || quote === "'") && trimmed.endsWith(quote) && trimmed.length >= 2
-				? trimmed.slice(1, -1)
-				: trimmed;
+			if (quote && (quote === '"' || quote === "'")) {
+				const end = trimmed.indexOf(quote, 1);
+				return end > 0 ? trimmed.slice(1, end) : trimmed;
+			}
+			return trimmed.split(/\s+#/)[0] ?? trimmed;
 		}
 	}
 	return null;
@@ -106,9 +109,13 @@ export function resolveEndpoint(env: Record<string, string | undefined>): Endpoi
 			port: port ?? 4222,
 			secure: env.OPENWIKI_NATS_TLS === "1",
 		};
+		// One auth method only (as the NATS client sends): token wins, so
+		// setting user/pass alongside a token cannot break token auth.
 		if (env.OPENWIKI_NATS_TOKEN) endpoint.token = env.OPENWIKI_NATS_TOKEN;
-		if (env.OPENWIKI_NATS_USER) endpoint.user = env.OPENWIKI_NATS_USER;
-		if (env.OPENWIKI_NATS_PASSWORD) endpoint.password = env.OPENWIKI_NATS_PASSWORD;
+		else {
+			if (env.OPENWIKI_NATS_USER) endpoint.user = env.OPENWIKI_NATS_USER;
+			if (env.OPENWIKI_NATS_PASSWORD) endpoint.password = env.OPENWIKI_NATS_PASSWORD;
+		}
 		return endpoint;
 	}
 	const substrate = substrateEnvUrl();
@@ -132,11 +139,15 @@ export async function emitWikiEvent(
 	const endpoint = resolveEndpoint(env);
 	const subject = `kb.event.wiki.${event.kind}`;
 	const detail: Record<string, string | number | boolean | null> = {};
+	// Allowlist, not denylist: unknown/future keys (topic, terms, wanted
+	// and anything else a caller adds) are dropped, so a new free-text
+	// field cannot leak to the plane by being forgotten here.
+	const ALLOWED_DETAIL = new Set([
+		"command", "result", "reason", "verdict", "pages", "from", "to",
+		"results", "repos", "citable", "covering", "dependents",
+	]);
 	for (const [key, value] of Object.entries(event.detail)) {
-		// Defense in depth (any caller, not just query.ts's wrapper):
-		// free-text fields are dropped entirely here - an unsalted hash of
-		// a short topic/term is dictionary-reversible on the published plane.
-		if (key === "topic" || key === "terms" || key === "wanted") continue;
+		if (!ALLOWED_DETAIL.has(key)) continue;
 		detail[key] = typeof value === "string" ? sanitizeDetail(value) : value;
 	}
 	// Fixed fields spread last so a detail key can never spoof type/repo/etc.
@@ -259,6 +270,13 @@ export function publish(
 					const total = payloadStart + size + 2;
 					if (buffer.length < total) return;
 					if (parts[1] !== inbox) {
+						// Verify the trailing CRLF: eating junk bytes would
+						// desync the protocol and lose a real line.
+						const after = payloadStart + size;
+						if (buffer[after] !== 0x0d || buffer[after + 1] !== 0x0a) {
+							done(null);
+							return;
+						}
 						buffer = buffer.subarray(total);
 						continue;
 					}

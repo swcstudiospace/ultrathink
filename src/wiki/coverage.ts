@@ -15,7 +15,7 @@
  */
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -72,8 +72,11 @@ export function verdictFor(
 	if (mainHead === null) return "unknown";
 	const behindMs = new Date(mainHead.at).getTime() - new Date(wikiHead.at).getTime();
 	if (!Number.isFinite(behindMs)) return "unknown";
-	// A wiki well ahead of its default branch is not citable: the ordering
-	// is untrustworthy (rewritten/re-based branch or clock skew), not fresh.
+	// A wiki more than a day ahead of its default branch is not citable:
+	// the ordering is untrustworthy (rewritten/re-based branch or gross
+	// clock skew), not fresh. Up to a day ahead is tolerated because the
+	// wiki workflow legitimately runs after the main push it answers.
+	// Boundary: exactly -DAY_MS is still citable, beyond it is unknown.
 	if (behindMs < -DAY_MS) return "unknown";
 	return behindMs <= FRESHNESS_BUDGET_DAYS * DAY_MS ? "citable" : "stale";
 }
@@ -141,7 +144,7 @@ function gh(args: string[], input?: string): Promise<string> {
 		const child = execFile(
 			"gh",
 			args,
-			{ timeout: 60_000, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" },
+			{ timeout: 60_000, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024, encoding: "utf8" },
 			(error, stdout, stderr) => {
 				if (error) {
 					// gh stderr is untrusted (PATH-controlled binary): strip
@@ -166,17 +169,25 @@ function gh(args: string[], input?: string): Promise<string> {
 		// The query body goes to the child's stdin; execFile's return
 		// value (the ChildProcess) has no .end() of its own.
 		child.stdin?.on("error", () => undefined);
-		child.stdin?.end(input);
+		if (input !== undefined) child.stdin?.end(input);
 	});
 }
 function isValidCursor(value: unknown): value is string {
 	return typeof value === "string" && /^[A-Za-z0-9+/=_-]+$/.test(value) && value.length <= 4096;
 }
 
+const VISIBILITIES = new Set(["PUBLIC", "PRIVATE", "INTERNAL"]);
+function validOid(v: unknown): v is string {
+	return typeof v === "string" && v.length <= 64 && /^[0-9a-f]{7,64}$/i.test(v);
+}
+function validDate(v: unknown): v is string {
+	return typeof v === "string" && v.length <= 64 && Number.isFinite(new Date(v).getTime());
+}
 async function fetchCoverageRows(reposRoot: string): Promise<CoverageRow[]> {
 	const rows: CoverageRow[] = [];
 	let cursor: string | null = null;
-	for (;;) {
+	// Bound pagination: a looping/compromised gh must not hang derivation.
+	for (let pageNum = 0; pageNum < 20; pageNum++) {
 		if (cursor !== null && !isValidCursor(cursor)) throw new Error("openwiki coverage: bad cursor");
 		const body = JSON.stringify({
 			query: QUERY,
@@ -198,26 +209,29 @@ async function fetchCoverageRows(reposRoot: string): Promise<CoverageRow[]> {
 			throw new Error("openwiki coverage: malformed GraphQL response");
 		}
 		for (const node of page.nodes) {
-			if (node === null || typeof node.name !== "string" || node.isArchived || node.isFork) {
+			if (
+				node === null ||
+				!isSafeComponent(node.name) ||
+				node.isArchived ||
+				node.isFork
+			) {
 				continue;
 			}
 			const headOf = (ref: GhNode["wiki"]): { oid: string; at: string } | null =>
-				ref?.target != null &&
-				typeof ref.target.oid === "string" &&
-				typeof ref.target.committedDate === "string"
+				ref?.target != null && validOid(ref.target.oid) && validDate(ref.target.committedDate)
 					? { oid: ref.target.oid, at: ref.target.committedDate }
 					: null;
 			const wikiHead = headOf(node.wiki);
 			const mainHead = headOf(node.main);
 			rows.push({
 				repo: node.name,
-				visibility: typeof node.visibility === "string" ? node.visibility : "unknown",
+				visibility:
+					typeof node.visibility === "string" &&
+					VISIBILITIES.has(node.visibility.toUpperCase())
+						? node.visibility.toUpperCase()
+						: "unknown",
 				archived: node.isArchived,
-				pushedAt:
-					typeof node.pushedAt === "string" &&
-					Number.isFinite(new Date(node.pushedAt).getTime())
-						? node.pushedAt
-						: "",
+				pushedAt: validDate(node.pushedAt) ? (node.pushedAt as string) : "",
 				wikiHead,
 				mainHead,
 				checkout: checkoutDirFor(node.name, reposRoot),
@@ -225,6 +239,7 @@ async function fetchCoverageRows(reposRoot: string): Promise<CoverageRow[]> {
 			});
 		}
 		if (!page.pageInfo.hasNextPage) break;
+		if (pageNum === 19) throw new Error("openwiki coverage: too many GraphQL pages");
 		const next = page.pageInfo.endCursor;
 		// A repeated/null cursor with hasNextPage would loop forever.
 		if (!next || next === cursor) {
@@ -249,15 +264,14 @@ function isValidRow(value: unknown): value is CoverageRow {
 	const head = (h: unknown): boolean =>
 		h === null ||
 		(typeof h === "object" &&
-			typeof (h as { oid?: unknown }).oid === "string" &&
-			typeof (h as { at?: unknown }).at === "string" &&
-			Number.isFinite(new Date((h as { at: string }).at).getTime()));
+			validOid((h as { oid?: unknown }).oid) &&
+			validDate((h as { at?: unknown }).at));
 	const wikiHead = row.wikiHead as { at: string } | null;
 	const mainHead = row.mainHead as { at: string } | null;
 	return (
 		isSafeComponent(row.repo) &&
 		typeof row.visibility === "string" &&
-		row.visibility.length > 0 &&
+		(VISIBILITIES.has(row.visibility.toUpperCase()) || row.visibility === "unknown") &&
 		row.archived === false &&
 		typeof row.pushedAt === "string" &&
 		(row.pushedAt === "" || Number.isFinite(new Date(row.pushedAt).getTime())) &&
@@ -271,8 +285,9 @@ function isValidRow(value: unknown): value is CoverageRow {
 			row.verdict === "stale" ||
 			row.verdict === "no-wiki" ||
 			row.verdict === "unknown") &&
-		// Consistency only (same-uid cache is trusted; this does not prove
-		// authenticity): recompute the verdict from the stored heads.
+		// Consistency only: the cache is fully trusted (same-uid directory);
+		// recomputing from stored heads catches inconsistent rows but a
+		// same-uid writer can rewrite heads consistently - see docs.
 		verdictFor(wikiHead, mainHead) === row.verdict
 	);
 }
@@ -328,6 +343,12 @@ export async function deriveCoverage(options?: {
 		const tmpPath = join(cacheDir, `.coverage.json.${randomUUID()}.tmp`);
 		writeFileSync(tmpPath, `${JSON.stringify(table, null, 2)}\n`, { mode: 0o600 });
 		renameSync(tmpPath, cachePath);
+		try {
+			chmodSync(cachePath, 0o600);
+		} catch {
+			// Best effort: rename replaced any pre-existing loose file with
+			// the 0600 tmp file, so this only tightens exotic cases.
+		}
 	} catch {
 		// The cache is an optimisation; failing to write it changes nothing.
 	}
