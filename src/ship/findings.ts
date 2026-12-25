@@ -364,13 +364,18 @@ function namesRecord(raw: RawFinding, record: Finding): boolean {
 	);
 }
 
+/** Blockers and security findings are decided again whenever the cited file has changed. */
+function isDecidedAgain(record: Finding): boolean {
+	return record.severity === "blocker" || record.kind === "security";
+}
+
 /**
  * Whether naming a maintainer-closed note is enough to drop a re-raise. This
  * hides a comment, so it is stricter than folding into an open note: never a
- * blocker or a security finding (those are decided again).
+ * blocker or a security finding.
  */
 function repeatsClosedNote(raw: RawFinding, record: Finding): boolean {
-	return namesRecord(raw, record) && record.severity !== "blocker" && record.kind !== "security";
+	return namesRecord(raw, record) && !isDecidedAgain(record);
 }
 
 /**
@@ -521,7 +526,9 @@ export function reconcileRound(
 						body: record.body,
 					}) === key;
 				if (identical) {
-					return stillSameCode(record) && (fileUntouched(record) || nearNote(raw, record));
+					// A blocker or security note gets no benefit of a near line.
+					const near = !isDecidedAgain(record) && nearNote(raw, record);
+					return stillSameCode(record) && (fileUntouched(record) || near);
 				}
 				return repeatsClosedNote(raw, record) && fileUntouched(record);
 			});

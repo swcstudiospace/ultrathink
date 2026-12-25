@@ -122,6 +122,17 @@ describe("closed notes stay closed", () => {
 		expect(ledger.findings).toHaveLength(2);
 	});
 
+	test.each([
+		["security note", { kind: "security" as const }],
+		["blocker", { severity: "blocker" as const }],
+	])("a waived %s is judged again once the file changed, even word for word", (_name, over) => {
+		const ledger = withNote(over);
+		waive(ledger);
+		const result = reconcileRound(ledger, [raw(over)], { round: 2, headSha: B, ...since });
+		expect(result.repeats).toHaveLength(0);
+		expect(ledger.findings).toHaveLength(2);
+	});
+
 	test("identical wording stays closed while only other lines changed", () => {
 		const ledger = withNote();
 		waive(ledger);

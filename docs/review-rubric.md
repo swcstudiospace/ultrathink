@@ -66,7 +66,8 @@ not that it fixes the problem, which is why it stops at minor.
 
 A note a maintainer waived or marked false-positive stays closed when it is
 raised again in identical words while the code it cited is unchanged; once the
-file has changed, only within 20 lines of the note. A reworded repeat that
+file has changed, only within 20 lines of the note, and never for a blocker or a
+security finding. A reworded repeat that
 names the note is dropped only while the cited file is untouched, and never
 when it is a blocker or a security finding, has another kind or a higher
 severity, or sits more than 20 lines away. Naming an open note follows the same
