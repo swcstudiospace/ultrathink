@@ -62,11 +62,12 @@ function emitWikiEvent(
 			timer = setTimeout(() => res(null), 3_500);
 			timer.unref?.();
 		});
-		return Promise.race([emitWikiEventRaw({ ...event, detail }, env).catch(() => null), timeout]).finally(
-			() => {
-				if (timer) clearTimeout(timer);
-			},
-		);
+		return Promise.race([
+			emitWikiEventRaw({ ...event, detail }, env).catch(() => null),
+			timeout,
+		]).finally(() => {
+			if (timer) clearTimeout(timer);
+		});
 	});
 	eventQueue = run.then(
 		() => undefined,
@@ -387,7 +388,8 @@ function sectionList(raw: string, heading: string): string[] {
 }
 
 export async function repoNameOf(repoDir: string, timeoutMs = 2_000): Promise<string> {
-	const remote = timeoutMs > 0 ? await git(repoDir, ["remote", "get-url", "origin"], timeoutMs) : null;
+	const remote =
+		timeoutMs > 0 ? await git(repoDir, ["remote", "get-url", "origin"], timeoutMs) : null;
 	if (remote !== null) {
 		const url = remote.trim().replace(/\/+$/, "");
 		const match = /[:/]([^/\s\x00-\x1f\x7f-\x9f]+?)(?:\.git)?$/.exec(url);

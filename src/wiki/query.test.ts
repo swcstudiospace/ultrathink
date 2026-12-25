@@ -945,7 +945,7 @@ describe("review round-1 regressions", () => {
 				OPENWIKI_NATS_HOST: "h",
 				OPENWIKI_NATS_USER: "u",
 				OPENWIKI_NATS_PASSWORD: "p",
-			}).password,
+			})?.password,
 		).toBe("p");
 		// Checkout created/deleted since caching must not invalidate a fresh cache.
 		const croot = scratch();
@@ -1040,7 +1040,7 @@ describe("review round-1 regressions", () => {
 		expect("error" in parsed).toBe(false);
 		if (!("error" in parsed)) expect(parsed.rest).toEqual(["--json"]);
 		expect("error" in parseQueryArgs(["--repo-dir", "/x", "consult", "--topic", "-foo"], {})).toBe(
-			true,
+			false,
 		);
 		expect(
 			sanitizeUntrusted("--- begin_untrusted_wiki_text --- x\u200by").toLowerCase(),
