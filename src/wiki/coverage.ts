@@ -15,7 +15,7 @@
  */
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -209,12 +209,7 @@ async function fetchCoverageRows(reposRoot: string): Promise<CoverageRow[]> {
 			throw new Error("openwiki coverage: malformed GraphQL response");
 		}
 		for (const node of page.nodes) {
-			if (
-				node === null ||
-				!isSafeComponent(node.name) ||
-				node.isArchived ||
-				node.isFork
-			) {
+			if (node === null || !isSafeComponent(node.name) || node.isArchived || node.isFork) {
 				continue;
 			}
 			const headOf = (ref: GhNode["wiki"]): { oid: string; at: string } | null =>
@@ -226,8 +221,7 @@ async function fetchCoverageRows(reposRoot: string): Promise<CoverageRow[]> {
 			rows.push({
 				repo: node.name,
 				visibility:
-					typeof node.visibility === "string" &&
-					VISIBILITIES.has(node.visibility.toUpperCase())
+					typeof node.visibility === "string" && VISIBILITIES.has(node.visibility.toUpperCase())
 						? node.visibility.toUpperCase()
 						: "unknown",
 				archived: node.isArchived,
