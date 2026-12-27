@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Review host: a pull request whose review produces no score within 20 minutes, or stays below 5/5 after two rounds, is now escalated with a work order and a receipt comment on the pull request. Only pull requests opened or updated after the first run are considered.
+- Muse review: a failed review marks a `silent_round` work order and shows its redacted errors on the check.
+
 ### Fixed
 
 - Failover: a probe rejected for its request (such as HTTP 400) no longer keeps every later call on that candidate, so a recovered primary is tried again.

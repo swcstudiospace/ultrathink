@@ -41,6 +41,9 @@ export const TOKEN_ROLES = {
 	 *  comment while the same broker's issue creation (PR #458) and the CI publisher role's PR
 	 *  verdict comments (pull_requests write, no issues scope) both succeed. */
 	kbPack: { issues: "write", pull_requests: "write" },
+	/** The escalation receipt comment on a PR (same permission needs as `kbPack`). Minted ONLY by the
+	 *  Muse Bot broker. */
+	escalationReceipt: { issues: "write", pull_requests: "write" },
 } as const satisfies Record<string, Record<string, "read" | "write">>;
 
 type TokenRole = keyof typeof TOKEN_ROLES;

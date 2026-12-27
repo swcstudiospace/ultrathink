@@ -246,6 +246,12 @@ export interface StoredDelivery {
 export type KbPackEmission = WorkOrderEmission;
 
 /** One work-order emission in the dedupe ledger: `pending` while in flight, then its transport. */
+/**
+ * The `delivery_id` prefix of an emission the escalation tick raised. No stored delivery stands
+ * behind it, so the work-order retry pass leaves it to the tick that owns it.
+ */
+export const ESCALATION_DELIVERY_PREFIX = "escalation:";
+
 export interface WorkOrderEmission {
 	dedupeKey: string;
 	deliveryId: string;
@@ -566,6 +572,7 @@ function createStore(db: Database): ReviewStore {
 		`SELECT dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at
 		 FROM work_order_emissions
 		 WHERE transport = 'failed' AND updated_at <= ? AND created_at > ?
+		   AND delivery_id NOT LIKE '${ESCALATION_DELIVERY_PREFIX}%'
 		 ORDER BY updated_at ASC
 		 LIMIT ?`,
 	);
@@ -573,6 +580,7 @@ function createStore(db: Database): ReviewStore {
 		`SELECT dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at
 		 FROM work_order_emissions
 		 WHERE transport = 'pending' AND created_at <= ?
+		   AND delivery_id NOT LIKE '${ESCALATION_DELIVERY_PREFIX}%'
 		 ORDER BY created_at ASC
 		 LIMIT ?`,
 	);
