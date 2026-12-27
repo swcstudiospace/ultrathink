@@ -67,6 +67,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ship's local Muse fix loop runs only when the working tree is clean at its start, so files already uncommitted or untracked then are not deleted or committed.
 - Branch cleanup after a merge deletes the remote branch only while it still points at the merged head.
 - `ultrathink-ship` stops with an error naming the file when a config file is not valid JSON, instead of ignoring that layer's settings.
+- A spent OAuth refresh token presented again now revokes its grant until that token would have expired (30 days after issue), not only for five minutes. A grant that has spent 1440 refresh tokens within 30 days is refused further refreshes (429) until the oldest expire. Tokens rotated out before this change keep the old five-minute window.
+- The mTLS listener answers 400 to a request path containing a backslash, which could slip past the proxy's route rules.
+- A Cookie header stuffed with session cookie copies now produces at most one security event.
+- A retried OAuth revocation no longer reports success while the revoked tokens are still in the state file.
+
+### Fixed
+
+- On the mTLS listener a client disconnect cancels the waiting request again, and a shutdown lets in-flight requests finish instead of resetting them.
+- The consent page no longer blocks the redirect back to clients on `http://[::1]`.
 - The knowledge-base index no longer stays stuck behind a lock left by a killed build. `<index>.lock` now records the builder's pid and start time, and a lock whose builder is gone is replaced; builds from before this change are still honoured while they run, for up to six hours. Before this, `kb-daemon` logged `skip-locked` every cycle and never rebuilt.
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
 - `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.
