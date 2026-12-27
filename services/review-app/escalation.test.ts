@@ -53,7 +53,6 @@ function harness(
 ) {
 	const dir = mkdtempSync(join(tmpdir(), "review-escalation-"));
 	const store = openReviewStore(join(dir, "review.sqlite"));
-
 	const pemPath = join(dir, "bot.pem");
 	writeFileSync(pemPath, botPrivateKey);
 	const clock = { now: START };
