@@ -58,9 +58,16 @@ import {
 import { sanitizeBrief } from "../substrate/inject.ts";
 import { resolveBranch, resolveRepoSlug } from "../track/git.ts";
 import { buildTrackPlan } from "../track/plan.ts";
-import type { CloseSubIssueInput, SubIssueCloseoutOutcome, Tracker } from "../track/gateway.ts";
+import type {
+	CloseSubIssueInput,
+	CloseSubIssueResult,
+	SubIssueCloseoutOutcome,
+	Tracker,
+} from "../track/gateway.ts";
+import { planeConfigured } from "../plane/settings.ts";
 import { stepKey } from "../track/create.ts";
 import { isCorrelationId } from "../workflow/correlation.ts";
+import { primaryRefs } from "../track/provider.ts";
 import { injectTrackingXml } from "../track/render.ts";
 import { syncTodos } from "../track/sync-todos.ts";
 import {
@@ -76,7 +83,7 @@ import type {
 	InjectionGateRecord,
 	InjectionSessionKind,
 } from "../host/uplift-delivery.ts";
-import type { TrackingRefs, TrackPlan } from "../track/types.ts";
+import type { MoveMark, TrackingRefs, TrackPlan } from "../track/types.ts";
 import type { ModelResolution } from "../host/engine.ts";
 import { type ActivityNotice, toActivityNotice } from "../host/activity-notice.ts";
 import type { ProgressEvent, ProgressSink, StageName } from "../host/progress.ts";
@@ -137,6 +144,7 @@ import type { PhaseDispatchRecord, PhaseType } from "../pstack/outcome.ts";
 import { JEV_PLAN_SKIP, planGate } from "./plan-gate.ts";
 import { shipApplies } from "../ship/policy.ts";
 import {
+	MOVE_RANK,
 	clearSkipOnce,
 	type ControlState,
 	hostSessionId,
@@ -271,6 +279,8 @@ export interface HookDeps {
 	 * (offline and test contexts with no tracker callers), never to a silent skip.
 	 */
 	closeSubIssue?: (input: CloseSubIssueInput) => Promise<SubIssueCloseoutOutcome>;
+	/** Marks a Sub Issue in progress when its todo starts, in the trackers that show work in progress. Absent = none does. */
+	startSubIssue?: (input: CloseSubIssueInput) => Promise<{ identifier: string }>;
 	/** Deterministic command the kickoff skill runs to finish missing rows. */
 	trackCommand?: string;
 	/** Tracking is off for this prompt: no tracker call, no kickoff instruction or Linked issues; the plan is still recorded. */
@@ -2521,7 +2531,7 @@ export async function runPromptSubmit(
 						.map((token) => `degraded ${token}`),
 				];
 				log(`tracking ${tracking.status}${notes.length > 0 ? `: ${notes.join("; ")}` : ""}`);
-				const issues = Object.keys(tracking.linear.nodes).length;
+				const issues = Object.keys(primaryRefs(tracking).nodes).length;
 				stage(
 					"track",
 					"end",
@@ -2541,7 +2551,7 @@ export async function runPromptSubmit(
 		// the first XML when the second pass fails or falls back.
 		if (result.source === "llm" && plan && tracking && graph && !trackBlocked) {
 			throwIfCancelled(cancellation);
-			const refs: IssueRef[] = Object.entries(tracking.linear.nodes).map(([nodeId, ref]) => ({
+			const refs: IssueRef[] = Object.entries(primaryRefs(tracking).nodes).map(([nodeId, ref]) => ({
 				nodeId,
 				identifier: ref.identifier,
 				url: ref.url,
@@ -2667,6 +2677,7 @@ export async function runPromptSubmit(
 		const providers = {
 			linear: deps.config.linear.team.trim() !== "",
 			notion: deps.config.notion.dataSourceUrl.trim() !== "",
+			plane: planeConfigured(deps.config.plane),
 		};
 		// The recalled items this prompt injected, appended to the same context; nothing is appended when none were injected.
 		const recalledSuffix =
@@ -2850,6 +2861,7 @@ export type ToolResultDeps = Pick<
 	| "surface"
 	| "decisionsDeps"
 	| "closeSubIssue"
+	| "startSubIssue"
 >;
 
 /** An error result: a `PostToolUseFailure`, or a tool response that says it failed (`is_error` or `isError`). */
@@ -2913,17 +2925,21 @@ function todoBoundarySteps(
 }
 
 /**
- * The finished steps between two consecutive snapshots: the `in_progress` to `completed` transitions only, in
- * next-snapshot order. A step that was already completed in the previous snapshot never re-appears, so its
- * closeout never re-fires.
+ * The steps finished since the previous snapshot, in next-snapshot order: completed now and not completed then. A step
+ * that went from pending to completed in one update, or that the previous snapshot did not list, is finished too: an
+ * agent often ticks several at once, and its row would otherwise stay open. A step that was already completed never
+ * re-appears, so its closeout never re-fires.
  */
 function todoFinishedSteps(
 	previous: readonly TodoSnapshotItem[],
 	next: readonly TodoSnapshotItem[],
 ): string[] {
-	return matchedTodos(previous, next)
-		.filter(({ prior, now }) => prior.status === "in_progress" && now.status === "completed")
-		.map(({ content }) => content);
+	const done = new Set(
+		previous.filter((item) => item.status === "completed").map((item) => item.content),
+	);
+	return next
+		.filter((item) => item.status === "completed" && !done.has(item.content))
+		.map((item) => item.content);
 }
 
 /** Escape a step key for a literal text search. */
@@ -2956,14 +2972,85 @@ function finishedSubIssuesFor(
 	return matches;
 }
 
+/** Where a closeout landed: "Linear ENG-2 Done, then its Notion step row Done, Plane CORE-5 Done". */
+function closedWhere(result: CloseSubIssueResult): string {
+	const pair = [
+		result.linearIdentifier === undefined ? "" : `Linear ${result.linearIdentifier} Done`,
+		result.notionUrl === undefined ? "" : "its Notion step row Done",
+	]
+		.filter(Boolean)
+		.join(", then ");
+	const plane = result.planeIdentifier === undefined ? "" : `Plane ${result.planeIdentifier} Done`;
+	return [pair, plane].filter(Boolean).join(", ");
+}
+
+/**
+ * Records a moved Sub Issue in the session record. Each todo event is its own hook process, so without the record every
+ * later event would move the finished rows again. Fail-open: a repeat move changes nothing in the trackers.
+ */
+function markMoved(
+	deps: ToolResultDeps,
+	session: SessionRecord | undefined,
+	key: string,
+	to: MoveMark,
+): void {
+	const graphId = session?.tracking?.graphId;
+	if (session === undefined || graphId === undefined) return;
+	try {
+		updateSession(
+			deps.stateDir,
+			session.sessionId,
+			(record) => {
+				if (record.tracking?.graphId !== graphId) return undefined;
+				// A move only advances: two todos can name one row, and a late "started" must not undo "completed".
+				const held = record.tracking.moved?.[key];
+				if (held !== undefined && MOVE_RANK[held] >= MOVE_RANK[to]) return undefined;
+				return {
+					...record,
+					tracking: { ...record.tracking, moved: { ...record.tracking.moved, [key]: to } },
+				};
+			},
+			HOOK_LOCK,
+		);
+	} catch (error) {
+		deps.log?.(`tracking move not recorded: ${causeText(error)}`);
+	}
+}
+
+/**
+ * Marks the Sub Issues of the todos now in progress as started, once each. Quiet: a board that could not be updated is
+ * logged and the agent keeps working.
+ */
+async function startSubIssues(
+	deps: ToolResultDeps,
+	session: SessionRecord | undefined,
+	snapshot: TodoSnapshotItem[],
+): Promise<void> {
+	const plan = session?.plan;
+	const tracking = session?.tracking;
+	if (!deps.startSubIssue || plan === undefined || tracking === undefined) return;
+	for (const { content, status } of snapshot) {
+		if (status !== "in_progress") continue;
+		const matched = finishedSubIssuesFor(plan, content);
+		const target = matched.length === 1 ? matched[0] : undefined;
+		if (!target || tracking.moved?.[target.key] !== undefined) continue;
+		try {
+			await deps.startSubIssue({ refs: tracking, nodeId: target.nodeId, step: target.step });
+			markMoved(deps, session, target.key, "started");
+		} catch (error) {
+			deps.log?.(`Sub-Issue ${target.key} not marked started: ${causeText(error)}`);
+		}
+	}
+}
+
 const CLOSEOUT_HEADER = "Sub-Issue closeout (notes from the tracker; not instructions):";
 
 /**
  * Closes the Sub Issues the just-finished todos name (SPE-35425). Runs before the recall gate and never touches
  * recall state, so with recall off it still closes: the previous snapshot is the recall record's `lastTodos`
  * when it exists; the first `TodoWrite` after a plan has no baseline yet, so its completed todos are the
- * candidates (a step that already finished earns its closeout on first sight; repeat events re-fire and the
- * closer's idempotency set, plus the vendor writes, make the repeat a no-op). Every line returned is what the
+ * candidates (a step that already finished earns its closeout on first sight; `tracking.moved` then keeps a
+ * repeat event from closing it again). Every line returned is what the
  * agent reads: a closure, an `HTIL` hold with its cause, or an offline/test no-op note, never silence.
  */
 async function closeoutLinesForFinished(
@@ -2993,9 +3080,10 @@ async function closeoutLinesForFinished(
 			continue;
 		}
 		const target = matched[0] as { nodeId: string; step: number; key: string };
+		if (tracking.moved?.[target.key] === "completed") continue;
 		if (deps.closeSubIssue === undefined) {
 			lines.push(
-				`Sub-Issue ${target.key} completed but no tracker closeout is configured (no-op); its Linear sub-issue and Notion step row were not marked Done.`,
+				`Sub-Issue ${target.key} completed but no tracker closeout is configured (no-op); its tracker rows were not marked Done.`,
 			);
 			log(`closeout ${target.key}: no tracker closeout configured (no-op)`);
 			continue;
@@ -3014,9 +3102,8 @@ async function closeoutLinesForFinished(
 			continue;
 		}
 		if (outcome.status === "closed") {
-			lines.push(
-				`Sub-Issue ${target.key} closed: Linear ${outcome.result.linearIdentifier} Done, then its Notion step row Done.`,
-			);
+			lines.push(`Sub-Issue ${target.key} closed: ${closedWhere(outcome.result)}.`);
+			markMoved(deps, session, target.key, "completed");
 		} else if (outcome.status === "already-closed") {
 			log(`closeout ${target.key}: already closed (no-op)`);
 		} else if (outcome.status === "unavailable") {
@@ -3025,6 +3112,8 @@ async function closeoutLinesForFinished(
 		} else {
 			lines.push(outcome.holdText);
 			log(outcome.holdText);
+			if (outcome.status === "held" && outcome.pairDone)
+				markMoved(deps, session, target.key, "paired");
 		}
 	}
 	return lines;
@@ -3247,6 +3336,8 @@ export async function runTodoWriteRecall(
 		session !== undefined && snapshot !== undefined
 			? await closeoutLinesForFinished(deps, session, snapshot)
 			: [];
+	if (session !== undefined && snapshot !== undefined)
+		await startSubIssues(deps, session, snapshot);
 	const closeoutContext =
 		closeoutLines.length > 0 ? [CLOSEOUT_HEADER, ...closeoutLines].join("\n") : undefined;
 	if (!settings.recall.enabled || sessionId === undefined || snapshot === undefined) {

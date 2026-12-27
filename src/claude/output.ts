@@ -97,12 +97,13 @@ What other agents and surfaces have already done in this repository, from the sh
 export interface TrackerProviders {
 	linear: boolean;
 	notion: boolean;
+	plane?: boolean;
 }
 
 const BOTH_PROVIDERS: TrackerProviders = { linear: true, notion: true };
 
 export const TRACKING_OFF_NOTE =
-	"Issue tracking is off for this prompt (/ultrathink-track on or configure notion/linear to enable).";
+	"Issue tracking is off for this prompt (/ultrathink-track on or configure notion/linear/plane to enable).";
 
 /** Work order for the plan's Sub Issues in the tracked addendum: step order, one at a time, each closed before the next. */
 export const SUB_ISSUE_WORK_ORDER =
@@ -355,6 +356,11 @@ function countMissing(
 			keys.filter((k) => !tracking.notion.steps[k]).length +
 			(tracking.notion.taskUrl ? 0 : 1);
 	}
+	if (providers.plane) {
+		missing +=
+			plan.issues.filter((i) => !tracking.plane?.nodes[i.nodeId]).length +
+			keys.filter((k) => !tracking.plane?.steps[k]).length;
+	}
 	return missing;
 }
 
@@ -370,6 +376,11 @@ function formatLinkedIssues(
 				]
 			: []),
 		...(providers.notion ? [`Notion task ${tracking.notion.taskUrl ?? "pending"}`] : []),
+		...(providers.plane
+			? [
+					`${Object.keys(tracking.plane?.nodes ?? {}).length} Plane issues, ${Object.keys(tracking.plane?.steps ?? {}).length} sub-issues${tracking.plane?.project ? ` in ${tracking.plane.project.url}` : ""}`,
+				]
+			: []),
 	];
 	return [
 		"## Linked issues",
@@ -386,7 +397,16 @@ function formatLinkedIssues(
 		"- Copy each line into your TODO list, keeping the identifier and URL.",
 		"- Give every subagent the issue URL(s) for the node(s) it works on.",
 		"- Reference identifiers in commit messages (`Refs <identifier>`, for example `Refs ENG-12`) and put `Fixes <identifier>` lines for completed node issues in PR bodies.",
-		"- Move an issue's Linear state when its TODO completes; ultrathink-sync handles PR links.",
+		...(providers.linear || !providers.plane
+			? [
+					"- Move an issue's Linear state when its TODO completes; ultrathink-sync handles PR links.",
+				]
+			: []),
+		...(providers.plane
+			? [
+					"- Plane rows move with your TodoWrite list: keep each step's id (for example `n1.2`) in its TODO, mark it in progress when you start it and completed when it is done. Without a TodoWrite tool, move them with `plane_set_state` (`started`, `completed`) when that tool is available.",
+				]
+			: []),
 	].join("\n");
 }
 
@@ -602,13 +622,22 @@ export function formatPromptContext(input: PromptContextInput): string {
 		);
 	} else if (input.statePath) {
 		const complete = input.tracking?.status === "complete";
+		const names = providers.plane
+			? [
+					...(providers.notion ? ["Notion"] : []),
+					...(providers.linear ? ["Linear"] : []),
+					"Plane",
+				].join("/")
+			: "Notion/Linear";
 		const finish = input.trackCommand
-			? `, which first runs \`${input.trackCommand} --state ${shellArg(input.statePath)}\` to finish the missing Notion/Linear rows`
-			: ", which first finishes the missing Notion/Linear rows";
+			? `, which first runs \`${input.trackCommand} --state ${shellArg(input.statePath)}\` to finish the missing ${names} rows`
+			: `, which first finishes the missing ${names} rows`;
 		const where =
-			[...(providers.notion ? ["Notion"] : []), ...(providers.linear ? ["Linear"] : [])].join(
-				" and ",
-			) || "the tracker";
+			[
+				...(providers.notion ? ["Notion"] : []),
+				...(providers.linear ? ["Linear"] : []),
+				...(providers.plane ? ["Plane"] : []),
+			].join(" and ") || "the tracker";
 		const kickoff = skillReference("ultrathink-kickoff", hints);
 		const body = complete
 			? `The Task, its Graph-of-Thought Issues, and one Sub-Issue per Chain-of-Thought step already exist in ${where} (see Linked issues). Before starting work, invoke ${kickoff} with stateFile=${input.statePath} only to resolve any blocking clarifications and set the Task to Implementing; it must not create rows. Do not start coding before it returns.`
@@ -823,7 +852,7 @@ export function formatSummary(input: {
 	if (input.tracking) {
 		const t = input.tracking;
 		const providers = input.providers ?? BOTH_PROVIDERS;
-		const linked = providers.linear ? t.linear : t.notion;
+		const linked = providers.linear ? t.linear : providers.notion || !t.plane ? t.notion : t.plane;
 		const issues = Object.keys(linked.nodes).length;
 		const steps = Object.keys(linked.steps).length;
 		if (t.status === "complete")

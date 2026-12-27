@@ -55,6 +55,10 @@ export function buildPr(
 		for (const ref of Object.values(tracking.linear.nodes)) {
 			links.push(`Fixes ${scrub(ref.identifier)} — ${scrub(ref.title)}\n${scrub(ref.url)}`);
 		}
+		for (const [nodeId, ref] of Object.entries(tracking.plane?.nodes ?? {})) {
+			if (tracking.linear.nodes[nodeId]) continue;
+			links.push(`Plane ${scrub(ref.identifier)}: ${scrub(ref.title)}\n${scrub(ref.url)}`);
+		}
 		if (tracking.notion.taskUrl) links.push(`Notion task: ${scrub(tracking.notion.taskUrl)}`);
 	}
 	if (links.length > 0) sections.push(`## Linked issues\n\n${links.join("\n\n")}`);

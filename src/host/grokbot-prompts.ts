@@ -10,6 +10,7 @@
 import { SUB_ISSUE_WORK_ORDER } from "../claude/output.ts";
 import type { SessionRecord } from "../claude/state.ts";
 import { nodeStepTitles, splitRationaleSteps } from "../track/plan.ts";
+import { primaryRefs } from "../track/provider.ts";
 import type { TrackingRefs } from "../track/types.ts";
 import { escapeXml } from "../uplift/xml.ts";
 import { stripTrackingXml } from "../track/render.ts";
@@ -90,7 +91,8 @@ export function buildCloudPrompt(record: SessionRecord, dispatch: UnitDispatch):
 			`unit DESK_RULES may add at most ${MAX_EXTRA_DESK_RULES} rules to the ${DEFAULT_DESK_RULES.length} mandatory ones (got ${extra.length}); trim the unit's rules`,
 		);
 	const rules = [...DEFAULT_DESK_RULES, ...extra];
-	const issue = tracking?.linear.nodes[node.id];
+	const refs = tracking && primaryRefs(tracking);
+	const issue = refs?.nodes[node.id];
 	const notion = tracking?.notion.nodes[node.id];
 	const workflow = workflowOf(record);
 	const verify = dispatch.verify ?? workflow.verify ?? "";
@@ -122,7 +124,7 @@ export function buildCloudPrompt(record: SessionRecord, dispatch: UnitDispatch):
 	out.push(`      <WORK_ORDER>${esc(SUB_ISSUE_WORK_ORDER)}</WORK_ORDER>`);
 	steps.forEach((title, index) => {
 		const key = `${node.id}.${index + 1}`;
-		const ref = tracking?.linear.steps[key];
+		const ref = refs?.steps[key];
 		out.push(
 			`      <SUBISSUE${attr("step", index + 1)}${attr("issue", ref?.identifier ?? "pending kickoff")}${attr("url", ref?.url)}${attr("notion", tracking?.notion.steps[key])}${attr("title", title)}>${esc(rawSteps[index] ?? title)}</SUBISSUE>`,
 		);

@@ -29,7 +29,7 @@ import {
 import type { DecisionRecord } from "../decisions/types.ts";
 import type { Clarification } from "../hitl/types.ts";
 import { THINK_ENGINES, type ThinkEngine, type ThoughtGraph } from "../think/types.ts";
-import type { TrackingRefs, TrackPlan } from "../track/types.ts";
+import type { MoveMark, TrackingRefs, TrackPlan } from "../track/types.ts";
 import type { UpliftResult } from "../types.ts";
 import type { SkillInvocation } from "../uplift/skill.ts";
 import type { ModelResolution } from "../host/engine.ts";
@@ -610,11 +610,33 @@ export function degradedNodeIds(record: Pick<SessionRecord, "degraded"> | undefi
 }
 
 /** A checkpoint's refs: everything the record already holds stays, the live refs are added over it. Never fewer refs. */
+export const MOVE_RANK: Record<MoveMark, number> = { started: 1, paired: 2, completed: 3 };
+
+/** Both records' moves. A move only advances, so for one key the further mark wins whichever record holds it. */
+function mergeMoves(
+	prior: TrackingRefs["moved"],
+	live: TrackingRefs["moved"],
+): Record<string, MoveMark> {
+	const moved: Record<string, MoveMark> = { ...prior };
+	for (const [key, mark] of Object.entries(live ?? {})) {
+		const held = moved[key];
+		if (held === undefined || MOVE_RANK[mark] > MOVE_RANK[held]) moved[key] = mark;
+	}
+	return moved;
+}
+
 function mergeTrackingRefs(prior: TrackingRefs | undefined, live: TrackingRefs): TrackingRefs {
 	const taskUrl = live.notion.taskUrl ?? prior?.notion.taskUrl;
 	const linearTeam = live.linearTeam ?? prior?.linearTeam;
 	// The live run owns the links still to make (it starts from the record's and removes the ones it made).
 	const pendingLinks = live.pendingLinks ?? prior?.pendingLinks;
+	const moved = mergeMoves(prior?.moved, live.moved);
+	const planeProject = live.plane?.project ?? prior?.plane?.project;
+	// Rows of another project (the project map changed) belong to a board this plan is no longer on.
+	const priorPlane =
+		prior?.plane?.project?.id === planeProject?.id || !live.plane?.project
+			? prior?.plane
+			: undefined;
 	return {
 		graphId: live.graphId,
 		status: "partial",
@@ -628,6 +650,17 @@ function mergeTrackingRefs(prior: TrackingRefs | undefined, live: TrackingRefs):
 			nodes: { ...prior?.notion.nodes, ...live.notion.nodes },
 			steps: { ...prior?.notion.steps, ...live.notion.steps },
 		},
+		...(live.plane || prior?.plane
+			? {
+					plane: {
+						...(planeProject ? { project: planeProject } : {}),
+						nodes: { ...priorPlane?.nodes, ...live.plane?.nodes },
+						steps: { ...priorPlane?.steps, ...live.plane?.steps },
+						planned: { ...prior?.plane?.planned, ...live.plane?.planned },
+					},
+				}
+			: {}),
+		...(Object.keys(moved).length > 0 ? { moved } : {}),
 		...(pendingLinks && Object.keys(pendingLinks).length > 0 ? { pendingLinks } : {}),
 		errors: [...live.errors],
 		updatedAt: live.updatedAt,

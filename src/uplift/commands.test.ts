@@ -315,7 +315,7 @@ describe("runControl", () => {
 	test("status reports tracking and names what is not configured", async () => {
 		const status = await runControl(["status"], io);
 		expect(status).toContain(
-			"Tracking: on (not configured: set notion.dataSourceUrl / linear.team)",
+			"Tracking: on (not configured: set notion.dataSourceUrl / linear.team / plane.workspace)",
 		);
 		expect(status).toContain("Notion: not configured");
 		expect(status).toContain("Linear team: not configured");
@@ -330,7 +330,12 @@ describe("runControl", () => {
 
 		await runControl(["track", "off"], io);
 		expect(await runControl(["track"], io)).toBe(
-			"Tracking: off (Linear/Notion rows)\nNotion: collection://abc\nLinear team: Acme",
+			"Tracking: off (Linear/Notion rows)\nNotion: collection://abc\nLinear team: Acme\nPlane workspace: not configured",
+		);
+
+		userServices({ plane: { workspace: "acme" } });
+		expect(await runControl(["track", "on"], io)).toBe(
+			"Tracking: on (Linear/Notion/Plane rows)\nNotion: not configured\nLinear team: not configured\nPlane workspace: acme",
 		);
 	});
 
