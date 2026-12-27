@@ -587,8 +587,7 @@ export function resolveTrexLoopConfig(raw: unknown): TrexLoopConfig {
  * resolution; this function never invents a command.
  */
 export type RuntimeCheckResolution =
-	| { state: "ok"; check: TrexRepoCheck }
-	| { state: "not-runnable"; reason: string };
+	{ state: "ok"; check: TrexRepoCheck } | { state: "not-runnable"; reason: string };
 
 export function resolveRuntimeCheck(config: TrexLoopConfig, repo: string): RuntimeCheckResolution {
 	const check = Object.prototype.hasOwnProperty.call(config.repos, repo)

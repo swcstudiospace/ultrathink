@@ -17,6 +17,7 @@ import {
 	parseRecallSettings,
 	type RecallSettings,
 } from "./recall/config.ts";
+import { DEFAULT_PLANE_CONFIG, type PlaneConfig } from "./plane/types.ts";
 import { DEFAULT_TEACH_CONFIG, type TeachConfig } from "./teach/types.ts";
 import { MAX_NODES, MIN_NODES, TOT_BRANCHES, type ThinkConfig } from "./think/types.ts";
 import type { HostId } from "./host/types.ts";
@@ -30,7 +31,13 @@ import { mergeMuse } from "./config/muse.ts";
 import { mergeUplift } from "./config/uplift.ts";
 import { mergeThink } from "./config/think.ts";
 import { mergeHitl, tightenHitl } from "./config/hitl.ts";
-import { mergeLinear, mergeNotion, mergeTrack, tightenTrack } from "./config/tracking.ts";
+import {
+	mergeLinear,
+	mergeNotion,
+	mergePlane,
+	mergeTrack,
+	tightenTrack,
+} from "./config/tracking.ts";
 import { mergeShip, tightenShip } from "./config/ship.ts";
 import { mergeDecisions } from "./config/decisions.ts";
 import { mergeGateway, mergeHindsight, mergeRagflow, mergeSubstrate } from "./config/services.ts";
@@ -221,6 +228,8 @@ export interface UltrathinkConfig {
 	think: ThinkConfig;
 	notion: NotionConfig;
 	linear: LinearConfig;
+	/** Plane (plane.so) issues and boards. Off until `plane.workspace` is set; user files only. */
+	plane: PlaneConfig;
 	track: TrackConfig;
 	muse: MuseConfig;
 	ship: ShipConfig;
@@ -282,6 +291,7 @@ export function defaultConfig(): UltrathinkConfig {
 		hitl: { ...DEFAULT_HITL_CONFIG },
 		notion: { ...DEFAULT_NOTION_CONFIG },
 		linear: { ...DEFAULT_LINEAR_CONFIG },
+		plane: { ...DEFAULT_PLANE_CONFIG, projects: {} },
 		track: { ...DEFAULT_TRACK_CONFIG },
 		ship: {
 			...DEFAULT_SHIP_CONFIG,
@@ -336,11 +346,12 @@ export function mergeConfig(
 				? tightenHitl(asRecord(file.hitl), base.hitl)
 				: mergeHitl(asRecord(file.hitl), base.hitl),
 		think: options.project === true ? base.think : mergeThink(asRecord(file.think), base.think),
-		// A repository file never chooses where tracker writes go (notion.dataSourceUrl, linear.team): your own config does.
+		// A repository file never chooses where tracker writes go (notion.dataSourceUrl, linear.team, plane.*): your own config does.
 		notion:
 			options.project === true ? base.notion : mergeNotion(asRecord(file.notion), base.notion),
 		linear:
 			options.project === true ? base.linear : mergeLinear(asRecord(file.linear), base.linear),
+		plane: options.project === true ? base.plane : mergePlane(asRecord(file.plane), base.plane),
 		track:
 			options.project === true
 				? tightenTrack(asRecord(file.track), base.track)

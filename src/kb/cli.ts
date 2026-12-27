@@ -1488,8 +1488,7 @@ async function runSync(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<
 }
 
 type ManifestLoad =
-	| { entries: { repo: string; branch: string | null | undefined }[] }
-	| { error: string };
+	{ entries: { repo: string; branch: string | null | undefined }[] } | { error: string };
 
 function loadManifest(manifestPath: string): ManifestLoad {
 	let raw: string;

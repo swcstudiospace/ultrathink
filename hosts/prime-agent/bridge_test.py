@@ -33,16 +33,18 @@ if "SILENT" in prompt:
     sys.exit(0)
 if "SKIP" in prompt:
     print(json.dumps({"context": "", "skipped": "precheck-trivial"})); sys.exit(0)
+if "SEPARATORS" in prompt:
+    print(json.dumps({"context": "a\\u2028b\\u2029c\\u0085d"}, ensure_ascii=False)); sys.exit(0)  # as JSON.stringify writes it
 print("noise before the answer")
 print(json.dumps({"context": "PLAN for " + prompt, "host": req["host"], "session": req["session_id"], "specPath": os.environ["SPEC"], "graphId": "g1", "summary": "ok", "modelResolution": {"label": "x"}}))
 """
 
 REPO = Path(__file__).resolve().parents[2]
 CTL_BUN = """#!/usr/bin/env python3
-# Stand-in for `bun --no-env-file adapters/cli.ts <host> <verb> [args...]` on the control path: runs bin/ultrathink
+# Stand-in for `bun <run-bun flags> adapters/cli.ts <host> <verb> [args...]` on the control path: runs bin/ultrathink
 # with the verb and the extra args, minus --raw, and passes its stdout through.
 import os, subprocess, sys
-_, _no_env, script, _host, verb, *rest = sys.argv
+script, _host, verb, *rest = [a for a in sys.argv[1:] if not a.startswith(("--no-env-file", "--env-file=", "--config="))]
 child = subprocess.run([os.path.join(os.path.dirname(os.path.dirname(script)), "bin", "ultrathink"), verb, *(a for a in rest if a != "--raw")], capture_output=True, text=True)
 sys.stdout.write(child.stdout)
 sys.exit(child.returncode)
@@ -84,8 +86,8 @@ def _gone(pid: int, wait: float = 3.0) -> bool:
 class Bridge(unittest.TestCase):
 	def setUp(self) -> None:
 		self.tmp = tempfile.TemporaryDirectory()
-		home = Path(self.tmp.name) / "home"
-		home.mkdir()
+		# HOME is the temporary directory itself: the engine accepts a state directory only inside HOME.
+		home = Path(self.tmp.name)
 		# The bridge merges os.environ under the env it is given, so the process environment is replaced for the
 		# test too; otherwise a variable exported in the caller's shell would reach the bridge.
 		patcher = mock.patch.dict(os.environ, base_env(str(home)), clear=True)
@@ -147,10 +149,20 @@ class Bridge(unittest.TestCase):
 		self.assertEqual(bridge.ctl("status", env=env), "status --session sess-123")
 		self.assertEqual(bridge.ctl("skip", env={k: v for k, v in env.items() if k != "RLM_SESSION_DIR"}), "skip")
 
-	def test_state_dir_follows_prime_agent_home_and_refuses_planning_trees(self) -> None:
-		self.assertEqual(bridge.state_dir(self.env), Path(self.tmp.name) / "agent" / "ultrathink")
-		self.assertEqual(bridge.state_dir({**self.env, "ULTRATHINK_STATE_DIR": "/x/.planning/state"}), Path(self.tmp.name) / "agent" / "ultrathink")
-		self.assertEqual(bridge.state_dir({**self.env, "ULTRATHINK_STATE_DIR": "/x/state"}), Path("/x/state"))
+	def test_state_dir_accepts_only_what_the_engine_accepts(self) -> None:
+		default = Path(self.tmp.name) / "agent" / "ultrathink"
+		home = self.env["HOME"]
+		self.assertEqual(bridge.state_dir(self.env), default)
+		self.assertEqual(bridge.state_dir({**self.env, "ULTRATHINK_STATE_DIR": f"{home}/state"}), Path(home) / "state")
+		for refused in ("ut-state", "~/state", "/srv/x", home, f"{home}/../escape", f"{home}/.planning/state"):
+			self.assertEqual(bridge.state_dir({**self.env, "ULTRATHINK_STATE_DIR": refused}), default, refused)
+		# The engine does not expand "~" and runs in the clone, so the default follows it literally.
+		self.assertEqual(bridge.state_dir({**self.env, "PRIME_AGENT_CODING_AGENT_DIR": "~/agent"}), self.root / "~/agent" / "ultrathink")
+
+	def test_line_separators_inside_the_plan_do_not_split_the_engine_reply(self) -> None:
+		result = bridge.plan("SEPARATORS", env=self.env)
+		self.assertTrue(result["planned"], result)
+		self.assertEqual(result["context"], "a\u2028b\u2029c\u0085d")
 
 	def test_plan_returns_the_engine_context_and_reads_the_spec(self) -> None:
 		result = bridge.plan("build a thing", env=self.env, cwd=self.tmp.name)

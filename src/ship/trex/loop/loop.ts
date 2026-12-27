@@ -132,12 +132,7 @@ type TrexLoopState =
 	| "RECURRED";
 
 type TrexLoopOutcome =
-	| "NO_ERRORS"
-	| "NOT_RUNNABLE"
-	| "ENV_GAP"
-	| "RESOLVED"
-	| "UNRESOLVED"
-	| "RECURRED";
+	"NO_ERRORS" | "NOT_RUNNABLE" | "ENV_GAP" | "RESOLVED" | "UNRESOLVED" | "RECURRED";
 
 interface TrexTransition {
 	from: TrexLoopState | "START";

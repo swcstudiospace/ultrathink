@@ -48,8 +48,7 @@ interface CommandError {
 }
 
 export type CommandResult<O> =
-	| { readonly ok: true; readonly value: O }
-	| { readonly ok: false; readonly error: CommandError };
+	{ readonly ok: true; readonly value: O } | { readonly ok: false; readonly error: CommandError };
 
 interface InvokeContext {
 	readonly correlationId: string;

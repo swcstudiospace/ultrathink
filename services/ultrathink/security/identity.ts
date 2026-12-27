@@ -36,12 +36,10 @@ const ROUTE_POLICY = {
 type IdentityRejectionReason = "absent" | "ambiguous" | "malformed" | "foreign_trust_domain";
 
 export type IdentityResult =
-	| { ok: true; spiffeId: string; path: string }
-	| { ok: false; reason: IdentityRejectionReason };
+	{ ok: true; spiffeId: string; path: string } | { ok: false; reason: IdentityRejectionReason };
 
 type SpiffeParse =
-	| { ok: true; path: string }
-	| { ok: false; reason: "malformed" | "foreign_trust_domain" };
+	{ ok: true; path: string } | { ok: false; reason: "malformed" | "foreign_trust_domain" };
 
 /**
  * Returns the SPIFFE candidates among the SAN entries. An entry is a candidate when, after an
