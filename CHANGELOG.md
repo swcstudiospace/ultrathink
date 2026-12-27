@@ -89,6 +89,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The reconcile check reads Linear status only from issues carrying the loop's graph footer and reports Done only when all of them are done.
 - The reconcile CLI reads records from `<state dir>/phase-loop/` as well as the state dir itself and prints how many it loaded; the nightly run no longer calls a run with no records healthy.
 - `hindsight check --roundtrip` on the gateway backend says the round trip was not run, and why, instead of exiting 1 under an ok report.
+- Token-opt plugin: a subagent session starting no longer clears the parent session's skimmed file bodies, so the parent's `read_span` keeps working.
+- Token-opt plugin: `read_span` output is no longer elided or skimmed again on its way back to the model (a repeated identical result is still omitted).
+- Token-opt plugin: a graph query that only exceeds the output cap returns its truncated output, marked as capped, instead of an error.
+- Token-opt plugin: after `/branch` or `/tree`, a result that is no longer in the conversation is not omitted as repeated.
 - The knowledge-base index no longer stays stuck behind a lock left by a killed build. `<index>.lock` now records the builder's pid and start time, and a lock whose builder is gone is replaced; builds from before this change are still honoured while they run, for up to six hours. Before this, `kb-daemon` logged `skip-locked` every cycle and never rebuilt.
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
 - `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.
