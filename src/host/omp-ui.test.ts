@@ -915,16 +915,18 @@ describe("substrate segment", () => {
 		state: "ok",
 		usage: "IN_USE",
 		coverage: { observed: 6, known: 10 },
+		planesDown: 0,
 		planes: allUp,
 		updatedAt: "10:42",
 		reason: null,
 	};
 	const payload = {
-		v: 2,
+		v: 1,
 		state: "ok",
 		usage: "IN_USE",
 		omp: { req: 3, emit: 4, tool: 5 },
 		coverage: { observed: 6, known: 10 },
+		planesDown: 0,
 		planes: allUp,
 		updatedAt: "10:42",
 		reason: null,
@@ -932,6 +934,7 @@ describe("substrate segment", () => {
 	const quiet: Omit<SubstrateSegment, "state"> = {
 		usage: "UNKNOWN",
 		coverage: null,
+		planesDown: null,
 		planes: null,
 		updatedAt: "",
 		reason: null,
@@ -947,7 +950,8 @@ describe("substrate segment", () => {
 	});
 
 	test("parseSubstrateStatus rejects other versions, states, shapes and counts", () => {
-		expect(parseSubstrateStatus({ ...payload, v: 1 })).toBeUndefined();
+		expect(parseSubstrateStatus({ ...payload, v: 2 })).toBeUndefined();
+		expect(parseSubstrateStatus({ ...payload, planesDown: undefined })).toBeUndefined();
 		expect(parseSubstrateStatus({ ...payload, state: "weird" })).toBeUndefined();
 		expect(parseSubstrateStatus({ ...payload, usage: "MAYBE" })).toBeUndefined();
 		expect(
@@ -961,7 +965,6 @@ describe("substrate segment", () => {
 			{ ...allUp, up: 13 },
 			{ total: 14, up: 14 },
 			14,
-			undefined,
 		])
 			expect(parseSubstrateStatus({ ...payload, planes })).toBeUndefined();
 		expect(parseSubstrateStatus({ ...payload, updatedAt: 1020 })).toBeUndefined();
@@ -980,25 +983,11 @@ describe("substrate segment", () => {
 		expect(parsed?.updatedAt).toBe("10:42:00");
 	});
 
-	test("a v1 payload from an older extension still shows coverage and planes down", () => {
-		const older = {
-			v: 1,
-			state: "ok",
-			usage: "IN_USE",
-			coverage: { observed: 6, known: 10 },
-			planesDown: 2,
-			updatedAt: "12:00",
-			reason: null,
-		};
-		expect(parseSubstrateStatus(older)).toEqual({
-			state: "ok",
-			usage: "IN_USE",
-			coverage: { observed: 6, known: 10 },
-			planes: null,
-			planesDown: 2,
-			updatedAt: "12:00",
-			reason: null,
-		});
+	test("an older extension without plane counts still shows coverage and planes down", () => {
+		const { planes: _added, ...older } = payload;
+		const parsed = parseSubstrateStatus({ ...older, planesDown: 2 });
+		expect(parsed).toEqual({ ...ok, planesDown: 2, planes: null });
+		expect(render(parsed)).toContain("clients 6/10 · 2 planes down");
 		expect(parseSubstrateStatus({ ...older, planesDown: "2" })).toBeUndefined();
 	});
 
