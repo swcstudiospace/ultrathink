@@ -82,6 +82,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Jev score of a GSD flow command now reaches the model, and a command that printed nothing is skipped instead of scored.
 - A Grok token refresh that ignores SIGTERM is killed, so it can no longer hang the prompt hook.
 - A planning reply whose preamble names the root tag is accepted instead of being replaced by the fallback spec.
+- A phase awaiting human verification no longer fills the transition history with refused HTIL opens on every GSD prompt and merge.
+- The vendored pstack skills are found when the install path holds spaces or non-ASCII characters.
+- Poteto-mode lanes and pool probes are pointed at `poteto-mode/worker.md`, which exists, instead of a `worker.md` in the stage skill folder.
+- Shutting down after a shipped or cleaned-up phase loop no longer reports that the phase record could not be updated.
+- The reconcile check reads Linear status only from issues carrying the loop's graph footer and reports Done only when all of them are done.
+- The reconcile CLI reads records from `<state dir>/phase-loop/` as well as the state dir itself and prints how many it loaded; the nightly run no longer calls a run with no records healthy.
+- `hindsight check --roundtrip` on the gateway backend says the round trip was not run, and why, instead of exiting 1 under an ok report.
 - The knowledge-base index no longer stays stuck behind a lock left by a killed build. `<index>.lock` now records the builder's pid and start time, and a lock whose builder is gone is replaced; builds from before this change are still honoured while they run, for up to six hours. Before this, `kb-daemon` logged `skip-locked` every cycle and never rebuilt.
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
 - `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.

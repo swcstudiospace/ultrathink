@@ -1446,7 +1446,6 @@ function confirmPhaseMerge(input: PhaseMergeInput): MergeStep | undefined {
 				at: new Date(now).toISOString(),
 				source: "ship",
 				traceId: `${sessionId}:open(HTIL)`,
-				recordRefusals: true,
 			},
 		);
 		const reconciled = store.load(sessionId);
