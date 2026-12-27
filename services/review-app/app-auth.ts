@@ -17,6 +17,8 @@ import type { ReviewAppConfig } from "./config.ts";
 
 /** Exact permission sets per role. A role not in this table cannot be minted at all. */
 export const TOKEN_ROLES = {
+	/** Lists the repositories an installation covers: an installation-wide token that reads only metadata. */
+	directory: { metadata: "read" },
 	/** Control-plane reads: PR state, files, check suites, repo config. */
 	ingestion: { contents: "read", pull_requests: "read", checks: "read" },
 	/** Review worker checkout/read seam for Phase 170. Deliberately no `checks` at any level. */
@@ -153,8 +155,8 @@ export function createTokenBroker(deps: TokenBrokerDeps): AppBroker {
 				if (!Array.isArray(items)) {
 					throw new AppAuthError("installation listing is malformed", response.status);
 				}
-				for (const item of items as { id?: unknown; suspended_at?: unknown }[]) {
-					if (typeof item.id === "number" && !item.suspended_at) ids.push(item.id);
+				for (const item of items as ({ id?: unknown; suspended_at?: unknown } | null)[]) {
+					if (typeof item?.id === "number" && !item.suspended_at) ids.push(item.id);
 				}
 				if (items.length < 100) return ids;
 			}

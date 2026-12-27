@@ -158,6 +158,24 @@ describe("review escalation tick", () => {
 		expect(h.writes).toEqual({ created: 1, updated: 0 });
 	});
 
+	test("a failed installation listing is logged, not thrown", async () => {
+		const h = harness();
+		const logs: string[] = [];
+		const service = createEscalationService({
+			store: h.store,
+			github: {} as GitHubClient,
+			broker: {
+				listInstallations: async () => {
+					throw new Error("installation listing failed (401)");
+				},
+			} as unknown as AppBroker,
+			orders: h.orders,
+			log: (message) => logs.push(message),
+		});
+		expect(await service.runOnce()).toEqual({ checked: 0, escalated: 0 });
+		expect(logs).toEqual(["ultrathink-review escalation: installation listing failed (401)"]);
+	});
+
 	test("a young head is left alone", async () => {
 		const h = harness();
 		await h.tickAfter(SILENT_AFTER_MS - 1000);

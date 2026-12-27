@@ -101,10 +101,7 @@ describe("createTokenBroker", () => {
 	test("lists every page of installations and leaves out suspended ones", async () => {
 		const pages = [
 			Array.from({ length: 100 }, (_, index) => ({ id: index + 1, suspended_at: null })),
-			[
-				{ id: 500, suspended_at: "2026-01-01T00:00:00Z" },
-				{ id: 501, suspended_at: null },
-			],
+			[{ id: 500, suspended_at: "2026-01-01T00:00:00Z" }, null, { id: 501, suspended_at: null }],
 		];
 		const seen: string[] = [];
 		const broker = createTokenBroker({

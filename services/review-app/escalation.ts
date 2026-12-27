@@ -93,9 +93,15 @@ export function createEscalationService(deps: EscalationServiceDeps): {
 		{ installationId: number; id: number; fullName: string }[]
 	> {
 		const repos: { installationId: number; id: number; fullName: string }[] = [];
-		for (const installationId of await deps.broker.listInstallations()) {
+		const installationIds = await deps.broker.listInstallations().catch((error: unknown) => {
+			log(
+				`ultrathink-review escalation: ${error instanceof Error ? error.message : "unknown error"}`,
+			);
+			return [];
+		});
+		for (const installationId of installationIds) {
 			try {
-				const { token } = await deps.broker.mint({ installationId, role: "ingestion" });
+				const { token } = await deps.broker.mint({ installationId, role: "directory" });
 				for (const repo of await deps.github.listInstallationRepositories(token)) {
 					if (repo.hasOpenWork)
 						repos.push({ installationId, id: repo.id, fullName: repo.fullName });
