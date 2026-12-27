@@ -197,4 +197,91 @@ process.stdin.on("data", (chunk) => {
 	test("empty spawn command is refused", () => {
 		expect(() => StdioMcp.launch([])).toThrow(/empty command/);
 	});
+
+	test("a server that exits rejects its pending calls with what it said", async () => {
+		const mcp = StdioMcp.launch([process.execPath, "-e", "console.error('startup failed'); process.exit(3)"]);
+		await expect(mcp.request({ jsonrpc: "2.0", id: 1, method: "initialize" })).rejects.toThrow(
+			/exited with code 3: startup failed/,
+		);
+		expect(mcp.running).toBe(false);
+		await expect(mcp.request({ jsonrpc: "2.0", id: 2, method: "tools/list" })).rejects.toThrow(/closed/);
+	}, 10_000);
+
+	test("a reply written just before the server exits is still delivered", async () => {
+		const reply = JSON.stringify({ jsonrpc: "2.0", id: 1, result: "last words" });
+		const mcp = StdioMcp.launch([
+			process.execPath,
+			"-e",
+			`process.stdin.once("data", () => process.stdout.write(${JSON.stringify(`${reply}\n`)}, () => process.exit(0)))`,
+		]);
+		expect((await mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" })).result).toBe("last words");
+	}, 10_000);
+
+	test("close kills a server that ignores SIGTERM", async () => {
+		const stub = `process.on("SIGTERM", () => {});
+process.stdin.on("data", () => process.stdout.write('{"jsonrpc":"2.0","id":1,"result":"ready"}\\n'));`;
+		const mcp = StdioMcp.launch([process.execPath, "-e", stub]);
+		// The child is private; awaiting its exit is what proves it was killed.
+		const spawned = mcp as unknown as { child: { exited: Promise<number> } };
+		// The reply proves the SIGTERM handler is installed.
+		await mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+		mcp.close();
+		await spawned.child.exited;
+	}, 10_000);
+
+	test("a request can shorten the server's deadline", async () => {
+		const mcp = StdioMcp.launch([process.execPath, "-e", "process.stdin.resume()"]);
+		await expect(mcp.request({ jsonrpc: "2.0", id: 1, method: "initialize" }, 200)).rejects.toThrow(
+			/did not answer initialize within 200 ms/,
+		);
+		expect(mcp.running).toBe(false);
+	}, 10_000);
+
+	test("a failed write closes the server and says so", async () => {
+		const mcp = StdioMcp.launch([process.execPath, "-e", "process.stdin.resume()"]);
+		// The pipe itself cannot be made to throw on demand, so the child is stood in for.
+		const holder = mcp as unknown as { child: { stdin: unknown; kill(): void } };
+		const real = holder.child;
+		const write = () => {
+			throw new Error("EPIPE");
+		};
+		holder.child = { stdin: { write }, kill: () => real.kill() };
+		await expect(mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" })).rejects.toThrow(
+			/could not be written to: EPIPE/,
+		);
+		expect(mcp.running).toBe(false);
+	}, 10_000);
+
+	test("a server that leaves a request unanswered is killed, closed and its late reply dropped", async () => {
+		// Survives SIGTERM and would answer the first request long after its deadline.
+		const stub = `process.on("SIGTERM", () => {});
+process.stdin.on("data", () => setTimeout(() => process.stdout.write('{"jsonrpc":"2.0","id":1,"result":"late"}\\n'), 5_000));`;
+		const mcp = StdioMcp.launch([process.execPath, "-e", stub], undefined, 1_000);
+		// The child is private; its pid is what proves it was killed.
+		const spawned = mcp as unknown as { child: { pid: number } };
+		const { pid } = spawned.child;
+		try {
+			const first = mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+			const second = mcp.request({ jsonrpc: "2.0", id: 2, method: "tools/call" });
+			// Settled together: Bun 1.2's `rejects` blocks, which would leave the second rejection unhandled.
+			const messages = [first, second].map((call) => call.catch((error: Error) => error.message));
+			expect(await Promise.all(messages)).toEqual([
+				"MCP stdio server did not answer tools/list within 1000 ms",
+				"MCP stdio server closed after tools/list went unanswered",
+			]);
+			expect(mcp.running).toBe(false);
+			await expect(mcp.request({ jsonrpc: "2.0", id: 1, method: "tools/list" })).rejects.toThrow(/closed/);
+			const alive = () => {
+				try {
+					return process.kill(pid, 0);
+				} catch {
+					return false;
+				}
+			};
+			// A real child's exit has no event here, so the platform is polled for it.
+			while (alive()) await Bun.sleep(10);
+		} finally {
+			mcp.close();
+		}
+	}, 10_000);
 });

@@ -221,6 +221,7 @@ describe("validateEnv: kill switches", () => {
 			ULTRATHINK_DECISIONS: "0",
 			ULTRATHINK_HINDSIGHT: "0",
 			ULTRATHINK_RAGFLOW: "0",
+			ULTRATHINK_PLANE: "0",
 			ULTRATHINK_TEACH: "0",
 			ULTRATHINK_GATEWAY: "0",
 			ULTRATHINK_PSTACK: "0",
