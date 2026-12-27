@@ -154,8 +154,7 @@ function isStringArray(value: unknown): value is string[] {
 type StageVerdictMap = { [stage: string]: { verdict: string; reasons: string[] } };
 
 type CertificateCheck =
-	| { ok: true; hash: string; verdicts: StageVerdictMap }
-	| { ok: false; detail: string };
+	{ ok: true; hash: string; verdicts: StageVerdictMap } | { ok: false; detail: string };
 
 function validateCertificate(value: unknown): CertificateCheck {
 	if (!isRecord(value)) return { ok: false, detail: "certificate is not an object" };

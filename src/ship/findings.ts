@@ -58,12 +58,7 @@ export const INCUMBENT_PROVENANCE = "incumbent";
 
 /** Disposition lifecycle: open -> addressed / superseded / disputed / waived / false-positive. */
 export type FindingDispositionStatus =
-	| "open"
-	| "addressed"
-	| "superseded"
-	| "disputed"
-	| "waived"
-	| "false-positive";
+	"open" | "addressed" | "superseded" | "disputed" | "waived" | "false-positive";
 
 export interface FindingDisposition {
 	status: FindingDispositionStatus;

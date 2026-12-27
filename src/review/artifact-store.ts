@@ -278,8 +278,7 @@ function summarize(artifact: ReviewArtifact): ArtifactSummary {
 }
 
 export type WriteResult =
-	| { written: true; hash: string; path: string }
-	| { written: false; hash: string; path: string };
+	{ written: true; hash: string; path: string } | { written: false; hash: string; path: string };
 
 /**
  * Write an artifact once per head SHA: the file is created with the `wx` flag so

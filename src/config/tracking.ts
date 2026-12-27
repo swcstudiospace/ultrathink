@@ -89,15 +89,10 @@ export const DEFAULT_LINEAR_PREFIX = "SPE";
 
 /** Why a Linear issue prefix was refused; surfaced verbatim so the CLI can name the reason. */
 type LinearPrefixReason =
-	| "empty"
-	| "too-short"
-	| "too-long"
-	| "must-start-with-letter"
-	| "invalid-characters";
+	"empty" | "too-short" | "too-long" | "must-start-with-letter" | "invalid-characters";
 
 export type LinearPrefixResult =
-	| { ok: true; prefix: string }
-	| { ok: false; reason: LinearPrefixReason };
+	{ ok: true; prefix: string } | { ok: false; reason: LinearPrefixReason };
 
 /**
  * Validates a Linear issue prefix (`SPE` style: 2-8 uppercase alphanumerics, letter first).

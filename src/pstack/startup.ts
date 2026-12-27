@@ -28,11 +28,7 @@ import { isRecord } from "../shared.ts";
 
 /** The five startup boundaries, in order. */
 export type StartupPhase =
-	| "command"
-	| "uplift-complete"
-	| "fleet-resolved"
-	| "host-live"
-	| "first-dispatch";
+	"command" | "uplift-complete" | "fleet-resolved" | "host-live" | "first-dispatch";
 
 /** The boundaries in recording order. */
 export const STARTUP_PHASES: readonly StartupPhase[] = [
@@ -179,8 +175,7 @@ export class TamperError extends Error {
 
 /** Result of {@link validateCapsule}: the capsule, or the typed tamper refusal. */
 export type CapsuleValidationResult =
-	| { ok: true; capsule: StartupCapsule }
-	| { ok: false; error: TamperError };
+	{ ok: true; capsule: StartupCapsule } | { ok: false; error: TamperError };
 
 /** Seals a payload for one run into a warm-start capsule. */
 export function createCapsule(runId: string, payload: unknown): StartupCapsule {
@@ -224,8 +219,7 @@ export function validateCapsule(value: unknown, expectedRunId: string): CapsuleV
  * tamper refusal that forced it.
  */
 export type CapsuleResolution =
-	| { mode: "warm"; capsule: StartupCapsule }
-	| { mode: "cold"; runId: string; error: TamperError };
+	{ mode: "warm"; capsule: StartupCapsule } | { mode: "cold"; runId: string; error: TamperError };
 
 /**
  * Resolves a capsule for one run: a valid capsule warms the start; a

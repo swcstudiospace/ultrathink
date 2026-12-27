@@ -80,10 +80,7 @@ export interface BuildState {
 
 /** Named budget refusal reasons. */
 export type BudgetReason =
-	| "too-many-files"
-	| "too-many-bytes"
-	| "too-many-chunks"
-	| "file-too-large";
+	"too-many-files" | "too-many-bytes" | "too-many-chunks" | "file-too-large";
 
 /** Budgets: exceeded limits refuse with a typed error naming the reason. */
 interface BuildBudgets {
