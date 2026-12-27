@@ -257,8 +257,7 @@ export function failedCheckNames(rollup: unknown): string[] {
 }
 
 type ThreadsPage =
-	| { ok: true; threads: ReviewThread[]; next?: string }
-	| { ok: false; error: string };
+	{ ok: true; threads: ReviewThread[]; next?: string } | { ok: false; error: string };
 
 /** Parses one page of the reviewThreads response for `logins` (default Greptile); `next` is the cursor of the following page when there is one. Exported for provider-filter tests. */
 export function parseThreadsPage(
@@ -337,9 +336,7 @@ const OPERATION_KEPT =
 
 /** HEAD of a worktree: the branch it names, detached, or the error git reported while reading it. */
 type HeadState =
-	| { kind: "branch"; ref: string }
-	| { kind: "detached" }
-	| { kind: "error"; error: string };
+	{ kind: "branch"; ref: string } | { kind: "detached" } | { kind: "error"; error: string };
 
 export function createGithub(input: { cwd: string; run?: Run }): Github {
 	const run = input.run ?? defaultRun;
