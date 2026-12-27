@@ -137,6 +137,9 @@ db-up: ## Start local Postgres 16 (docker compose)
 	@echo "postgres ready at $(DATABASE_URL)"
 ```
 > Source: Makefile
+
+**Timeout warning:** the quoted `until` loop is unbounded and has no timeout. If Postgres never becomes ready, `make db-up` can hang forever; interrupt it and inspect `docker compose ps` and the container logs instead of waiting indefinitely.
+
 连接串由 Makefile 默认值提供：postgres://postgres:postgres@127.0.0.1:5432/auctioning。db-up 轮询 pg_isready 而不是固定 sleep，避免“容器起了但还没接受连接”时后端迁移抢跑。注意：这段轮询没有超时上限，容器若始终无法就绪，make db-up 会一直挂起；首次运行长时间无输出时，先检查容器本身（docker compose ps 与容器日志），不要继续等轮询。需要全新数据时用 make db-reset（docker compose down -v 后重新 db-up）：注意该目标会删除数据卷。
 
 ### 启动后端（:8000，无 Shuttle CLI）
