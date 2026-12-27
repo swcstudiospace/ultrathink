@@ -5,9 +5,11 @@ node_modules
 dist
 .venv
 __pycache__
+# kb/ is a vendored .NET tree (OpenDeepWiki) with its own toolchain; it stays
+# outside Bazel. A rules_dotnet decision is a recorded follow-up, not part of
+# the Bazel introduction.
+kb
 adapters/pstack/skills/poteto-mode/scripts/node_modules
-kb/docs/node_modules
-kb/web/node_modules
 plugins/omp-token-opt/node_modules
 plugins/ultrathink-opencode/node_modules
 hosts/prime-agent/.venv
