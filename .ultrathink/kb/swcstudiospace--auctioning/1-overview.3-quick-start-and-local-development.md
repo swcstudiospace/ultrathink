@@ -2,7 +2,7 @@
 auctioning.lol 本地开发：用 Docker Postgres、make api 后端运行器、Trunk 前端与 Next.js 营销站，在无验证器、无真实密钥的情况下跑通应用，并以 make check 作为提交前门禁。
 
 ## 目的与范围
-本页只回答“在一台开发机上如何启动、验证与调试这个工作区”：前置工具、Makefile 目标、环境变量、本地端口与启动顺序、常见失败的定位方式。Rust 工作区有四个成员 crate 与两个_first-class_非工作区目录（marketing/、tools/seeder/），本地开发就是把其中与日常改动相关的部分组合起来。
+本页只回答“在一台开发机上如何启动、验证与调试这个工作区”：前置工具、Makefile 目标、环境变量、本地端口与启动顺序、常见失败的定位方式。Rust 工作区有四个成员 crate 与两个 first-class 非工作区目录（marketing/、tools/seeder/），本地开发就是把其中与日常改动相关的部分组合起来。
 本页有意不展开的内容：
 - 部署到 Shuttle / Vercel / Solana mainnet 的上线流程、secrets 清单与发版检查表——见部署运行手册（docs/RUNBOOK.md），README 的 Deployment 一节亦指向该文件。
 - Anchor 程序指令、PDA 派生与账户布局的完整说明，以及 HTTP 接口的请求/响应契约——属程序与后端 API 专题页。
@@ -114,7 +114,7 @@ make help 列出全部目标；make check 是 CI 门禁。其余目标按职责�
 | make clean | 清理构建产物 | 含前端 dist/ 与营销站输出 |
 门禁的构成直接编码在 Makefile 中：check 依赖 fmt-check clippy test，执行顺序即仓库的质量基线。
 > Source: Makefile
-针对三 crate 的测试循环共享同一逻辑：RUST_CRATES := auctioning auctioning-magicblock shuttle-auctioning，test 目标逐 crate 在无 DATABASE_URL 环境下执行 cargo test --no-fail-fast。这样设计是为了让“默认测试套件永绿”成为可依赖的契约：数据库相关测试只有在显式提供 DATABASE_URL 时才参与，普通本地/CI 运行不会因为没装 Postgres 而红。
+注意：工作区的第四个成员是 Leptos 前端（app/leptos-auctioning），不在 RUST_CRATES 内——它的门禁是 make wasm-check（类型检查）与 trunk serve，clippy 目标亦显式排除它；因此本页所称“三 crate”均指三个原生 crate。针对三 crate 的测试循环共享同一逻辑：RUST_CRATES := auctioning auctioning-magicblock shuttle-auctioning，test 目标逐 crate 在无 DATABASE_URL 环境下执行 cargo test --no-fail-fast。这样设计是为了让“默认测试套件永绿”成为可依赖的契约：数据库相关测试只有在显式提供 DATABASE_URL 时才参与，普通本地/CI 运行不会因为没装 Postgres 而红。
 > Source: Makefile
 
 ## 使用示例
@@ -213,14 +213,12 @@ program-build: ## anchor build (needs anchor-cli + keys/auctioning-keypair.json)
 | PROGRAM_ID、Whop、RPC 等 | 见 .env.example | — | 后端从 SecretStore 读取的其余变量名清单 |
 > Source: README.md
 
-```
 - Wallet writes need a session: `GET /v1/auth/nonce` → Phantom `signMessage` →
   `POST /v1/auth/verify` → `Authorization: Bearer …`. See `docs/RUNBOOK.md`.
 - Operator routes take `X-Auctioning-Operator: $OPERATOR_TOKEN`; machine
   routes take `X-Auctioning-Ingest: $INGEST_SECRET`.
 - `APP_ENV=prod|staging` makes those secrets and `ALLOWED_ORIGINS` mandatory
   at boot. `APP_ENV=dev` (default) keeps local development frictionless.
-```
 > Source: README.md
 配置设计要点：.env.example 只列名称，真实值分两路——本地走 .env 文件（make api 加载），Shuttle 部署走 Secrets.toml（模板为 Secrets.toml.example，真实文件 gitignore）。APP_ENV 的分级强制是刻意取舍：本地开发零摩擦，生产启动时缺密钥直接失败而非带病运行。
 
