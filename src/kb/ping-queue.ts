@@ -61,8 +61,7 @@ export interface LastApplied {
 
 /** The receiver-facing enqueue verdict. */
 export type EnqueueResult =
-	| { status: "accepted"; record: QueueRecord }
-	| { status: "duplicate"; existingStatus: PingStatus };
+	{ status: "accepted"; record: QueueRecord } | { status: "duplicate"; existingStatus: PingStatus };
 
 /** In-memory view of the ledger, collapsed last-write-wins per key. */
 export interface QueueView {

@@ -194,13 +194,7 @@ export interface LaneDiscovery {
 
 /** What a lane is really doing, read from its own files (never inferred from the spawn). */
 export type LaneState =
-	| "planning"
-	| "running"
-	| "skipped"
-	| "plan-failed"
-	| "done"
-	| "attention"
-	| "not-planned";
+	"planning" | "running" | "skipped" | "plan-failed" | "done" | "attention" | "not-planned";
 
 /**
  * One lane's status: the state word and a summary line from the lane's own files, or why the probe failed.

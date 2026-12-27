@@ -319,6 +319,77 @@ describe("layouts", () => {
 	});
 });
 
+describe("a config root that moves after install", () => {
+	test("uninstall and reinstall stay with the install when an earlier default appears", async () => {
+		const [base] = REGISTRY;
+		const runtimes = [{ ...base!, configRoot: { env: [], defaults: ["~/.first", "~/.second"] } }];
+		mkdirSync(join(home, ".second"));
+		const [installed] = await install({ runtimes });
+		expect(installed?.configRoot).toBe(join(home, ".second"));
+		mkdirSync(join(home, ".first"));
+
+		const [again] = await install({ runtimes });
+		expect(again?.configRoot).toBe(join(home, ".second"));
+		const [removed] = await uninstall({ runtimes });
+		expect(removed?.status).toBe("removed");
+		expect(snapshot(join(home, ".second"))).toEqual({});
+		expect(snapshot(join(home, ".first"))).toEqual({});
+	});
+});
+
+describe("a stray manifest directory", () => {
+	test("an earlier root without a manifest the installer wrote does not win over an existing install", async () => {
+		const [base] = REGISTRY;
+		const runtimes = [{ ...base!, configRoot: { env: [], defaults: ["~/.first", "~/.second"] } }];
+		mkdirSync(join(home, ".second"));
+		await install({ runtimes });
+		mkdirSync(join(home, ".first/ultrathink-runtime"), { recursive: true });
+
+		for (const text of [undefined, "{not json"]) {
+			if (text !== undefined) put(join(home, ".first/ultrathink-runtime/manifest.json"), text);
+			const [again] = await install({ runtimes });
+			expect(again?.configRoot).toBe(join(home, ".second"));
+		}
+	});
+});
+
+describe("a manifest directory that cannot hold a manifest", () => {
+	test("a file or a link loop in an earlier root does not win over the existing install", async () => {
+		const [base] = REGISTRY;
+		const runtimes = [{ ...base!, configRoot: { env: [], defaults: ["~/.first", "~/.second"] } }];
+		mkdirSync(join(home, ".second"));
+		await install({ runtimes });
+		mkdirSync(join(home, ".first"));
+		const stray = join(home, ".first/ultrathink-runtime");
+
+		put(stray, "not a directory\n");
+		expect((await install({ runtimes }))[0]?.configRoot).toBe(join(home, ".second"));
+		rmSync(stray);
+		symlinkSync(stray, stray);
+		expect((await install({ runtimes }))[0]?.configRoot).toBe(join(home, ".second"));
+	});
+});
+
+describe("an unreadable manifest", () => {
+	test.skipIf(process.getuid?.() === 0)(
+		"its root is still chosen, so the install fails there instead of writing a second copy",
+		async () => {
+			const [base] = REGISTRY;
+			const runtimes = [{ ...base!, configRoot: { env: [], defaults: ["~/.first", "~/.second"] } }];
+			mkdirSync(join(home, ".second"));
+			await install({ runtimes });
+			mkdirSync(join(home, ".first"));
+			const manifest = join(home, ".second/ultrathink-runtime/manifest.json");
+			chmodSync(manifest, 0o000);
+			const [again] = await install({ runtimes });
+			chmodSync(manifest, 0o600);
+			expect(again?.status).toBe("failed");
+			expect(again?.configRoot).toBe(join(home, ".second"));
+			expect(snapshot(join(home, ".first"))).toEqual({});
+		},
+	);
+});
+
 describe("selection", () => {
 	test("an unknown runtime is an error for every command", async () => {
 		for (const run of [installRuntime, uninstallRuntime, listRuntimes]) {

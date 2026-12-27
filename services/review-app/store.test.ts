@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -173,8 +174,8 @@ describe("review store", () => {
 			expect(s.heartbeatJob(jobId as string, "worker-b", 1000, 2200)).toBe(false);
 			expect(s.heartbeatJob(jobId as string, "worker-a", 1000, 2200)).toBe(true);
 			expect(s.getJob(jobId as string)?.leaseExpiresAt).toBe(3200);
-			const reclaimed = s.claimNextJob("worker-b", 1000, 3201);
-			expect(reclaimed).toMatchObject({ id: jobId, leaseOwner: "worker-b", attempts: 2 });
+			const reclaimed = s.claimNextJob("worker-a", 1000, 3201);
+			expect(reclaimed).toMatchObject({ id: jobId, leaseOwner: "worker-a", attempts: 2 });
 			s.transitionJob(jobId as string, "reviewing", {
 				now: 3300,
 				eventKind: "ingestion.verified",
@@ -191,6 +192,73 @@ describe("review store", () => {
 			s.close();
 		}
 	});
+	test("an expired dispatch or merger lease is reclaimed only by its own stage", () => {
+		const s = store();
+		try {
+			const { jobId } = s.recordDelivery(delivery());
+			const id = jobId as string;
+			s.transitionJob(id, "reviewing", { now: 1500, eventKind: "t", eventDetail: "t" });
+			s.claimReviewingJob("dispatch-main", 1000, 2000);
+			expect(s.claimNextJob("ingestion", 1000, 9000)).toBeNull();
+			expect(s.claimGateReadyJob("merge-main", 1000, 9000)).toBeNull();
+			expect(s.claimReviewingJob("dispatch-main", 1000, 9000)).toMatchObject({ id, attempts: 2 });
+			s.transitionJob(id, "gate_ready", { now: 9100, eventKind: "t", eventDetail: "t" });
+			expect(s.claimGateReadyJob("merge-main", 1000, 9200)).toMatchObject({ id, attempts: 1 });
+			expect(s.claimNextJob("ingestion", 1000, 20_000)).toBeNull();
+			expect(s.claimReviewingJob("dispatch-main", 1000, 20_000)).toBeNull();
+		} finally {
+			s.close();
+		}
+	});
+
+	test("opening an old database while another process migrates it succeeds", async () => {
+		const path = join(mkdtempSync(join(tmpdir(), "review-store-")), "review.db");
+		openReviewStore(path).close();
+		const old = new Database(path);
+		old.exec("ALTER TABLE review_jobs DROP COLUMN held_until");
+		old.exec("ALTER TABLE review_jobs DROP COLUMN attempt_stage");
+		old.close();
+		// openReviewStore blocks this thread, so the competing migration needs its own process,
+		// which holds the write lock for a real delay while this one is already waiting on it.
+		const other = Bun.spawn(
+			[
+				process.execPath,
+				"-e",
+				`const { Database } = require("bun:sqlite");
+				const db = new Database(process.env.DB_PATH);
+				db.exec("BEGIN IMMEDIATE");
+				db.exec("ALTER TABLE review_jobs ADD COLUMN held_until INTEGER");
+				db.exec("ALTER TABLE review_jobs ADD COLUMN attempt_stage TEXT");
+				process.stdout.write("locked");
+				setTimeout(() => db.exec("COMMIT"), 500);`,
+			],
+			{ env: { ...process.env, DB_PATH: path }, stdout: "pipe" },
+		);
+		await other.stdout.getReader().read();
+		openReviewStore(path).close();
+		expect(await other.exited).toBe(0);
+	});
+
+	test("a held job is not claimed before it is due", () => {
+		const s = store();
+		try {
+			const { jobId } = s.recordDelivery(delivery());
+			s.transitionJob(jobId as string, "queued", {
+				now: 1500,
+				heldUntil: 5000,
+				eventKind: "ingestion.retryable",
+				eventDetail: "503",
+			});
+			expect(s.claimNextJob("ingestion", 1000, 4999)).toBeNull();
+			expect(s.claimNextJob("ingestion", 1000, 5000)).toMatchObject({
+				id: jobId,
+				heldUntil: null,
+			});
+		} finally {
+			s.close();
+		}
+	});
+
 	test("awaiting_ci jobs requeue to reviewing for their head only", () => {
 		const s = store();
 		try {
@@ -245,6 +313,40 @@ describe("review store", () => {
 					eventDetail: "merged",
 				}),
 			).toBe(false);
+		} finally {
+			s.close();
+		}
+	});
+});
+
+describe("lease fencing", () => {
+	test("a holder whose job was reclaimed under the same owner name can no longer act", () => {
+		const s = store();
+		try {
+			const { jobId } = s.enqueueJob(
+				{
+					installationId: 7,
+					repoId: 42,
+					repoFullName: "swcstudiospace/ultrathink",
+					prNumber: 9,
+					headSha: "abc1234",
+				},
+				100,
+				"test",
+			);
+			s.transitionJob(jobId, "reviewing", { now: 110, eventKind: "t", eventDetail: "t" });
+			const stale = s.claimReviewingJob("dispatch-main", 10, 200);
+			const fresh = s.claimReviewingJob("dispatch-main", 10, 300);
+			expect(s.heartbeatJob(jobId, "dispatch-main", 10, 301, stale?.attempts)).toBe(false);
+			expect(
+				s.transitionJobIf(
+					jobId,
+					{ state: "leased", leaseOwner: "dispatch-main", attempts: stale?.attempts },
+					"reviewing",
+					{ now: 302, eventKind: "t", eventDetail: "t" },
+				),
+			).toBe(false);
+			expect(s.heartbeatJob(jobId, "dispatch-main", 10, 303, fresh?.attempts)).toBe(true);
 		} finally {
 			s.close();
 		}

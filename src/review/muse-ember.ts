@@ -85,8 +85,7 @@ export interface EmberReviewOutput {
 }
 
 export type ParsedEmberReview =
-	| { ok: true; output: EmberReviewOutput }
-	| { ok: false; error: string };
+	{ ok: true; output: EmberReviewOutput } | { ok: false; error: string };
 
 /** Ember v2 output: the model's claim plus structured finding cards. The published score is derived later. */
 export interface EmberReviewOutputV2 {
@@ -107,8 +106,7 @@ export interface EmberReviewOutputV2 {
 }
 
 export type ParsedEmberReviewV2 =
-	| { ok: true; output: EmberReviewOutputV2 }
-	| { ok: false; error: string };
+	{ ok: true; output: EmberReviewOutputV2 } | { ok: false; error: string };
 
 /** A review failure: oversize/empty diff, transport error, or a reply that fails the strict parser. */
 class EmberReviewError extends Error {

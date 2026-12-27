@@ -16,12 +16,7 @@ import type { OmpAdapter } from "./omp-adapter.ts";
 /** Pool task outcome: host states plus the fail-closed routing verdict — a task
 whose stage has no exact skill on disk is `verification-failed`, never run on a fallback skill. */
 type PoolTaskStatus =
-	| "running"
-	| "degraded"
-	| "blocked"
-	| "stopped"
-	| "orphaned"
-	| "verification-failed";
+	"running" | "degraded" | "blocked" | "stopped" | "orphaned" | "verification-failed";
 
 /** Absolute pool-size bounds: a pool never runs 0 workers nor fans out unbounded. */
 export const POOL_MIN_SIZE = 1;

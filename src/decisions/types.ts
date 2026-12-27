@@ -8,12 +8,7 @@
 import type { DecisionProvenance } from "./provenance.ts";
 
 export type DecisionPoint =
-	| "plan"
-	| "ship"
-	| "knowledge"
-	| "blocking"
-	| "teachable"
-	| "skillworthy";
+	"plan" | "ship" | "knowledge" | "blocking" | "teachable" | "skillworthy";
 export const DECISION_POINTS: readonly DecisionPoint[] = [
 	"plan",
 	"ship",

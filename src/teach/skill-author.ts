@@ -160,13 +160,10 @@ type SkillRejection =
 	| { kind: "stale-path"; path: string };
 
 export type SkillValidation =
-	| { ok: true; skill: AutoSkill }
-	| { ok: false; reason: SkillRejection };
+	{ ok: true; skill: AutoSkill } | { ok: false; reason: SkillRejection };
 
 type SkillMatch =
-	| { by: "signature-hash" }
-	| { by: "task-scope" }
-	| { by: "similarity"; score: number };
+	{ by: "signature-hash" } | { by: "task-scope" } | { by: "similarity"; score: number };
 
 export interface PlanInput {
 	candidate: SkillCandidate;
@@ -531,8 +528,7 @@ interface AutoPromotionInput {
 }
 
 type AutoPromotionVerdict =
-	| { promote: false; successful: number }
-	| { promote: true; successful: number; reason: string };
+	{ promote: false; successful: number } | { promote: true; successful: number; reason: string };
 
 /**
  * The automatic promotion rule for one generated skill. A resolution is successful when its window has elapsed (`now` is

@@ -14,6 +14,7 @@ ultrathink plans every non-trivial prompt into a spec and a Graph of Thought bef
 
 - [Set up Notion](how-to/set-up-notion.md): log in, create or reuse the tracking database, verify.
 - [Set up Linear](how-to/set-up-linear.md): log in with OAuth or an API key, choose the team, verify.
+- [Set up Plane](how-to/set-up-plane.md): store an API key, name the workspace, and give agents Plane projects, issues and boards.
 - [Register the MCP gateway](how-to/register-mcp-gateway.md): give every host's agent the Notion, Linear and Greptile tools.
 - [Choose the engine](how-to/choose-engine.md): plan with your host's own engine (Claude, Grok or Muse, or on Omp the session's own model), name another one, and read the four planning model states.
 - [Work without paid inference](how-to/work-without-paid-inference.md): what keeps working with no paid model access, what needs a paid route and its exact message, the fallback order, and the owner actions that remain.

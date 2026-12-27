@@ -110,6 +110,25 @@ describe("runMuseFixLoop", () => {
 		]);
 	});
 
+	test("never consults stop once a round passes", async () => {
+		let asked = 0;
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["src/x.ts: unchecked input"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async (headSha) => completed(5, [], headSha),
+			fix: async () => ({ ok: true, headSha: "h1", committed: true }),
+			passes,
+			stop: () => {
+				asked++;
+				return asked > 1 ? "handed off" : undefined;
+			},
+		});
+		expect(outcome.status).toBe("passed");
+		expect(asked).toBe(1);
+	});
+
 	test("runs past 10 rounds while productive, then stops when the fixer commits nothing", async () => {
 		const reviewCalls: string[] = [];
 		const fixCalls: string[] = [];
