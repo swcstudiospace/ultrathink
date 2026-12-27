@@ -937,6 +937,29 @@ describe("API-key providers are never registered", () => {
 	});
 });
 
+describe("the Plane server", () => {
+	test("is registered only when named, as its own bin and name, and is recognised as ultrathink's", () => {
+		sandbox(({ home, lines, deps }) => {
+			const file = join(home, ".omp", "agent", "mcp.json");
+			const servers = (): Record<string, unknown> =>
+				JSON.parse(readFileSync(file, "utf8")).mcpServers;
+			expect(main(["--hosts", "omp"], deps())).toBe(0);
+			expect(Object.keys(servers())).toEqual([...PROVIDER_IDS]);
+			expect(main(["--hosts", "omp", "--providers", "plane"], deps())).toBe(0);
+			expect(servers()["ultrathink-plane"]).toMatchObject({
+				type: "stdio",
+				command: expect.stringMatching(/\/bin\/ultrathink-plane$/),
+				args: ["serve"],
+			});
+			lines.length = 0;
+			expect(main(["--hosts", "omp", "--providers", "plane"], deps())).toBe(0);
+			expect(lines).toContain("  omp: ultrathink-plane unchanged");
+			expect(main(["--hosts", "omp", "--remove"], deps())).toBe(0);
+			expect(servers()).toEqual({});
+		});
+	});
+});
+
 describe("hermesConfigFile", () => {
 	test("follows HERMES_HOME profiles, active_profile and refuses an unresolvable profile", () => {
 		const home = mkdtempSync(join(tmpdir(), "mcp-register-hermes-home-"));

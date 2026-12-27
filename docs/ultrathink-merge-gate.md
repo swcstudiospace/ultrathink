@@ -41,7 +41,10 @@ it is by default.
    earlier cap of 10 was removed by owner ruling; a PR that needs
    more rounds to reach 5/5 must not fail the objective on a
    counter). The workflow job window (360 minutes) is the only outer
-   bound.
+   bound. Before each fix the driver also asks whether another round is
+   a meaningful attempt; when it is not (a finding that survives its
+   fixes, a repeating pattern, a stalled score) the PR waves out to an
+   AI surface and the fixer stands down ([review continuum](review-continuum.md)).
 4. At 5/5 with green CI, auto-merge completes the merge. Fork PRs are
    read-only: no secrets, no fix pushes, no merge arming.
 

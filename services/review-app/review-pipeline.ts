@@ -41,10 +41,7 @@ import type { MuseCompleter } from "../../src/muse/complete.ts";
 import { redactSecrets } from "../../src/redact.ts";
 
 type ReviewFailureClass =
-	| "transport_error"
-	| "model_output_invalid"
-	| "degraded_coverage"
-	| "empty_diff";
+	"transport_error" | "model_output_invalid" | "degraded_coverage" | "empty_diff";
 
 export interface ReviewPipelineInput {
 	diff: string;

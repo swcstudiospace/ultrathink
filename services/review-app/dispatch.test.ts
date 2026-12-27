@@ -251,6 +251,173 @@ describe("dispatch service", () => {
 	});
 });
 
+describe("dispatch lease", () => {
+	function leaseFixture(
+		during: (
+			store: ReviewStore,
+			jobId: string,
+			clock: { now: number },
+			signal: AbortSignal,
+		) => Promise<void>,
+		/** A worker failure instead of a score, and what happens while its check is being closed. */
+		failure?: {
+			outcome: Extract<ReviewPipelineOutcome, { status: "failed" }>;
+			onFailCheck: (store: ReviewStore) => void;
+		},
+	) {
+		const base = fixture();
+		const clock = { now: 1000 };
+		const calls: string[] = [];
+		const service = createDispatchService({
+			config: { mode: "check", stateDir: base.dir, workerSocketPath: join(base.dir, "w.sock") },
+			store: base.store,
+			broker: {
+				async mint() {
+					return { token: "tok", expiresAt: Date.now() + 3_600_000, permissions: {} };
+				},
+			},
+			github: {
+				async getPullRequest() {
+					return PR;
+				},
+				async getPullRequestDiff() {
+					return "diff --git a/src/x.ts b/src/x.ts\n+const x = 1;\n";
+				},
+				async listPullRequestFiles() {
+					return ["src/x.ts"];
+				},
+				async getRepoFileText() {
+					return null;
+				},
+			} as unknown as GitHubClient,
+			publisher: {
+				async startCheck() {
+					return 55;
+				},
+				async failCheck(_job, input) {
+					calls.push(`fail:${input.title}`);
+					failure?.onFailCheck(base.store);
+					return 55;
+				},
+				async publishScored() {
+					calls.push("scored");
+					return { checkRunId: 55 };
+				},
+			},
+			now: () => clock.now,
+			heartbeatMs: 5,
+			prepareCheckout: async () => ({
+				dir: base.dir,
+				cleanup() {
+					// The fake checkout owns nothing to remove.
+				},
+			}),
+			dispatch: async ({ signal }) => {
+				await during(base.store, base.jobId, clock, signal as AbortSignal);
+				return failure?.outcome ?? scoredOutcome();
+			},
+		});
+		return { ...base, service, calls };
+	}
+
+	test("a long review keeps renewing its lease", async () => {
+		let renewed: number | null | undefined;
+		const { store, service } = leaseFixture(async (s, id, clock) => {
+			clock.now = 500_000;
+			await Bun.sleep(30);
+			renewed = s.getJob(id)?.leaseExpiresAt;
+		});
+		try {
+			expect(await service.runOnce()).toMatchObject({ published: 1 });
+			expect(renewed).toBe(500_000 + 20 * 60 * 1000);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a job superseded mid-review publishes no score and stays superseded", async () => {
+		const { store, service, jobId, calls } = leaseFixture(async (s) => {
+			s.enqueueJob(
+				{
+					installationId: 7,
+					repoId: 42,
+					repoFullName: "swcstudiospace/ultrathink",
+					prNumber: 9,
+					headSha: "9999999",
+				},
+				1100,
+				"test",
+			);
+		});
+		try {
+			expect(await service.runOnce(1)).toMatchObject({ claimed: 1, published: 0, terminal: 1 });
+			expect(calls).toEqual(["fail:Review superseded"]);
+			expect(store.getJob(jobId)?.state).toBe("superseded");
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a job superseded while its failure is reported stays superseded", async () => {
+		const { store, service, jobId } = leaseFixture(async () => undefined, {
+			outcome: { status: "failed", failureClass: "degraded_coverage", error: "boom" },
+			onFailCheck: (s) => {
+				s.enqueueJob(
+					{
+						installationId: 7,
+						repoId: 42,
+						repoFullName: "swcstudiospace/ultrathink",
+						prNumber: 9,
+						headSha: "9999999",
+					},
+					1100,
+					"test",
+				);
+			},
+		});
+		try {
+			expect(await service.runOnce(1)).toMatchObject({ claimed: 1, terminal: 1 });
+			expect(store.getJob(jobId)?.state).toBe("superseded");
+		} finally {
+			store.close();
+		}
+	});
+
+	describe("dispatch interruption", () => {
+		/** A worker call that never answers: it ends only when the caller aborts it. */
+		function unanswered(signal: AbortSignal): Promise<never> {
+			const { promise, reject } = Promise.withResolvers<never>();
+			signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+			return promise;
+		}
+
+		test("a shutdown releases the job without publishing or using up an attempt", async () => {
+			const stopping = new AbortController();
+			const { store, service, jobId, calls } = leaseFixture(async (_s, _id, _clock, signal) => {
+				const aborted = unanswered(signal);
+				stopping.abort();
+				await aborted;
+			});
+			try {
+				expect(await service.runOnce(5, stopping.signal)).toMatchObject({
+					claimed: 1,
+					published: 0,
+					requeued: 1,
+				});
+				expect(calls).toEqual([]);
+				expect(store.getJob(jobId)).toMatchObject({
+					state: "reviewing",
+					attempts: 0,
+					leaseOwner: null,
+					heldUntil: null,
+				});
+			} finally {
+				store.close();
+			}
+		});
+	});
+});
+
 describe("dispatch fix loop", () => {
 	test("a labelled sub-5/5 PR gets one CAS fix commit and supersedes to the next head", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "review-dispatch-fix-"));
