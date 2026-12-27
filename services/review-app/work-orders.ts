@@ -337,7 +337,7 @@ export function fallbackIssueBody(order: WorkOrder, orderId: string): string {
 	return lines.join("\n");
 }
 
-export interface WorkOrderSummary {
+interface WorkOrderSummary {
 	scanned: number;
 	candidates: number;
 	emitted: number;
