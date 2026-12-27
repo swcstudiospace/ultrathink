@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKeyPairSync } from "node:crypto";
-import type { TokenBroker } from "./app-auth.ts";
+import type { AppBroker } from "./app-auth.ts";
 import { createEscalationService, ESCALATION_MARKER, SILENT_AFTER_MS } from "./escalation.ts";
 import type {
 	CheckRunRecord,
@@ -53,15 +53,6 @@ function harness(
 ) {
 	const dir = mkdtempSync(join(tmpdir(), "review-escalation-"));
 	const store = openReviewStore(join(dir, "review.sqlite"));
-	store.upsertInstallation({
-		id: 7,
-		accountLogin: "swcstudiospace",
-		accountType: "Organization",
-		status: "active",
-		permissions: {},
-		now: START,
-	});
-	store.setInstallationRepositories(7, [{ id: 42, fullName: REPO }]);
 	const pemPath = join(dir, "bot.pem");
 	writeFileSync(pemPath, botPrivateKey);
 	const clock = { now: START };
@@ -78,10 +69,18 @@ function harness(
 	const writes = { created: 0, updated: 0 };
 	const issues: string[] = [];
 	const checks = options.checks ?? {};
+	const listed: string[] = [];
 	const github = {
-		listOpenPullRequests: async () => [pr],
+		listOpenPullRequests: async (repo: string) => {
+			listed.push(repo);
+			return [pr];
+		},
 		listPullRequestCommits: async () => options.commits ?? [commit(HEAD)],
 		getRepoFileText: async () => "name: Muse Review",
+		listInstallationRepositories: async () => [
+			{ id: 42, fullName: REPO, hasOpenWork: true },
+			{ id: 43, fullName: "swcstudiospace/idle", hasOpenWork: false },
+		],
 		listCheckRuns: async (_repo: string, sha: string) => checks[sha] ?? [],
 		listIssueComments: async () => comments,
 		createIssueComment: async (_repo: string, _pr: number, body: string) => {
@@ -101,9 +100,11 @@ function harness(
 			return { number: 70 + issues.length, url: "u" };
 		},
 	} as unknown as GitHubClient;
+	// The store holds no installation, as on a host that never received an install webhook.
 	const broker = {
 		mint: async () => ({ token: "t", expiresAt: START + 600_000 }),
-	} as unknown as TokenBroker;
+		listInstallations: async () => [7],
+	} as unknown as AppBroker;
 	const orders = createWorkOrderService({
 		config: {
 			substrate: { url: "http://substrate.test/mcp" },
@@ -133,7 +134,7 @@ function harness(
 		store.getWorkOrderEmission(
 			kind === "non_converge" ? `${REPO}#9:${kind}` : `${REPO}#9@${HEAD}:${kind}`,
 		);
-	return { service, tickAfter, clock, comments, writes, issues, order, orders, store, pr };
+	return { service, tickAfter, clock, comments, writes, issues, listed, order, orders, store, pr };
 }
 
 const LATE = SILENT_AFTER_MS + 1000;
@@ -147,11 +148,31 @@ describe("review escalation tick", () => {
 		expect(h.comments[0]?.body).toContain(ESCALATION_MARKER);
 		expect(h.comments[0]?.body).toContain("silent_round");
 		expect(h.comments[0]?.body).toContain(`${REPO}#71`);
+		// Only the repository with open work is listed; polling every installed one would spend the rate limit.
+		expect([...new Set(h.listed)]).toEqual([REPO]);
 
 		h.clock.now += LATE;
 		await h.service.runOnce();
 		expect(h.issues).toHaveLength(1);
 		expect(h.writes).toEqual({ created: 1, updated: 0 });
+	});
+
+	test("a failed installation listing is logged, not thrown", async () => {
+		const h = harness();
+		const logs: string[] = [];
+		const service = createEscalationService({
+			store: h.store,
+			github: {} as GitHubClient,
+			broker: {
+				listInstallations: async () => {
+					throw new Error("installation listing failed (401)");
+				},
+			} as unknown as AppBroker,
+			orders: h.orders,
+			log: (message) => logs.push(message),
+		});
+		expect(await service.runOnce()).toEqual({ checked: 0, escalated: 0 });
+		expect(logs).toEqual(["ultrathink-review escalation: installation listing failed (401)"]);
 	});
 
 	test("a young head is left alone", async () => {

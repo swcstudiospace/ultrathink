@@ -20,7 +20,7 @@
  */
 import { MUSE_CHECK_NAME } from "../../src/ship/muse-check.ts";
 import { ESCALATION_REQUIRES } from "../../src/ship/muse-work-order.ts";
-import type { TokenBroker } from "./app-auth.ts";
+import type { AppBroker } from "./app-auth.ts";
 import type { GitHubClient, GitHubPullRequest, PullRequestCommitRecord } from "./github-client.ts";
 import type { ReviewStore } from "./store.ts";
 import type { WorkOrder, WorkOrderService } from "./work-orders.ts";
@@ -66,8 +66,8 @@ export interface EscalationSummary {
 export interface EscalationServiceDeps {
 	store: ReviewStore;
 	github: GitHubClient;
-	/** The operator App's broker: read tokens. */
-	broker: TokenBroker;
+	/** The operator App's broker: its installations and read tokens. */
+	broker: AppBroker;
 	/** The work-order service: emission, the dedupe ledger and the Muse Bot identity. */
 	orders: Pick<WorkOrderService, "escalate" | "botToken">;
 	now?: () => number;
@@ -83,6 +83,37 @@ export function createEscalationService(deps: EscalationServiceDeps): {
 	/** Per `repo#pr`, rebuilt when the head moves. */
 	const commitsByPr = new Map<string, { head: string; commits: PullRequestCommitRecord[] }>();
 	const historyByPr = new Map<string, { head: string; verdicts: Map<string, Verdict> }>();
+
+	/**
+	 * The installed repositories that can hold a reviewable pull request. Read from GitHub on every tick:
+	 * the store learns installations only from install webhooks, which a host older than its database never
+	 * receives, and listing pull requests in every installed repository would exhaust the rate limit.
+	 */
+	async function reposWithOpenWork(): Promise<
+		{ installationId: number; id: number; fullName: string }[]
+	> {
+		const repos: { installationId: number; id: number; fullName: string }[] = [];
+		const installationIds = await deps.broker.listInstallations().catch((error: unknown) => {
+			log(
+				`ultrathink-review escalation: ${error instanceof Error ? error.message : "unknown error"}`,
+			);
+			return [];
+		});
+		for (const installationId of installationIds) {
+			try {
+				const { token } = await deps.broker.mint({ installationId, role: "directory" });
+				for (const repo of await deps.github.listInstallationRepositories(token)) {
+					if (repo.hasOpenWork)
+						repos.push({ installationId, id: repo.id, fullName: repo.fullName });
+				}
+			} catch (error) {
+				log(
+					`ultrathink-review escalation: installation ${installationId}: ${error instanceof Error ? error.message : "unknown error"}`,
+				);
+			}
+		}
+		return repos;
+	}
 
 	async function runsMuseReview(repo: string, ref: string, token: string): Promise<boolean> {
 		const key = `${repo}@${ref}`;
@@ -271,34 +302,31 @@ export function createEscalationService(deps: EscalationServiceDeps): {
 			const stored = deps.store.getWorkOrderState(BASELINE_KEY);
 			const baseline = stored === null ? now() : Number(stored);
 			if (stored === null) deps.store.setWorkOrderState(BASELINE_KEY, String(baseline));
-			for (const installation of deps.store.listInstallations()) {
-				if (installation.status !== "active") continue;
-				for (const repo of deps.store.listInstallationRepositories(installation.id)) {
-					try {
-						const { token } = await deps.broker.mint({
-							installationId: installation.id,
-							repositoryId: repo.id,
-							role: "ingestion",
-						});
-						for (const pr of await deps.github.listOpenPullRequests(repo.fullName, token)) {
-							// A fork's run holds no credentials and its branch is never queued.
-							if (pr.draft || pr.fork || pr.state !== "open") continue;
-							try {
-								if (!(await runsMuseReview(repo.fullName, pr.baseRef, token))) continue;
-								// Without the Bot on the repo there is no review to miss.
-								if (!(await deps.orders.botToken(repo, "escalationReceipt"))) continue;
-								await checkPr(repo, pr, token, baseline, summary);
-							} catch (error) {
-								log(
-									`ultrathink-review escalation: ${repo.fullName}#${pr.number}: ${error instanceof Error ? error.message : "unknown error"}`,
-								);
-							}
+			for (const repo of await reposWithOpenWork()) {
+				try {
+					const { token } = await deps.broker.mint({
+						installationId: repo.installationId,
+						repositoryId: repo.id,
+						role: "ingestion",
+					});
+					for (const pr of await deps.github.listOpenPullRequests(repo.fullName, token)) {
+						// A fork's run holds no credentials and its branch is never queued.
+						if (pr.draft || pr.fork || pr.state !== "open") continue;
+						try {
+							if (!(await runsMuseReview(repo.fullName, pr.baseRef, token))) continue;
+							// Without the Bot on the repo there is no review to miss.
+							if (!(await deps.orders.botToken(repo, "escalationReceipt"))) continue;
+							await checkPr(repo, pr, token, baseline, summary);
+						} catch (error) {
+							log(
+								`ultrathink-review escalation: ${repo.fullName}#${pr.number}: ${error instanceof Error ? error.message : "unknown error"}`,
+							);
 						}
-					} catch (error) {
-						log(
-							`ultrathink-review escalation: ${repo.fullName}: ${error instanceof Error ? error.message : "unknown error"}`,
-						);
 					}
+				} catch (error) {
+					log(
+						`ultrathink-review escalation: ${repo.fullName}: ${error instanceof Error ? error.message : "unknown error"}`,
+					);
 				}
 			}
 			return summary;

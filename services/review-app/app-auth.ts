@@ -17,6 +17,8 @@ import type { ReviewAppConfig } from "./config.ts";
 
 /** Exact permission sets per role. A role not in this table cannot be minted at all. */
 export const TOKEN_ROLES = {
+	/** Lists the repositories an installation covers: an installation-wide token that reads only metadata. */
+	directory: { metadata: "read" },
 	/** Control-plane reads: PR state, files, check suites, repo config. */
 	ingestion: { contents: "read", pull_requests: "read", checks: "read" },
 	/** Review worker checkout/read seam for Phase 170. Deliberately no `checks` at any level. */
@@ -97,6 +99,12 @@ export interface TokenBroker {
 	}): Promise<InstallationToken>;
 }
 
+/** The broker the process holds: it also lists where the App is installed. */
+export interface AppBroker extends TokenBroker {
+	/** The ids of the App's installations that are not suspended, read from the App API. */
+	listInstallations(): Promise<number[]>;
+}
+
 export interface TokenBrokerDeps {
 	appId: number;
 	/** JWT issuer; defaults to the numeric App id as a string when no client id is known. */
@@ -111,21 +119,54 @@ const REFRESH_EARLY_MS = 5 * 60 * 1000;
 const MAX_TOKEN_RESPONSE_BYTES = 1024 * 1024;
 
 /** Creates the in-memory broker. One instance per process; the cache dies with it, by design. */
-export function createTokenBroker(deps: TokenBrokerDeps): TokenBroker {
+export function createTokenBroker(deps: TokenBrokerDeps): AppBroker {
 	const fetchImpl = deps.fetch ?? fetch;
 	const now = deps.now ?? Date.now;
 	const apiBaseUrl = (deps.apiBaseUrl ?? "https://api.github.com").replace(/\/$/, "");
 	const issuer = deps.clientId ?? String(deps.appId);
 	const cache = new Map<string, InstallationToken>();
+	const appHeaders = () => ({
+		authorization: `Bearer ${createAppJwt({ clientId: issuer, privateKeyPem: deps.privateKeyPem, now: now() })}`,
+		accept: "application/vnd.github+json",
+		"x-github-api-version": "2022-11-28",
+		"user-agent": "ultrathink-review-app",
+	});
 
 	return {
+		async listInstallations(): Promise<number[]> {
+			const ids: number[] = [];
+			for (let page = 1; ; page += 1) {
+				let response: Response;
+				try {
+					response = await fetchImpl(`${apiBaseUrl}/app/installations?per_page=100&page=${page}`, {
+						redirect: "error",
+						headers: appHeaders(),
+					});
+				} catch {
+					throw new AppAuthError("installation listing transport failed");
+				}
+				if (!response.ok) {
+					throw new AppAuthError(
+						`installation listing failed (${response.status})`,
+						response.status,
+					);
+				}
+				const items: unknown = await response.json().catch(() => undefined);
+				if (!Array.isArray(items)) {
+					throw new AppAuthError("installation listing is malformed", response.status);
+				}
+				for (const item of items as ({ id?: unknown; suspended_at?: unknown } | null)[]) {
+					if (typeof item?.id === "number" && !item.suspended_at) ids.push(item.id);
+				}
+				if (items.length < 100) return ids;
+			}
+		},
 		async mint(input): Promise<InstallationToken> {
 			const permissions = TOKEN_ROLES[input.role] as Record<string, "read" | "write">;
 			const cacheKey = `${input.installationId}:${input.repositoryId ?? "all"}:${input.role}`;
 			const cached = cache.get(cacheKey);
 			if (cached && cached.expiresAt - now() > REFRESH_EARLY_MS) return cached;
 
-			const jwt = createAppJwt({ clientId: issuer, privateKeyPem: deps.privateKeyPem, now: now() });
 			let response: Response;
 			try {
 				response = await fetchImpl(
@@ -133,13 +174,7 @@ export function createTokenBroker(deps: TokenBrokerDeps): TokenBroker {
 					{
 						method: "POST",
 						redirect: "error",
-						headers: {
-							authorization: `Bearer ${jwt}`,
-							accept: "application/vnd.github+json",
-							"x-github-api-version": "2022-11-28",
-							"user-agent": "ultrathink-review-app",
-							"content-type": "application/json",
-						},
+						headers: { ...appHeaders(), "content-type": "application/json" },
 						body: JSON.stringify({
 							...(input.repositoryId !== undefined ? { repository_ids: [input.repositoryId] } : {}),
 							permissions,
@@ -200,7 +235,7 @@ export function createTokenBroker(deps: TokenBrokerDeps): TokenBroker {
 export function loadTokenBroker(
 	config: ReviewAppConfig,
 	deps: { fetch?: typeof fetch; now?: () => number } = {},
-): TokenBroker | undefined {
+): AppBroker | undefined {
 	if (!config.registered || config.appId === undefined || config.privateKeyPath === undefined) {
 		return undefined;
 	}
