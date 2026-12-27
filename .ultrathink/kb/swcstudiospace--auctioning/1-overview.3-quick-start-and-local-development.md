@@ -4,9 +4,9 @@ auctioning.lol 本地开发：用 Docker Postgres、make api 后端运行器、T
 ## 目的与范围
 本页只回答“在一台开发机上如何启动、验证与调试这个工作区”：前置工具、Makefile 目标、环境变量、本地端口与启动顺序、常见失败的定位方式。Rust 工作区有四个成员 crate 与两个 first-class 非工作区目录（marketing/、tools/seeder/），本地开发就是把其中与日常改动相关的部分组合起来。
 本页有意不展开的内容：
-- 部署到 Shuttle / Vercel / Solana mainnet 的上线流程、secrets 清单与发版检查表——见部署运行手册（docs/RUNBOOK.md），README 的 Deployment 一节亦指向该文件。
-- Anchor 程序指令、PDA 派生与账户布局的完整说明，以及 HTTP 接口的请求/响应契约——属程序与后端 API 专题页。
-- RP 经济模型（付费/免费 RP、FIFO lots、竞速窗口）的领域规则——属领域模型专题页；本页仅在“为何本地可离线运行”处引用其结论。
+- 部署到 Shuttle / Vercel / Solana mainnet 的上线流程、secrets 清单与发版检查表：见部署运行手册（docs/RUNBOOK.md），README 的 Deployment 一节亦指向该文件。
+- Anchor 程序指令、PDA 派生与账户布局的完整说明，以及 HTTP 接口的请求/响应契约：属程序与后端 API 专题页。
+- RP 经济模型（付费/免费 RP、FIFO lots、竞速窗口）的领域规则：属领域模型专题页；本页仅在“为何本地可离线运行”处引用其结论。
 
 ## 概述
 本地环境的核心设计意图是分层可降级：纯逻辑测试不需要验证器、数据库甚至 Shuttle CLI 即可运行；需要数据库的集成测试在缺少 DATABASE_URL 时自行跳过；真实链上写入默认关闭（ON_CHAIN_ENABLED=false，见配置表）；APP_ENV=dev（默认）不强制要求 operator/ingest secrets 与 ALLOWED_ORIGINS，使本地心智负担最低。链条上每一层缺失时，开发者的可运行范围缩小一层，而不是整体失败。
@@ -47,7 +47,7 @@ localnet 或已部署程序"]
     Api -.->|"webhook 信用入账"| Whop
     Make --> Tests
 ```
-图注：实线为本地默认路径，虚线为需额外配置才启用的外部依赖。后端永不持有用户私钥——它构建未签名交易由浏览器 Phantom 签名广播（见架构专题页），因此本地启动不需要任何钱包密钥。
+图注：实线为本地默认路径，虚线为需额外配置才启用的外部依赖。后端永不持有用户私钥：它构建未签名交易由浏览器 Phantom 签名广播（见架构专题页），因此本地启动不需要任何钱包密钥。
 
 ## 前置工具
 | 工具 | 是否必需 | 说明 |
@@ -58,7 +58,7 @@ localnet 或已部署程序"]
 | Node / npm | 营销站需要 | marketing/ 的 npm install && npm run dev |
 | Python 3 | seeder 需要 | tools/seeder/outbid_seed.py 种子导入（可 dry-run） |
 | trunk | 前端需要 | make app 即在其子目录执行 trunk serve |
-| anchor / solana / shuttle / sqlx-cli | 可选 | 源码明确标注这些工具“可能不存在”——缺失时纯逻辑测试仍覆盖程序与竞速引擎逻辑；仅程序构建（SBF）、Shuttle 部署式运行与 sqlx 数据库工具需要它们 |
+| anchor / solana / shuttle / sqlx-cli | 可选 | 源码明确标注这些工具“可能不存在”：缺失时纯逻辑测试仍覆盖程序与竞速引擎逻辑；仅程序构建（SBF）、Shuttle 部署式运行与 sqlx 数据库工具需要它们 |
 这一“可选工具”设计很重要：它意味着新入职开发者只装 Rust 主工具链就能跑通第一组测试并读懂核心逻辑，把重型链上工具链推迟到真正改动 Anchor 程序时再装。
 
 ## 第一步：复制环境文件
@@ -114,7 +114,7 @@ make help 列出全部目标；make check 是 CI 门禁。其余目标按职责�
 | make clean | 清理构建产物 | 含前端 dist/ 与营销站输出 |
 门禁的构成直接编码在 Makefile 中：check 依赖 fmt-check clippy test，执行顺序即仓库的质量基线。
 > Source: Makefile
-注意：工作区的第四个成员是 Leptos 前端（app/leptos-auctioning），不在 RUST_CRATES 内——它的门禁是 make wasm-check（类型检查）与 trunk serve，clippy 目标亦显式排除它；因此本页所称“三 crate”均指三个原生 crate。针对三 crate 的测试循环共享同一逻辑：RUST_CRATES := auctioning auctioning-magicblock shuttle-auctioning，test 目标逐 crate 在无 DATABASE_URL 环境下执行 cargo test --no-fail-fast。这样设计是为了让“默认测试套件永绿”成为可依赖的契约：数据库相关测试只有在显式提供 DATABASE_URL 时才参与，普通本地/CI 运行不会因为没装 Postgres 而红。
+注意：工作区的第四个成员是 Leptos 前端（app/leptos-auctioning），不在 RUST_CRATES 内：它的门禁是 make wasm-check（类型检查）与 trunk serve，clippy 目标亦显式排除它；因此本页所称“三 crate”均指三个原生 crate。针对三 crate 的测试循环共享同一逻辑：RUST_CRATES := auctioning auctioning-magicblock shuttle-auctioning，test 目标逐 crate 在无 DATABASE_URL 环境下执行 cargo test --no-fail-fast。这样设计是为了让“默认测试套件永绿”成为可依赖的契约：数据库相关测试只有在显式提供 DATABASE_URL 时才参与，普通本地/CI 运行不会因为没装 Postgres 而红。
 > Source: Makefile
 
 ## 使用示例
@@ -134,7 +134,7 @@ cargo test -p auctioning-magicblock
 cargo test -p shuttle-auctioning
 ```
 > Source: README.md
-等价的聚合入口是 make check（含格式与 lint）与拆分后的 make test。若只关心某个 crate，按上例逐个运行即可——这也是 README 快速开始给出三条独立命令而非一条聚合命令的原因：定位失败 crate 更直接。
+等价的聚合入口是 make check（含格式与 lint）与拆分后的 make test。若只关心某个 crate，按上例逐个运行即可：这也是 README 快速开始给出三条独立命令而非一条聚合命令的原因：定位失败 crate 更直接。
 
 ### 启动本地数据库
 
@@ -145,7 +145,7 @@ db-up: ## Start local Postgres 16 (docker compose)
 	@echo "postgres ready at $(DATABASE_URL)"
 ```
 > Source: Makefile
-连接串由 Makefile 默认值提供：postgres://postgres:postgres@127.0.0.1:5432/auctioning。db-up 轮询 pg_isready 而不是固定 sleep，避免“容器起了但还没接受连接”时后端迁移抢跑。需要全新数据时用 make db-reset（docker compose down -v 后重新 db-up）——注意该目标会删除数据卷。
+连接串由 Makefile 默认值提供：postgres://postgres:postgres@127.0.0.1:5432/auctioning。db-up 轮询 pg_isready 而不是固定 sleep，避免“容器起了但还没接受连接”时后端迁移抢跑。需要全新数据时用 make db-reset（docker compose down -v 后重新 db-up）：注意该目标会删除数据卷。
 
 ### 启动后端（:8000，无 Shuttle CLI）
 
@@ -196,7 +196,7 @@ program-build: ## anchor build (needs anchor-cli + keys/auctioning-keypair.json)
 	cd programs/auctioning && anchor build
 ```
 > Source: Makefile
-密钥对默认位于 gitignore 的 keys/ 目录，相对路径 ./keys/auctioning-keypair.json；program-build 仅在构建时把它拷入 target/deploy，而 program-sbf 在跑完 LiteSVM 测试后会把该副本删除——这种“用时拷贝、用完即删”的处理避免密钥长期驻留在构建目录。这也正是 .env.example 注释强调不要提交密钥对字节的原因。
+密钥对默认位于 gitignore 的 keys/ 目录，相对路径 ./keys/auctioning-keypair.json；program-build 仅在构建时把它拷入 target/deploy，而 program-sbf 在跑完 LiteSVM 测试后会把该副本删除：这种“用时拷贝、用完即删”的处理避免密钥长期驻留在构建目录。这也正是 .env.example 注释强调不要提交密钥对字节的原因。
 
 ## 配置选项
 | 选项 | 类型 | 默认值 | 说明 |
@@ -207,10 +207,10 @@ program-build: ## anchor build (needs anchor-cli + keys/auctioning-keypair.json)
 | ON_CHAIN_ENABLED | bool | false（建议） | 真实 program id 部署前必须保持关闭 |
 | AUTHORITY_KEYPAIR_PATH | path | ./keys/auctioning-keypair.json | 部署权威密钥路径，gitignore，不入库 |
 | AUCTIONING_API_BASE | URL | Shuttle 生产 URL | Leptos 构建期变量；本地联调须指向 :8000 |
-| ALLOWED_ORIGINS | list | —（APP_ENV=prod/staging 必填） | CORS 允许来源 |
-| OPERATOR_TOKEN / INGEST_SECRET | secret | —（APP_ENV=prod/staging 必填） | operator / 机器路由的请求头凭据 |
-| ER_WS | URL | — | MagicBlock ER tick 订阅端点，设置后才启用订阅 |
-| PROGRAM_ID、Whop、RPC 等 | 见 .env.example | — | 后端从 SecretStore 读取的其余变量名清单 |
+| ALLOWED_ORIGINS | list | 无（APP_ENV=prod/staging 必填） | CORS 允许来源 |
+| OPERATOR_TOKEN / INGEST_SECRET | secret | 无（APP_ENV=prod/staging 必填） | operator / 机器路由的请求头凭据 |
+| ER_WS | URL | 无 | MagicBlock ER tick 订阅端点，设置后才启用订阅 |
+| PROGRAM_ID、Whop、RPC 等 | 见 .env.example | 无 | 后端从 SecretStore 读取的其余变量名清单 |
 > Source: README.md
 
 - Wallet writes need a session: `GET /v1/auth/nonce` → Phantom `signMessage` →
@@ -220,10 +220,10 @@ program-build: ## anchor build (needs anchor-cli + keys/auctioning-keypair.json)
 - `APP_ENV=prod|staging` makes those secrets and `ALLOWED_ORIGINS` mandatory
   at boot. `APP_ENV=dev` (default) keeps local development frictionless.
 > Source: README.md
-配置设计要点：.env.example 只列名称，真实值分两路——本地走 .env 文件（make api 加载），Shuttle 部署走 Secrets.toml（模板为 Secrets.toml.example，真实文件 gitignore）。APP_ENV 的分级强制是刻意取舍：本地开发零摩擦，生产启动时缺密钥直接失败而非带病运行。
+配置设计要点：.env.example 只列名称，真实值分两路：本地走 .env 文件（make api 加载），Shuttle 部署走 Secrets.toml（模板为 Secrets.toml.example，真实文件 gitignore）。APP_ENV 的分级强制是刻意取舍：本地开发零摩擦，生产启动时缺密钥直接失败而非带病运行。
 
 ## 本地启动的控制流（后端侧）
-后端进程被拉起后，启动序列是固定的：跑完全部 SQL migrations（0001–0009：目录、FIFO lots、竞速窗口、tick 摄入、operator events 等）、播种内容、到期 lots 清理（expire_due_lots）、免费 RP 缓存对账（reconcile_free_rp_cache）、确保默认竞速窗口存在，最后拉起竞速 worker。理解此顺序有助于解释本地首次启动时为何能直接看到窗口数据、以及“为何改了迁移文件后旧库要 db-reset”。此为后端专题页细述的启动语义，本页仅定位其在本地流程中的位置。
+后端进程被拉起后，启动序列是固定的：跑完全部 SQL migrations（0001-0009：目录、FIFO lots、竞速窗口、tick 摄入、operator events 等）、播种内容、到期 lots 清理（expire_due_lots）、免费 RP 缓存对账（reconcile_free_rp_cache）、确保默认竞速窗口存在，最后拉起竞速 worker。理解此顺序有助于解释本地首次启动时为何能直接看到窗口数据、以及“为何改了迁移文件后旧库要 db-reset”。此为后端专题页细述的启动语义，本页仅定位其在本地流程中的位置。
 
 ```
 flowchart TD
@@ -236,13 +236,13 @@ flowchart TD
 ```
 
 ## 失败模式、边界与并发
-- 缺少可选工具（anchor/solana/shuttle/trunk 不存在）：纯逻辑测试仍然可用，这是刻意的分层设计——不要把“未装 trunk”误判为代码错误，前端起不来时先查工具链安装状态。
+- 缺少可选工具（anchor/solana/shuttle/trunk 不存在）：纯逻辑测试仍然可用，这是刻意的分层设计：不要把“未装 trunk”误判为代码错误，前端起不来时先查工具链安装状态。
 - 未复制 .env：make api 在无 .env 时 source 会失败或后续变量缺失；标准动作是先 cp .env.example .env（本页第一步）。
 - ON_CHAIN_ENABLED 误开：真实 program 未部署时打开会导致链上调用失败；保持 false 直至部署完成。生产环境则相反，APP_ENV=prod|staging 会强制 secret 与 ALLOWED_ORIGINS 齐全，缺一启动即失败。
 - 前端连错环境：AUCTIONING_API_BASE 默认指向生产 Shuttle URL，本地起前端前不改它会出现“本地后端无请求日志”的假象。
-- 数据库竞态：make api 若在 Postgres 未就绪时启动，迁移连接会失败——这正是 db-up 轮询 pg_isready 的目的。改动迁移后旧数据卷需 make db-reset。
+- 数据库竞态：make api 若在 Postgres 未就绪时启动，迁移连接会失败：这正是 db-up 轮询 pg_isready 的目的。改动迁移后旧数据卷需 make db-reset。
 - 密钥对误提交：keys/*.json 与 .env、Secrets.toml 均在 .gitignore；program-build 的拷贝只发生在构建时刻，program-sbf 结束后删除 target/deploy 内的副本。
-- 测试环境隔离：make test 用 env -u DATABASE_URL 运行；若本机 shell 导出了 DATABASE_URL，直接跑 cargo test 可能触发本应跳过的数据库测试——优先用 Makefile 入口。
+- 测试环境隔离：make test 用 env -u DATABASE_URL 运行；若本机 shell 导出了 DATABASE_URL，直接跑 cargo test 可能触发本应跳过的数据库测试：优先用 Makefile 入口。
 
 ## 性能与运维说明
 - make check 是 CI 同款门禁（fmt-check + clippy -D warnings + 三 crate 测试），应作为提交前固定动作；只想快速验证前端可编译时用 make wasm-check，比起 trunk serve 便宜得多。
@@ -270,8 +270,8 @@ make test-db                # 需要库验证时：集成 + 鉴权 + 冒烟测�
 命令顺序对应本文流程图：先环境、再数据库、再后端、再前端，最后门禁。若仅修改竞速引擎或账本逻辑，make check 即可覆盖，前端与数据库整条链都可省略。
 
 ## 相关链接
-- 项目文件地图（AUCTIONING.md） — 工作区构成与文件职责导览
-- 根 Makefile — make help / make check 目标定义
-- 根 Anchor.toml — program id 与 localnet provider 配置
-- 部署运行手册 — Shuttle/Vercel 部署、secrets 与发版清单（本页范围外）
-- README 快速开始 — 原始三条测试命令与环境文件说明
+- 项目文件地图（AUCTIONING.md） - 工作区构成与文件职责导览
+- 根 Makefile - make help / make check 目标定义
+- 根 Anchor.toml - program id 与 localnet provider 配置
+- 部署运行手册 - Shuttle/Vercel 部署、secrets 与发版清单（本页范围外）
+- README 快速开始 - 原始三条测试命令与环境文件说明
