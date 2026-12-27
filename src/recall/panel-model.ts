@@ -33,12 +33,7 @@ type PanelErrorClass = KnowledgeReason | "unclassified";
 type PanelItemStatus = "returned" | "injected" | "deduped";
 /** Why a candidate was left out of the panel. Closed. */
 type PanelExcludedReason =
-	| "below_floor"
-	| "cooldown"
-	| "budget"
-	| "dedupe"
-	| "filtered"
-	| "trimmed_budget";
+	"below_floor" | "cooldown" | "budget" | "dedupe" | "filtered" | "trimmed_budget";
 /** Why an expected source has no item. Closed. */
 type PanelMissingReason = "index_empty" | "no_match" | "not_generated" | "source_unavailable";
 type PanelSourceKind = "kb_doc" | "lesson" | "skill" | "substrate_brief";

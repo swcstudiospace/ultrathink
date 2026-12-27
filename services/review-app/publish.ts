@@ -272,6 +272,8 @@ export interface Publisher {
 		checkRunId?: number;
 		/** Head/base repo identity from the live PR; absent or true suppresses the fix action. */
 		fork?: boolean;
+		/** Throws once the caller may no longer write; run before each write after the check. */
+		requireLive?: () => void;
 	}): Promise<{ checkRunId: number; reviewId?: number }>;
 }
 
@@ -397,7 +399,7 @@ export function createPublisher(deps: PublisherDeps): Publisher {
 			});
 		},
 
-		async publishScored({ job, outcome, diff, checkRunId, fork }) {
+		async publishScored({ job, outcome, diff, checkRunId, fork, requireLive }) {
 			const token = await publisherToken(job);
 			const { result } = outcome;
 			const check = toCheckRunOutput(result, {
@@ -455,6 +457,7 @@ export function createPublisher(deps: PublisherDeps): Publisher {
 			let reviewId = existingReview?.id;
 			if (reviewId === undefined) {
 				const body = truncateText(`${SUMMARY_MARKER}\n${renderConfidenceSummary(result)}`);
+				requireLive?.();
 				try {
 					const created = await deps.github.createPullRequestReview(
 						job.repoFullName,
@@ -465,6 +468,7 @@ export function createPublisher(deps: PublisherDeps): Publisher {
 					reviewId = created.id;
 				} catch (error) {
 					if (!(error instanceof GitHubApiError && error.status === 422)) throw error;
+					requireLive?.();
 					const created = await deps.github.createPullRequestReview(
 						job.repoFullName,
 						job.prNumber,
@@ -476,6 +480,7 @@ export function createPublisher(deps: PublisherDeps): Publisher {
 			}
 
 			for (const action of actions) {
+				requireLive?.();
 				if (action.type === "resolve") {
 					if (action.reply !== undefined) {
 						await deps.github.replyToReviewThread(action.threadId, action.reply, token);
