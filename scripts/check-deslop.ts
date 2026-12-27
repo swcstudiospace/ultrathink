@@ -154,6 +154,21 @@ export function checkDeslop(files: DeslopFile[]): DeslopResult {
 	return violations.length === 0 ? { ok: true } : { ok: false, violations };
 }
 
+/** The named escapes of git's C-style path quoting; any other escaped character is itself. */
+const C_ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+
+/** Decodes a C-quoted git path. Octal escapes are UTF-8 bytes, so the bytes are joined before decoding. */
+function unquotePath(quoted: string): string {
+	const parts = quoted.slice(1, -1).match(/\\(?:[0-7]{3}|.)|[^\\]+/g) ?? [];
+	const bytes = parts.map((part) => {
+		if (!part.startsWith("\\")) return Buffer.from(part);
+		const code = part.slice(1);
+		if (code.length === 3) return Buffer.of(Number.parseInt(code, 8));
+		return Buffer.of(C_ESCAPES[code] ?? code.charCodeAt(0));
+	});
+	return Buffer.concat(bytes).toString("utf8");
+}
+
 /**
  * Parses `git diff -U0` output into added (new-file) line numbers per path.
  * Only `+` content lines count (never `+++` headers); hunk headers give the
@@ -164,9 +179,11 @@ export function parseAddedLines(diffText: string): Map<string, Set<number>> {
 	let path: string | undefined;
 	let line = 0;
 	for (const raw of diffText.split("\n")) {
-		const fileMatch = /^\+{3} b\/(.*)$/.exec(raw);
+		// git ends a name holding a space with a tab, and C-quotes one holding a quote, backslash, control character
+		// or, by default, non-ASCII bytes.
+		const fileMatch = /^\+{3} (?:b\/([^\t]*)\t?|("b\/.*"))$/.exec(raw);
 		if (fileMatch !== null) {
-			path = fileMatch[1];
+			path = fileMatch[1] ?? unquotePath(fileMatch[2] ?? '""').slice(2);
 			if (path !== undefined && !added.has(path)) added.set(path, new Set());
 			continue;
 		}

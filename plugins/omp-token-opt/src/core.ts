@@ -14,13 +14,7 @@ import {
 } from "./normalize.ts";
 import { estimateTokens } from "./estimate.ts";
 import { type Flags, readFlags } from "./flags.ts";
-import {
-	clearSkimArchive,
-	readSkimSpan,
-	rememberSkim,
-	skimArchiveSize,
-	skimSource,
-} from "./skim.ts";
+import { createSkimArchive, skimSource } from "./skim.ts";
 import { runGraphify } from "./graph.ts";
 import type {
 	Host,
@@ -60,6 +54,8 @@ export interface CoreDeps {
 	flags?: Flags;
 	/** True when the host already ships its own rtk rewrite for a call in `cwd`, so the core must not double-rewrite. Default: never. */
 	rtkExtensionPresent?: (cwd: string) => boolean;
+	/** True when the user (never a project checkout) installed the host's rtk extension, so an rtk-prefixed `bash` command may be its rewrite and goes to the host's own approval flow. Default: never. */
+	rtkExtensionInstalled?: () => boolean;
 	/** Path of the rtk executable, or null when there is none. Default: `rtk` on PATH. */
 	rtkBinary?: () => string | null;
 }
@@ -1381,17 +1377,27 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	host.setLabel?.("Token opt");
 	const flags = deps.flags ?? readFlags();
 	const rtkExtensionPresent = deps.rtkExtensionPresent ?? (() => false);
+	const rtkExtensionInstalled = deps.rtkExtensionInstalled ?? (() => false);
 	const rtkBinary = deps.rtkBinary ?? defaultRtkBinary;
 	const caps = host.capabilities;
 
 	async function rewriteWithRtk(
 		command: string,
 		cwd: string,
+		bashCommand: boolean,
 	): Promise<
 		{ command: string; requiresApproval: boolean } | { failed: true; dangerous?: boolean } | null
 	> {
 		// Already-rtk-prefixed calls fail closed (ask/block on the original), never pass through under an `rtk *` allow rule.
-		if (isRtkCommand(command)) return { failed: true, dangerous: true };
+		// Exception: with the user's rtk extension installed, one plain `rtk ...` bash command is what that extension produces, so the host's own approval flow decides it.
+		if (isRtkCommand(command)) {
+			const fromExtension =
+				bashCommand &&
+				command.startsWith("rtk ") &&
+				!hasShellBreakout(command) &&
+				rtkExtensionInstalled();
+			return { failed: true, dangerous: !fromExtension };
+		}
 		// Suppressed/missing rewrites are not dangerous: a host that cannot ask gets no reply and its own approval flow sees the original (never blocked merely because rtk is absent/broken).
 		if (rtkExtensionPresent(cwd)) return { failed: true };
 		const bin = rtkBinary();
@@ -1459,6 +1465,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	/** One `rtk gain` at a time; hook-driven calls are rate limited and a skipped one schedules a trailing read, /token-status forces a fresh read. */
 	const refreshRtkDelta = createTrailingRefresh(readRtkDelta, RTK_REFRESH_MIN_MS);
 	const seenResults = new Map<string, BoundedSet>();
+	const skimArchive = createSkimArchive();
 	let turnStartedAt: number | null = null;
 	let lastMessageEndAt: number | null = null;
 	let budget: BudgetState | null = null;
@@ -1476,7 +1483,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		prefixHash = null;
 		toolsHash = null;
 		seenResults.clear();
-		clearSkimArchive();
+		skimArchive.clear();
 		budget = openBudget();
 		try {
 			turnStartedAt = null;
@@ -1909,7 +1916,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						isError: true,
 					};
 				}
-				const text = readSkimSpan(path, start, end);
+				const text = skimArchive.read(path, start, end);
 				if (text === null) {
 					return {
 						content: [{ type: "text", text: "token-opt: path not in skim archive" }],
@@ -2009,7 +2016,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			? `\nbudget ${budget.handle.tier()} used ${budget.handle.used()} limit ${budget.limit}`
 			: "";
 		ctx.notify(
-			`${base}\nskim archive ${skimArchiveSize()}\n${graphStatusLine(cwd)}${budgetLine}`,
+			`${base}\nskim archive ${skimArchive.size()}\n${graphStatusLine(cwd)}${budgetLine}`,
 			"info",
 		);
 	}
@@ -2115,7 +2122,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// Fail closed for every host: a shell-like call with no usable command string asks on the original input. Dangerous: a cannot-ask host must block it rather than execute the unchecked non-string command (e.g. an argv array) directly.
 				if (typeof command !== "string")
 					return { input: { ...input }, requiresApproval: true, dangerous: true };
-				const rewritten = await rewriteWithRtk(command, callCwd(event));
+				const rewritten = await rewriteWithRtk(
+					command,
+					callCwd(event),
+					event.toolName === "bash" && field === "command",
+				);
 				if (!rewritten) return undefined;
 				// Dangerous failures (breakout/already-rtk) and every failure on a host that can ask: asks on the original. Suppressed/missing-rtk failures on a cannot-ask host: no reply, so the host's own approval flow sees the original instead of blocking every shell call.
 				if ("failed" in rewritten)
@@ -2217,6 +2228,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				}
 				seen.add(hash);
 			}
+			// read_span already normalized, capped and booked its text; shrinking it again would lose what it recovers.
+			if (toolName === "read_span") return undefined;
 			if (event.toolName === "bash" && isRtkCommand(String(event.input?.command ?? ""))) {
 				// rtk already rewrote the command, so no shrink here; normalize-on still strips escapes from its
 				// output. A CRLF/TAB-only difference is left verbatim, as on the main path below.
@@ -2251,7 +2264,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// skimmed result, then shrink to cap so estimates match the emitted text.
 				const skimmedRaw = skimSource(joined, event.input.path);
 				if (skimmedRaw.length < joined.length) {
-					rememberSkim(event.input.path, joined);
+					skimArchive.remember(event.input.path, joined);
 					const skimChecked = flags.normalizeOutput
 						? normalizeCheckedBounded(skimmedRaw, capNow())
 						: null;
@@ -2286,7 +2299,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						})
 					: null;
 			const elided = elision !== null && elision.count > 0;
-			if (elided) rememberSkim(blobKey.value, normalizedText);
+			if (elided) skimArchive.remember(blobKey.value, normalizedText);
 			const text = elision ? elision.text : normalizedText;
 			const cap = capNow();
 			const shrunk = shrinkToolText(text, cap);

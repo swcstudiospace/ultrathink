@@ -16,6 +16,8 @@ concurrency:
 jobs:
   bazel:
     name: Build and test with Bazel
+    # Like every workflow here, fork PRs do not run: the tests execute PR code
+    # with network access. Their changes get Bazel CI on the push to main.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 45
