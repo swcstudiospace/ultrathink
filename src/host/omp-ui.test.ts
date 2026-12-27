@@ -980,6 +980,28 @@ describe("substrate segment", () => {
 		expect(parsed?.updatedAt).toBe("10:42:00");
 	});
 
+	test("a v1 payload from an older extension still shows coverage and planes down", () => {
+		const older = {
+			v: 1,
+			state: "ok",
+			usage: "IN_USE",
+			coverage: { observed: 6, known: 10 },
+			planesDown: 2,
+			updatedAt: "12:00",
+			reason: null,
+		};
+		expect(parseSubstrateStatus(older)).toEqual({
+			state: "ok",
+			usage: "IN_USE",
+			coverage: { observed: 6, known: 10 },
+			planes: null,
+			planesDown: 2,
+			updatedAt: "12:00",
+			reason: null,
+		});
+		expect(parseSubstrateStatus({ ...older, planesDown: "2" })).toBeUndefined();
+	});
+
 	test("ok IN_USE shows usage, coverage and planes", () => {
 		const line = render(ok);
 		expect(line).toContain("substrate IN_USE");
