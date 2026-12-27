@@ -52,6 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Long failed tool output without path separators no longer freezes the host.
 - A partly failed `sync --all` is reported stale, not fresh.
 - The KB ping receiver refuses oversized request bodies before buffering them.
+- The planner no longer deletes sentences such as "because two ..." or "standalone branch" as spelled-out selector picks.
+- A planner graph whose strings contain ``` now parses instead of falling back to the boilerplate graph.
+- A selector reply wrapped in a code fence is accepted, so the node keeps its branches.
+- A graph longer than `think.maxNodes` keeps the reply's own synthesis node instead of relabelling another one.
 - The knowledge-base index no longer stays stuck behind a lock left by a killed build. `<index>.lock` now records the builder's pid and start time, and a lock whose builder is gone is replaced; builds from before this change are still honoured while they run, for up to six hours. Before this, `kb-daemon` logged `skip-locked` every cycle and never rebuilt.
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
 - `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.
