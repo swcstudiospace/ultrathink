@@ -542,7 +542,6 @@ interface DefaultDaemonBuildOptions {
 	dbPath?: string;
 	env?: Record<string, string | undefined>;
 	now?: () => Date;
-	pid?: number;
 }
 
 /**
@@ -561,7 +560,6 @@ export async function defaultDaemonBuild(
 		dbPath,
 		embed,
 		now: opts.now,
-		pid: opts.pid,
 	});
 	return {
 		buildSha: result.state.buildSha,

@@ -256,6 +256,7 @@ async function dispatchWorkerJob<T>(input: {
 	socketPath: string;
 	request: WorkerRequest;
 	timeoutMs?: number;
+	signal?: AbortSignal;
 }): Promise<T> {
 	const timeoutMs = input.timeoutMs ?? 900_000;
 	const { promise, resolve, reject } = Promise.withResolvers<T>();
@@ -265,6 +266,13 @@ async function dispatchWorkerJob<T>(input: {
 		socket.destroy();
 		reject(new WorkerProtocolError("worker dispatch timed out"));
 	}, timeoutMs);
+	const abort = (): void => {
+		clearTimeout(timer);
+		socket.destroy();
+		reject(new WorkerProtocolError("worker dispatch aborted"));
+	};
+	input.signal?.addEventListener("abort", abort, { once: true });
+	if (input.signal?.aborted) abort();
 	socket.on("connect", () => {
 		socket.write(encodeMessage(input.request));
 	});
@@ -305,6 +313,7 @@ export async function dispatchReviewJob(input: {
 	socketPath: string;
 	request: WorkerReviewRequest;
 	timeoutMs?: number;
+	signal?: AbortSignal;
 }): Promise<ReviewPipelineOutcome> {
 	return dispatchWorkerJob<ReviewPipelineOutcome>(input);
 }
@@ -314,6 +323,7 @@ export async function dispatchFixJob(input: {
 	socketPath: string;
 	request: WorkerFixRequest;
 	timeoutMs?: number;
+	signal?: AbortSignal;
 }): Promise<FixPipelineOutcome> {
 	return dispatchWorkerJob<FixPipelineOutcome>(input);
 }

@@ -58,12 +58,7 @@ export const INCUMBENT_PROVENANCE = "incumbent";
 
 /** Disposition lifecycle: open -> addressed / superseded / disputed / waived / false-positive. */
 export type FindingDispositionStatus =
-	| "open"
-	| "addressed"
-	| "superseded"
-	| "disputed"
-	| "waived"
-	| "false-positive";
+	"open" | "addressed" | "superseded" | "disputed" | "waived" | "false-positive";
 
 export interface FindingDisposition {
 	status: FindingDispositionStatus;
@@ -1146,6 +1141,8 @@ export function applyDispositionMarkers(
 		allowedAuthors: readonly string[];
 		/** Body substring marking the bot's own verdict comments, which are skipped entirely. */
 		verdictMarker?: string;
+		/** Why a waiver or false-positive in this comment must not count, when it must not. */
+		blocked?: (commentId: number) => string | undefined;
 	},
 ): { applied: Finding[]; ignored: IgnoredMarker[] } {
 	const applied: Finding[] = [];
@@ -1200,6 +1197,12 @@ export function applyDispositionMarkers(
 					commentId: comment.id,
 					author: comment.author,
 				});
+				continue;
+			}
+			// A dispute leaves the finding open, so only closures can be refused.
+			const blocked = status === "disputed" ? undefined : input.blocked?.(comment.id);
+			if (blocked) {
+				ignored.push({ findingId, reason: blocked, commentId: comment.id, author: comment.author });
 				continue;
 			}
 			if ((status === "waived" || status === "false-positive") && reason.length === 0) {

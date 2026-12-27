@@ -272,7 +272,6 @@ describe("daemon failed run preserves last-known-good", () => {
 					embed: fakeEmbed("mini-1"),
 					gitHead: SHA,
 					now: clock.now,
-					pid: 4242,
 				});
 				return {
 					buildSha: result.state.buildSha,
@@ -306,7 +305,6 @@ describe("daemon failed run preserves last-known-good", () => {
 					},
 					gitHead: SHA,
 					now: clock.now,
-					pid: 4242,
 				});
 				return {
 					buildSha: result.state.buildSha,
@@ -370,7 +368,6 @@ describe("daemon status", () => {
 					embed: fakeEmbed("mini-1"),
 					gitHead: SHA,
 					now: clock.now,
-					pid: 4242,
 				});
 				return {
 					buildSha: result.state.buildSha,

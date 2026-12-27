@@ -3095,7 +3095,6 @@ export async function bootstrapGenerations(
 				pinnedGitlinkPaths: bootstrapPin.gitlinks,
 				pinnedHeadSymlinkPaths: bootstrapPin.symlinks,
 				now,
-				pid,
 			});
 		} catch (error) {
 			cleanScratch();
@@ -3283,7 +3282,6 @@ async function publishFullBuild(
 			pinnedGitlinkPaths: headPin.gitlinks,
 			pinnedHeadSymlinkPaths: headPin.symlinks,
 			now,
-			pid,
 		});
 	} catch (error) {
 		cleanEscalated();

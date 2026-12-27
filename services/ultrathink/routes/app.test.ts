@@ -760,6 +760,7 @@ describe("end to end with the real planner", () => {
 			label: "plan:claude-haiku-5-5",
 			ready: () => ({ ok: true }),
 			complete: async (system, user, _signal, hooks) => {
+				hooks?.beforeSend?.();
 				seen.push(system);
 				hooks?.onUsage?.({ promptTokens: 100, completionTokens: 50 });
 				return answerFor(system, user);

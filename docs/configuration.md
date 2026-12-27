@@ -42,14 +42,14 @@ How the merge works (`src/config.ts`):
 - A value with the wrong type or outside its allowed range is ignored, and the value from the earlier file (or the default) stays.
 - Some string keys only accept a non-empty value, so an empty string in a later file does not clear a value an earlier file set: `notion.dataSourceUrl`, `linear.team`, `grok.baseUrl`, `grok.model`, `grok.bin`, `claude.bin`, `decisions.model`, `hindsight.url`, `hindsight.bank`, `ragflow.url`, and the URL key `substrate.url`. To stop row creation, use `/ultrathink-track off` (see [Turning tracking off](tracking.md#turning-tracking-off)). To turn the Agent Substrate brief off, set `SUBSTRATE_DISABLED=1`.
 - The URL key `substrate.url` must be an `http://` or `https://` URL. Trailing slashes are removed.
-- The project file cannot set `claude.bin`, `claude.auth`, `claude.fallbackToGrok`, `claude.settingSources`, `grok.bin`, `grok.home`, `grok.baseUrl`, `substrate.url`, `muse.bin`, `notion.dataSourceUrl` or `linear.team`. Together they choose which program runs, which credential the `claude` child uses, whether a failed Claude call sends your prompt text to xAI, where your Grok login is read from, which URLs receive your prompts, your Grok token and your Agent Substrate token, and where your tracker writes go. A cloned repository must not choose these, so only the two user files set them and a project value is ignored. `grok.baseUrl` must be an `http://` or `https://` URL.
+- The project file cannot set `claude.bin`, `claude.auth`, `claude.fallbackToGrok`, `claude.settingSources`, `grok.bin`, `grok.home`, `grok.baseUrl`, `substrate.url`, `muse.bin`, `notion.dataSourceUrl`, `linear.team` or any `plane` key. Together they choose which program runs, which credential the `claude` child uses, whether a failed Claude call sends your prompt text to xAI, where your Grok login is read from, which URLs receive your prompts, your Grok token and your Agent Substrate token, and where your tracker writes go. A cloned repository must not choose these, so only the two user files set them and a project value is ignored. `grok.baseUrl` must be an `http://` or `https://` URL.
 - The project file may set `models.hosts.<host>.model` only. Its `models.hosts.<host>.provider` and `models.providerDefaults` are ignored, so a cloned repository cannot choose the provider a host plans with or the provider defaults.
 - Millisecond budgets are capped at 2147483647 ms, the timer maximum. A larger value is set to the cap, not rejected, and `0` still means no timer. The capped keys are `claude.callTimeoutMs`, `claude.budgetMs`, `grok.callTimeoutMs`, `muse.callTimeoutMs` and `track.budgetMs`.
 - `pstack` is user-only. The merge ignores a project file's whole `pstack` section, so `pstack.enabled: true` there does not turn the Cursor bridge on. The Cursor hook never reads the project file. See [`pstack`](#pstack-cursor-bridge).
 - The project file can only make Jev decisions more restrictive: there, `decisions.zdr` can only turn zero data retention on (a `false` is ignored), and `decisions.points` can only drop points (it is intersected with the list from the earlier files, or the default). `decisions.enabled` is ignored in every file: Jev is always on, and only `ULTRATHINK_DECISIONS=0` turns it off. The gating thresholds (`shipVetoAtOrBelow`, `shipApproveAt`, `groundedAt`, `blockingAt`, `teachableAutoAt` and `skillworthyAt`) can only move toward stricter there: a looser project value is ignored. The other `decisions` keys (`model`, `timeoutMs`, `planSkipBelow` and `teachableBelow`) merge as usual, and the two user files merge every key as usual. See [`decisions`](#decisions-jev-decisions-openrouter-decisions-api).
 - The project file can only tighten Hindsight, RAGFlow and Teachable Moments. For `hindsight`, only `enabled: false` counts; `url`, `bank` and the timeouts are ignored, so a repository cannot point memory traffic at its own host. For `ragflow`, only `enabled: false` and `ground: false` count; `url`, `datasetIds` and the other keys are ignored. For `teach`, `enabled`, `recall` and `autoPromote` can only turn off, and `capture` can only go down (`auto` to `observe` to `explicit`); the other `teach` keys are ignored. The two user files merge every key as usual. See [`hindsight`](#hindsight-memory-server), [`ragflow`](#ragflow-document-search) and [`teach`](#teach-teachable-moments).
 - The project file cannot set `state.retentionDays`: the whole `state` section is ignored there, because a repository must not be able to delete your session history. See [`state`](#state-session-retention).
-- The project file can only tighten `ship` (disable `enabled`, `autoMerge` or `deleteBranch`; raise `minScore`), `track` (disable) and `hitl` (enable HITL; turn the knowledge base off). `ship.greptileOrganization` is filled from it only where no earlier file sets it. `notion.dataSourceUrl` and `linear.team` are read from your own files only. The other `ship`, `think` and `hitl` keys are ignored there. Timers (`claude.callTimeoutMs`, `claude.budgetMs`, `grok.callTimeoutMs`, `muse.callTimeoutMs`) can only be shortened; a `0` keeps your value.
+- The project file can only tighten `ship` (disable `enabled`, `autoMerge` or `deleteBranch`; raise `minScore`), `track` (disable) and `hitl` (enable HITL; turn the knowledge base off). `ship.greptileOrganization` is filled from it only where no earlier file sets it. `notion.dataSourceUrl`, `linear.team` and `plane` are read from your own files only. The other `ship`, `think` and `hitl` keys are ignored there. Timers (`claude.callTimeoutMs`, `claude.budgetMs`, `grok.callTimeoutMs`, `muse.callTimeoutMs`) can only be shortened; a `0` keeps your value.
 
 `bin/ultrathink status`, run from the project directory, prints the merged result for the parts most people change. See [Commands](commands.md#binultrathink) for its output.
 
@@ -250,6 +250,20 @@ Example: on Omp, always plan with a model from one provider. The session's own m
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `team` | string | `""` | The Linear team that issues and sub-issues are created in. `""` means Linear tracking is not configured and Linear is never contacted. See [Set up Linear](how-to/set-up-linear.md). |
+
+### `plane`: Plane issues and boards
+
+User files only. See [Set up Plane](how-to/set-up-plane.md).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `workspace` | string | `""` | The Plane workspace slug. `""` means Plane is not configured and never contacted. |
+| `baseUrl` | string | `"https://api.plane.so"` | Origin of the Plane API, which receives your API key. Set it for a self-hosted instance. `https`, or `http` for localhost and a tailnet. |
+| `appUrl` | string | `""` | Origin of the web app, for links. `""` uses `https://app.plane.so` for Plane Cloud and `baseUrl` otherwise. |
+| `projects` | object | `{}` | `owner/repo` to a project identifier, a project id or another `owner/repo`. A repository without an entry gets its own project. |
+| `inboxProject` | string | `"ultrathink inbox"` | Name of the project for work outside a repository. |
+| `requestsPerMinute` | integer, 1 to 6000 | `55` | Requests a minute this machine allows itself per key. Plane Cloud allows 60. |
+| `timeoutMs` | integer, 1000 to 120000 | `20000` | Timeout of one request. |
 
 ### `track`: row creation by the planner
 

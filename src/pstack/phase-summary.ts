@@ -60,12 +60,7 @@ interface PhaseDispatchUnitView {
 export type PhaseSummaryUiState = "default" | "loading" | "error.blocked" | "empty" | "success";
 export type FleetFallbackUiState = "default" | "loading" | "error.network" | "empty" | "success";
 export type PhaseBlockedUiState =
-	| "default"
-	| "loading"
-	| "error.blocked"
-	| "error.missing-playbook"
-	| "empty"
-	| "success";
+	"default" | "loading" | "error.blocked" | "error.missing-playbook" | "empty" | "success";
 export type DispatchGateUiState = "default" | "loading" | "error.network" | "empty" | "success";
 
 /** Default one-line cap; mirrors the roster cap family in subagents.ts. */

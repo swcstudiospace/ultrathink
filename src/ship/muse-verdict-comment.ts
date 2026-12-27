@@ -95,7 +95,7 @@ function stripDispositionMarkerLines(text: string): string {
  */
 function safeVerdictText(text: string): string {
 	return stripDispositionMarkerLines(text)
-		.replace(/<!--|--!?>|muse-findings-ledger|muse-disposition:/g, "_")
+		.replace(/<!--|--!?>|muse-findings-ledger|muse-disposition:|review-continuum:/g, "_")
 		.replace(/\s+/g, " ")
 		.trim();
 }
@@ -368,6 +368,8 @@ export function buildVerdictComment(input: {
 	 * produced under a different reviewer than the verdict names.
 	 */
 	configDrift?: string;
+	/** The review continuum: its visible trace and hidden log, already rendered. */
+	continuum?: readonly string[];
 	/**
 	 * The driver checkout's own HEAD, read by the driver itself. Rendered
 	 * on every verdict that carries it, so the reviewer that graded the PR
@@ -499,12 +501,22 @@ export function buildVerdictComment(input: {
 		}
 	}
 	if (input.stopNote) lines.push("", `**Fix loop:** ${safeVerdictText(input.stopNote)}`);
+	const logAt = lines.length;
 	lines.push(
 		"",
 		`**Outcome:** ${outcomeLine(input.outcome)}`,
 		"",
 		"<sub>One living comment, updated in place after every review by Muse Code Review. The gating artifact is the `Ultrathink Muse Review` check run.</sub>",
 	);
+	// Only the driver's own block may carry the continuum marker: the next run restores
+	// its state from it. Every other line, PR-influenced text included, is neutralised
+	// here in one place before the block goes in.
+	for (const [index, line] of lines.entries()) {
+		lines[index] = line.replaceAll("review-continuum:", "review-continuum_");
+	}
+	if (input.continuum && input.continuum.length > 0) {
+		lines.splice(logAt, 0, "", ...input.continuum);
+	}
 	if (ledger) lines.push("", ledgerCommentBlock(ledger));
 	return lines.join("\n");
 }
