@@ -46,7 +46,12 @@ import { readFileSync } from "node:fs";
 import { createAppJwt, createTokenBroker, type TokenBroker } from "./app-auth.ts";
 import type { ReviewAppConfig } from "./config.ts";
 import { GitHubApiError, type GitHubClient } from "./github-client.ts";
-import type { ReviewStore, StoredDelivery, WorkOrderEmission } from "./store.ts";
+import {
+	ESCALATION_DELIVERY_PREFIX,
+	type ReviewStore,
+	type StoredDelivery,
+	type WorkOrderEmission,
+} from "./store.ts";
 
 /** The verdict check's name - the contract twin of MUSE_CHECK_NAME in `src/ship/muse-check.ts`. */
 export const MUSE_VERDICT_CHECK_NAME = "Ultrathink Muse Review";
@@ -77,7 +82,13 @@ const FAILED_GIVE_UP_MS = 24 * 60 * 60 * 1000;
 const SUBSTRATE_TIMEOUT_MS = 15_000;
 const API_BASE_URL = "https://api.github.com";
 
-export type WorkOrderTriggerKind = "converge_stop" | "cycling" | "workflow_files" | "summons";
+export type WorkOrderTriggerKind =
+	| "converge_stop"
+	| "cycling"
+	| "workflow_files"
+	| "summons"
+	| "silent_round"
+	| "non_converge";
 
 /** The §7.3 work order, as marked by the driver or built from a summons. */
 export interface WorkOrder {
@@ -90,7 +101,14 @@ export interface WorkOrder {
 	requester: string;
 }
 
-const TRIGGER_KINDS: readonly string[] = ["converge_stop", "cycling", "workflow_files", "summons"];
+const TRIGGER_KINDS: readonly string[] = [
+	"converge_stop",
+	"cycling",
+	"workflow_files",
+	"summons",
+	"silent_round",
+	"non_converge",
+];
 
 /**
  * Parses the first well-formed marker out of a text (check output, comment,
@@ -346,9 +364,26 @@ export interface WorkOrderServiceDeps {
 	log?: (message: string) => void;
 }
 
-export function createWorkOrderService(deps: WorkOrderServiceDeps): {
+export interface WorkOrderService {
 	runOnce(limit?: number): Promise<WorkOrderSummary>;
-} {
+	/**
+	 * Emits one host-detected escalation through the same ledger as driver marks
+	 * and returns its record. Idempotent per dedupe key; calling again retries a
+	 * failed emission once its backoff is due.
+	 */
+	escalate(input: {
+		order: WorkOrder;
+		dedupeKey: string;
+		repoId: number;
+	}): Promise<WorkOrderEmission | null>;
+	/** A Muse Bot token for one repo, or undefined when the Bot is not configured or installed there. */
+	botToken(
+		repo: { id: number; fullName: string },
+		role: "escalationReceipt",
+	): Promise<string | undefined>;
+}
+
+export function createWorkOrderService(deps: WorkOrderServiceDeps): WorkOrderService {
 	const now = deps.now ?? Date.now;
 	const fetchImpl = deps.fetch ?? fetch;
 	const log = deps.log ?? (() => undefined);
@@ -758,6 +793,28 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 	}
 
 	return {
+		async escalate({ order, dedupeKey, repoId }) {
+			const summary: WorkOrderSummary = {
+				scanned: 0,
+				candidates: 1,
+				emitted: 0,
+				duplicates: 0,
+				refused: 0,
+				failed: 0,
+			};
+			await processCandidate(
+				{ order, dedupeKey, repoId },
+				`${ESCALATION_DELIVERY_PREFIX}${dedupeKey}`,
+				summary,
+			);
+			return deps.store.getWorkOrderEmission(dedupeKey);
+		},
+		async botToken(repo, role) {
+			const broker = resolveBotBroker();
+			const installationId = await botInstallationId(repo.fullName);
+			if (!broker || installationId === undefined) return undefined;
+			return (await broker.mint({ installationId, repositoryId: repo.id, role })).token;
+		},
 		async runOnce(limit = 25): Promise<WorkOrderSummary> {
 			const summary: WorkOrderSummary = {
 				scanned: 0,

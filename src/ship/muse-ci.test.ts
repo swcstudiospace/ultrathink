@@ -766,6 +766,32 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 		expect(order?.task).toContain("3/5");
 	});
 
+	const authFailed = (headSha: string) =>
+		result({
+			status: "failed",
+			score: null,
+			error: "leg muse: 401 Bearer abcdefgh123456",
+			headSha,
+		});
+
+	test("a failed first review marks a silent_round order with redacted leg errors", async () => {
+		const h = escalationHarness({ reviews: [authFailed], run: cleanTreeRun() });
+		await runMuseCiReview({ ...base, ...h });
+		const order = parseWorkOrderMarker(h.checks[0]?.workOrderText ?? "");
+		expect(order?.trigger.kind).toBe("silent_round");
+		expect(order?.trigger.evidence?.requires).toEqual(["frontier-reasoning"]);
+		expect(order?.trigger.evidence?.errors).toContain("leg muse: 401");
+		expect(h.checks[0]?.workOrderText).not.toContain("abcdefgh123456");
+	});
+
+	test("a failed later round marks a silent_round order", async () => {
+		const { run } = fixRun(FIX_TOUCHES_F3, 1);
+		const h = escalationHarness({ reviews: [failing, authFailed], run });
+		await runMuseCiReview({ ...base, ...h });
+		const order = parseWorkOrderMarker(h.checks.at(-1)?.workOrderText ?? "");
+		expect(order?.trigger.kind).toBe("silent_round");
+	});
+
 	test("a workflow-file PR skips the fix loop and marks a workflow_files order", async () => {
 		let reviewsSeen = 0;
 		const h = escalationHarness({

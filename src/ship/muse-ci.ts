@@ -72,7 +72,7 @@ import {
 	type ChangedRanges,
 	changedRangesFromDiff,
 } from "./finding-evidence.ts";
-import { hasSecretShape } from "../redact.ts";
+import { hasSecretShape, redactSecrets } from "../redact.ts";
 import { SAFE_DIFF_FLAGS, withSafeDiffFlags } from "./git-safe-diff.ts";
 import { createGithub, failedCheckNames, type Github } from "./github.ts";
 import {
@@ -141,6 +141,7 @@ import {
 	detectCycling,
 	workflowFilesIn,
 	type WorkOrder,
+	ESCALATION_REQUIRES,
 } from "./muse-work-order.ts";
 import {
 	buildVerdictComment,
@@ -2019,7 +2020,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	};
 
 	if (initial.status === "completed" && reviewPasses(config, initial)) return finish(initial);
-	if (initial.status !== "completed") return finish(initial);
+	// A round with no verdict is silent: marked here, and again by the host if this never posts.
+	const silentEvidence = (round: ReviewResult) => ({
+		requires: [...ESCALATION_REQUIRES],
+		...(round.error ? { errors: redactSecrets(round.error).slice(0, 1000) } : {}),
+	});
+	if (initial.status !== "completed") {
+		markEscalation({
+			kind: "silent_round",
+			reason: "The first review round failed without a verdict.",
+			rounds: [initial],
+			evidence: silentEvidence(initial),
+		});
+		return finish(initial);
+	}
 	const held = advisory((session) => session.wave());
 	if (held?.assignee) {
 		stopNote = `${assigneeName(held.assignee)} holds this PR (${held.id}): the CI fixer stands down while the wave is open.`;
@@ -3475,13 +3489,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			...(transientStop || unreviewed
 				? {}
 				: { wave: stall?.trigger ?? (cycling ? "recurrence" : "fixer_stopped") }),
-			kind: cycling ? "cycling" : "converge_stop",
+			kind: unreviewed ? "silent_round" : cycling ? "cycling" : "converge_stop",
 			reason: stall ? `${stall.reason} ${stopNote}` : stopNote,
 			rounds: loop.rounds,
 			evidence: {
 				rounds: loop.rounds.length,
 				final_score: lastRound.score ?? null,
 				...(cycling ? { cycling_finding: cycling.finding, recurrences: cycling.recurrences } : {}),
+				...(unreviewed ? silentEvidence(lastRound) : {}),
 			},
 		});
 	}

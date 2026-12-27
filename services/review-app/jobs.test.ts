@@ -70,6 +70,9 @@ function fixture() {
 		async listPullRequestFiles() {
 			return state.files;
 		},
+		async listPullRequestCommits() {
+			return [];
+		},
 		async listInstallationRepositories() {
 			return state.installationRepos;
 		},
