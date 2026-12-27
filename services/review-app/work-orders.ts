@@ -83,12 +83,7 @@ const SUBSTRATE_TIMEOUT_MS = 15_000;
 const API_BASE_URL = "https://api.github.com";
 
 export type WorkOrderTriggerKind =
-	| "converge_stop"
-	| "cycling"
-	| "workflow_files"
-	| "summons"
-	| "silent_round"
-	| "non_converge";
+	"converge_stop" | "cycling" | "workflow_files" | "summons" | "silent_round" | "non_converge";
 
 /** The §7.3 work order, as marked by the driver or built from a summons. */
 export interface WorkOrder {
