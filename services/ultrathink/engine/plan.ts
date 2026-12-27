@@ -38,12 +38,7 @@ export interface PlanUsage {
 }
 
 export type PlanErrorCode =
-	| "auth"
-	| "rate_limited"
-	| "upstream"
-	| "timeout"
-	| "aborted"
-	| "upstream_unavailable";
+	"auth" | "rate_limited" | "upstream" | "timeout" | "aborted" | "upstream_unavailable";
 
 export class PlanCompleterError extends Error {
 	readonly code: PlanErrorCode;

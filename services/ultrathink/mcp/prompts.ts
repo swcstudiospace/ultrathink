@@ -35,8 +35,7 @@ interface PromptMessage {
 }
 
 export type PromptRender =
-	| { ok: true; description: string; messages: PromptMessage[] }
-	| { ok: false; message: string };
+	{ ok: true; description: string; messages: PromptMessage[] } | { ok: false; message: string };
 
 export interface PromptOptions {
 	/** True when the server plans with its own model. Default false: the chat model answers each planning prompt. */

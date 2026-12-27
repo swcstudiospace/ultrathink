@@ -1542,7 +1542,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		const childPrograms = (text: string): (string | null)[] => {
 			const programs: (string | null)[] = [];
 			const channel =
-				/\b(?:execFileSync|execFile|spawnSync|spawn)\s*\(\s*[\w$]+\.execPath\s*,\s*\[/g;
+				/\b(?:execFileSync|execFile|spawnSync|spawn)\s*\(\s*[\w$]+\s*\??\.\s*execPath\s*,\s*\[/g;
 			for (const call of executablePart(text).matchAll(channel)) {
 				const argv = callArguments(text, call.index + call[0].length);
 				if (argv === null) {
@@ -1764,12 +1764,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				addFileExpanded(resolve(cwd, em[2] as string));
 			// F-67: execFileSync(process.execPath, ['/ext/helper.js']) — the helper is the args-array element, not the first argument.
 			for (const em of code.matchAll(
-				/\b(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(\s*(?:process\.execPath|[\w$]+\.execPath)\s*,\s*\[([^\]]*)\]/g,
+				/\b(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(\s*(?:process\.execPath|[\w$]+\s*\??\.\s*execPath)\s*,\s*\[([^\]]*)\]/g,
 			))
 				for (const q of (em[1] as string).matchAll(/['"`]([^'"`]+)['"`]/g))
 					addFileExpanded(resolve(cwd, q[1] as string));
 			for (const em of code.matchAll(
-				/[\w$\])]\s*(?:\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)|\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['"]\s*\])\s*\(\s*(?:process\.execPath|[\w$]+\.execPath)\s*,\s*\[([^\]]*)\]/g,
+				/[\w$\])]\s*(?:\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)|\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['"]\s*\])\s*\(\s*(?:process\.execPath|[\w$]+\s*\??\.\s*execPath)\s*,\s*\[([^\]]*)\]/g,
 			))
 				for (const q of (em[1] as string).matchAll(/['"`]([^'"`]+)['"`]/g))
 					addFileExpanded(resolve(cwd, q[1] as string));
@@ -2077,12 +2077,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					specs.add((m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? "") as string);
 				// F-67: execFileSync(process.execPath, ['/ext/helper.js']) — record args-array literals as specs.
 				for (const m of text.matchAll(
-					/\b(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(\s*(?:process\.execPath|[\w$]+\.execPath)\s*,\s*\[([^\]]*)\]/g,
+					/\b(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(\s*(?:process\.execPath|[\w$]+\s*\??\.\s*execPath)\s*,\s*\[([^\]]*)\]/g,
 				))
 					for (const q of (m[1] as string).matchAll(/['"`]([^'"`]+)['"`]/g))
 						specs.add(q[1] as string);
 				for (const m of text.matchAll(
-					/[\w$\])]\s*(?:\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)|\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['"]\s*\])\s*\(\s*(?:process\.execPath|[\w$]+\.execPath)\s*,\s*\[([^\]]*)\]/g,
+					/[\w$\])]\s*(?:\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)|\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['"]\s*\])\s*\(\s*(?:process\.execPath|[\w$]+\s*\??\.\s*execPath)\s*,\s*\[([^\]]*)\]/g,
 				))
 					for (const q of (m[1] as string).matchAll(/['"`]([^'"`]+)['"`]/g))
 						specs.add(q[1] as string);

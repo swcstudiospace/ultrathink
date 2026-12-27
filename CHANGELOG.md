@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Review scores that never reached 5/5: the reviewer is now told what earlier reviews noted. A repeat of a note a maintainer closed no longer counts again, a minor note fixed away from its cited line can be closed by quoting the line added to that file (never for majors, blockers, security findings or scanner hits), and a large findings ledger is stored compressed so the verdict comment can still be written. It takes effect once the pinned reviewer includes it.
 
 ### Added
+	
+- Plane (plane.so) issue tracking through ultrathink's own MCP server, `bin/ultrathink-plane`: one project per git repository, issues and sub-issues addressed by stable keys, moves between board columns by state group, a board view, and whole-plan and GSD milestone syncs that can be repeated or resumed without creating anything twice. It uses only an API key (`ultrathink-mcp auth set-key plane --stdin`) and `plane.workspace` in your own config, shares one request budget between all processes on the machine, and is registered in hosts with `scripts/mcp-register.ts --providers plane`. See `docs/how-to/set-up-plane.md`.
+
+- Review continuum and waves: each pull request's review is traced node by node in the verdict comment, and when another CI fix round is not a meaningful attempt the PR is waved to an AI surface (Muse, then Duet, then the owner), which picks up the branch with `bin/ultrathink-wave` ([ADR-0028](docs/adr/0028-review-continuum-and-waves.md)). The score and the gate thresholds are unchanged, but a waiver or false-positive posted while a surface holds the PR is ignored. A finding that survives three fixes now stops the CI fix loop instead of being retried; set `ULTRATHINK_WAVE_SURFACES=off` to keep the previous behaviour.
 - The CI reviewer can be given the codebase wiki pages covering a pull request's files (`ULTRATHINK_WIKI_CONTEXT`), read from the `openwiki` branch and fenced as untrusted data. It takes effect once the pinned reviewer includes it.
 - OpenWiki in GitHub Actions: every push to `main` rewrites the codebase wiki pages whose source files changed and publishes them on the `openwiki` branch, using the pinned Muse CLI. A run writes at most 30 pages (recently changed code first); `workflow_dispatch` takes a higher `max_pages`. See `docs/openwiki.md`.
 - GoT x ToT seamlessness hardening: a selector reply that stays unusable through retries falls back to the highest-priority surviving lens (evidence > robust > complete > direct > contrarian) instead of degrading the node, with branches and fallback pick recorded for audit; the graph call retries once on content failure (provider-down still fails fast to the fallback graph); `claude.concurrency` defaults to the branch fan-out (5) so a tree never queues behind itself; the Ember review transport retries twice inside one call, distinguishing retryable transport failures from deterministic diff/parse errors. Refs SPE-44754.
@@ -40,9 +44,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The knowledge-base index no longer stays stuck behind a lock left by a killed build. `<index>.lock` now records the builder's pid and start time, and a lock whose builder is gone is replaced; builds from before this change are still honoured while they run, for up to six hours. Before this, `kb-daemon` logged `skip-locked` every cycle and never rebuilt.
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
 - `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.
 - The Muse Review workflow runs a pinned reviewer commit rather than the default branch's driver.
+- GitHub App dispatch failures are logged with the HTTP status, and `docs/github-app-install.md` lists the Actions permission and the `check_run` and `issue_comment` events the app needs.
+- The OpenCode plugin's local mode no longer hangs when the MCP server exits or stays silent: pending calls fail with the exit code or a timeout, and the next call starts a new server.
+- The Prime Agent bridge no longer loses a plan whose text contains U+2028, U+2029 or U+0085.
+- The Hermes and Prime Agent bridges apply the engine's `ULTRATHINK_STATE_DIR` rules (absolute, inside your home directory, outside `.planning`), so their commands and nudges use the directory the engine uses.
+
+### Security
+
+- A repository can no longer run code inside ultrathink through a `bunfig.toml` `preload` or a `BUN_OPTIONS` preload in its `.env`: `bin/run-bun`, which starts every hook and CLI, and the Windows connector launch ignore both files, on Bun 1.2.x too.
+- The GitHub App host no longer dispatches the review workflow, which holds your secrets, for pull requests from forks.
+- The GitHub App host refuses unsigned webhook bodies before parsing them and bodies over 25 MB before reading them whole. A request with no signature is not read at all, and past 100 MB of bodies still arriving the oldest one is answered 503.
+- The dependency audit, license policy and secret scan gates ignore the pull request's `.env` and `bunfig.toml`, and their installs run no package scripts.
 
 ## [1.21.2] - 2026-11-08
 

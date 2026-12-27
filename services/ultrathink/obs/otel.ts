@@ -56,10 +56,7 @@ const STATUS_UNSET = 0;
 const STATUS_ERROR = 2;
 
 type OtlpAnyValue =
-	| { stringValue: string }
-	| { intValue: string }
-	| { doubleValue: number }
-	| { boolValue: boolean };
+	{ stringValue: string } | { intValue: string } | { doubleValue: number } | { boolValue: boolean };
 
 /** Encode one attribute value: integers as decimal strings (OTLP/JSON int64), BigInt keeps large magnitudes out of exponent form. */
 function encodeValue(value: string | number | boolean): OtlpAnyValue {

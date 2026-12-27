@@ -417,9 +417,7 @@ interface ScanOptions {
 }
 
 type ScanStep =
-	| { kind: "ok" }
-	| { kind: "broken"; reason: string }
-	| { kind: "io"; reason: string };
+	{ kind: "ok" } | { kind: "broken"; reason: string } | { kind: "io"; reason: string };
 
 /** Errno codes of a resource shortage or interruption that may clear on its own. */
 const TRANSIENT_CODES: Record<string, true> = {
