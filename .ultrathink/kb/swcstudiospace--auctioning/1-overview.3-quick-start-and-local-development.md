@@ -16,16 +16,11 @@ flowchart TD
     subgraph sg_Local["本地开发机（Local Machine）"]
         Dev["开发者终端"]
         Make["Makefile 目标"]
-        Pg[("Postgres 16
-docker compose")]
-        Api["后端运行器
-auctioning-api-runner :8000"]
-        App["Leptos CSR WASM
-trunk serve :3000"]
-        Web["Next.js 营销站
-npm run dev"]
-        Tests["cargo test
-纯逻辑测试（无验证器）"]
+        Pg[("Postgres 16<br/>docker compose")]
+        Api["后端运行器<br/>auctioning-api-runner :8000"]
+        App["Leptos CSR WASM<br/>trunk serve :3000"]
+        Web["Next.js 营销站<br/>npm run dev"]
+        Tests["cargo test<br/>纯逻辑测试（无验证器）"]
     end
     subgraph sg_Optional["可选外部依赖（Optional）"]
         Solana["Solana / Anchor
@@ -145,7 +140,7 @@ db-up: ## Start local Postgres 16 (docker compose)
 	@echo "postgres ready at $(DATABASE_URL)"
 ```
 > Source: Makefile
-连接串由 Makefile 默认值提供：postgres://postgres:postgres@127.0.0.1:5432/auctioning。db-up 轮询 pg_isready 而不是固定 sleep，避免“容器起了但还没接受连接”时后端迁移抢跑。需要全新数据时用 make db-reset（docker compose down -v 后重新 db-up）：注意该目标会删除数据卷。
+连接串由 Makefile 默认值提供：postgres://postgres:postgres@127.0.0.1:5432/auctioning。db-up 轮询 pg_isready 而不是固定 sleep，避免“容器起了但还没接受连接”时后端迁移抢跑。注意：这段轮询没有超时上限，容器若始终无法就绪，make db-up 会一直挂起；首次运行长时间无输出时，先检查容器本身（docker compose ps 与容器日志），不要继续等轮询。需要全新数据时用 make db-reset（docker compose down -v 后重新 db-up）：注意该目标会删除数据卷。
 
 ### 启动后端（:8000，无 Shuttle CLI）
 
