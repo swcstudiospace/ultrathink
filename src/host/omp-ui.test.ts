@@ -910,28 +910,29 @@ describe("model resolution on the bar (§9 path 4)", () => {
 });
 
 describe("substrate segment", () => {
+	const allUp = { total: 14, up: 14, down: 0, off: 0, unknown: 0 };
 	const ok: SubstrateSegment = {
 		state: "ok",
 		usage: "IN_USE",
 		coverage: { observed: 6, known: 10 },
-		planesDown: 0,
+		planes: allUp,
 		updatedAt: "10:42",
 		reason: null,
 	};
 	const payload = {
-		v: 1,
+		v: 2,
 		state: "ok",
 		usage: "IN_USE",
 		omp: { req: 3, emit: 4, tool: 5 },
 		coverage: { observed: 6, known: 10 },
-		planesDown: 0,
+		planes: allUp,
 		updatedAt: "10:42",
 		reason: null,
 	};
 	const quiet: Omit<SubstrateSegment, "state"> = {
 		usage: "UNKNOWN",
 		coverage: null,
-		planesDown: null,
+		planes: null,
 		updatedAt: "",
 		reason: null,
 	};
@@ -946,7 +947,7 @@ describe("substrate segment", () => {
 	});
 
 	test("parseSubstrateStatus rejects other versions, states, shapes and counts", () => {
-		expect(parseSubstrateStatus({ ...payload, v: 2 })).toBeUndefined();
+		expect(parseSubstrateStatus({ ...payload, v: 1 })).toBeUndefined();
 		expect(parseSubstrateStatus({ ...payload, state: "weird" })).toBeUndefined();
 		expect(parseSubstrateStatus({ ...payload, usage: "MAYBE" })).toBeUndefined();
 		expect(
@@ -955,7 +956,14 @@ describe("substrate segment", () => {
 		expect(
 			parseSubstrateStatus({ ...payload, coverage: { observed: 1.5, known: 10 } }),
 		).toBeUndefined();
-		expect(parseSubstrateStatus({ ...payload, planesDown: -1 })).toBeUndefined();
+		for (const planes of [
+			{ ...allUp, up: 15, down: -1 },
+			{ ...allUp, up: 13 },
+			{ total: 14, up: 14 },
+			14,
+			undefined,
+		])
+			expect(parseSubstrateStatus({ ...payload, planes })).toBeUndefined();
 		expect(parseSubstrateStatus({ ...payload, updatedAt: 1020 })).toBeUndefined();
 		for (const value of ["ok", 42, null, undefined, [payload]])
 			expect(parseSubstrateStatus(value)).toBeUndefined();
@@ -975,8 +983,8 @@ describe("substrate segment", () => {
 	test("ok IN_USE shows usage, coverage and planes", () => {
 		const line = render(ok);
 		expect(line).toContain("substrate IN_USE");
-		expect(line).toContain("6/10 observed");
-		expect(line).toContain("planes ok");
+		expect(line).toContain("clients 6/10 · planes 14/14 up");
+		expect(line).not.toMatch(/down|off|unknown/);
 	});
 
 	test("every state names itself in text", () => {
@@ -992,9 +1000,11 @@ describe("substrate segment", () => {
 				...ok,
 				usage: "NOT_OBSERVED_IN_WINDOW",
 				coverage: { observed: 0, known: 10 },
-				planesDown: 2,
+				planes: { total: 14, up: 9, down: 2, off: 2, unknown: 1 },
 			}),
-		).toContain("substrate NOT_OBSERVED_IN_WINDOW · 0/10 observed · 2 planes down");
+		).toContain(
+			"substrate NOT_OBSERVED_IN_WINDOW · clients 0/10 · planes 9/14 up · 2 down · 2 off · 1 unknown",
+		);
 	});
 
 	test("the label survives a width that drops the readiness segments", () => {
@@ -1003,7 +1013,7 @@ describe("substrate segment", () => {
 		store.delivered("inline", view, 1);
 		store.setSubstrate(ok);
 		const narrow = plain(renderBarLine(store.get(), fakeTheme(), 100, 1));
-		expect(narrow).toContain("substrate IN_USE · 6/10 observed");
+		expect(narrow).toContain("substrate IN_USE · clients 6/10");
 		expect(narrow).not.toContain("linear");
 	});
 
