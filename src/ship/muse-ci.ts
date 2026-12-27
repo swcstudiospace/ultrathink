@@ -21,6 +21,19 @@
 import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { type WaveTrigger, waveSurfaces } from "../continuum/policy.ts";
+import {
+	continuumEnabled,
+	type ContinuumSession,
+	createContinuumSession,
+} from "../continuum/session.ts";
+import {
+	crossRepositoryQuery,
+	forkAnswer,
+	type WaveAccess,
+	waveAccess,
+} from "../continuum/waves.ts";
+import { assigneeName, CONTINUUM_MARKER } from "../continuum/log.ts";
 import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
 import {
 	base32Decode,
@@ -193,6 +206,8 @@ export interface MuseCiInput {
 	readVerdict?: () => string | undefined;
 	/** Reads PR issue comments for `muse-disposition:` markers (DESIGN §4); default shells out to `gh`. */
 	readDispositionComments?: () => DispositionComment[] | undefined;
+	/** Adds and removes the `wave:<surface>` labels; default shells out to `gh api`. Best effort. */
+	syncWaveLabels?: (changes: { add: string[]; remove: string[] }) => void;
 	/**
 	 * Resolves a disposition-marker author's permission on the repo
 	 * (DESIGN §4, issue #543); default shells out to `gh api
@@ -547,7 +562,7 @@ async function waitForCiGreen(input: {
 	}
 }
 
-/** Default marker-author permission resolver (issue #543): the collaborators permission endpoint via `gh`. Undefined = resolution failed (non-collaborator 404, API error), which the caller fails closed. */
+/** Default marker-author permission resolver (issue #543): the collaborators permission endpoint via `gh`. A 404 (no such collaborator) is "none"; undefined = resolution failed, which the caller fails closed. */
 function markerAuthorPermissionWithGh(input: {
 	run: Run;
 	cwd: string;
@@ -576,7 +591,7 @@ function markerAuthorPermissionWithGh(input: {
 			],
 			{ cwd: input.cwd, timeoutMs: input.timeoutMs },
 		);
-		if (res.exitCode !== 0) return undefined;
+		if (res.exitCode !== 0) return /HTTP 404/.test(res.stderr) ? "none" : undefined;
 		const permission = res.stdout.trim().toLowerCase();
 		return permission.length > 0 ? permission : undefined;
 	} catch {
@@ -630,6 +645,43 @@ function readDispositionCommentsWithGh(input: {
 		return comments;
 	} catch {
 		return undefined;
+	}
+}
+
+/** The continuum's view of a ledger finding. */
+function raisedFinding(finding: Finding): {
+	id: string;
+	kind: string;
+	path?: string;
+	roundRaised: number;
+} {
+	return {
+		id: finding.id,
+		kind: finding.kind,
+		...(finding.location?.path ? { path: finding.location.path } : {}),
+		roundRaised: finding.roundRaised,
+	};
+}
+
+/** Default wave-label sync: best effort, because the verdict comment is the record. */
+function syncWaveLabelsWithGh(input: {
+	run: Run;
+	cwd: string;
+	repo: string;
+	prNumber: number;
+	timeoutMs?: number;
+	add: readonly string[];
+	remove: readonly string[];
+}): void {
+	const labels = `repos/${input.repo}/issues/${input.prNumber}/labels`;
+	const opts = { cwd: input.cwd, timeoutMs: input.timeoutMs };
+	for (const label of input.add) {
+		const added = input.run(["gh", "api", "-X", "POST", labels, "-f", `labels[]=${label}`], opts);
+		if (added.exitCode !== 0) console.error(`muse-ci: could not add label ${label}`);
+	}
+	for (const label of input.remove) {
+		// A label that is already gone answers 404: nothing to report.
+		input.run(["gh", "api", "-X", "DELETE", `${labels}/${encodeURIComponent(label)}`], opts);
 	}
 }
 
@@ -943,6 +995,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// Marker application is deferred to the first reconcile (F-8) so it stamps
 	// that round's reviewed head, not the run-start head.
 	let pendingDispositionComments: DispositionComment[] | undefined;
+	let prComments: DispositionComment[] | undefined;
 	try {
 		let comments: DispositionComment[] | undefined;
 		try {
@@ -960,6 +1013,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		} catch {
 			comments = undefined;
 		}
+		prComments = comments;
 		// One-shot history was pruned at parse (owner re-ruling
 		// 2026-12-18: prune at parse, to cited ids only); nothing here
 		// prunes further. An ignored marker whose id was pruned is
@@ -1055,6 +1109,67 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		pendingDispositionComments = comments;
 	} catch {
 		// Fail-open: marker reading never blocks a review.
+	}
+	// Review continuum: the traceable log of this PR's review, and the hand-off to
+	// an AI surface when another CI round is not a meaningful attempt. It never
+	// raises a score or opens the merge gate (its one effect there is to refuse
+	// waivers posted while a surface held the PR), and every use is fail-open.
+	const env = input.env ?? process.env;
+	let continuum: ContinuumSession | undefined;
+	const advisory = <T>(step: (session: ContinuumSession) => T): T | undefined => {
+		if (!continuum) return undefined;
+		try {
+			return step(continuum);
+		} catch (error) {
+			console.error(`muse-ci: review continuum step skipped: ${String(error)}`);
+			return undefined;
+		}
+	};
+	// Asked at most once it answers; undefined while GitHub has not said.
+	let forked: boolean | undefined;
+	const forkedBranch = () => {
+		forked ??= forkAnswer(
+			run(["gh", ...crossRepositoryQuery(input.repo, input.prNumber)], {
+				cwd: input.cwd,
+				timeoutMs,
+			}),
+		);
+		return forked;
+	};
+	if (continuumEnabled(env)) {
+		try {
+			const waveRoles = new Map<string, WaveAccess | undefined>();
+			continuum = createContinuumSession({
+				repo: input.repo,
+				pr: input.prNumber,
+				...(priorVerdict ? { priorBody: priorVerdict } : {}),
+				...(prComments ? { comments: prComments } : {}),
+				ownerOnly: forkedBranch,
+				access: (author) => {
+					const key = author.trim().toLowerCase();
+					if (!waveRoles.has(key)) {
+						const permission = (
+							input.markerAuthorPermission ??
+							((a: string) =>
+								markerAuthorPermissionWithGh({
+									run,
+									cwd: input.cwd,
+									repo: input.repo,
+									author: a,
+									timeoutMs,
+								}))
+						)(author);
+						waveRoles.set(key, waveAccess(permission));
+					}
+					return waveRoles.get(key);
+				},
+				env,
+				head,
+				now,
+			});
+		} catch (error) {
+			console.error(`muse-ci: review continuum unavailable: ${String(error)}`);
+		}
 	}
 	// Re-adjudication closures this run, for the verdict (DESIGN §3.3).
 	const readjudicatedThisRun: Finding[] = [];
@@ -1423,6 +1538,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					headSha: reviewedHead,
 					allowedAuthors: allowedMarkerAuthors,
 					verdictMarker: MUSE_VERDICT_MARKER,
+					// Fails closed: with the continuum on but unavailable, no one can say
+					// that a surface did not hold the PR.
+					blocked: (commentId) =>
+						continuumEnabled(env) && (advisory((session) => session.heldByWave(commentId)) ?? true)
+							? "posted while a surface held the PR in a wave, or the wave record could not be read; cancel any wave, then post it again"
+							: undefined,
 				});
 				ignoredMarkers = applied.ignored;
 				for (const marker of ignoredMarkers)
@@ -1505,6 +1626,21 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			{ stage: "incumbent", status: "ran" },
 			...security.stageRuns,
 		]);
+		const scored = result.driverScore;
+		// A review that never completed is no evidence that the loop is stalling.
+		if (result.status === "completed") {
+			advisory((session) =>
+				session.review({
+					head: reviewedHead,
+					passed: reviewPasses(config, result),
+					round,
+					score: scored.score,
+					open: scored.openBlockers + scored.openMajors + scored.openMinors,
+					raised: raised.map(raisedFinding),
+					history: ledger.findings.map(raisedFinding),
+				}),
+			);
+		}
 		// Both scores on the run log every round: in gate mode this is the
 		// audit trail for the score that judged the round; in shadow mode it
 		// is the shadow contract itself (log both, gate on self-assessed).
@@ -1540,6 +1676,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const initial = await review(head);
 	rounds.push(initial);
 	await reconcile(initial, startRound);
+
+	// A person working the PR by hand (the no-fix label) is never waved past.
+	const waveUnlessSuspended = (trigger: WaveTrigger, reason: string, headSha: string) =>
+		advisory((session) =>
+			fixLoopSuspended(run, input.cwd, input.repo, input.prNumber, timeoutMs)
+				? undefined
+				: session.waveOut(trigger, reason, headSha),
+		);
 
 	// Terminal publication + merge hand-off for the loop's (or the single
 	// review's) final round. Defined once so every path publishes exactly once.
@@ -1616,6 +1760,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 		const gate = mergeGate({ config, status: fresh, latest });
 		const pushedThisRun = finalHead !== startHead;
+		// A conflict is a surface's to resolve. The gate below still refuses the merge.
+		// No wave opens on a review that never completed.
+		if (
+			latest.status === "completed" &&
+			fresh.mergeable === "CONFLICTING" &&
+			fresh.state === "OPEN"
+		) {
+			waveUnlessSuspended("merge_conflict", "The branch conflicts with its base.", finalHead);
+		}
 		const armAndReport = (reason: string): MuseCiOutcome => {
 			const armed = arm({ prNumber: input.prNumber, method: config.mergeMethod });
 			if (!armed.ok) return { status: "failed", headSha: finalHead, rounds, reason: armed.error };
@@ -1638,6 +1791,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		if (reviewOk) {
 			const heldOnCi = (label: string): MuseCiOutcome => {
 				const names = failedChecks(input.prNumber);
+				waveUnlessSuspended(
+					"checks_failing",
+					names.length > 0 ? `${label}: ${names.join(", ")}` : label,
+					finalHead,
+				);
 				return {
 					status: "blocked",
 					headSha: finalHead,
@@ -1705,6 +1863,23 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 
 	const finish = async (latest: ReviewResult): Promise<MuseCiOutcome> => {
 		const outcome = await finishOutcome(latest);
+		advisory((session) => {
+			if (outcome.status === "merged" || outcome.status === "armed") session.land(outcome.headSha);
+			const changes = session.labels();
+			if (changes.add.length === 0 && changes.remove.length === 0) return;
+			(
+				input.syncWaveLabels ??
+				((wanted) =>
+					syncWaveLabelsWithGh({
+						run,
+						cwd: input.cwd,
+						repo: input.repo,
+						prNumber: input.prNumber,
+						timeoutMs,
+						...wanted,
+					}))
+			)(changes);
+		});
 		// The one living verdict comment (owner request, 2026-12-08): posted on
 		// every completed review, updated in place on later rounds. Best effort
 		// only - the check run inside finishOutcome is the gating artifact, so
@@ -1762,6 +1937,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					...(ignoredMarkers.length > 0 ? { ignoredMarkers } : {}),
 					...(repeatedClosed.size > 0 ? { repeatedClosed: [...repeatedClosed] } : {}),
 					...(cp02 ? { cp02 } : {}),
+					// A record that could not be built or rendered is left unreadable,
+					// so the next run keeps refusing what this one refused.
+					continuum: continuumEnabled(env)
+						? (advisory((session) => session.render()) ?? [`<!-- ${CONTINUUM_MARKER} -->`])
+						: [],
 					...(lastWiki ? { wiki: lastWiki } : {}),
 					kb: {
 						requestedParts: kbRequestedParts,
@@ -1788,7 +1968,34 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		reason: string;
 		rounds: ReviewResult[];
 		evidence?: Record<string, unknown>;
+		/** Why the PR waves out; absent for a stop that a rerun can clear. */
+		wave?: WaveTrigger;
 	}): void => {
+		// A wave already open (opened earlier in this run or before it) still routes.
+		const opened = input2.wave ? waveUnlessSuspended(input2.wave, input2.reason, head) : undefined;
+		const wave = opened ?? (input2.wave ? advisory((session) => session.wave()) : undefined);
+		if (wave?.assignee && wave.assignee !== "muse") {
+			// The Session Lane queue is Muse's: another assignee is reached by label.
+			stopNote = `${input2.reason} Waved to ${assigneeName(wave.assignee)} (${wave.id}).`;
+			return;
+		}
+		// A work order hands the branch to a surface, so with waves on it needs the
+		// same answer a wave does: only a branch known not to be in a fork is queued.
+		if (continuumEnabled(env) && waveSurfaces(env).length > 0) {
+			// The label that stops a new wave stops its work order too.
+			if (
+				input2.wave &&
+				!wave &&
+				fixLoopSuspended(run, input.cwd, input.repo, input.prNumber, timeoutMs)
+			) {
+				stopNote = `${input2.reason} Not queued for a surface: the PR is labelled ${FIX_LOOP_SUSPEND_LABEL}.`;
+				return;
+			}
+			if (forkedBranch() !== false) {
+				stopNote = `${input2.reason} Not queued for a surface: the branch is in a fork, or GitHub did not say.`;
+				return;
+			}
+		}
 		workOrder = {
 			engine: "wonder",
 			repo: input.repo,
@@ -1807,11 +2014,17 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			},
 			requester: "system",
 		};
-		stopNote = `${input2.reason} Escalated to the Session Lane (Wonder): a work order is marked on the verdict check for the Muse session queue (trigger: ${input2.kind}).`;
+		const waved = wave ? ` Waved to Muse (${wave.id}).` : "";
+		stopNote = `${input2.reason} Escalated to the Session Lane (Wonder): a work order is marked on the verdict check for the Muse session queue (trigger: ${input2.kind}).${waved}`;
 	};
 
 	if (initial.status === "completed" && reviewPasses(config, initial)) return finish(initial);
 	if (initial.status !== "completed") return finish(initial);
+	const held = advisory((session) => session.wave());
+	if (held?.assignee) {
+		stopNote = `${assigneeName(held.assignee)} holds this PR (${held.id}): the CI fixer stands down while the wave is open.`;
+		return finish(initial);
+	}
 	if (initial.comments.length === 0) {
 		// A completed sub-5/5 review with no findings leaves the loop nothing
 		// to iterate on: the convergence stop, reached without a round.
@@ -1819,6 +2032,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			kind: "converge_stop",
 			reason: "The review scored below 5/5 and listed no finding the fix loop could apply.",
 			rounds: [initial],
+			wave: "no_findings",
 		});
 		return finish(initial);
 	}
@@ -1844,6 +2058,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			reason: `The PR touches workflow files (${workflowFiles.join(", ")}), which the review App token cannot push fixes to. The fix loop was not entered.`,
 			rounds: [initial],
 			evidence: { files: workflowFiles },
+			wave: "workflow_files",
 		});
 		return finish(initial);
 	}
@@ -2190,6 +2405,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// exhaust independently, and a successful push resets both - a
 	// transient gh outage must not permanently quiesce the run, and later
 	// rounds are not starved by earlier rounds' deferrals.
+	// Set when the loop stopped for a reason a later run clears by itself.
+	let transientStop = false;
 	let fixLoopDeferredCycles = 0;
 	let fixLoopUnknownCycles = 0;
 	const loopNotes: string[] = [];
@@ -2331,7 +2548,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// reached once per round at the round boundary, after the
 			// quiescence guard and the expected-head lease pass.
 			const gate = await awaitReviewQuiescent(headSha);
-			if (!gate.push) return { ok: false, error: gate.reason };
+			if (!gate.push) {
+				transientStop = true;
+				return { ok: false, error: gate.reason };
+			}
 			if (gate.deferred > 0) {
 				loopNotes.push(
 					`Round ${round}: the fix push was deferred ${gate.deferred} cycle(s) while another Muse Review run for this PR was in flight, and proceeded once it completed.`,
@@ -3209,11 +3429,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				},
 			);
 			if (push.exitCode !== 0) {
+				// Another push got there first: the next run reviews it, so no wave.
+				if (/stale info|non-fast-forward|fetch first/.test(push.stderr)) transientStop = true;
 				return {
 					ok: false,
 					error: short(`git push of fix round ${round} failed: ${push.stderr || push.stdout}`),
 				};
 			}
+			advisory((session) => session.fix(headSha, { commit: fixed.headSha }));
 			// A landed push resets both quiescence budgets (F-4).
 			fixLoopDeferredCycles = 0;
 			fixLoopUnknownCycles = 0;
@@ -3222,6 +3445,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		},
 		passes: (result) => reviewPasses(config, result),
 		detail: (result) => result.error,
+		stop: () =>
+			advisory((session) => {
+				// The label is read only when there is a hand-off to make.
+				const stall = session.stall();
+				return stall && !fixLoopSuspended(run, input.cwd, input.repo, input.prNumber, timeoutMs)
+					? stall.reason
+					: undefined;
+			}),
 	});
 	if (loop.status !== "passed") {
 		// Never a silent stop: the convergence exit is stated plainly in the
@@ -3238,9 +3469,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const cycling =
 			detectCycling(loop.rounds) ??
 			(loop.reason?.includes("cycling") ? { finding: loop.reason, recurrences: 2 } : undefined);
+		const stall = advisory((session) => session.stall());
+		const unreviewed = lastRound.status !== "completed";
 		markEscalation({
+			...(transientStop || unreviewed
+				? {}
+				: { wave: stall?.trigger ?? (cycling ? "recurrence" : "fixer_stopped") }),
 			kind: cycling ? "cycling" : "converge_stop",
-			reason: stopNote,
+			reason: stall ? `${stall.reason} ${stopNote}` : stopNote,
 			rounds: loop.rounds,
 			evidence: {
 				rounds: loop.rounds.length,

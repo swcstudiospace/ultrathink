@@ -25,8 +25,7 @@ export interface PlanGateInput {
 }
 
 export type PlanGateVerdict =
-	| { plan: true; record?: DecisionRecord }
-	| { plan: false; p: number; record: DecisionRecord };
+	{ plan: true; record?: DecisionRecord } | { plan: false; p: number; record: DecisionRecord };
 
 /**
  * Skill invocations (every `/gsd-*` included, D9), a typed slash command, `uplift:` and an inactive point plan without

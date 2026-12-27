@@ -286,9 +286,8 @@ export async function evaluateFlowOutput(input: FlowEvalInput): Promise<FlowReco
 		}
 		if (!outcome.ok) {
 			const kind = outcome.error.kind;
-			const terminal =
-				kind === "auth" || kind === "credits" || kind === "rate-limit" || kind === "bad-request";
-			if (terminal || repair) {
+			// The repair is for an unusable answer. `decide` already retries transport failures within its own budget.
+			if (kind !== "invalid-response" || repair) {
 				return {
 					...base,
 					decision: null,

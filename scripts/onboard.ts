@@ -40,7 +40,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { devNull, homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { writeFileAtomic } from "../src/claude/atomic.ts";
 import { loadConfig, userConfigPath } from "../src/config.ts";
@@ -621,11 +621,19 @@ export async function probeRemoteMcp(
  * `defaultLocalCommand` rule (mcp-target.ts): POSIX spawns
  * `bin/ultrathink-connector` directly (an executable shebang script), while
  * Windows has no shebang support and runs the connector's stdio main under
- * bun instead.
+ * bun instead, keeping the working directory's .env and bunfig.toml out.
  */
 function localMcpCommand(repoRoot: string): string[] {
-	if (process.platform === "win32")
-		return [process.execPath, join(repoRoot, "services/ultrathink/stdio/main.ts")];
+	if (process.platform === "win32") {
+		const main = join(repoRoot, "services/ultrathink/stdio/main.ts");
+		return [
+			process.execPath,
+			"--no-env-file",
+			`--env-file=${devNull}`,
+			`--config=${devNull}`,
+			main,
+		];
+	}
 	return [join(repoRoot, "bin/ultrathink-connector")];
 }
 
@@ -1519,7 +1527,10 @@ function defaultAsk(question: string): Promise<string | undefined> {
 }
 
 async function defaultRunMcp(repoRoot: string, args: string[]): Promise<number> {
-	const proc = Bun.spawn(["bun", join(repoRoot, "src/mcp/cli.ts"), ...args], {
+	// The working directory may be a project whose bunfig.toml preloads code.
+	const cli = join(repoRoot, "src/mcp/cli.ts");
+	const isolate = ["--no-env-file", `--env-file=${devNull}`, `--config=${devNull}`];
+	const proc = Bun.spawn([process.execPath, ...isolate, cli, ...args], {
 		stdin: "inherit",
 		stdout: "inherit",
 		stderr: "inherit",
