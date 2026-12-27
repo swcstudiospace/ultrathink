@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKeyPairSync } from "node:crypto";
-import type { TokenBroker } from "./app-auth.ts";
+import type { AppBroker } from "./app-auth.ts";
 import { createEscalationService, ESCALATION_MARKER, SILENT_AFTER_MS } from "./escalation.ts";
 import type {
 	CheckRunRecord,
@@ -53,15 +53,7 @@ function harness(
 ) {
 	const dir = mkdtempSync(join(tmpdir(), "review-escalation-"));
 	const store = openReviewStore(join(dir, "review.sqlite"));
-	store.upsertInstallation({
-		id: 7,
-		accountLogin: "swcstudiospace",
-		accountType: "Organization",
-		status: "active",
-		permissions: {},
-		now: START,
-	});
-	store.setInstallationRepositories(7, [{ id: 42, fullName: REPO }]);
+
 	const pemPath = join(dir, "bot.pem");
 	writeFileSync(pemPath, botPrivateKey);
 	const clock = { now: START };
@@ -82,6 +74,7 @@ function harness(
 		listOpenPullRequests: async () => [pr],
 		listPullRequestCommits: async () => options.commits ?? [commit(HEAD)],
 		getRepoFileText: async () => "name: Muse Review",
+		listInstallationRepositories: async () => [{ id: 42, fullName: REPO }],
 		listCheckRuns: async (_repo: string, sha: string) => checks[sha] ?? [],
 		listIssueComments: async () => comments,
 		createIssueComment: async (_repo: string, _pr: number, body: string) => {
@@ -101,9 +94,11 @@ function harness(
 			return { number: 70 + issues.length, url: "u" };
 		},
 	} as unknown as GitHubClient;
+	// The store holds no installation, as on a host that never received an install webhook.
 	const broker = {
 		mint: async () => ({ token: "t", expiresAt: START + 600_000 }),
-	} as unknown as TokenBroker;
+		listInstallations: async () => [7],
+	} as unknown as AppBroker;
 	const orders = createWorkOrderService({
 		config: {
 			substrate: { url: "http://substrate.test/mcp" },

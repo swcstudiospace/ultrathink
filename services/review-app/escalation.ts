@@ -20,7 +20,7 @@
  */
 import { MUSE_CHECK_NAME } from "../../src/ship/muse-check.ts";
 import { ESCALATION_REQUIRES } from "../../src/ship/muse-work-order.ts";
-import type { TokenBroker } from "./app-auth.ts";
+import type { AppBroker } from "./app-auth.ts";
 import type { GitHubClient, GitHubPullRequest, PullRequestCommitRecord } from "./github-client.ts";
 import type { ReviewStore } from "./store.ts";
 import type { WorkOrder, WorkOrderService } from "./work-orders.ts";
@@ -66,8 +66,8 @@ export interface EscalationSummary {
 export interface EscalationServiceDeps {
 	store: ReviewStore;
 	github: GitHubClient;
-	/** The operator App's broker: read tokens. */
-	broker: TokenBroker;
+	/** The operator App's broker: its installations and read tokens. */
+	broker: AppBroker;
 	/** The work-order service: emission, the dedupe ledger and the Muse Bot identity. */
 	orders: Pick<WorkOrderService, "escalate" | "botToken">;
 	now?: () => number;
@@ -83,6 +83,34 @@ export function createEscalationService(deps: EscalationServiceDeps): {
 	/** Per `repo#pr`, rebuilt when the head moves. */
 	const commitsByPr = new Map<string, { head: string; commits: PullRequestCommitRecord[] }>();
 	const historyByPr = new Map<string, { head: string; verdicts: Map<string, Verdict> }>();
+	let installed:
+		| { at: number; repos: { installationId: number; id: number; fullName: string }[] }
+		| undefined;
+
+	/**
+	 * The repositories the App is installed on, refreshed hourly. Read from GitHub because the store learns
+	 * installations only from install webhooks, which a host older than its database never receives.
+	 */
+	async function installedRepos(): Promise<
+		{ installationId: number; id: number; fullName: string }[]
+	> {
+		if (installed && now() - installed.at < WORKFLOW_TTL_MS) return installed.repos;
+		const repos: { installationId: number; id: number; fullName: string }[] = [];
+		for (const installationId of await deps.broker.listInstallations()) {
+			try {
+				const { token } = await deps.broker.mint({ installationId, role: "ingestion" });
+				for (const repo of await deps.github.listInstallationRepositories(token)) {
+					repos.push({ installationId, ...repo });
+				}
+			} catch (error) {
+				log(
+					`ultrathink-review escalation: installation ${installationId}: ${error instanceof Error ? error.message : "unknown error"}`,
+				);
+			}
+		}
+		installed = { at: now(), repos };
+		return repos;
+	}
 
 	async function runsMuseReview(repo: string, ref: string, token: string): Promise<boolean> {
 		const key = `${repo}@${ref}`;
@@ -271,34 +299,31 @@ export function createEscalationService(deps: EscalationServiceDeps): {
 			const stored = deps.store.getWorkOrderState(BASELINE_KEY);
 			const baseline = stored === null ? now() : Number(stored);
 			if (stored === null) deps.store.setWorkOrderState(BASELINE_KEY, String(baseline));
-			for (const installation of deps.store.listInstallations()) {
-				if (installation.status !== "active") continue;
-				for (const repo of deps.store.listInstallationRepositories(installation.id)) {
-					try {
-						const { token } = await deps.broker.mint({
-							installationId: installation.id,
-							repositoryId: repo.id,
-							role: "ingestion",
-						});
-						for (const pr of await deps.github.listOpenPullRequests(repo.fullName, token)) {
-							// A fork's run holds no credentials and its branch is never queued.
-							if (pr.draft || pr.fork || pr.state !== "open") continue;
-							try {
-								if (!(await runsMuseReview(repo.fullName, pr.baseRef, token))) continue;
-								// Without the Bot on the repo there is no review to miss.
-								if (!(await deps.orders.botToken(repo, "escalationReceipt"))) continue;
-								await checkPr(repo, pr, token, baseline, summary);
-							} catch (error) {
-								log(
-									`ultrathink-review escalation: ${repo.fullName}#${pr.number}: ${error instanceof Error ? error.message : "unknown error"}`,
-								);
-							}
+			for (const repo of await installedRepos()) {
+				try {
+					const { token } = await deps.broker.mint({
+						installationId: repo.installationId,
+						repositoryId: repo.id,
+						role: "ingestion",
+					});
+					for (const pr of await deps.github.listOpenPullRequests(repo.fullName, token)) {
+						// A fork's run holds no credentials and its branch is never queued.
+						if (pr.draft || pr.fork || pr.state !== "open") continue;
+						try {
+							if (!(await runsMuseReview(repo.fullName, pr.baseRef, token))) continue;
+							// Without the Bot on the repo there is no review to miss.
+							if (!(await deps.orders.botToken(repo, "escalationReceipt"))) continue;
+							await checkPr(repo, pr, token, baseline, summary);
+						} catch (error) {
+							log(
+								`ultrathink-review escalation: ${repo.fullName}#${pr.number}: ${error instanceof Error ? error.message : "unknown error"}`,
+							);
 						}
-					} catch (error) {
-						log(
-							`ultrathink-review escalation: ${repo.fullName}: ${error instanceof Error ? error.message : "unknown error"}`,
-						);
 					}
+				} catch (error) {
+					log(
+						`ultrathink-review escalation: ${repo.fullName}: ${error instanceof Error ? error.message : "unknown error"}`,
+					);
 				}
 			}
 			return summary;

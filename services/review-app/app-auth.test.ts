@@ -98,6 +98,31 @@ describe("createTokenBroker", () => {
 		}
 	});
 
+	test("lists every page of installations and leaves out suspended ones", async () => {
+		const pages = [
+			Array.from({ length: 100 }, (_, index) => ({ id: index + 1, suspended_at: null })),
+			[
+				{ id: 500, suspended_at: "2026-01-01T00:00:00Z" },
+				{ id: 501, suspended_at: null },
+			],
+		];
+		const seen: string[] = [];
+		const broker = createTokenBroker({
+			appId: 12345,
+			privateKeyPem,
+			fetch: (async (url: string, init?: RequestInit) => {
+				seen.push(new URL(url).searchParams.get("page") ?? "");
+				expect(new Headers(init?.headers).get("authorization")).toStartWith("Bearer ");
+				return Response.json(pages[seen.length - 1]);
+			}) as unknown as typeof fetch,
+			now: () => NOW,
+		});
+		const ids = await broker.listInstallations();
+		expect(ids).toHaveLength(101);
+		expect(ids.at(-1)).toBe(501);
+		expect(seen).toEqual(["1", "2"]);
+	});
+
 	test("a failed mint names only the status, never the response body", async () => {
 		const broker = createTokenBroker({
 			appId: 12345,
