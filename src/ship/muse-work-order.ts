@@ -21,12 +21,7 @@ import type { ReviewComment, ReviewResult } from "./types.ts";
 
 /** The escalation triggers: DESIGN §7.2's four, then the two review-continuum ones. */
 export type WorkOrderTriggerKind =
-	| "converge_stop"
-	| "cycling"
-	| "workflow_files"
-	| "summons"
-	| "silent_round"
-	| "non_converge";
+	"converge_stop" | "cycling" | "workflow_files" | "summons" | "silent_round" | "non_converge";
 
 /**
  * Capability tokens a `silent_round` or `non_converge` order carries in
