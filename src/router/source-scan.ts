@@ -23,10 +23,108 @@ export const CALL_ANYWHERE = new RegExp(
 		String.raw`[\w$]+${CALL_PATH_STEP}*\s*(?:\?\.\s*)?(?:\(|${"`"} )`,
 		String.raw`\[[^\]]+\]${SPACED_CALL_PATH_STEP}*\s*(?:\?\.\s*)?(?:\(|${"`"})`,
 		String.raw`\)+\s*(?:\[[^\]]+\]|\.[\w$]+)*\s*(?:\(|${"`"})`,
-		// A value taken from a tagged template: `= tag` or `await a.tag` right before the backtick.
-		String.raw`(?:^|=|\bawait\s)\s*[A-Za-z_$][\w$]*(?:\.[\w$]+)*${"`"}`,
 	].join("|"),
 );
+
+/** Words that may stand before a template literal without calling it. */
+const NOT_A_TAG = new Set(
+	"await case delete do else in instanceof new of return throw typeof void yield".split(" "),
+);
+
+/**
+ * Whether `text` calls something through a tagged template: a name, `]` or `)` before an
+ * opening backtick. A pattern cannot tell an opening backtick from a closing one, so this
+ * reads the text once, stepping over quoted strings, comments, template text and, when
+ * `skipRegex` is set, regular expressions.
+ */
+function hasTaggedTemplate(text: string, skipRegex: boolean): boolean {
+	// Braces left open inside each `${` being read, innermost last.
+	const holes: number[] = [];
+	let inTemplate = false;
+	// The name just read, empty after a bracket, and whether a backtick here would call it.
+	let word = "";
+	let callable = false;
+	// Whether the last token was a value, after which a slash divides.
+	let value = false;
+	for (let at = 0; at < text.length; at += 1) {
+		const char = text[at] as string;
+		if (inTemplate) {
+			if (char === "\\") at += 1;
+			else if (char === "`") {
+				inTemplate = false;
+				value = true;
+			} else if (char === "$" && text[at + 1] === "{") {
+				holes.push(0);
+				inTemplate = false;
+				value = false;
+				at += 1;
+			}
+		} else if (char === "`") {
+			if (callable && !NOT_A_TAG.has(word)) return true;
+			inTemplate = true;
+			callable = false;
+		} else if (char === "'" || char === '"') {
+			for (at += 1; at < text.length && text[at] !== char; at += 1) {
+				if (text[at] === "\\") at += 1;
+			}
+			callable = false;
+			value = true;
+		} else if (char === "/" && (text[at + 1] === "/" || text[at + 1] === "*")) {
+			const close = text[at + 1] === "/" ? "\n" : "*/";
+			const end = text.indexOf(close, at + 2);
+			if (end < 0) return false;
+			at = end + close.length - 1;
+		} else if (skipRegex && char === "/" && !value) {
+			const end = regexEnd(text, at);
+			// With no end on its line the slash was a division after all.
+			value = end > at;
+			callable = value;
+			word = "";
+			at = end;
+		} else if (/[\w$]/.test(char)) {
+			if (!/[\w$]/.test(text[at - 1] ?? "")) word = "";
+			word += char;
+			callable = true;
+			value = !NOT_A_TAG.has(word);
+		} else if (char === "]" || char === ")") {
+			word = "";
+			callable = true;
+			value = true;
+		} else if (!/\s/.test(char)) {
+			const depth = holes.at(-1);
+			if (depth !== undefined && char === "{") holes[holes.length - 1] = depth + 1;
+			else if (depth !== undefined && char === "}") {
+				if (depth === 0) {
+					holes.pop();
+					inTemplate = true;
+				} else holes[holes.length - 1] = depth - 1;
+			}
+			callable = false;
+			value = false;
+		}
+	}
+	return false;
+}
+
+/** Where the regular expression opened at `from` closes, or `from` when its line has no end to it. */
+function regexEnd(text: string, from: number): number {
+	let inClass = false;
+	for (let at = from + 1; at < text.length && text[at] !== "\n"; at += 1) {
+		const char = text[at];
+		if (char === "\\") at += 1;
+		else if (char === "[") inClass = true;
+		else if (char === "]") inClass = false;
+		else if (char === "/" && !inClass) return at;
+	}
+	return from;
+}
+
+/**
+ * Whether an expression calls something anywhere, tagged templates included. A slash can
+ * be read two ways without a parser, so both readings are tried and either one counts.
+ */
+export const callsAnywhere = (text: string): boolean =>
+	CALL_ANYWHERE.test(text) || hasTaggedTemplate(text, false) || hasTaggedTemplate(text, true);
 
 /** An expression that starts with a call through a name. */
 export const LEADING_CALL = new RegExp(

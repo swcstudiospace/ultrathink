@@ -23,8 +23,7 @@ type StageKey = Exclude<PstackStage, "orchestrate">;
 
 /** A resolved pstack cache, or the failure to resolve one. */
 export type PstackResolution =
-	| { root: string; version: string; skillsDir: string }
-	| { reason: string };
+	{ root: string; version: string; skillsDir: string } | { reason: string };
 
 /** Anything {@link skillPath} and {@link buildBlock} accept: a resolution, a failure, or a stand-in context. */
 export type PstackInput = { skillsDir?: string | undefined; reason?: string | undefined };

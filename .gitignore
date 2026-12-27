@@ -35,4 +35,3 @@ kb/**/.vs/
 
 # Bazel (see docs/bazel.md)
 bazel-*
-user.bazelrc

@@ -52,10 +52,7 @@ export interface LedgerEntryInput {
 }
 
 export type LedgerRefusal =
-	| "missing_config"
-	| "missing_contract"
-	| "write_failed"
-	| "invalid_entry";
+	"missing_config" | "missing_contract" | "write_failed" | "invalid_entry";
 
 export type LedgerWriteResult =
 	| { ok: true; adapter: LedgerAdapterName; entry: LedgerEntry; receipt: string }

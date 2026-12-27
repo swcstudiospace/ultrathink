@@ -31,9 +31,13 @@ import {
 } from "./manifest.ts";
 import { createKbPackService } from "./kb-packs.ts";
 import { createMergeService } from "./merge.ts";
+import { scheduleTick, type Schedule } from "./scheduler.ts";
 import { openReviewStore, type ReviewStore } from "./store.ts";
 import { createWorkOrderService } from "./work-orders.ts";
 import { handleWebhook } from "./webhook.ts";
+
+/** How long shutdown waits for in-flight ticks; below the unit's `TimeoutStopSec`. */
+const DRAIN_TIMEOUT_MS = 20_000;
 
 export interface ReviewApp {
 	fetch(req: Request): Promise<Response>;
@@ -163,23 +167,29 @@ if (import.meta.main) {
 		`ultrathink-review listening on ${config.host}:${config.port} mode=${config.mode} registered=${config.registered}\n`,
 	);
 	// Ingestion and dispatch run only with credentials in a live mode; unregistered/off boots stay HTTP-only.
-	let ingestTimer: ReturnType<typeof setInterval> | undefined;
-	let dispatchTimer: ReturnType<typeof setInterval> | undefined;
-	let mergeTimer: ReturnType<typeof setInterval> | undefined;
-	let workOrderTimer: ReturnType<typeof setInterval> | undefined;
-	let kbPackTimer: ReturnType<typeof setInterval> | undefined;
+	// Every tick is non-overlapping and drained on shutdown. A job still running when the drain
+	// times out keeps its lease, and the same stage reclaims it once that lease expires.
+	const schedules: Schedule[] = [];
+	let stopping = false;
+	const every = (
+		intervalMs: number,
+		failure: string,
+		tick: (signal: AbortSignal) => Promise<unknown>,
+	): void => {
+		if (stopping) return;
+		schedules.push(
+			scheduleTick(tick, intervalMs, (error) => {
+				process.stderr.write(
+					`ultrathink-review ${failure}: ${error instanceof Error ? error.name : "unknown error"}\n`,
+				);
+			}),
+		);
+	};
 	const broker = config.mode === "off" ? undefined : loadTokenBroker(config);
 	if (broker) {
 		const github = createGitHubClient();
 		const ingestion = createIngestionService({ config, store, broker, github });
-		ingestTimer = setInterval(() => {
-			void ingestion.runOnce().catch((error: unknown) => {
-				process.stderr.write(
-					`ultrathink-review ingestion failed: ${error instanceof Error ? error.name : "unknown error"}\n`,
-				);
-			});
-		}, 5000);
-		ingestTimer.unref();
+		every(5000, "ingestion failed", () => ingestion.runOnce());
 		const dispatch = createDispatchService({
 			config,
 			store,
@@ -193,14 +203,7 @@ if (import.meta.main) {
 				...(config.appId !== undefined ? { appId: config.appId } : {}),
 			}),
 		});
-		dispatchTimer = setInterval(() => {
-			void dispatch.runOnce().catch((error: unknown) => {
-				process.stderr.write(
-					`ultrathink-review dispatch failed: ${error instanceof Error ? error.name : "unknown error"}\n`,
-				);
-			});
-		}, 5000);
-		dispatchTimer.unref();
+		every(5000, "dispatch failed", (signal) => dispatch.runOnce(undefined, signal));
 		if (config.mode === "merge") {
 			const merge = createMergeService({ config, store, broker, github });
 			void merge
@@ -212,14 +215,7 @@ if (import.meta.main) {
 						);
 						return;
 					}
-					mergeTimer = setInterval(() => {
-						void merge.runOnce().catch((error: unknown) => {
-							process.stderr.write(
-								`ultrathink-review merge failed: ${error instanceof Error ? error.name : "unknown error"}\n`,
-							);
-						});
-					}, 15000);
-					mergeTimer.unref();
+					every(15000, "merge failed", () => merge.runOnce());
 				})
 				.catch((error: unknown) => {
 					process.stderr.write(
@@ -241,14 +237,7 @@ if (import.meta.main) {
 					process.stderr.write(`${message}\n`);
 				},
 			});
-			workOrderTimer = setInterval(() => {
-				void workOrders.runOnce().catch((error: unknown) => {
-					process.stderr.write(
-						`ultrathink-review work-orders: tick failed: ${error instanceof Error ? error.name : "unknown error"}\n`,
-					);
-				});
-			}, 15000);
-			workOrderTimer.unref();
+			every(15000, "work-orders: tick failed", () => workOrders.runOnce());
 			// KB context packs (Greptile-Parity Phase 3): the pack service
 			// scans the same stored deliveries on its own tick and watermark,
 			// assembles Substrate packs onto PRs, emits merge index-refresh
@@ -261,26 +250,15 @@ if (import.meta.main) {
 					process.stderr.write(`${message}\n`);
 				},
 			});
-			kbPackTimer = setInterval(() => {
-				void kbPacks.runOnce().catch((error: unknown) => {
-					process.stderr.write(
-						`ultrathink-review kb-packs: tick failed: ${error instanceof Error ? error.name : "unknown error"}\n`,
-					);
-				});
-			}, 15000);
-			kbPackTimer.unref();
+			every(15000, "kb-packs: tick failed", () => kbPacks.runOnce());
 		}
 	}
-	let stopping = false;
 	const stop = (): void => {
 		if (stopping) return;
 		stopping = true;
-		clearInterval(ingestTimer);
-		clearInterval(dispatchTimer);
-		clearInterval(mergeTimer);
-		clearInterval(workOrderTimer);
-		clearInterval(kbPackTimer);
-		void server.stop().finally(() => {
+		const drained = Promise.all(schedules.map((schedule) => schedule.stop()));
+		const closed = server.stop();
+		void Promise.race([Promise.all([drained, closed]), Bun.sleep(DRAIN_TIMEOUT_MS)]).finally(() => {
 			app.close();
 			process.exit(0);
 		});

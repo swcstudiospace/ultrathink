@@ -104,8 +104,7 @@ export interface WriteProvenance {
 	match_by?: MatchBy;
 }
 export type WriteResult =
-	| { ok: true; action: WriteAction; entry: GeneratedEntry; audit: AuditOutcome }
-	| StoreFailure;
+	{ ok: true; action: WriteAction; entry: GeneratedEntry; audit: AuditOutcome } | StoreFailure;
 export type StatusResult = { ok: true; entry: GeneratedEntry; audit: AuditOutcome } | StoreFailure;
 export type PromoteResult =
 	| { ok: true; changed: false; entry: GeneratedEntry }

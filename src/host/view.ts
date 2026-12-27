@@ -32,11 +32,7 @@ import type { TurnPanels } from "../recall/turn-panels.ts";
 
 /** Closed set of delivery outcomes (SCR-DeliveryOutcome, contract `GET /delivery-status`): no silent loss, every outcome is one of these 5 named states. */
 export type DeliveryState =
-	| "injected"
-	| "retrying"
-	| "drained"
-	| "timed-out"
-	| "dropped-with-reason";
+	"injected" | "retrying" | "drained" | "timed-out" | "dropped-with-reason";
 
 const DELIVERY_STATES: Record<DeliveryState, true> = {
 	injected: true,

@@ -60,8 +60,7 @@ type PolicyRefusal =
 	| "invalid_tie_break";
 
 export type PolicyResult =
-	| { ok: true; policy: RecallPolicy }
-	| { ok: false; reason: PolicyRefusal; detail: string };
+	{ ok: true; policy: RecallPolicy } | { ok: false; reason: PolicyRefusal; detail: string };
 
 function isBudget(value: unknown): value is AdapterBudget {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;

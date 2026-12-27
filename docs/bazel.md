@@ -1,7 +1,7 @@
 # Bazel
 
 This repository builds and tests with [Bazel](https://bazel.build) 9.4.0. Bazel is additive. The existing
-tooling (Bun, Biome, tsc) keeps working unchanged, and Bazel targets are added one package at a time, next
+tooling (Bun, Biome, tsc, and the C# and Python toolchains) keeps working unchanged, and Bazel targets are added one package at a time, next
 to the code they build.
 
 ## Layout
@@ -25,8 +25,11 @@ bazel build //...
 bazel test //...
 ```
 
-Personal flags, such as a remote cache, go in `user.bazelrc` at the repository root. It is read when present
-and must not be committed.
+Bazel reads the system file `/etc/bazel.bazelrc`, your personal `~/.bazelrc`, and the workspace's committed
+`.bazelrc` and `tools/bazel.rc`. Put personal flags, such as a remote cache, in `~/.bazelrc`.
+The repository reads no personal file, so do not add a `user.bazelrc` at the root. The committed `.bazelrc`,
+`tools/bazel.rc`, `MODULE.bazel` and `BUILD.bazel` are code: a change to any of them changes local and CI builds, so
+it gets the same review as any other change.
 
 The Bun wrapper targets (`//:bun_test_*`) need network access or a warm Bun cache for `bun install`. They run the Bun release pinned in `MODULE.bazel`, which is linux x86_64 only; Bazel skips
 them on other hosts, where `bun run test` runs the same suites.
@@ -48,8 +51,8 @@ needs a git checkout. A new package must add its own `:tree` and be listed in `S
 ## Lockfile policy
 
 `.bazelrc` sets `--lockfile_mode=error`, so no command rewrites the lockfile unless you pass
-`--lockfile_mode=update`, which overrides it. CI runs `bazel mod deps` and fails if `MODULE.bazel.lock` is
-missing or stale.
+`--lockfile_mode=update`, which overrides it. A stale lockfile fails the CI build and test steps, and CI checks
+that `MODULE.bazel.lock` is committed. CI never runs a resolution that rewrites the lockfile.
 
 ## Why the TypeScript suites are wrapped, not native
 
@@ -94,5 +97,8 @@ Not migrated yet (these keep their existing tooling):
 ## CI
 
 `.github/workflows/bazel.yml` runs on pull requests from this repository, pushes to `main` and manual
-dispatch (fork pull requests get no Bazel CI until their changes reach `main`): the lockfile check, then `bazel build //...` and `bazel test //...` with `--config=ci`. The
-existing workflows are untouched.
+dispatch (fork pull requests get no Bazel CI until their changes reach `main`). It checks out with
+`persist-credentials: false`, sets up Bazel with a pinned `bazel-contrib/setup-bazel`, checks that the
+lockfile is committed, then runs `bazel build //... --config=ci` and `bazel test //... --config=ci`. Actions
+are pinned to full commit SHAs, as the organisation's pin policy requires. The existing workflows are
+untouched.
