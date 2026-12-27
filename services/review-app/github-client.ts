@@ -117,7 +117,10 @@ export interface GitHubClient {
 	listOpenPullRequests(ownerRepo: string, token: string): Promise<GitHubPullRequest[]>;
 	listPullRequestFiles(ownerRepo: string, prNumber: number, token: string): Promise<string[]>;
 	getPullRequestDiff(ownerRepo: string, prNumber: number, token: string): Promise<string>;
-	listInstallationRepositories(token: string): Promise<{ id: number; fullName: string }[]>;
+	/** `hasOpenWork`: not archived, and with open issues or pull requests (GitHub counts both together). */
+	listInstallationRepositories(
+		token: string,
+	): Promise<{ id: number; fullName: string; hasOpenWork: boolean }[]>;
 	/** File text at a ref, or null when GitHub reports no such file. */
 	getRepoFileText(
 		ownerRepo: string,
@@ -545,7 +548,13 @@ export function createGitHubClient(
 			return items.flatMap((item) => {
 				const repo = asRecord(item);
 				return repo && typeof repo.id === "number" && typeof repo.full_name === "string"
-					? [{ id: repo.id, fullName: repo.full_name }]
+					? [
+							{
+								id: repo.id,
+								fullName: repo.full_name,
+								hasOpenWork: repo.archived !== true && repo.open_issues_count !== 0,
+							},
+						]
 					: [];
 			});
 		},

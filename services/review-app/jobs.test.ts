@@ -50,14 +50,14 @@ function fixture() {
 		files: string[];
 		configText: string | null;
 		openPrs: GitHubPullRequest[];
-		installationRepos: { id: number; fullName: string }[];
+		installationRepos: { id: number; fullName: string; hasOpenWork: boolean }[];
 		prError?: Error;
 	} = {
 		pr: PR,
 		files: ["src/x.ts"],
 		configText: null,
 		openPrs: [],
-		installationRepos: [{ id: 42, fullName: "swcstudiospace/ultrathink" }],
+		installationRepos: [{ id: 42, fullName: "swcstudiospace/ultrathink", hasOpenWork: true }],
 	};
 	const github: GitHubClient = {
 		async getPullRequest() {

@@ -70,11 +70,18 @@ function harness(
 	const writes = { created: 0, updated: 0 };
 	const issues: string[] = [];
 	const checks = options.checks ?? {};
+	const listed: string[] = [];
 	const github = {
-		listOpenPullRequests: async () => [pr],
+		listOpenPullRequests: async (repo: string) => {
+			listed.push(repo);
+			return [pr];
+		},
 		listPullRequestCommits: async () => options.commits ?? [commit(HEAD)],
 		getRepoFileText: async () => "name: Muse Review",
-		listInstallationRepositories: async () => [{ id: 42, fullName: REPO }],
+		listInstallationRepositories: async () => [
+			{ id: 42, fullName: REPO, hasOpenWork: true },
+			{ id: 43, fullName: "swcstudiospace/idle", hasOpenWork: false },
+		],
 		listCheckRuns: async (_repo: string, sha: string) => checks[sha] ?? [],
 		listIssueComments: async () => comments,
 		createIssueComment: async (_repo: string, _pr: number, body: string) => {
@@ -128,7 +135,7 @@ function harness(
 		store.getWorkOrderEmission(
 			kind === "non_converge" ? `${REPO}#9:${kind}` : `${REPO}#9@${HEAD}:${kind}`,
 		);
-	return { service, tickAfter, clock, comments, writes, issues, order, orders, store, pr };
+	return { service, tickAfter, clock, comments, writes, issues, listed, order, orders, store, pr };
 }
 
 const LATE = SILENT_AFTER_MS + 1000;
@@ -142,6 +149,8 @@ describe("review escalation tick", () => {
 		expect(h.comments[0]?.body).toContain(ESCALATION_MARKER);
 		expect(h.comments[0]?.body).toContain("silent_round");
 		expect(h.comments[0]?.body).toContain(`${REPO}#71`);
+		// Only the repository with open work is listed; polling every installed one would spend the rate limit.
+		expect([...new Set(h.listed)]).toEqual([REPO]);
 
 		h.clock.now += LATE;
 		await h.service.runOnce();

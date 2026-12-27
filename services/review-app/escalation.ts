@@ -83,24 +83,22 @@ export function createEscalationService(deps: EscalationServiceDeps): {
 	/** Per `repo#pr`, rebuilt when the head moves. */
 	const commitsByPr = new Map<string, { head: string; commits: PullRequestCommitRecord[] }>();
 	const historyByPr = new Map<string, { head: string; verdicts: Map<string, Verdict> }>();
-	let installed:
-		| { at: number; repos: { installationId: number; id: number; fullName: string }[] }
-		| undefined;
 
 	/**
-	 * The repositories the App is installed on, refreshed hourly. Read from GitHub because the store learns
-	 * installations only from install webhooks, which a host older than its database never receives.
+	 * The installed repositories that can hold a reviewable pull request. Read from GitHub on every tick:
+	 * the store learns installations only from install webhooks, which a host older than its database never
+	 * receives, and listing pull requests in every installed repository would exhaust the rate limit.
 	 */
-	async function installedRepos(): Promise<
+	async function reposWithOpenWork(): Promise<
 		{ installationId: number; id: number; fullName: string }[]
 	> {
-		if (installed && now() - installed.at < WORKFLOW_TTL_MS) return installed.repos;
 		const repos: { installationId: number; id: number; fullName: string }[] = [];
 		for (const installationId of await deps.broker.listInstallations()) {
 			try {
 				const { token } = await deps.broker.mint({ installationId, role: "ingestion" });
 				for (const repo of await deps.github.listInstallationRepositories(token)) {
-					repos.push({ installationId, ...repo });
+					if (repo.hasOpenWork)
+						repos.push({ installationId, id: repo.id, fullName: repo.fullName });
 				}
 			} catch (error) {
 				log(
@@ -108,7 +106,6 @@ export function createEscalationService(deps: EscalationServiceDeps): {
 				);
 			}
 		}
-		installed = { at: now(), repos };
 		return repos;
 	}
 
@@ -299,7 +296,7 @@ export function createEscalationService(deps: EscalationServiceDeps): {
 			const stored = deps.store.getWorkOrderState(BASELINE_KEY);
 			const baseline = stored === null ? now() : Number(stored);
 			if (stored === null) deps.store.setWorkOrderState(BASELINE_KEY, String(baseline));
-			for (const repo of await installedRepos()) {
+			for (const repo of await reposWithOpenWork()) {
 				try {
 					const { token } = await deps.broker.mint({
 						installationId: repo.installationId,
