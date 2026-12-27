@@ -17,6 +17,7 @@ function context(overrides: Partial<PlanContext> = {}): PlanContext {
 		scope: "global",
 		sources: { skills: ["ultrathink-plan", "ultrathink-teach"], commands: ["ultrathink-off"] },
 		exists: () => false,
+		installed: () => false,
 		...overrides,
 	};
 }
@@ -57,6 +58,14 @@ describe("config root", () => {
 		expect(planOf(descriptor).configRoot).toBe("/home/user/.fx-one");
 		const exists = (path: string) => path === "/home/user/.fx-two";
 		expect(planOf(descriptor, { exists }).configRoot).toBe("/home/user/.fx-two");
+	});
+
+	test("a default that holds an install is preferred over an earlier one that only exists", () => {
+		const exists = () => true;
+		const installed = (manifestDir: string, id: string) =>
+			id === "fx" && manifestDir === "/home/user/.fx-two/ultrathink-runtime";
+		expect(planOf(descriptor, { exists, installed }).configRoot).toBe("/home/user/.fx-two");
+		expect(planOf(descriptor, { exists }).configRoot).toBe("/home/user/.fx-one");
 	});
 
 	test("a workspace-relative default is never a global root", () => {
