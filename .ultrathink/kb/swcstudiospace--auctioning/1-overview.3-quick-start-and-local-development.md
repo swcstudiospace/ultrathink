@@ -23,12 +23,9 @@ flowchart TD
         Tests["cargo test<br/>纯逻辑测试（无验证器）"]
     end
     subgraph sg_Optional["可选外部依赖（Optional）"]
-        Solana["Solana / Anchor
-localnet 或已部署程序"]
-        ER["MagicBlock ER
-实时 tick"]
-        Whop["Whop
-支付与会员 webhook"]
+        Solana["Solana / Anchor<br/>localnet 或已部署程序"]
+        ER["MagicBlock ER<br/>实时 tick"]
+        Whop["Whop<br/>支付与会员 webhook"]
     end
     Dev --> Make
     Make -->|"db-up：等待 pg_isready"| Pg
