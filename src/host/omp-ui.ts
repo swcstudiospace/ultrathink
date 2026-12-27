@@ -384,6 +384,7 @@ export function parseSubstrateStatus(data: unknown): SubstrateSegment | undefine
 			counts === undefined ||
 			down === undefined ||
 			planeCounts === undefined ||
+			(planeCounts !== null && planeCounts.down !== down) ||
 			typeof updatedAt !== "string"
 		)
 			return undefined;

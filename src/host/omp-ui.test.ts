@@ -952,6 +952,7 @@ describe("substrate segment", () => {
 	test("parseSubstrateStatus rejects other versions, states, shapes and counts", () => {
 		expect(parseSubstrateStatus({ ...payload, v: 2 })).toBeUndefined();
 		expect(parseSubstrateStatus({ ...payload, planesDown: undefined })).toBeUndefined();
+		expect(parseSubstrateStatus({ ...payload, planesDown: 1 })).toBeUndefined();
 		expect(parseSubstrateStatus({ ...payload, state: "weird" })).toBeUndefined();
 		expect(parseSubstrateStatus({ ...payload, usage: "MAYBE" })).toBeUndefined();
 		expect(
