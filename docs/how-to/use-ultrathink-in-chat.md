@@ -145,21 +145,21 @@ Claude Desktop reads local servers from `claude_desktop_config.json`. Open it fr
 }
 ```
 
-On Windows there is no shell wrapper. Run Bun on the entry file directly:
+On Windows there is no shell wrapper. Run Bun on the entry file directly, with the flags that keep the working directory's `.env` and `bunfig.toml` out:
 
 ```json
 {
   "mcpServers": {
     "ultrathink": {
       "command": "bun",
-      "args": ["<path>\\services\\ultrathink\\stdio\\main.ts"],
+      "args": ["--no-env-file", "--env-file=\\\\.\\nul", "--config=\\\\.\\nul", "<path>\\services\\ultrathink\\stdio\\main.ts"],
       "env": { "ULTRATHINK_STATE_DIR": "<path-to-state-directory>" }
     }
   }
 }
 ```
 
-That is `bun <path>\services\ultrathink\stdio\main.ts`. If Claude Desktop cannot find `bun`, give the full path to `bun.exe` as the command. Claude Code can start the same process with `claude mcp add --transport stdio ultrathink -- <path-to-clone>/bin/ultrathink-connector`. Claude Desktop writes the server's stderr to `mcp-server-ultrathink.log` in its log directory, `~/Library/Logs/Claude` on macOS and `%APPDATA%\Claude\logs` on Windows. Checking the server by hand is in the [runbook](../ops/runbook-ultrathink.md#13-connector-surface-and-diagnostics). That a local-server entry shows the six prompts and the card in Claude Desktop is not verified.
+That is `bun --no-env-file --env-file=\\.\nul --config=\\.\nul <path>\services\ultrathink\stdio\main.ts`. If Claude Desktop cannot find `bun`, give the full path to `bun.exe` as the command. Claude Code can start the same process with `claude mcp add --transport stdio ultrathink -- <path-to-clone>/bin/ultrathink-connector`. Claude Desktop writes the server's stderr to `mcp-server-ultrathink.log` in its log directory, `~/Library/Logs/Claude` on macOS and `%APPDATA%\Claude\logs` on Windows. Checking the server by hand is in the [runbook](../ops/runbook-ultrathink.md#13-connector-surface-and-diagnostics). That a local-server entry shows the six prompts and the card in Claude Desktop is not verified.
 
 ## Copy-paste configs by client
 
@@ -167,7 +167,7 @@ The sections above explain each client. This section is the short version: one b
 
 There are two transports, and they read different variables:
 
-- **Stdio connector** (`bin/ultrathink-connector`, started by the client as a process). It reads no config file, no credential store and no `.env` file (`bin/run-bun` starts Bun with `--no-env-file`, which Bun 1.3.3 and later honour), and it makes no network call. Its settings come only from the environment the client gives the process. Those are the variables in the table below.
+- **Stdio connector** (`bin/ultrathink-connector`, started by the client as a process). It reads no config file, no credential store and no `.env` file (`bin/run-bun` starts Bun with `--no-env-file` and `--env-file=/dev/null`), and it makes no network call. Its settings come only from the environment the client gives the process. Those are the variables in the table below.
 - **Hosted service** (`https://<your-origin>/mcp`, OAuth). The client side reads no ultrathink variable: you give the client a URL and sign in on the consent page with the owner password. The variables belong to the service and its operator; see [Self-host](self-host.md).
 
 | Stdio variable | Used for |

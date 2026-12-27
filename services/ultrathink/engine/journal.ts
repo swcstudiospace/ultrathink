@@ -73,8 +73,7 @@ export type JournalErrorCode =
 	| "disabled";
 
 export type JournalResult<T> =
-	| { ok: true; data: T }
-	| { ok: false; code: JournalErrorCode; errors?: string[] };
+	{ ok: true; data: T } | { ok: false; code: JournalErrorCode; errors?: string[] };
 
 type PendingFields = Pick<PendingRequest, "key" | "stage" | "nodeId" | "nodeKind" | "nodeTitle">;
 

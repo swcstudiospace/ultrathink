@@ -68,8 +68,7 @@ type SkipReason =
 
 /** `uplift` and `passthrough` as in `UpliftDecision`; a skip names why, for the hook log, status notes and tests. */
 type UpliftChoice =
-	| Exclude<UpliftDecision, { action: "skip" }>
-	| { action: "skip"; reason: SkipReason };
+	Exclude<UpliftDecision, { action: "skip" }> | { action: "skip"; reason: SkipReason };
 
 /**
  * User-typed `/cmd` and Claude Code expansions (`<command-name>…`) must not be rewritten. A first token with a second

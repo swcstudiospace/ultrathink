@@ -51,7 +51,8 @@ export function ensureDependenciesInstalled(): void {
 
   writeFileSync(installKeyPath, `${installKey}\n`);
 
-  const restarted = Bun.spawnSync([process.execPath, ...process.argv.slice(1)], {
+  // execArgv carries the isolation flags of the entry script's shebang into the restart.
+  const restarted = Bun.spawnSync([process.execPath, ...process.execArgv, ...process.argv.slice(1)], {
     cwd: process.cwd(),
     env: process.env,
     stdin: "inherit",

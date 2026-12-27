@@ -107,8 +107,7 @@ interface WireVersionRefusal {
 
 /** Result of wire version negotiation. */
 export type WireVersionCheck =
-	| { ok: true; wireVersion: string }
-	| { ok: false; refusal: WireVersionRefusal };
+	{ ok: true; wireVersion: string } | { ok: false; refusal: WireVersionRefusal };
 
 /** Typed error thrown when wire version negotiation refuses at session start. */
 class WireVersionError extends Error {

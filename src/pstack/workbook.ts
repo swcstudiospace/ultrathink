@@ -180,8 +180,7 @@ function isStringArray(value: unknown): value is string[] {
 
 /** Result of {@link validateWorkbook}: the typed workbook, or every structural problem found. */
 export type WorkbookValidationResult =
-	| { ok: true; workbook: Workbook }
-	| { ok: false; errors: string[] };
+	{ ok: true; workbook: Workbook } | { ok: false; errors: string[] };
 
 /**
  * Validates an unknown value against workbook schema v1: shape, per-step
