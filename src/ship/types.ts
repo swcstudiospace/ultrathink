@@ -399,7 +399,12 @@ export interface ShipState {
 	pending?: { headSha: string; source: "pr" | "cli"; since: number; runId?: string };
 	attempts?: ShipAttempt[];
 	/** Since when `merge` has waited on this head commit. */
-	waiting?: { headSha: string; since: number };
+	waiting?: {
+		headSha: string;
+		since: number;
+		/** Since when GitHub has reported no CI checks at all for this head. */
+		noChecksSince?: number;
+	};
 	/** Finished ships of this session, oldest first. */
 	history?: ShipHistoryEntry[];
 	updatedAt: number;
