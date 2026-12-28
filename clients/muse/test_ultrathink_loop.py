@@ -609,6 +609,131 @@ class TestHostDriveReviewFixes(HostEnvCase):
         self.assertEqual(record["status"], "max-stages")
 
 
+class TestSafeComponent(LoopTestCase):
+    """Review F-20: safe_component refuses traversal, dotfiles and
+    control characters; ordinary ids (incl. embedded dots) pass."""
+
+    def test_accepts_ordinary_ids(self):
+        self.assertEqual(loop.safe_component("key-1", "key"), "key-1")
+        self.assertEqual(loop.safe_component("a..b", "key"), "a..b")
+        self.assertEqual(
+            loop.safe_component("da97c48d-2900-4234-a4f5", "sessionId"),
+            "da97c48d-2900-4234-a4f5")
+
+    def test_refuses_unsafe_values(self):
+        for bad in ("../x", "a/b", "a\\b", "", ".", "..", ".hidden",
+                    "a\nb", "a\x00b", "a\x7fb"):
+            with self.assertRaises(SystemExit, msg=repr(bad)):
+                loop.safe_component(bad, "key")
+
+
+class SkippingServer:
+    """Pending shows key-1 at fetch time, then nothing at submit time:
+    the server dropped the key between the two reads."""
+
+    def __init__(self):
+        self.pending_calls = 0
+
+    def __call__(self, name, args):
+        if name == "ultrathink_plan":
+            return result_of(sc={"sessionId": "test-session-3"})
+        if name == "ultrathink_pending":
+            self.pending_calls += 1
+            if self.pending_calls == 1:
+                return result_of(sc={"pending": [{
+                    "key": "key-1", "stage": "uplift", "nodeId": None,
+                    "nodeKind": None, "nodeTitle": None}]})
+            return result_of(text="planned", sc={"pending": []})
+        if name == "ultrathink_show":
+            env = {"key": "key-1", "stage": "uplift", args["part"]: MARKER}
+            return result_of(text=json.dumps(env))
+        if name == "ultrathink_answer":
+            return result_of(text="ok")
+        if name in ("ultrathink_result", "ultrathink_graph"):
+            return result_of(text=MARKER + " full text")
+        raise AssertionError(f"unexpected call {name}")
+
+
+class TestHostDriveRound3(HostEnvCase):
+    def setUp(self):
+        super().setUp()
+        loop.HOST_POLL_S = 0.05
+
+    def _one_shot_seat(self, state):
+        request_path = loop.host_request_path(state)
+        signal_path = loop.host_signal_path(state)
+
+        def seat():
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                if request_path.exists():
+                    record = json.loads(request_path.read_text())
+                    if record.get("status") != "awaiting-host-answers":
+                        return
+                    answers_path = Path(record["answersFile"])
+                    answers = json.loads(answers_path.read_text())
+                    for key in answers:
+                        answers[key] = f"answer for {key}"
+                    answers_path.write_text(json.dumps(answers))
+                    tmp = signal_path.with_name(signal_path.name + ".tmp")
+                    tmp.write_text(json.dumps({"seq": record["seq"]}))
+                    os.replace(tmp, signal_path)
+                    return
+                time.sleep(0.02)
+
+        t = threading.Thread(target=seat, daemon=True)
+        t.start()
+        return t
+
+    def test_submit_skipped_fails_loudly(self):
+        # F-22: every key skipped at submit -> terminal submit-skipped,
+        # exit 3, no spin to max_stages.
+        loop.call = SkippingServer()
+        state = loop.start_session("Plan the thing",
+                                   host_model="test-host-model")
+        t = self._one_shot_seat(state)
+        args = argparse.Namespace(session="test-session-3", host=True,
+                                  host_timeout=10, max_stages=10)
+        summary, code = loop.host_drive(state, args)
+        t.join(timeout=12)
+        self.assertEqual(code, 3)
+        self.assertEqual(summary["status"], "submit-skipped")
+        record = json.loads(loop.host_request_path(state).read_text())
+        self.assertEqual(record["status"], "submit-skipped")
+
+    def test_stale_signal_ignored_by_seq(self):
+        # F-19: a stale signal from an earlier run is never consumed;
+        # the seq check alone guards acceptance (no driver unlink).
+        self.server = TwoStageServer()
+        self.recorder = Recorder(self.server)
+        loop.call = self.recorder
+        state = loop.start_session("Plan the thing",
+                                   host_model="test-host-model")
+        signal_path = loop.host_signal_path(state)
+        signal_path.write_text(json.dumps(
+            {"seq": 99, "answers": {"key-1": "stale", "key-2": "stale"}}))
+        args = argparse.Namespace(session="test-session-2", host=True,
+                                  host_timeout=10, max_stages=10)
+        box = {}
+
+        def target():
+            try:
+                box["summary"], box["code"] = loop.host_drive(state, args)
+            except BaseException as exc:  # surfaced by the assertions
+                box["error"] = exc
+
+        thread = threading.Thread(target=target)
+        thread.start()
+        TestHostDrive.play_seat(self, state, thread)
+        thread.join(timeout=30)
+        self.assertFalse(thread.is_alive(), "host drive did not finish")
+        if "error" in box:
+            raise box["error"]
+        self.assertEqual(box["code"], 0)
+        self.assertEqual(box["summary"]["status"], "planned")
+        self.assertEqual(box["summary"]["questionsAnswered"], 2)
+
+
 class TestAnswererBadJson(HostEnvCase):
     """Review F-11: an answerer that writes invalid JSON gets the
     handled answerer-failed summary (exit 3), not a traceback."""

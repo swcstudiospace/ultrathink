@@ -100,6 +100,7 @@ session proceeds. OPENWIKI_CONSULT=0 disables it (recorded as such).
 """
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -170,8 +171,9 @@ def safe_component(value, what):
     segment would escape the state dir, so refuse it loudly instead of
     writing where it points (review F-4/F-7/F-15)."""
     text = str(value)
-    if (not text or text in (".", "..") or "/" in text or "\\" in text
-            or "\x00" in text):
+    if (not text or text in (".", "..") or text.startswith(".")
+            or "/" in text or "\\" in text
+            or any(ord(c) < 0x20 or ord(c) == 0x7F for c in text)):
         raise SystemExit(f"refusing unsafe {what}: {text!r}")
     return text
 
@@ -668,8 +670,14 @@ def wait_for_host_answers(state, seq, timeout_s, record, expected_keys):
                 if problem is None:
                     signal_path.unlink(missing_ok=True)
                     return answers
+                # Log once per distinct signal CONTENT (review F-21:
+                # mtime granularity can hide a fast correction). The
+                # acceptance check above runs on every poll regardless;
+                # this dedup only keeps the run log to one entry per
+                # distinct bad write.
                 try:
-                    stamp = signal_path.stat().st_mtime
+                    stamp = hashlib.sha256(
+                        signal_path.read_bytes()).hexdigest()
                 except OSError:
                     stamp = None
                 if stamp != seen_invalid:
@@ -719,7 +727,10 @@ def host_drive(state, args):
         state["hostSeq"] = seq
         save_state(state)
         stage_names = sorted({(k["stage"] or "unknown") for k in info["keys"]})
-        host_signal_path(state).unlink(missing_ok=True)
+        # No signal unlink here (review F-19): a stale signal is
+        # ignored by the seq check in wait_for_host_answers, and an
+        # accepted signal is consumed by the waiter itself, so the
+        # driver never deletes a signal it has not read.
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         record = write_host_request(state, {
             "status": "awaiting-host-answers", "seq": seq,
@@ -749,6 +760,18 @@ def host_drive(state, args):
                                  "stagesPending": stage_names}), 4
         skipped = submit_and_replan(state, answers)
         submitted = len([k for k in answers if k not in skipped])
+        if submitted == 0:
+            # The server dropped every key between fetch and submit;
+            # looping would re-fetch the same state to max_stages.
+            # Fail loudly instead (review F-22).
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            write_host_request(state, {
+                "status": "submit-skipped", "seq": seq,
+                "at": stamp, "heartbeat": stamp})
+            runlog(state, {"event": "host-submit-skipped", "seq": seq,
+                           "stages": stage_names, "skipped": skipped})
+            return host_summary(state, "submit-skipped", stages, answered,
+                                {"seq": seq, "skipped": skipped}), 3
         answered += submitted
         stages.append({"stages": stage_names, "keys": submitted})
         runlog(state, {"event": "answered", "seq": seq,
