@@ -82,9 +82,9 @@ const DEFAULT_CLAUDE_CONFIG: ClaudeConfig = {
 	thinking: false,
 	settingSources: "",
 	callTimeoutMs: 300_000,
-	// No planning deadline by default: a high reasoning effort can need more than any fixed budget, and cutting it
-	// off leaves fallback nodes. `callTimeoutMs` still ends a hung call.
-	budgetMs: 0,
+	// A one-hour backstop, not a working deadline: high reasoning effort can take well over fifteen minutes, and
+	// cutting it off leaves fallback nodes. It bounds what a run of slow calls can spend; `callTimeoutMs` bounds each.
+	budgetMs: 3_600_000,
 	concurrency: TOT_BRANCHES,
 	echo: true,
 };

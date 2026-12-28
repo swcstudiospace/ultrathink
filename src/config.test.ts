@@ -104,8 +104,8 @@ describe("mergeConfig", () => {
 		expect(result.maxNodes).toBe(8);
 	});
 
-	test("planning has no deadline by default, while each call keeps its own", () => {
-		expect(defaultConfig().claude.budgetMs).toBe(0);
+	test("planning has a one-hour backstop by default, and each call its own timeout", () => {
+		expect(defaultConfig().claude.budgetMs).toBe(3_600_000);
 		expect(defaultConfig().claude.callTimeoutMs).toBe(300_000);
 	});
 
