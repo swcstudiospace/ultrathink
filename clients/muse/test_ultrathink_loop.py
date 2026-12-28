@@ -524,6 +524,28 @@ class TestServerVerdict(LoopTestCase):
         self.assertEqual(summary["status"], "invalid")
         self.assertEqual(summary["protocolStatus"], "complete")
 
+    def test_advance_return_stays_protocol_token(self):
+        # Review F-1/F-2 (PR #700): the verdict is confined to the
+        # emitted summaries - advance() keeps its documented return
+        # domain ("needs-model" / "planned") whatever the verdict,
+        # and emit_planned() returns nothing.
+        self.server.verdict = "invalid"
+        state = {"sessionId": "s1", "prompt": "x"}
+        out = self.capture(loop.advance, state, quiet=True)
+        self.assertIn('"status": "needs-model"', out)
+        self.server.answered.append("key-1")  # nothing pends now
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            token = loop.advance(state, quiet=True)
+        self.assertEqual(token, "planned")
+        summary = json.loads(buf.getvalue())
+        self.assertEqual(summary["status"], "invalid")
+        self.assertEqual(summary["protocolStatus"], "complete")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            ret = loop.emit_planned(state, quiet=True)
+        self.assertIsNone(ret)
+
     def test_verdict_read_from_json_text_when_no_structured(self):
         # A result carried only as JSON text still has its verdict
         # honoured - the headline never defaults to "planned".
@@ -536,6 +558,21 @@ class TestServerVerdict(LoopTestCase):
         state = {"sessionId": "s1", "prompt": "x"}
         out = self.capture(loop.emit_planned, state, quiet=True)
         self.assertEqual(json.loads(out)["status"], "invalid")
+
+    def test_prefixed_json_text_is_not_mined_for_a_verdict(self):
+        # Review F-4 (PR #700): the text fallback accepts only a bare
+        # JSON object (the result contract shape). A verdict-shaped
+        # object embedded in prefixed/mixed text is NOT picked up -
+        # the headline reports "unknown", never a guessed verdict.
+        def call(name, arguments):
+            if name == "ultrathink_result":
+                return result_of(text="planner note: " + json.dumps(
+                    {"sessionId": "s1", "status": "invalid"}))
+            return self.server(name, arguments)
+        loop.call = call
+        state = {"sessionId": "s1", "prompt": "x"}
+        out = self.capture(loop.emit_planned, state, quiet=True)
+        self.assertEqual(json.loads(out)["status"], "unknown")
 
     def test_no_verdict_recorded_reports_unknown_not_planned(self):
         def call(name, arguments):
@@ -558,6 +595,10 @@ class TestServerVerdictHostDrive(TestHostDrive):
         self.server.verdict = "invalid"
         state = loop.start_session("tidy a note", host_model=HOST_LABEL)
         summary, code = self.run_host_drive(state, self.host_args())
+        # Exit 0 is deliberate (review F-3, PR #700): the exit code
+        # reports the protocol outcome - the run completed - while
+        # the server's verdict is data in the summary, never an exit
+        # code. Documented in the driver docstring and README.
         self.assertEqual(code, 0)
         self.assertEqual(summary["status"], "invalid")
         self.assertEqual(summary["protocolStatus"], "complete")

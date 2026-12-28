@@ -91,6 +91,15 @@ payload on stdout, no model question anywhere - the declared identity
 is the binding Omp gets from its session object, supplied here by the
 host itself.
 
+Verdict vs protocol (W5): a run's exit code reports the PROTOCOL
+outcome only (0 = protocol completed; 2 max-stages; 3 answerer or
+submit failure; 4 host-timeout). The server's plan verdict is data,
+carried in the completion summary's status (and in the terminal
+host-request record); it never changes the exit code - a script that
+needs the verdict reads the summary, not $?. advance() likewise
+keeps its protocol return domain ("needs-model" / "planned"); the
+verdict is confined to the emitted summaries.
+
 OpenWiki entry consultation (resource-uplift W2, 2026-12-25): every
 fresh session first consults the target codebase's OpenWiki (the query
 tool in the ultrathink repo, run on Texas over the SSH switch) and
@@ -339,11 +348,15 @@ def emit_bundle(state, bundle, meta, quiet=False):
 def server_plan_verdict(result):
     """The server's final plan verdict in an ultrathink_result payload:
     the structured content's `status` ("planned", "invalid", whatever
-    the server records), falling back to a JSON-encoded text body.
-    None when the server recorded no readable verdict - callers must
-    say so, never substitute protocol completion (W4 finding: the
-    driver's summary reported "planned" for sessions the server's
-    plan check had judged invalid)."""
+    the server records), falling back to a text body that is a bare
+    JSON object (the result contract shape). Prefixed or mixed text
+    is NOT mined for a verdict: a verdict the server did not record
+    in the result object is reported as none ("unknown" downstream),
+    never guessed (review F-4 on PR #700). None when the server
+    recorded no readable verdict - callers must say so, never
+    substitute protocol completion (W4 finding: the driver's summary
+    reported "planned" for sessions the server's plan check had
+    judged invalid)."""
     status = structured(result).get("status")
     if isinstance(status, str) and status:
         return status
@@ -410,7 +423,7 @@ def emit_planned(state, quiet=False):
         if consult:
             out["wikiConsultation"] = consult
         print(json.dumps(out, indent=2))
-        return headline
+        return
     out = {
         "status": headline,
         "protocolStatus": "complete",
@@ -422,15 +435,21 @@ def emit_planned(state, quiet=False):
     if consult:
         out["wikiConsultation"] = consult
     print(json.dumps(out, indent=2))
-    return headline
 
 
 def advance(state, quiet=False):
+    """Advance one step; returns the PROTOCOL token only -
+    "needs-model" while keys pend, "planned" once the protocol
+    completes. The server's plan verdict is confined to the emitted
+    summary (emit_planned): it never enters this return domain, so
+    callers dispatching on the token see no new values (review
+    F-1/F-2 on PR #700)."""
     bundle, meta = fetch_bundle(state)
     if bundle:
         emit_bundle(state, bundle, meta, quiet=quiet)
         return "needs-model"
-    return emit_planned(state, quiet=quiet)
+    emit_planned(state, quiet=quiet)
+    return "planned"
 
 
 def submit_and_replan(state, answers):
