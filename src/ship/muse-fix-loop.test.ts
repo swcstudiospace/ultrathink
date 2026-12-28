@@ -1125,6 +1125,32 @@ describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
 		expect(outcome.rounds).toHaveLength(2);
 	});
 
+	test("prior rounds from earlier runs count against the cap (F-1, PR #628)", async () => {
+		let fixes = 0;
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["finding"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			maxRounds: 10,
+			priorRounds: 8,
+			review: async (headSha) => completed(4, ["finding"], headSha),
+			fix: async () => {
+				fixes++;
+				return { ok: true, headSha: `h${fixes}`, committed: true };
+			},
+			passes,
+		});
+		// 8 prior rounds + this run's 2 recorded rounds reach the cap of
+		// 10: one fix was applied, the second was refused - re-invoking
+		// the loop on the same PR resumes the count instead of resetting.
+		expect(outcome.capped).toBe(true);
+		expect(outcome.rounds).toHaveLength(2);
+		expect(fixes).toBe(1);
+		expect(outcome.reason).toContain("round cap reached: 10/10");
+		expect(outcome.reason).toContain("across all runs of this PR");
+	});
+
 	test("resolveFixLoopMaxRounds mirrors the manual lane: env wins, default 10", () => {
 		expect(resolveFixLoopMaxRounds({})).toBe(10);
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "4" })).toBe(4);

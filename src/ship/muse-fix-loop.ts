@@ -12,7 +12,10 @@
  * usage limit). The cap mirrors the manual fix lane's round bound: the same env
  * (ULTRATHINK_REVIEW_MAX_ROUNDS) and the same default (10, SERVER_BUDGET_DEFAULTS
  * in services/review-app/repo-config.ts); the manual lane counts its rounds
- * cumulatively per PR from branch history, this cap bounds one run's loop.
+ * cumulatively per PR from branch history, and so does this cap: the
+ * CI driver seeds priorRounds from the review ledger's cumulative
+ * round, so a re-invoked run resumes the count instead of resetting
+ * it (F-1 on PR #628).
  * At the cap the loop stops as a terminal handoff (status needs-fixes,
  * capped: true, the cap named in the reason) - never a silent stop, and a
  * round that passes is never refused by the cap. Tier escalation
@@ -520,6 +523,16 @@ export interface MuseFixLoopInput {
 	 */
 	maxRounds?: number;
 	/**
+	 * Rounds already spent on this PR by earlier runs, counted against
+	 * the cap: the CI driver passes the review ledger's cumulative
+	 * round (startRound - the ledger's lastRound + 1, this run's
+	 * initial review included), so re-invoking the loop on the same PR
+	 * resumes the count instead of resetting it. The manual lane
+	 * counts the same way (cumulative per PR, from branch history).
+	 * Default 0.
+	 */
+	priorRounds?: number;
+	/**
 	 * Asked before each fix: a reason why another automated round would not be a
 	 * meaningful attempt stops the loop (the caller hands the PR to a surface).
 	 * This is a convergence bound like the cycle checks, never a round cap.
@@ -597,6 +610,7 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 	const attempts: ShipAttempt[] = [];
 	let head = input.headSha;
 	const maxRounds = input.maxRounds ?? resolveFixLoopMaxRounds();
+	const priorRounds = Math.max(0, Math.floor(input.priorRounds ?? 0));
 	const record = (result: ReviewResult): void => {
 		rounds.push(result);
 		const detail = input.detail === undefined ? result.error : input.detail(result);
@@ -660,7 +674,8 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 		if (stopped !== undefined) {
 			return { rounds, attempts, headSha: head, status: "needs-fixes", reason: stopped };
 		}
-		if (rounds.length >= maxRounds) {
+		const roundsUsed = priorRounds + rounds.length;
+		if (roundsUsed >= maxRounds) {
 			// The hard cap (owner directive, 2026-12-28): a terminal
 			// handoff in the manual lane's shape - the rounds used and
 			// the bound are both named, and no further model call is made.
@@ -670,7 +685,7 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 				headSha: head,
 				status: "needs-fixes",
 				capped: true,
-				reason: `round cap reached: ${rounds.length}/${maxRounds} rounds used (${FIX_LOOP_MAX_ROUNDS_ENV}); the review hands off instead of iterating further`,
+				reason: `round cap reached: ${roundsUsed}/${maxRounds} rounds used across all runs of this PR (${FIX_LOOP_MAX_ROUNDS_ENV}); the review hands off instead of iterating further`,
 			};
 		}
 		const fixed = await fix(current.comments, head, rounds.length);

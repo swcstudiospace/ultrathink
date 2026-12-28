@@ -579,19 +579,30 @@ describe("runMuseCiReview", () => {
 		expect(h.armed).toEqual([7]);
 	});
 
-	test("the uncapped fix loop runs past 10 rounds and stops at convergence, never arming", async () => {
+	test("under a raised cap the fix loop runs past 10 rounds and stops at convergence, never arming", async () => {
 		const { run } = fixRun(FIX_TOUCHES_F3, 12);
 		const fail = (headSha: string) => result({ score: 2, comments: [FIXABLE], headSha });
 		const h = harness({ reviews: [fail], statuses: [status(), status({ headSha: SHA_B })] });
 		// Waves off: with no surface to hand to, the loop only stops when it converges.
-		const out = await runMuseCiReview({
-			...base,
-			run,
-			...h,
-			env: { ULTRATHINK_WAVE_SURFACES: "off" },
-		});
+		// The fix loop resolves its cap from the process env (the driver's
+		// env option is its gh/abstraction env, not process.env): raise the
+		// cap for this test so the 12 rounds run under the new law.
+		const savedCap = process.env.ULTRATHINK_REVIEW_MAX_ROUNDS;
+		process.env.ULTRATHINK_REVIEW_MAX_ROUNDS = "25";
+		let out: Awaited<ReturnType<typeof runMuseCiReview>>;
+		try {
+			out = await runMuseCiReview({
+				...base,
+				run,
+				...h,
+				env: { ULTRATHINK_WAVE_SURFACES: "off" },
+			});
+		} finally {
+			if (savedCap === undefined) delete process.env.ULTRATHINK_REVIEW_MAX_ROUNDS;
+			else process.env.ULTRATHINK_REVIEW_MAX_ROUNDS = savedCap;
+		}
 		expect(out.status).toBe("blocked");
-		// No round cap: 12 productive fix rounds ran; the loop stopped when the
+		// Raised cap (25): 12 productive fix rounds ran; the loop stopped when the
 		// fixer had nothing left to commit (initial review + 12 re-reviews).
 		expect(out.rounds).toHaveLength(13);
 		expect(h.armed).toEqual([]);

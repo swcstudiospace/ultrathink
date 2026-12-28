@@ -1032,6 +1032,7 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 		if (tree.exitCode !== 0 || tree.stdout.trim() !== "") fixerSkipped = true;
 		else
 			loop = await runMuseFixLoop({
+				priorRounds: 1,
 				run: deps.run,
 				cwd,
 				initial: result,

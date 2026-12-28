@@ -2480,6 +2480,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 	};
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
+		priorRounds: startRound,
 		run,
 		cwd: input.cwd,
 		initial,
