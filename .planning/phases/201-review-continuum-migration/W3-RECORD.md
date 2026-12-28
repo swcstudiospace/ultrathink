@@ -91,3 +91,41 @@ not on the shim). The review gate runs again.
 W3 is **not landed**: the gate repair landed by owner exception; the
 four content PRs are open at the states above. Nothing in this wave is
 marked Done in Plane beyond what the PRs themselves prove.
+
+## Addendum 2026-12-28 (later) — PR #632 landed by owner gate exception
+
+- **PR #632 (ULTRATHINK-50/51/52/53/55, review continuum node)** —
+  **MERGED by owner gate exception.** Owner ruling (Ove, 2026-12-28
+  19:33 AEDT, via HITL card): "Merge #632 as a gate exception — code
+  and CI green, open findings evidenced stale, no 5/5 claimed."
+  Exception comment: PR #632 comment `8144421018`. Merge commit
+  `6d215e00c69416ebe952966c7de2e33793dca67b` (merged 2026-12-28T08:34:36Z),
+  merging head `7389e51a`.
+- Gate state at merge: driver-computed 0/5 in all 4 rounds used. The
+  intervening fix pass verified all 14 original findings and round-3
+  F-15/F-16/F-17/F-18 real and fixed them (`c703a6b8`, `7389e51a`);
+  80 tests pass, root + services tsc clean, biome clean, deterministic
+  CI fully green on the merged head. The ledger then re-listed the
+  fixed findings verbatim without re-verification (the carry-over
+  defect): 14 of the 16 open findings were verified stale against
+  `7389e51a`, and round-4 F-19 is false at that head (the
+  `renderRecordText` escapes it claims missing exist and are
+  test-asserted). **No 5/5 is claimed for this head** — the merge is
+  an owner gate exception on that evidence, not a gate pass.
+- **F-20 carried open:** the node-log format is unsigned, so a planted
+  log in any PR comment could be restored and re-emitted under the
+  bot's identity. Whether to sign the node-log format is an owner
+  design question; this merge does not answer it. (CodeQL also
+  reports 2 alerts on `renderRecordText` at `src/ship/review-node.ts:527`
+  — backslash not itself escaped — noted on the PR exception comment
+  and carried with the F-19/F-20 sanitisation/provenance follow-up,
+  not disposed.)
+- Plane: ULTRATHINK-50, 51, 52, 53, 55 set to Done, each carrying
+  this exception note (merged by owner gate exception, no 5/5
+  claimed, code + deterministic CI green at `7389e51a`), read-back
+  verified 2026-12-28.
+- Wave status update: of the four content PRs, #633 has since landed
+  at genuine 5/5 (merge `31497d09`) and #632 has landed by this
+  exception. Still open: #625 (owner's wave answer on the stale
+  findings + F-19) and #629 (dedicated seat + owner/design ruling on
+  terminal-decided). W3 remains not fully landed.
