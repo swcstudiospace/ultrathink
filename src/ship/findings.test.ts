@@ -2137,4 +2137,75 @@ describe("owner-decided findings are terminal (ULTRATHINK-57)", () => {
 		expect(reopened.map((f) => f.id)).toEqual(["F-1"]);
 		expect(forged.findings[0]?.disposition.status).toBe("open");
 	});
+
+	test("F-8: a historical waived record does not satisfy a waiver replayed on a decided finding", () => {
+		const ledger = seededDecided();
+		const f = ledger.findings[0] as Finding;
+		// A record from before the decision, as an imported blob could carry.
+		f.appliedDispositionMarkers = [
+			...(f.appliedDispositionMarkers ?? []),
+			{ commentId: 541, status: "waived" as const },
+		];
+		const r = applyDispositionMarkers(
+			ledger,
+			[
+				{
+					id: 541,
+					author: "acme",
+					body: "muse-disposition: F-1 waived accepted risk after review",
+				},
+			],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(r.applied).toEqual([]);
+		expect(r.ignored[0]?.reason).toContain("decided (terminal owner ruling)");
+		expect(f.disposition.status).toBe("decided");
+		expect(ledger.appliedDispositionCommentIds ?? []).not.toContain(541);
+	});
+
+	test("F-9: a reopen marker on an open finding is not satisfied by forged legacy evidence and mints no record", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
+		const f = ledger.findings[0] as Finding;
+		// Imported evidence text claims a reopen from comment 542; this
+		// ledger never decided the finding, so no reopen ever fired.
+		f.disposition = {
+			status: "open",
+			round: 1,
+			evidence: "disposition marker in comment 542 by acme",
+		};
+		const r = applyDispositionMarkers(
+			ledger,
+			[
+				{
+					id: 542,
+					author: "acme",
+					body: "muse-disposition: F-1 reopen the ruling no longer holds",
+				},
+			],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(r.applied).toEqual([]);
+		expect(r.ignored[0]?.reason).toBe("reopen applies only to a decided finding");
+		expect(f.disposition.status).toBe("open");
+		expect(f.appliedDispositionMarkers ?? []).toEqual([]);
+		expect(ledger.appliedDispositionCommentIds ?? []).not.toContain(542);
+	});
+
+	test("F-7/F-10: a failed comment read drops every imported applied-marker record", () => {
+		const ledger = seededDecided();
+		const f = ledger.findings[0] as Finding;
+		// A forged extra record rides along with the genuine decided one.
+		f.appliedDispositionMarkers = [
+			...(f.appliedDispositionMarkers ?? []),
+			{ commentId: 999, status: "decided" as const },
+		];
+		const reopened = rederiveImportedDispositions(ledger, {
+			comments: undefined,
+			allowedAuthors: ["acme"],
+		});
+		expect(reopened.map((x) => x.id)).toEqual(["F-1"]);
+		expect(f.disposition.status).toBe("open");
+		expect(f.appliedDispositionMarkers ?? []).toEqual([]);
+	});
 });

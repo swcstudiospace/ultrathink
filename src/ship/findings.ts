@@ -1307,9 +1307,7 @@ function recordAppliedDispositionMarker(
 ): void {
 	finding.appliedDispositionMarkers ??= [];
 	if (
-		!finding.appliedDispositionMarkers.some(
-			(r) => r.commentId === commentId && r.status === status,
-		)
+		!finding.appliedDispositionMarkers.some((r) => r.commentId === commentId && r.status === status)
 	)
 		finding.appliedDispositionMarkers.push({ commentId, status });
 }
@@ -1448,28 +1446,34 @@ export function applyDispositionMarkers(
 			// comment, same status - is satisfied, not re-applied, so the
 			// disposition keeps its original round/head provenance instead
 			// of being re-stamped by every replay of an un-burned comment.
-			// This must precede the terminal-decided and reopen-only-decided
-			// guards below: a replayed decided marker on an already-decided
-			// finding, and a replayed reopen on the open finding it produced,
-			// are both already applied, not ignored.
-			if (
-				hasAppliedDispositionMarker(finding, comment.id, status) ||
-				((finding.disposition.status === status ||
-					(status === "reopen" && finding.disposition.status === "open")) &&
-					finding.disposition.evidence ===
-						`disposition marker in comment ${comment.id} by ${comment.author}`)
-			) {
-				// Record legacy evidence-satisfied markers too, so satisfaction
-				// survives any later intervening marker from now on (F-4).
-				recordAppliedDispositionMarker(finding, comment.id, status);
-				satisfiedFromComment = true;
-				continue;
-			}
-			// Terminal owner ruling (ULTRATHINK-57): a decided finding is
-			// closed for every later round and head of this PR. No marker
-			// but an owner's reopen moves it - a fresh waiver or dispute
-			// must not silently un-decide what the owner ruled.
+			//
+			// Satisfaction is judged together with the terminal-decided and
+			// reopen-only-decided guards, never instead of them (F-8): a
+			// historical applied-marker record satisfies only the marker it
+			// belongs to, in the position the guards allow - the deciding
+			// marker on a decided finding, a reopen that already fired
+			// (whether the open state it produced still stands or a later
+			// decision superseded it), or a marker whose disposition the
+			// finding still carries. The author, blocked and reason gates
+			// above have already judged this comment as it stands now, so
+			// satisfaction never rests on a comment that would fail them.
+			const legacyEvidence =
+				finding.disposition.status === status &&
+				finding.disposition.evidence ===
+					`disposition marker in comment ${comment.id} by ${comment.author}`;
+			const recorded = hasAppliedDispositionMarker(finding, comment.id, status);
 			if (finding.disposition.status === "decided" && status !== "reopen") {
+				// Terminal owner ruling (ULTRATHINK-57): a decided finding
+				// is closed for every later round and head of this PR. Only
+				// the marker that decided it is satisfied; every other
+				// marker is refused - a fresh waiver or dispute must not
+				// silently un-decide what the owner ruled, and a historical
+				// record for one does not satisfy it either (F-8).
+				if (status === "decided" && (recorded || legacyEvidence)) {
+					recordAppliedDispositionMarker(finding, comment.id, status);
+					satisfiedFromComment = true;
+					continue;
+				}
 				ignored.push({
 					findingId,
 					reason: "finding is decided (terminal owner ruling); only a reopen marker can move it",
@@ -1479,12 +1483,37 @@ export function applyDispositionMarkers(
 				continue;
 			}
 			if (status === "reopen" && finding.disposition.status !== "decided") {
+				// A reopen is satisfied only by its own applied record -
+				// proof it already fired and produced an open state.
+				// Legacy evidence alone never satisfies it, and the
+				// satisfied path never mints a record for it (F-9): an
+				// imported open finding can carry evidence text claiming a
+				// reopen that never happened in this ledger.
+				if (recorded) {
+					satisfiedFromComment = true;
+					continue;
+				}
 				ignored.push({
 					findingId,
 					reason: "reopen applies only to a decided finding",
 					commentId: comment.id,
 					author: comment.author,
 				});
+				continue;
+			}
+			if (status !== "reopen" && (recorded || legacyEvidence)) {
+				// Record legacy evidence-satisfied markers too, so satisfaction
+				// survives any later intervening marker from now on (F-4).
+				recordAppliedDispositionMarker(finding, comment.id, status);
+				satisfiedFromComment = true;
+				continue;
+			}
+			// A reopen on a decided finding whose record already fired was
+			// superseded by the current decision: satisfied, never
+			// re-applied (F-4). A reopen with no record falls through and
+			// applies - it is the one marker that can move a decision.
+			if (status === "reopen" && recorded) {
+				satisfiedFromComment = true;
 				continue;
 			}
 			// Latest allowlisted marker wins among open/disputed/waived/
@@ -1534,6 +1563,8 @@ export function applyDispositionMarkers(
  * disputed reopens too (it scores open either way, so keeping it bought
  * nothing and made the failed-read path asymmetric), and the cited ids of
  * every reopened closure drop so their genuine markers can re-apply.
+ * Imported applied-marker records drop wholesale on a failed read too
+ * (F-7): unverifiable provenance never reaches a later satisfied check.
  *
  * Owner trust-model re-ruling (2026-12-18, PR #538, GATE-538-LANDING6):
  * imported/applied ids ARE a verification input (the membership condition
@@ -1640,8 +1671,17 @@ export function rederiveImportedDispositions(
 	// marker backs, so a forged blob cannot pin a record that suppresses a
 	// genuine marker. Records backed by a live marker survive even when an
 	// intervening marker overwrote the disposition evidence. On a failed
-	// read (comments undefined) records are kept except those reopen()
-	// dropped above, mirroring the applied-id handling.
+	// read (comments undefined) NO imported record stands either (F-7):
+	// every closure above reopened for unverifiable evidence, and a kept
+	// record would let a forged blob pin a suppression that a later
+	// satisfied check honours against a genuine marker - a terminal
+	// decided closure included (F-10). Genuine markers re-apply and
+	// re-record on the next successful read.
+	if (input.comments === undefined) {
+		for (const finding of ledger.findings) {
+			if (finding.appliedDispositionMarkers) finding.appliedDispositionMarkers = undefined;
+		}
+	}
 	if (input.comments !== undefined) {
 		for (const finding of ledger.findings) {
 			if (!finding.appliedDispositionMarkers) continue;
@@ -1652,8 +1692,7 @@ export function rederiveImportedDispositions(
 					.split("\n")
 					.some(
 						(l) =>
-							l.trim() === VERDICT_COMMENT_MARKER ||
-							l.trim().startsWith(VERDICT_COMMENT_MARKER),
+							l.trim() === VERDICT_COMMENT_MARKER || l.trim().startsWith(VERDICT_COMMENT_MARKER),
 					);
 				if (isVerdict) return false;
 				return linesOutsideFences(comment.body).some((line) => {
@@ -1662,8 +1701,7 @@ export function rederiveImportedDispositions(
 						!!m &&
 						m[1] === finding.id &&
 						m[2] === rec.status &&
-						(rec.status === "disputed" ||
-							isSufficientDispositionReason((m[3] ?? "").trim()))
+						(rec.status === "disputed" || isSufficientDispositionReason((m[3] ?? "").trim()))
 					);
 				});
 			});
@@ -1874,13 +1912,7 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 								r === null ||
 								!(Number.isInteger(r.commentId) && r.commentId > 0) ||
 								!(
-									[
-										"false-positive",
-										"waived",
-										"disputed",
-										"decided",
-										"reopen",
-									] as readonly string[]
+									["false-positive", "waived", "disputed", "decided", "reopen"] as readonly string[]
 								).includes(r.status),
 						)))
 			)
