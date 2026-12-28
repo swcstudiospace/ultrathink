@@ -46,11 +46,15 @@ The binding supplied here is the host's own declaration, in two parts:
   `state/<sessionId>.host-request.json` (metadata only); the hosting
   seat reads the per-key files, writes its answers into the answers
   file, and signals with `state/<sessionId>.host-answers.json`
-  (`{"seq": <seq>}`); the driver submits and re-plans until `planned`.
-  Answers are accepted only when their keys exactly cover the stage's
-  pending keys; a partial or foreign set is logged and the wait
-  continues. Payloads transit only through files; stdout carries only
-  the final compact summary. A stage unanswered past `--host-timeout`
+  (`{"seq": <seq>}`); the driver submits and re-plans until no stage
+  pends. Answers are accepted only when their keys exactly cover the
+  stage's pending keys; a partial or foreign set is logged and the
+  wait continues. Payloads transit only through files; stdout carries
+  only the final compact summary. That summary's headline `status` is
+  the server's final plan verdict (`planned`, `invalid`, whatever the
+  server records; `unknown` when it records none), with protocol
+  completion carried separately as `protocolStatus` - the driver
+  never reports its own protocol completion as the plan's verdict. A stage unanswered past `--host-timeout`
   (default 1800s) ends the run as `host-timeout` (exit 4) and the
   session resumes with `drive --host --session <id>` - answered keys
   replay from the server journal, and the answers file persists for

@@ -42,8 +42,8 @@ live in state files. So:
   * `drive` runs the whole loop in ONE process: it fetches each bundle,
     hands it to an answerer program on disk (--answerer CMD, invoked as
     `CMD --bundle <file> --answers <file>`), submits the answers,
-    re-plans, and repeats until `planned`, writing the plan and a run
-    log (state/<sessionId>.runlog.jsonl) to disk. Stdout carries only
+    re-plans, and repeats until no stage pends, writing the plan and
+    a run log (state/<sessionId>.runlog.jsonl) to disk. Stdout carries only
     the final compact summary: session id, stages completed, questions
     answered, final status, plan path. Stage text never leaves the
     files. bin/ultrathink-answer-minimal.py is the reference answerer
@@ -75,8 +75,12 @@ files only:
      writes state/<sessionId>.host-answers.json as {"seq": <seq>};
   3. the driver submits via ultrathink_answer, re-plans, and either
      publishes the next stage's request (seq + 1) or finishes: the
-     request file's status becomes "planned" and stdout carries the
-     compact summary. A stage that waits longer than --host-timeout
+     request file and the stdout summary close with the server's
+     final plan verdict as their status, with protocol completion
+     recorded separately as protocolStatus "complete" (the verdict
+     and the protocol are different facts - W4 found the summary
+     reporting "planned" for sessions the server judged invalid).
+     A stage that waits longer than --host-timeout
      seconds (default 1800) ends the run with status "host-timeout"
      (exit 4); the session resumes with `drive --host --session <id>`
      - answered keys replay from the server journal.
@@ -332,6 +336,36 @@ def emit_bundle(state, bundle, meta, quiet=False):
     }, indent=2))
 
 
+def server_plan_verdict(result):
+    """The server's final plan verdict in an ultrathink_result payload:
+    the structured content's `status` ("planned", "invalid", whatever
+    the server records), falling back to a JSON-encoded text body.
+    None when the server recorded no readable verdict - callers must
+    say so, never substitute protocol completion (W4 finding: the
+    driver's summary reported "planned" for sessions the server's
+    plan check had judged invalid)."""
+    status = structured(result).get("status")
+    if isinstance(status, str) and status:
+        return status
+    try:
+        parsed = json.loads(text_of(result))
+    except ValueError:
+        return None
+    if isinstance(parsed, dict):
+        status = parsed.get("status")
+        if isinstance(status, str) and status:
+            return status
+    return None
+
+
+def completion_status(info):
+    """Headline status for a protocol-complete run: the server's plan
+    verdict, or "unknown" when the server recorded none. Protocol
+    completion itself is reported separately (protocolStatus), never
+    as the headline."""
+    return info.get("serverStatus") or "unknown"
+
+
 def write_plan_file(state):
     result = call("ultrathink_result", {"sessionId": state["sessionId"], "detail": "full"})
     graph = call("ultrathink_graph", {"sessionId": state["sessionId"], "detail": "full"})
@@ -356,15 +390,18 @@ def write_plan_file(state):
             "resultChars": len(result_text),
             "graphChars": len(graph_text),
             "resultText": result_text,
-            "graphText": graph_text}
+            "graphText": graph_text,
+            "serverStatus": server_plan_verdict(result)}
 
 
 def emit_planned(state, quiet=False):
     info = write_plan_file(state)
+    headline = completion_status(info)
     consult = state.get("wikiConsultation")
     if quiet:
         out = {
-            "status": "planned",
+            "status": headline,
+            "protocolStatus": "complete",
             "sessionId": state["sessionId"],
             "planFile": info["planFile"],
             "resultChars": info["resultChars"],
@@ -373,9 +410,10 @@ def emit_planned(state, quiet=False):
         if consult:
             out["wikiConsultation"] = consult
         print(json.dumps(out, indent=2))
-        return
+        return headline
     out = {
-        "status": "planned",
+        "status": headline,
+        "protocolStatus": "complete",
         "sessionId": state["sessionId"],
         "planFile": info["planFile"],
         "result": info["resultText"],
@@ -384,6 +422,7 @@ def emit_planned(state, quiet=False):
     if consult:
         out["wikiConsultation"] = consult
     print(json.dumps(out, indent=2))
+    return headline
 
 
 def advance(state, quiet=False):
@@ -391,8 +430,7 @@ def advance(state, quiet=False):
     if bundle:
         emit_bundle(state, bundle, meta, quiet=quiet)
         return "needs-model"
-    emit_planned(state, quiet=quiet)
-    return "planned"
+    return emit_planned(state, quiet=quiet)
 
 
 def submit_and_replan(state, answers):
@@ -710,18 +748,23 @@ def host_drive(state, args):
         bundle, meta = fetch_bundle(state)
         if not bundle:
             info = write_plan_file(state)
-            runlog(state, {"event": "planned", "planFile": info["planFile"]})
+            headline = completion_status(info)
+            runlog(state, {"event": "protocol-complete",
+                           "serverStatus": info.get("serverStatus"),
+                           "planFile": info["planFile"]})
             stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             write_host_request(state, {
-                "status": "planned", "seq": int(state.get("hostSeq", 0)),
+                "status": headline, "protocolStatus": "complete",
+                "seq": int(state.get("hostSeq", 0)),
                 "planFile": info["planFile"], "at": stamp,
                 "heartbeat": stamp})
             extra = {"planFile": info["planFile"],
+                     "protocolStatus": "complete",
                      "resultChars": info["resultChars"],
                      "graphChars": info["graphChars"]}
             if state.get("wikiConsultation"):
                 extra["wikiConsultation"] = state["wikiConsultation"]
-            return host_summary(state, "planned", stages, answered, extra), 0
+            return host_summary(state, headline, stages, answered, extra), 0
         info = write_bundle_files(state, bundle, meta)
         seq = int(state.get("hostSeq", 0)) + 1
         state["hostSeq"] = seq
@@ -816,13 +859,17 @@ def cmd_drive(args):
         bundle, meta = fetch_bundle(state)
         if not bundle:
             info = write_plan_file(state)
-            runlog(state, {"event": "planned", "planFile": info["planFile"]})
+            runlog(state, {"event": "protocol-complete",
+                           "serverStatus": info.get("serverStatus"),
+                           "planFile": info["planFile"]})
             extra = {"planFile": info["planFile"],
+                     "protocolStatus": "complete",
                      "resultChars": info["resultChars"],
                      "graphChars": info["graphChars"]}
             if state.get("wikiConsultation"):
                 extra["wikiConsultation"] = state["wikiConsultation"]
-            drive_summary(state, "planned", stages, answered, extra)
+            drive_summary(state, completion_status(info), stages,
+                          answered, extra)
             return
         info = write_bundle_files(state, bundle, meta)
         stage_names = sorted({(k["stage"] or "unknown") for k in info["keys"]})
