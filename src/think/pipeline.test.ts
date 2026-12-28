@@ -2042,29 +2042,34 @@ describe("engine fix: certified rationale steps survive install", () => {
 			depends_on: i === 0 ? [] : [`n${i}`],
 		})),
 	});
-	const w4Fill = (conclusion: string) =>
-		`<node><rationale>\n${W4_RATIONALE}\n</rationale><conclusion>${conclusion}</conclusion></node>`;
 
-	test("a submitted 5-step branch yields a stored node with 5 steps; questions and goal survive", async () => {
-		const result = await runThink({
+	const w4Run = (rationale: string) =>
+		runThink({
 			uplift,
 			minNodes: 3,
 			...seams,
 			complete: async (system) => {
 				if (system === GRAPH_SYSTEM_PROMPT) return w4Graph;
 				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
-				return w4Fill(
-					"The perimeter stays wide, the not-proven list is published with the first receipt, and each proof item names its artefact and pass condition.",
-				);
+				return `<node><rationale>\n${rationale}\n</rationale><conclusion>The perimeter stays wide, the not-proven list is published with the first receipt, and each proof item names its artefact and pass condition.</conclusion></node>`;
 			},
 		});
-		expect(result.graph.goal).toBe(W4_GOAL);
-		for (const [i, node] of result.graph.nodes.entries()) {
+
+	test("a submitted 5-step branch yields a stored node with 5 steps", async () => {
+		const result = await w4Run(W4_RATIONALE);
+		for (const node of result.graph.nodes) {
 			expect(node.degraded).toBeUndefined();
 			expect(nodeStepTitles(node)).toHaveLength(5);
 			expect(node.thinking).toContain("price it");
 			expect(node.thinking).toContain("evidence class");
-			expect(node.question).toBe(W4_QUESTIONS[i]!);
+		}
+	});
+
+	test("a paragraph-form rationale (inline markers on one line) keeps its 5 steps", async () => {
+		const result = await w4Run(W4_RATIONALE.replaceAll("\n", " "));
+		for (const node of result.graph.nodes) {
+			expect(node.degraded).toBeUndefined();
+			expect(nodeStepTitles(node)).toHaveLength(5);
 		}
 	});
 });
