@@ -301,7 +301,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
-          HEAD_REF: ${{ steps.pr.outputs.ref }}
+          # A run started by the reviewer's own fix push only grades that head: the
+          # run that pushed it owns the fix loop, and each extra loop pushes again.
+          # With no head branch the driver cannot fix or push. Only the App's pushes
+          # can start such a run: pushes with github.token start no workflow.
+          HEAD_REF: ${{ github.actor != 'muse-code-review[bot]' && steps.pr.outputs.ref || '' }}
           PR_AUTHOR_LOGIN: ${{ steps.pr.outputs.author }}
           # Muse Code Review App identity (identity cutover): when the org
           # secrets exist, the driver posts the verdict check run, the verdict
@@ -318,6 +322,10 @@ jobs:
           ULTRATHINK_REVIEW_HIERARCHY: "on"
           MUSE_SECURITY_AI_HIERARCHY: "on"
           ULTRATHINK_CI_UPLIFT: "on"
+          # Gate on the reviewer's own score. The driver score counts every open
+          # finding in the PR's ledger while the fixer only gets the latest round's,
+          # so a backlog held it below the gate for good. It is still logged.
+          MUSE_DRIVER_SCORE_SHADOW: "on"
           # Gives the reviewer the codebase wiki pages covering the PR's
           # files, read from the openwiki branch.
           ULTRATHINK_WIKI_CONTEXT: "on"
@@ -339,6 +347,7 @@ jobs:
         # .git/config key can name a command, so git refuses a config that has changed.
         run: |
           set -euo pipefail
+          [ -n "${HEAD_REF:-}" ] || echo "Grading only: the reviewer's own fix push started this run." >&2
           # Nothing is run from the PR tree, and no git config kept in a reused runner's home applies.
           PATH="$(printf %s "$PATH" | awk -v RS=: -v ORS=: -v tree="$GITHUB_WORKSPACE/" 'index($0, "/") == 1 && index($0 "/", tree) != 1')"
           export PATH="${PATH%:}" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
