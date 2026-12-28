@@ -2558,11 +2558,14 @@ const RATIONALE_ANCHOR_TESTS: readonly ((normalised: string) => boolean)[] = [
 	(t) =>
 		/\b(candidates?|entrants?|contestants?)\b/.test(t) ||
 		/\b(branch|option|choice|entry)\s+#?\d+\b/.test(t) ||
-		/\b(first|second|third|fourth|fifth|sixth|seventh|eighth)\s+(candidate|branch|option|choice|entry|one)\b/.test(t),
+		/\b(first|second|third|fourth|fifth|sixth|seventh|eighth)\s+(candidate|branch|option|choice|entry|one)\b/.test(
+			t,
+		),
 	(t) => /\b(direct|robust|complete|contrarian|evidence)\b/.test(t),
 	(t) =>
-		/\b(best|worst|strongest|weakest|safest|riskiest|fastest|slowest|clearest|cleanest|easiest|hardest|finest)\b/.test(t) ||
-		/\bmost\s+[a-z][a-z-]+\b/.test(t),
+		/\b(best|worst|strongest|weakest|safest|riskiest|fastest|slowest|clearest|cleanest|easiest|hardest|finest)\b/.test(
+			t,
+		) || /\bmost\s+[a-z][a-z-]+\b/.test(t),
 	(t) => /\b(wins?|won|winner|winning|deserves?|preferable|superior)\b/.test(t),
 ];
 
@@ -3338,9 +3341,7 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 			node.thinking =
 				typeof cleaned[i]?.thinking === "string" ? cleaned[i].thinking : cleaned[i]?.thinking;
 			node.conclusion =
-				typeof cleaned[i]?.conclusion === "string"
-					? cleaned[i].conclusion
-					: cleaned[i]?.conclusion;
+				typeof cleaned[i]?.conclusion === "string" ? cleaned[i].conclusion : cleaned[i]?.conclusion;
 			node.branches = cleaned[i]?.branches;
 			node.totEvidence = cleaned[i]?.totEvidence;
 			// F-28: sweep emptied the sole conclusion segment -> degrade like applyFill (clear evidence, record failed/cause) instead of returning empty with degraded unset.
