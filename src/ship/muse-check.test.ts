@@ -160,6 +160,77 @@ describe("postMuseCheck", () => {
 	});
 });
 
+describe("postMuseCheck gateScore (one truth, ULTRATHINK-56)", () => {
+	function fakeRun() {
+		const calls: { argv: string[]; stdin?: string }[] = [];
+		const run: Run = (argv, opts) => {
+			calls.push({ argv, stdin: opts?.stdin });
+			return { exitCode: 0, stdout: "{}", stderr: "" };
+		};
+		return { run, calls };
+	}
+
+	test("self-assessed 5/5 with a driver score below 5 concludes failure, matching the gate", () => {
+		const { run, calls } = fakeRun();
+		expect(
+			postMuseCheck({
+				run,
+				cwd: "/repo",
+				repo: "acme/app",
+				headSha: "abc123",
+				review: { score: 5, comments: [{ body: "unfixed major" }] },
+				gateScore: 4.5,
+			}),
+		).toEqual({ ok: true });
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
+		expect(payload.conclusion).toBe("failure");
+		expect(payload.output.title).toContain("4.5/5");
+		expect(payload.output.summary).toContain("4.5/5");
+		expect(payload.actions?.[0]?.identifier).toBe(MUSE_FIX_ACTION_ID);
+	});
+
+	test("self-assessed below 5 with a driver score of 5 concludes success", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 4, comments: [] },
+			gateScore: 5,
+		});
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
+		expect(payload.conclusion).toBe("success");
+		expect(payload.output.title).toContain("5/5");
+		expect(payload.actions).toBeUndefined();
+	});
+
+	test("a null gate score concludes failure even when the reviewer self-assessed 5", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [] },
+			gateScore: null,
+		});
+		expect(JSON.parse(calls[0]?.stdin ?? "{}").conclusion).toBe("failure");
+	});
+
+	test("without a gate score the self-assessed score still drives the check (legacy callers)", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [] },
+		});
+		expect(JSON.parse(calls[0]?.stdin ?? "{}").conclusion).toBe("success");
+	});
+});
+
 describe("postMuseSkippedCheck", () => {
 	function fakeRun(exitCode = 0, stderr = "") {
 		const calls: { argv: string[]; stdin?: string }[] = [];

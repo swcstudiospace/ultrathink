@@ -84,7 +84,13 @@ import {
 	type KbContextRequest,
 	type KbPackHeader,
 } from "./kb-context.ts";
-import { driverScoreGateMode, gateScoreLogLine, mergeGate, reviewPasses } from "./merge.ts";
+import {
+	driverScoreGateMode,
+	gateScoreLogLine,
+	gatingScore,
+	mergeGate,
+	reviewPasses,
+} from "./merge.ts";
 import {
 	botRun,
 	mintMuseBotToken,
@@ -1722,6 +1728,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			repo: input.repo,
 			headSha: finalHead,
 			review: latest,
+			// One truth (ULTRATHINK-56): the verdict check concludes on the
+			// same score this gate judges, never the self-assessed number.
+			gateScore: gatingScore(config, latest),
 			...(workOrder ? { workOrderText: buildWorkOrderCheckText(workOrder) } : {}),
 			...(kbRequest ? { kbRequestText: buildKbRequestMarker(kbRequest) } : {}),
 		});

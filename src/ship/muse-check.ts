@@ -4,7 +4,12 @@
  * Posts the Muse review verdict as a GitHub check run, so the PR shows the
  * review next to CI. The check is named `MUSE_CHECK_NAME`; its conclusion is
  * "success" only for a score of 5 and "failure" otherwise, and its summary
- * embeds the score (`x/5`) and the finding count. `parseMuseScore` reads a
+ * embeds the score (`x/5`) and the finding count. One truth (ULTRATHINK-56):
+ * when the caller supplies the score the merge gate judges (`gateScore` -
+ * the driver-computed score in gate mode), the conclusion, title and summary
+ * are all computed from THAT score, so the status context can never carry a
+ * different number from the gate's; the reviewer's self-assessed score stays
+ * visible as data in the verdict comment. `parseMuseScore` reads a
  * Muse review body back into a score with the same `d / 5` shape as Greptile's
  * `parseScore`; anything unparseable is null, never a guess. A failing review
  * with findings carries the Fix with Muse check-run action
@@ -117,6 +122,15 @@ export function postMuseCheck(input: {
 	headSha: string;
 	review: Pick<ReviewResult, "score" | "comments" | "error">;
 	/**
+	 * The score the merge gate judges for this review (`gatingScore` in
+	 * merge.ts: the driver-computed score in gate mode, the self-assessed
+	 * score in shadow mode). When supplied, the check's conclusion, title
+	 * and summary are computed from it instead of the reviewer's
+	 * self-assessed score, so the check run and the gate state one truth
+	 * (ULTRATHINK-56). Absent, the self-assessed score is used, as before.
+	 */
+	gateScore?: number | null;
+	/**
 	 * Session Lane escalation text (DESIGN §7): when the driver marks a work
 	 * order on this verdict, the text rides in the check output - the surface
 	 * the review host receives as check_run webhooks and turns into the
@@ -134,17 +148,20 @@ export function postMuseCheck(input: {
 	timeoutMs?: number;
 }): { ok: true } | { ok: false; error: string } {
 	const run = input.run ?? defaultRun;
-	const conclusion = museCheckConclusion(input.review.score);
+	// One truth: the judged score (the gate's score, when supplied) drives
+	// the conclusion, the title and the summary - never a second number.
+	const judgedScore = input.gateScore !== undefined ? input.gateScore : input.review.score;
+	const conclusion = museCheckConclusion(judgedScore);
 	// A failed review says why on the check: the leg errors, redacted.
 	const failure =
 		input.review.score === null && input.review.error
 			? `\n\n${redactSecrets(input.review.error).slice(0, 2000)}`
 			: "";
-	const summary = `${museCheckSummary(input.review)}${failure}`;
+	const summary = `${museCheckSummary({ score: judgedScore, comments: input.review.comments })}${failure}`;
 	const title =
-		input.review.score === null
+		judgedScore === null
 			? "Muse review failed"
-			: `Muse review ${input.review.score}/${GREPTILE_MAX_SCORE}`;
+			: `Muse review ${judgedScore}/${GREPTILE_MAX_SCORE}`;
 	const checkText = [input.workOrderText, input.kbRequestText]
 		.filter((text) => text !== undefined && text.length > 0)
 		.join("\n");
