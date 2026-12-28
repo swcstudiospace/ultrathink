@@ -2043,7 +2043,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		stopNote = `${input2.reason} Escalated to the Session Lane (Wonder): a work order is marked on the verdict check for the Muse session queue (trigger: ${input2.kind}).${waved}`;
 	};
 
-	if (initial.status === "completed" && reviewPasses(config, initial, undefined, env)) return finish(initial);
+	if (initial.status === "completed" && reviewPasses(config, initial, undefined, env))
+		return finish(initial);
 	// A round with no verdict is silent: marked here, and again by the host if this never posts.
 	const silentEvidence = (round: ReviewResult) => ({
 		requires: [...ESCALATION_REQUIRES],

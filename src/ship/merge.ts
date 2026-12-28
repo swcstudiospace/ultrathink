@@ -225,7 +225,8 @@ export function mergeGate(input: {
 			const score = gatingScore(config, latest, env);
 			if (score === null) return fail("review has no score");
 			if (score < config.minScore) {
-				const onDriver = driverScoreGateMode(config, env) === "gate" && latest.driverScore !== undefined;
+				const onDriver =
+					driverScoreGateMode(config, env) === "gate" && latest.driverScore !== undefined;
 				return fail(
 					onDriver
 						? `driver score ${score}/${GREPTILE_MAX_SCORE} is below ${config.minScore}/${GREPTILE_MAX_SCORE} (reviewer self-assessed ${latest.score}/${GREPTILE_MAX_SCORE})`

@@ -1965,7 +1965,9 @@ describe("mergeGate", () => {
 
 	test("comments allowed when requireNoComments is off; ok case", () => {
 		const latest = { ...review, comments: [{ body: "nit" }] };
-		expect(mergeGate({ env: {}, config: { ...config, requireNoComments: false }, status, latest })).toEqual({
+		expect(
+			mergeGate({ env: {}, config: { ...config, requireNoComments: false }, status, latest }),
+		).toEqual({
 			ok: true,
 			reason: "ready to merge",
 		});
