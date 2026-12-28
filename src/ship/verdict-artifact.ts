@@ -28,6 +28,7 @@ const DISPOSITIONS = {
 	disputed: true,
 	waived: true,
 	"false-positive": true,
+	decided: true,
 } satisfies Record<FindingDispositionStatus, true>;
 const DISPOSITION_KEYS = Object.keys(DISPOSITIONS) as FindingDispositionStatus[];
 

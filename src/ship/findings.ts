@@ -56,9 +56,9 @@ export const DEFAULT_FINDING_KIND: FindingKind = "correctness";
 /** Provenance of the incumbent single-reviewer stage (the only stage in Phase 2). */
 export const INCUMBENT_PROVENANCE = "incumbent";
 
-/** Disposition lifecycle: open -> addressed / superseded / disputed / waived / false-positive. */
+/** Disposition lifecycle: open -> addressed / superseded / disputed / waived / false-positive / decided. */
 export type FindingDispositionStatus =
-	"open" | "addressed" | "superseded" | "disputed" | "waived" | "false-positive";
+	"open" | "addressed" | "superseded" | "disputed" | "waived" | "false-positive" | "decided";
 
 export interface FindingDisposition {
 	status: FindingDispositionStatus;
@@ -209,7 +209,7 @@ export function isOpenForScoring(finding: Finding): boolean {
 	// recorded reason; without one it is an assertion, not a disposition.
 	if (d.status === "waived" || d.status === "false-positive")
 		return !(d.reason && d.reason.trim().length > 0);
-	return false; // addressed / superseded resolve the finding
+	return false; // addressed / superseded / decided resolve the finding
 }
 
 /**
@@ -467,6 +467,23 @@ export function reconcileRound(
 			}
 		}
 	}
+	// Findings the owner has DECIDED (ULTRATHINK-57): a recorded ruling on a
+	// match key closes the finding for every later round and head of this PR,
+	// unconditionally - the code changing underneath is the loop re-litigating
+	// the ruling, not new evidence (substrate PR #585). Only an owner's
+	// reopen marker (applyDispositionMarkers) restores it.
+	const decidedByOwner = ledger.findings.filter((f) => f.disposition.status === "decided");
+	const decidedByKey = new Map<string, Finding>();
+	for (const record of decidedByOwner) {
+		decidedByKey.set(
+			findingMatchKey({ path: record.location?.path, kind: record.kind, body: record.body }),
+			record,
+		);
+		for (const priorPath of record.priorPaths ?? []) {
+			const aliasKey = findingMatchKey({ path: priorPath, kind: record.kind, body: record.body });
+			if (!decidedByKey.has(aliasKey)) decidedByKey.set(aliasKey, record);
+		}
+	}
 	// Notes a maintainer closed as waived or mistaken. Without these, the next
 	// run's reviewer raises the same point under a new id and it counts again.
 	const closedByHuman = ledger.findings.filter(
@@ -503,6 +520,12 @@ export function reconcileRound(
 	const seen = new Set<string>();
 	for (const raw of raws) {
 		const key = findingMatchKey(raw);
+		const ownerDecided =
+			decidedByKey.get(key) ?? decidedByOwner.find((record) => namesRecord(raw, record));
+		if (ownerDecided) {
+			repeats.push({ raw, finding: ownerDecided });
+			continue;
+		}
 		const existing =
 			openByKey.get(key) ??
 			aliasByKey.get(key) ??
@@ -957,7 +980,7 @@ export interface IgnoredMarker {
 }
 
 const MARKER_PATTERN =
-	/^muse-disposition:\s+(F-\d+)\s+(false-positive|waived|disputed)(?:\s+(.*))?$/;
+	/^muse-disposition:\s+(F-\d+)\s+(false-positive|waived|disputed|decided|reopen)(?:\s+(.*))?$/;
 
 /**
  * Lines outside fenced code blocks (``` / ~~~): a marker line inside a
@@ -1188,7 +1211,7 @@ export function applyDispositionMarkers(
 			const m = MARKER_PATTERN.exec(line.trim());
 			if (!m) continue;
 			const findingId = m[1] as string;
-			const status = m[2] as "false-positive" | "waived" | "disputed";
+			const status = m[2] as "false-positive" | "waived" | "disputed" | "decided" | "reopen";
 			const reason = (m[3] ?? "").trim();
 			if (!allowed.has(authorLower)) {
 				ignored.push({
@@ -1200,12 +1223,20 @@ export function applyDispositionMarkers(
 				continue;
 			}
 			// A dispute leaves the finding open, so only closures can be refused.
-			const blocked = status === "disputed" ? undefined : input.blocked?.(comment.id);
+			// A reopen leaves it open too, so it takes the same exemption.
+			const blocked =
+				status === "disputed" || status === "reopen" ? undefined : input.blocked?.(comment.id);
 			if (blocked) {
 				ignored.push({ findingId, reason: blocked, commentId: comment.id, author: comment.author });
 				continue;
 			}
-			if ((status === "waived" || status === "false-positive") && reason.length === 0) {
+			if (
+				(status === "waived" ||
+					status === "false-positive" ||
+					status === "decided" ||
+					status === "reopen") &&
+				reason.length === 0
+			) {
 				ignored.push({
 					findingId,
 					reason: "no reason",
@@ -1215,7 +1246,10 @@ export function applyDispositionMarkers(
 				continue;
 			}
 			if (
-				(status === "waived" || status === "false-positive") &&
+				(status === "waived" ||
+					status === "false-positive" ||
+					status === "decided" ||
+					status === "reopen") &&
 				!isSufficientDispositionReason(reason)
 			) {
 				ignored.push({
@@ -1238,13 +1272,36 @@ export function applyDispositionMarkers(
 			}
 			if (finding.disposition.status === "addressed" || finding.disposition.status === "superseded")
 				continue;
+			// Terminal owner ruling (ULTRATHINK-57): a decided finding is
+			// closed for every later round and head of this PR. No marker
+			// but an owner's reopen moves it - a fresh waiver or dispute
+			// must not silently un-decide what the owner ruled.
+			if (finding.disposition.status === "decided" && status !== "reopen") {
+				ignored.push({
+					findingId,
+					reason: "finding is decided (terminal owner ruling); only a reopen marker can move it",
+					commentId: comment.id,
+					author: comment.author,
+				});
+				continue;
+			}
+			if (status === "reopen" && finding.disposition.status !== "decided") {
+				ignored.push({
+					findingId,
+					reason: "reopen applies only to a decided finding",
+					commentId: comment.id,
+					author: comment.author,
+				});
+				continue;
+			}
 			// Idempotence for replayed mixed comments (F-15): a marker that
 			// already produced this finding's current disposition - same
 			// comment, same status - is satisfied, not re-applied, so the
 			// disposition keeps its original round/head provenance instead
 			// of being re-stamped by every replay of an un-burned comment.
 			if (
-				finding.disposition.status === status &&
+				(finding.disposition.status === status ||
+					(status === "reopen" && finding.disposition.status === "open")) &&
 				finding.disposition.evidence ===
 					`disposition marker in comment ${comment.id} by ${comment.author}`
 			) {
@@ -1259,14 +1316,14 @@ export function applyDispositionMarkers(
 			// machine-closed addressed/superseded stay exempt (above).
 			if (applied.includes(finding) && status === "disputed") continue;
 			finding.disposition = {
-				status,
+				status: status === "reopen" ? "open" : status,
 				round: input.round,
 				by: comment.author,
 				...(reason ? { reason } : {}),
 				headSha: input.headSha,
 				evidence: `disposition marker in comment ${comment.id} by ${comment.author}`,
 			};
-			if (status === "disputed") delete finding.roundResolved;
+			if (status === "disputed" || status === "reopen") delete finding.roundResolved;
 			else finding.roundResolved = input.round;
 			appliedFromComment = true;
 			if (!applied.includes(finding)) applied.push(finding);
@@ -1335,7 +1392,13 @@ export function rederiveImportedDispositions(
 			reopen(finding);
 			continue;
 		}
-		if (d.status !== "waived" && d.status !== "false-positive" && d.status !== "disputed") continue;
+		if (
+			d.status !== "waived" &&
+			d.status !== "false-positive" &&
+			d.status !== "disputed" &&
+			d.status !== "decided"
+		)
+			continue;
 		const evidence = /^disposition marker in comment (\d+) by (.+)$/.exec(d.evidence ?? "");
 		const commentId = evidence ? Number(evidence[1]) : undefined;
 		let verified = false;
@@ -1531,9 +1594,15 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 				typeof f.roundRaised !== "number" ||
 				typeof f.disposition !== "object" ||
 				f.disposition === null ||
-				!["open", "addressed", "superseded", "disputed", "waived", "false-positive"].includes(
-					f.disposition.status,
-				)
+				![
+					"open",
+					"addressed",
+					"superseded",
+					"disputed",
+					"waived",
+					"false-positive",
+					"decided",
+				].includes(f.disposition.status)
 			)
 				return undefined;
 			const loc = f.location;
@@ -1603,12 +1672,15 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 			)
 				return undefined;
 			if (
-				(d.status === "waived" || d.status === "false-positive") &&
+				(d.status === "waived" || d.status === "false-positive" || d.status === "decided") &&
 				!(typeof d.reason === "string" && isSufficientDispositionReason(d.reason))
 			)
 				return undefined;
 			if (
-				(d.status === "waived" || d.status === "false-positive" || d.status === "disputed") &&
+				(d.status === "waived" ||
+					d.status === "false-positive" ||
+					d.status === "disputed" ||
+					d.status === "decided") &&
 				!(
 					typeof d.by === "string" &&
 					d.by.trim().length > 0 &&
@@ -1655,7 +1727,8 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 			if (
 				f.disposition.status !== "waived" &&
 				f.disposition.status !== "false-positive" &&
-				f.disposition.status !== "disputed"
+				f.disposition.status !== "disputed" &&
+				f.disposition.status !== "decided"
 			)
 				continue;
 			const cited = /^disposition marker in comment (\d+) by /.exec(f.disposition.evidence ?? "");

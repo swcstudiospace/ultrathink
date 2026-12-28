@@ -1658,3 +1658,157 @@ describe("reconcileRound with parsed diff evidence", () => {
 		expect(addressed.map((f) => f.id)).toEqual(["F-1"]);
 	});
 });
+
+describe("owner-decided findings are terminal (ULTRATHINK-57)", () => {
+	const HEAD_B = "b".repeat(40);
+	const HEAD_C = "c".repeat(40);
+	function seededDecided(): ReturnType<typeof createLedger> {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
+		const applied = applyDispositionMarkers(
+			ledger,
+			[
+				{
+					id: 501,
+					author: "acme",
+					body: "muse-disposition: F-1 decided owner ruling: the flagged rows stay removed",
+				},
+			],
+			{ round: 1, headSha: "a".repeat(40), allowedAuthors: ["acme"] },
+		);
+		expect(applied.applied).toHaveLength(1);
+		return ledger;
+	}
+
+	test("a decided marker from an allowlisted author closes the finding terminally", () => {
+		const ledger = seededDecided();
+		const f = ledger.findings[0] as Finding;
+		expect(f.disposition.status).toBe("decided");
+		expect(f.disposition.by).toBe("acme");
+		expect(f.disposition.reason).toContain("owner ruling");
+		expect(f.disposition.evidence).toContain("501");
+		expect(isOpenForScoring(f)).toBe(false);
+		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
+	});
+
+	test("a decided marker without a sufficient reason is ignored", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
+		const r = applyDispositionMarkers(
+			ledger,
+			[{ id: 502, author: "acme", body: "muse-disposition: F-1 decided because" }],
+			{ round: 1, headSha: "a".repeat(40), allowedAuthors: ["acme"] },
+		);
+		expect(r.applied).toEqual([]);
+		expect(r.ignored[0]?.reason).toBe("reason too short");
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+	});
+
+	test("a re-raise on a later head does not reopen a decided finding, even over changed code", () => {
+		const ledger = seededDecided();
+		// The substrate PR #585 shape: the loop changes the very lines the
+		// ruling was about, and the reviewer raises the same point again.
+		const result = reconcileRound(ledger, [raw({})], {
+			round: 2,
+			headSha: HEAD_B,
+			changedSince: () => changed("src/a.ts", 12, 12),
+		});
+		expect(ledger.findings).toHaveLength(1);
+		expect(ledger.findings[0]?.disposition.status).toBe("decided");
+		expect(result.raised.map((f) => f.id)).not.toContain("F-2");
+		expect(result.repeats.map((r) => r.finding.id)).toEqual(["F-1"]);
+		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
+		// And again on a third head: still closed, still no new record.
+		const again = reconcileRound(ledger, [raw({})], { round: 3, headSha: HEAD_C });
+		expect(ledger.findings).toHaveLength(1);
+		expect(again.repeats.map((r) => r.finding.id)).toEqual(["F-1"]);
+	});
+
+	test("readjudicateLedger leaves a decided finding untouched", () => {
+		const ledger = seededDecided();
+		const { closed } = readjudicateLedger(
+			ledger,
+			{ changedFiles: ["src/a.ts"], deletedFiles: ["src/a.ts"], treeFiles: new Set(["x.ts"]) },
+			{ round: 2, headSha: HEAD_B },
+		);
+		expect(closed).toEqual([]);
+		expect(ledger.findings[0]?.disposition.status).toBe("decided");
+	});
+
+	test("only a reopen marker moves a decided finding; other markers are ignored", () => {
+		const ledger = seededDecided();
+		const waive = applyDispositionMarkers(
+			ledger,
+			[{ id: 503, author: "acme", body: "muse-disposition: F-1 waived accepted risk here" }],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(waive.applied).toEqual([]);
+		expect(waive.ignored[0]?.reason).toContain("terminal owner ruling");
+		expect(ledger.findings[0]?.disposition.status).toBe("decided");
+		const reopen = applyDispositionMarkers(
+			ledger,
+			[
+				{
+					id: 504,
+					author: "acme",
+					body: "muse-disposition: F-1 reopen the ruling no longer holds",
+				},
+			],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(reopen.applied).toHaveLength(1);
+		const f = ledger.findings[0] as Finding;
+		expect(f.disposition.status).toBe("open");
+		expect(f.disposition.evidence).toContain("504");
+		expect(isOpenForScoring(f)).toBe(true);
+		// After the reopen, a re-raise binds the same record again.
+		const result = reconcileRound(ledger, [raw({})], { round: 3, headSha: HEAD_C });
+		expect(result.raised.map((x) => x.id)).toEqual(["F-1"]);
+	});
+
+	test("a reopen marker on a finding that is not decided is ignored", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
+		const r = applyDispositionMarkers(
+			ledger,
+			[
+				{
+					id: 505,
+					author: "acme",
+					body: "muse-disposition: F-1 reopen the ruling no longer holds",
+				},
+			],
+			{ round: 1, headSha: "a".repeat(40), allowedAuthors: ["acme"] },
+		);
+		expect(r.applied).toEqual([]);
+		expect(r.ignored[0]?.reason).toContain("only to a decided finding");
+	});
+
+	test("a decided closure survives serialise/parse and re-derives only against its live marker", () => {
+		const ledger = seededDecided();
+		const parsed = parseLedgerFromComment(ledgerCommentBlock(ledger));
+		expect(parsed?.findings[0]?.disposition.status).toBe("decided");
+		// Genuine marker still live: the closure stands.
+		const genuine = seededDecided();
+		const kept = rederiveImportedDispositions(genuine, {
+			comments: [
+				{
+					id: 501,
+					author: "acme",
+					body: "muse-disposition: F-1 decided owner ruling: the flagged rows stay removed",
+				},
+			],
+			allowedAuthors: ["acme"],
+		});
+		expect(kept).toEqual([]);
+		expect(genuine.findings[0]?.disposition.status).toBe("decided");
+		// Marker gone: the imported closure is not trusted and reopens.
+		const forged = seededDecided();
+		const reopened = rederiveImportedDispositions(forged, {
+			comments: [],
+			allowedAuthors: ["acme"],
+		});
+		expect(reopened.map((f) => f.id)).toEqual(["F-1"]);
+		expect(forged.findings[0]?.disposition.status).toBe("open");
+	});
+});
