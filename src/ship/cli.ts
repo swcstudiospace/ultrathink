@@ -75,7 +75,7 @@ import {
 } from "./muse-review.ts";
 import { reviewWithHierarchy, usesHierarchyReviewer } from "./review-hierarchy.ts";
 import { postMuseCheck } from "./muse-check.ts";
-import { runMuseFixLoop } from "./muse-fix-loop.ts";
+import { resolveFixLoopMaxRounds, runMuseFixLoop } from "./muse-fix-loop.ts";
 import type { MuseFixLoopOutcome } from "./muse-fix-loop.ts";
 import {
 	reviewWithCodeRabbit,
@@ -1017,8 +1017,13 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 	}
 	// Reviewer "muse" fixes in-process: after each non-passing review the Omp-backed
 	// fixer applies the findings, commits them, and the new head is re-reviewed, until
-	// the loop converges (no round cap). Every other reviewer keeps today's single review.
+	// the loop converges under its hard round cap. Every other reviewer keeps today's single review.
 	let loop: MuseFixLoopOutcome | undefined;
+	// Rounds already written to the persisted ship state during this loop
+	// (identity-held), so a crash mid-loop resumes the cap count from
+	// ship.rounds instead of resetting it, and the post-loop writes below
+	// do not duplicate them.
+	const persistedRounds = new Set<ReviewResult>();
 	let fixerSkipped = false;
 	if (
 		usesMuseReviewer(deps.config) &&
@@ -1030,15 +1035,32 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 		// The fix loop restores, cleans and stages whole paths, so anything uncommitted would be lost or committed.
 		const tree = deps.run(["git", "status", "--porcelain", "--untracked-files=normal"], { cwd });
 		if (tree.exitCode !== 0 || tree.stdout.trim() !== "") fixerSkipped = true;
-		else
+		else {
+			// Persist the initial round before the loop starts and each
+			// re-review as it lands: ship.rounds is file-backed (readShip
+			// at stepReview entry), so a crash mid-loop resumes the cap
+			// count from those recorded rounds instead of resetting it.
+			if (!writeReviewRound(statePath, { result }, { pending: undefined }, deps.now()))
+				return { ...stateWriteFailed(), ready: false };
+			persistedRounds.add(result);
 			loop = await runMuseFixLoop({
+				// Same explicit resolution as the CI lane (no injection
+				// on this lane): env ULTRATHINK_REVIEW_MAX_ROUNDS or the
+				// shared default, fail-loud on a malformed value.
+				maxRounds: resolveFixLoopMaxRounds(),
+				// Cumulative per PR, seeded from this ship session's recorded
+				// rounds before this run (the local lane's ledger, mirroring the
+				// CI lane's startRound - 1): `result` is not yet in ship.rounds
+				// and the loop counts it itself, so re-invoking `review`
+				// resumes the count instead of resetting it.
+				priorRounds: ship.rounds.length,
 				run: deps.run,
 				cwd,
 				initial: result,
 				headSha: status.headSha,
 				now: deps.now,
-				review: (headSha) =>
-					reviewWithMuse({
+				review: async (headSha) => {
+					const round = await reviewWithMuse({
 						run: deps.run,
 						cwd,
 						repo,
@@ -1046,7 +1068,14 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 						headSha,
 						timeoutMs: MUSE_REVIEW_TIMEOUT_MS,
 						now: deps.now,
-					}),
+					});
+					if (
+						!writeReviewRound(statePath, { result: round }, { pending: undefined }, deps.now())
+					)
+						throw new Error(STATE_WRITE_ERROR);
+					persistedRounds.add(round);
+					return round;
+				},
 				passes: (round) => reviewPasses(deps.config, round),
 				detail: (round) =>
 					round.error ??
@@ -1056,6 +1085,7 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 						latest: round,
 					}).reason,
 			});
+		}
 		result = loop?.rounds.at(-1) ?? result;
 	}
 	const now = deps.now();
@@ -1131,6 +1161,7 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 	// so every reviewed head is recorded; the final write carries the step's phase.
 	if (loop !== undefined) {
 		for (const round of loop.rounds.slice(0, -1)) {
+			if (persistedRounds.has(round)) continue;
 			if (!writeReviewRound(statePath, { result: round }, { pending: undefined }, now))
 				return { ...stateWriteFailed(), ready: false };
 		}
@@ -1139,7 +1170,10 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 	if (
 		!writeReviewRound(
 			statePath,
-			{ result, replaces: reusedRound ? prior : undefined },
+			{
+				result,
+				replaces: reusedRound ? prior : persistedRounds.has(result) ? result : undefined,
+			},
 			{ phase, blockedReason, pending: undefined, reviewWaiver: undefined },
 			now,
 		)

@@ -102,7 +102,7 @@ import type { RecallSettings } from "../recall/config.ts";
 import type { GroundOutcome, DocsLookup } from "../ragflow/types.ts";
 import { isHostId, type HostId } from "../host/types.ts";
 import { redactSecrets } from "../redact.ts";
-import { isAbortError, isRecord } from "../shared.ts";
+import { isAbortError, isRecord, PLANNING_CANCELLED_MESSAGE } from "../shared.ts";
 import { probeRealmRaw, realmHint, type RealmProbe } from "../stack/realm.ts";
 import {
 	formatSkillsSection,
@@ -806,6 +806,14 @@ async function readKnowledge(session: KnowledgeSession, topic: string): Promise<
 
 /** Drift seen per graph within this process; the caller-held count reconcileResume needs for the HTIL repeat. */
 const driftSeenByGraph = new Map<string, number>();
+
+/** The record's error when `claude.budgetMs` cut the plan short, naming the two settings that change it. */
+function budgetSpentError(budgetMs: number, firstError: string | undefined): string {
+	const spent = `the planning budget of ${budgetMs} ms ran out before the plan finished (claude.budgetMs: raise it or set 0 for no limit, or lower think.reasoningCeiling)`;
+	return firstError && firstError !== PLANNING_CANCELLED_MESSAGE
+		? `${spent}; first engine error: ${firstError}`
+		: spent;
+}
 
 /** The local FSM sequence for a run session, or undefined when the session holds no phase-loop record. */
 function localFsmSeq(stateDir: string, sessionId: string): number | undefined {
@@ -2371,8 +2379,15 @@ export async function runPromptSubmit(
 			}
 		}
 
-		// Read once: the record, the summary and the context all report the same first error.
-		const engineError = deps.engineError?.();
+		// A spent budget cancels every call still running: report the budget, not the cancellation it caused.
+		const cutShort =
+			budgetController.signal.aborted &&
+			(result.source === "fallback" || thinkDegraded.length > 0 || clarifyFailed !== undefined);
+		// Read once: the record, the summary and the context all report the same error.
+		const firstError = deps.engineError?.();
+		const engineError = cutShort
+			? budgetSpentError(deps.config.claude.budgetMs, firstError)
+			: firstError;
 		const engineFailover = deps.engineFailover?.();
 		const degraded = [
 			...(result.source === "fallback" ? ["uplift"] : []),

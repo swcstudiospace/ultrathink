@@ -104,6 +104,11 @@ describe("mergeConfig", () => {
 		expect(result.maxNodes).toBe(8);
 	});
 
+	test("planning has a one-hour backstop by default, and each call its own timeout", () => {
+		expect(defaultConfig().claude.budgetMs).toBe(3_600_000);
+		expect(defaultConfig().claude.callTimeoutMs).toBe(300_000);
+	});
+
 	test("claude concurrency rejects non-positive input (falls back to the default) and callTimeoutMs/budgetMs reject negative numbers", () => {
 		const base = defaultConfig();
 		const merged = mergeConfig(

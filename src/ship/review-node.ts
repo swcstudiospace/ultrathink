@@ -31,12 +31,7 @@ export type ReviewNodePhase = PhaseState;
 
 /** Why a node was held: the named stop kinds of the review continuum (ULTRATHINK-52). */
 export type ReviewHeldReason =
-	| "converge_stop"
-	| "cycling"
-	| "silent_round"
-	| "degraded"
-	| "blocked"
-	| "failed";
+	"converge_stop" | "cycling" | "silent_round" | "degraded" | "blocked" | "failed";
 
 export const REVIEW_HELD_REASONS: readonly ReviewHeldReason[] = [
 	"converge_stop",
@@ -90,10 +85,6 @@ export function reviewNodeKey(repo: string, pr: number, headSha: string): string
 }
 
 const PHASES: readonly string[] = ["proposed", "active", "gated", "held", "landed"];
-
-function emptyLog(repo: string, pr: number): ReviewNodeLog {
-	return { repo, pr, nodes: [] };
-}
 
 /** The node for one head, or undefined when this log has never seen it. */
 export function nodeForHead(log: ReviewNodeLog, headSha: string): ReviewNode | undefined {
@@ -219,9 +210,7 @@ export function applyPhaseEvent(
 	const actor = replayActor(node);
 	const record = actor.send(event);
 	if (!record) {
-		throw new Error(
-			`review node ${node.key}: ${event.type} refused in phase ${actor.state()}`,
-		);
+		throw new Error(`review node ${node.key}: ${event.type} refused in phase ${actor.state()}`);
 	}
 	const transition: ReviewNodeTransition = {
 		at: event.at,

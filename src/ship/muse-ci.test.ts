@@ -579,19 +579,22 @@ describe("runMuseCiReview", () => {
 		expect(h.armed).toEqual([7]);
 	});
 
-	test("the uncapped fix loop runs past 10 rounds and stops at convergence, never arming", async () => {
+	test("under a raised cap the fix loop runs past 10 rounds and stops at convergence, never arming", async () => {
 		const { run } = fixRun(FIX_TOUCHES_F3, 12);
 		const fail = (headSha: string) => result({ score: 2, comments: [FIXABLE], headSha });
 		const h = harness({ reviews: [fail], statuses: [status(), status({ headSha: SHA_B })] });
 		// Waves off: with no surface to hand to, the loop only stops when it converges.
+		// The cap is injected explicitly (never via process.env, which a
+		// parallel suite sharing the worker could observe mid-window).
 		const out = await runMuseCiReview({
 			...base,
 			run,
 			...h,
+			maxRounds: 25,
 			env: { ULTRATHINK_WAVE_SURFACES: "off" },
 		});
 		expect(out.status).toBe("blocked");
-		// No round cap: 12 productive fix rounds ran; the loop stopped when the
+		// Raised cap (25): 12 productive fix rounds ran; the loop stopped when the
 		// fixer had nothing left to commit (initial review + 12 re-reviews).
 		expect(out.rounds).toHaveLength(13);
 		expect(h.armed).toEqual([]);
