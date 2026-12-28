@@ -93,7 +93,12 @@ function record(
 	});
 }
 
-function kbCheckRun(deliveryId: string, text: string, headSha: string = HEAD) {
+function kbCheckRun(
+	deliveryId: string,
+	text: string,
+	headSha: string = HEAD,
+	visibility: { private?: unknown } = { private: true },
+) {
 	return {
 		deliveryId,
 		event: "check_run",
@@ -107,7 +112,7 @@ function kbCheckRun(deliveryId: string, text: string, headSha: string = HEAD) {
 				pull_requests: [{ number: 7 }],
 				output: { title: "t", summary: "s", text },
 			},
-			repository: { id: 42, full_name: REPO },
+			repository: { id: 42, full_name: REPO, ...visibility },
 			installation: { id: 7 },
 		},
 	};
@@ -334,6 +339,30 @@ describe("createKbPackService", () => {
 			const third = await service.runOnce();
 			expect(third.assembled).toBe(0);
 			expect(h.createdComments).toHaveLength(1);
+		} finally {
+			store.close();
+		}
+	});
+
+	test.each([
+		["public", { private: false }],
+		["of unstated visibility", {}],
+		["with a non-boolean visibility", { private: "true" }],
+	])("a repository that is %s gets no pack and no knowledge query", async (_, visibility) => {
+		const { store, dir } = tempStore();
+		try {
+			const h = harness(store, dir, {
+				docsChunks: [{ text: "internal runbook text", source: "docs/x.md" }],
+			});
+			const service = createKbPackService(h.deps);
+			await service.runOnce();
+			record(store, kbCheckRun("public-1", VECTOR_MARKER, HEAD, visibility));
+			const summary = await service.runOnce();
+			expect(summary.assembled).toBe(0);
+			expect(summary.failed).toBe(1); // write-back only: no verdict comment is seeded
+			expect(h.createdComments).toHaveLength(0);
+			expect(h.updatedComments).toHaveLength(0);
+			expect(h.substrateCalls).toHaveLength(0);
 		} finally {
 			store.close();
 		}

@@ -136,6 +136,104 @@ describe("planning session chart", () => {
 		);
 	});
 
+	test("a stored session the chart could not have written is refused", () => {
+		const first = createPlanningSession({ inactivityMs: 0 });
+		apply(first, { type: "UPLIFTED" }, GRAPH);
+		const stored = JSON.stringify(first.persist());
+		first.stop();
+		type Stored = {
+			applied: unknown[];
+			snapshot: {
+				value: unknown;
+				status: string;
+				children: Record<string, { snapshot: { value: unknown } }>;
+				context: { settled: string[]; inactivityMs: number; nodes: Record<string, string[]> };
+			};
+		};
+		const forgeries: ((s: Stored) => void)[] = [
+			// Skips every node, and the pass that needs evidence.
+			(s) => {
+				s.snapshot.value = "complete";
+				s.snapshot.status = "done";
+				s.snapshot.children = {};
+			},
+			(s) => {
+				s.snapshot.value = "ready";
+				s.snapshot.children = {};
+			},
+			(s) => s.snapshot.context.settled.push("a"),
+			(s) => {
+				(s.snapshot.children["node:b"] as Stored["snapshot"]["children"][string]).snapshot.value =
+					"thinking";
+			},
+			(s) => {
+				s.snapshot.context.inactivityMs = -1;
+			},
+			(s) => {
+				s.snapshot.context.nodes.a = ["b"];
+			},
+			(s) => {
+				s.applied = Array.from({ length: 1025 }, (_, i) => `x${i}`);
+			},
+			(s) => {
+				s.applied = [1];
+			},
+		];
+		for (const forge of forgeries) {
+			const forged = JSON.parse(stored);
+			forge(forged);
+			expect(() => createPlanningSession({ restore: forged })).toThrow("malformed");
+		}
+	});
+
+	test("editing a persisted snapshot does not change the running session", () => {
+		const session = createPlanningSession({ inactivityMs: 0 });
+		apply(session, { type: "UPLIFTED" }, GRAPH);
+		const stored = session.persist() as unknown as {
+			snapshot: { context: { settled: string[] } };
+		};
+		stored.snapshot.context.settled.push("a");
+		expect(session.nodeState("a")).toBe("waiting");
+		session.stop();
+	});
+
+	test("a negative or non-numeric watchdog window is refused", () => {
+		for (const inactivityMs of [-1, Number.NaN])
+			expect(() => createPlanningSession({ inactivityMs })).toThrow(RangeError);
+	});
+
+	test("a replan-loop event stays a duplicate however many events follow it", () => {
+		const session = createPlanningSession({ inactivityMs: 0 });
+		apply(session, { type: "UPLIFTED" }, { type: "GRAPHED", nodes: [{ id: "a" }] });
+		apply(session, { type: "NODE_START", nodeId: "a" }, { type: "NODE_DONE", nodeId: "a" });
+		apply(session, { type: "CLARIFIED" });
+		expect(session.send("distilled-1", { type: "DISTILLED" })).toBe("applied");
+		apply(session, { type: "REPLAN" });
+		for (let i = 0; i < 520; i++)
+			apply(session, { type: "NEEDS_MODEL" }, { type: "MODEL_ANSWERED" });
+		const restored = createPlanningSession({ restore: session.persist() });
+		for (const each of [session, restored]) {
+			expect(each.send("distilled-1", { type: "DISTILLED" })).toBe("duplicate");
+			each.stop();
+		}
+	});
+
+	test("replanning stops once the remembered loop events reach their bound", () => {
+		const session = createPlanningSession({ inactivityMs: 0 });
+		apply(session, { type: "UPLIFTED" }, { type: "GRAPHED", nodes: [{ id: "a" }] });
+		apply(session, { type: "NODE_START", nodeId: "a" }, { type: "NODE_DONE", nodeId: "a" });
+		apply(session, { type: "CLARIFIED" }, { type: "DISTILLED" });
+		let replans = 0;
+		while (replans < 2000 && send(session, { type: "REPLAN" }) === "applied") {
+			replans++;
+			apply(session, { type: "DISTILLED" });
+		}
+		expect(replans).toBeLessThan(2000);
+		apply(session, { type: "EXECUTE" });
+		createPlanningSession({ restore: session.persist() }).stop();
+		session.stop();
+	});
+
 	test("every reachable step follows the CompletionGate transition table", () => {
 		const clock = fakeClock();
 		const first = createPlanningSession({ clock });
@@ -159,11 +257,11 @@ describe("planning session chart", () => {
 							illegal.push(`${before} -${event.type}-> ${after}`);
 					}
 					if (before === "complete" || before === "failed") illegal.push(`left ${before}`);
-					const { applied: _applied, ...persisted } = session.persist();
+					const { applied: _applied, kept: _kept, ...persisted } = session.persist();
 					const key = JSON.stringify(persisted.snapshot);
 					if (!seen.has(key)) {
 						seen.add(key);
-						queue.push({ ...persisted, applied: [] });
+						queue.push({ ...persisted, applied: [], kept: [] });
 					}
 				}
 				session.stop();
@@ -206,7 +304,7 @@ describe("planning session chart", () => {
 		const stored = JSON.stringify(before.persist());
 		before.stop();
 
-		const session = createPlanningSession({ inactivityMs: 0, restore: JSON.parse(stored) });
+		const session = createPlanningSession({ restore: JSON.parse(stored) });
 		expect(session.state()).toBe("tot");
 		expect(session.nodeState("a")).toBe("needsModel");
 		expect(session.nodeState("b")).toBe("waiting");
