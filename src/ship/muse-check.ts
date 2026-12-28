@@ -129,15 +129,16 @@ export function postMuseCheck(input: {
 	headSha: string;
 	review: Pick<ReviewResult, "score" | "comments" | "error" | "driverScore">;
 	/**
-	 * The gating score for this review (`checkScore` in merge.ts: exactly
-	 * `gatingScore` - driver-computed in gate mode, self-assessed in
-	 * shadow mode). When supplied, the check's conclusion, title and
-	 * summary are computed from it instead of the reviewer's self-assessed
-	 * score, so the check run and the gate state one truth (ULTRATHINK-56)
-	 * in BOTH modes. Every driver call site supplies it; absent only where
-	 * no judged score exists, where the self-assessed score is used.
+	 * The judged score for this review (`checkScore` in merge.ts: the
+	 * driver-computed score whenever one was computed, in every mode;
+	 * fail-closed null when the review itself failed). REQUIRED - there
+	 * is deliberately no fallback to the reviewer's self-assessed score:
+	 * an omitted judged score was the F-5 divergence, where an un-updated
+	 * caller silently re-authorised the model-controlled number as the
+	 * check's conclusion. The check's conclusion, title and summary are
+	 * computed from this score alone (ULTRATHINK-56: one truth).
 	 */
-	gateScore?: number | null;
+	gateScore: number | null;
 	/**
 	 * Session Lane escalation text (DESIGN §7): when the driver marks a work
 	 * order on this verdict, the text rides in the check output - the surface
@@ -156,9 +157,9 @@ export function postMuseCheck(input: {
 	timeoutMs?: number;
 }): { ok: true } | { ok: false; error: string } {
 	const run = input.run ?? defaultRun;
-	// One truth: the judged score (the gate's score, when supplied) drives
-	// the conclusion, the title and the summary - never a second number.
-	const judgedScore = input.gateScore !== undefined ? input.gateScore : input.review.score;
+	// One truth: the judged score drives the conclusion, the title and
+	// the summary - never a second number, and never a fallback.
+	const judgedScore = input.gateScore;
 	const conclusion = museCheckConclusion(judgedScore);
 	// A failed review says why on the check: the leg errors, redacted.
 	const failure =

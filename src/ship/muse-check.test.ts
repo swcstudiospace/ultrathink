@@ -68,6 +68,7 @@ describe("postMuseCheck", () => {
 				repo: "acme/app",
 				headSha: "abc123",
 				review: { score: 5, comments: [] },
+				gateScore: 5,
 			}),
 		).toEqual({ ok: true });
 		const passPayload = JSON.parse(passing.calls[0]?.stdin ?? "{}");
@@ -96,6 +97,7 @@ describe("postMuseCheck", () => {
 				repo: "acme/app",
 				headSha: "abc123",
 				review: { score: 4, comments: [{ body: "race in cache write" }] },
+				gateScore: 4,
 			}),
 		).toEqual({ ok: true });
 		const failPayload = JSON.parse(failing.calls[0]?.stdin ?? "{}");
@@ -112,6 +114,7 @@ describe("postMuseCheck", () => {
 			repo: "acme/app",
 			headSha: "abc123",
 			review: { score: 4, comments: [{ body: "race in cache write" }] },
+			gateScore: 4,
 		});
 		const failPayload = JSON.parse(failing.calls[0]?.stdin ?? "{}");
 		expect(failPayload.actions).toEqual([
@@ -128,6 +131,7 @@ describe("postMuseCheck", () => {
 			repo: "acme/app",
 			headSha: "abc123",
 			review: { score: 5, comments: [] },
+			gateScore: 5,
 		});
 		expect(JSON.parse(passing.calls[0]?.stdin ?? "{}").actions).toBeUndefined();
 	});
@@ -141,6 +145,7 @@ describe("postMuseCheck", () => {
 				repo: "acme/app",
 				headSha: "abc123",
 				review: { score: null, comments: [] },
+				gateScore: null,
 			}),
 		).toEqual({ ok: true });
 		expect(JSON.parse(calls[0]?.stdin ?? "{}").conclusion).toBe("failure");
@@ -154,6 +159,7 @@ describe("postMuseCheck", () => {
 			repo: "acme/app",
 			headSha: "abc123",
 			review: { score: 5, comments: [] },
+			gateScore: 5,
 		});
 		expect(result.ok).toBe(false);
 		if (!result.ok) expect(result.error).toContain("Validation Failed");
@@ -273,6 +279,7 @@ describe("postMuseCheck gateScore (one truth, ULTRATHINK-56)", () => {
 			repo: "acme/app",
 			headSha: "abc123",
 			review: { score: 5, comments: [] },
+			gateScore: 5,
 		});
 		expect(JSON.parse(calls[0]?.stdin ?? "{}").conclusion).toBe("success");
 	});
@@ -357,6 +364,7 @@ describe("postMuseCheck work order text", () => {
 			repo: "acme/app",
 			headSha: "a".repeat(40),
 			review: { score: 3, comments: [{ body: "bad" }] },
+			gateScore: 3,
 			workOrderText: "Escalated.\n\n<!-- muse:work-order:v1 {} -->",
 		});
 		expect(posted.ok).toBe(true);
@@ -374,6 +382,7 @@ describe("postMuseCheck work order text", () => {
 			repo: "acme/app",
 			headSha: "a".repeat(40),
 			review: { score: 5, comments: [] },
+			gateScore: 5,
 			kbRequestText: '<!-- muse:kb-request:v1 {"repo":"acme/app"} -->',
 		});
 		expect(posted.ok).toBe(true);
@@ -391,6 +400,7 @@ describe("postMuseCheck work order text", () => {
 			repo: "acme/app",
 			headSha: "a".repeat(40),
 			review: { score: 5, comments: [] },
+			gateScore: 5,
 		});
 		const payload = JSON.parse(calls[0]?.stdin ?? "{}") as { output?: object };
 		expect(payload.output).not.toHaveProperty("text");
