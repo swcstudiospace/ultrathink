@@ -532,12 +532,14 @@ export interface MuseFixLoopInput {
 	maxRounds?: number;
 	/**
 	 * Rounds already spent on this PR by earlier runs, counted against
-	 * the cap: the CI driver passes the review ledger's cumulative
-	 * round (startRound - the ledger's lastRound + 1, this run's
-	 * initial review included), so re-invoking the loop on the same PR
-	 * resumes the count instead of resetting it. The manual lane
-	 * counts the same way (cumulative per PR, from branch history).
-	 * Default 0.
+	 * the cap, EXCLUDING this run's rounds: the loop counts `initial`
+	 * in its own rounds (`roundsUsed = priorRounds + rounds.length`),
+	 * so the caller passes only rounds from before this run - the CI
+	 * driver passes `startRound - 1` (the ledger's `lastRound`;
+	 * `startRound` is the 1-based number of this run's initial
+	 * review) - so re-invoking the loop on the same PR resumes the
+	 * count instead of resetting it. The manual lane counts the same
+	 * way (cumulative per PR, from branch history). Default 0.
 	 */
 	priorRounds?: number;
 	/**

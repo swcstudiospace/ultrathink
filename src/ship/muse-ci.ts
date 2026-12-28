@@ -2487,7 +2487,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	};
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
 		...(input.maxRounds !== undefined ? { maxRounds: input.maxRounds } : {}),
-		priorRounds: startRound,
+		// startRound is this run's initial review (1-based, ledger lastRound + 1);
+		// priorRounds excludes it, since the loop counts `initial` itself.
+		priorRounds: startRound - 1,
 		run,
 		cwd: input.cwd,
 		initial,

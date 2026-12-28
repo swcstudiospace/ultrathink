@@ -1033,9 +1033,10 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 		else
 			loop = await runMuseFixLoop({
 				// Cumulative per PR, seeded from this ship session's recorded
-				// rounds (the local lane's ledger): re-invoking `review`
-				// resumes the count instead of resetting it to this run's
-				// initial round, mirroring the CI lane's ledger startRound.
+				// rounds before this run (the local lane's ledger, mirroring the
+				// CI lane's startRound - 1): `result` is not yet in ship.rounds
+				// and the loop counts it itself, so re-invoking `review`
+				// resumes the count instead of resetting it.
 				priorRounds: ship.rounds.length,
 				run: deps.run,
 				cwd,
