@@ -84,11 +84,11 @@ For example, a lighter plan for every host:
 
 | Key | Default | Effect |
 |---|---|---|
-| `claude.budgetMs` | `0` (unlimited) | Budget for the whole planning run, on every host and with either engine. `0` means no budget: the run waits until the host's hook timeout. When a positive budget runs out, the stage that is running is cancelled and dropped, the later stages are skipped, and the agent gets the plan built so far. If the spec itself had not finished, the prompt goes through unplanned. A project file can only shorten it. |
-| `claude.callTimeoutMs` | `0` (no timer) | Timeout for one provider call: a Claude CLI call, or a native Omp call. `0` means no timer. A positive value: a timed-out spec call gives the fallback spec, and a timed-out native call fails its attempt and the flight goes on. A project file can only shorten it. |
+| `claude.budgetMs` | `3600000` (1 hour) | Budget for the whole planning run, on every host and with either engine. `0` means no budget: the run waits until the host's hook timeout. When a positive budget runs out, the stage that is running is cancelled and dropped, the later stages are skipped, and the agent gets the plan built so far. If the spec itself had not finished, the prompt goes through unplanned. A project file can only shorten it. |
+| `claude.callTimeoutMs` | `300000` | Timeout for one provider call: a Claude CLI call, or a native Omp call. `0` means no timer. A positive value: a timed-out spec call gives the fallback spec, and a timed-out native call fails its attempt and the flight goes on. A project file can only shorten it. |
 | `grok.callTimeoutMs` | `0` | Same, for Grok calls. |
 
-Without these, the host's own hook timeout is the limit. Claude Code's prompt hook is set to 86,400 seconds (24 hours), so a multi-minute plan is not cut short. Grok Build's and Muse Code's prompt hooks are set to 600 seconds, which cuts off a longer plan there; set `claude.budgetMs` below 600000 to receive the plan built so far. On Hermes Agent the limit is Hermes' hook cap (`plugins.hook_callback_timeout`): set it to at least 105 seconds, 600 recommended; it is a global Hermes setting, and ultrathink never changes it. See [Install](../install.md).
+On a host with a shorter hook timeout, that timeout is the limit. Claude Code's prompt hook is set to 86,400 seconds (24 hours), so a multi-minute plan is not cut short. Grok Build's and Muse Code's prompt hooks are set to 600 seconds, which cuts off a longer plan there; set `claude.budgetMs` below 600000 to receive the plan built so far. On Hermes Agent the limit is Hermes' hook cap (`plugins.hook_callback_timeout`): set it to at least 105 seconds, 600 recommended; it is a global Hermes setting, and ultrathink never changes it. See [Install](../install.md).
 
 ## Tracking and ship
 
