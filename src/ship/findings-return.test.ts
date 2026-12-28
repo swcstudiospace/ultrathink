@@ -129,6 +129,18 @@ describe("findings-return ledger record", () => {
 		expect(parseLedgerFromComment(ledgerCommentBlock(ledger))).toBeUndefined();
 	});
 
+	test("an addressee the return path could not have written is refused wholesale", () => {
+		const session = returnedLedger();
+		if (session.findingsReturn) {
+			session.findingsReturn.addressedVia = "session";
+			session.findingsReturn.addressedTo = "ove@evil";
+		}
+		expect(parseLedgerFromComment(ledgerCommentBlock(session))).toBeUndefined();
+		const prAuthor = returnedLedger();
+		if (prAuthor.findingsReturn) prAuthor.findingsReturn.addressedTo = "not a login";
+		expect(parseLedgerFromComment(ledgerCommentBlock(prAuthor))).toBeUndefined();
+	});
+
 	test("a non-boolean bundlePosted is refused wholesale", () => {
 		const ledger = returnedLedger();
 		if (ledger.findingsReturn)
@@ -211,6 +223,13 @@ describe("resolveReturnAddressee", () => {
 
 	test("sanitiseCommitAuthor rejects repeated astral characters as filler", () => {
 		expect(sanitiseCommitAuthor("𐐰𐐰")).toBeUndefined();
+	});
+
+	test("sanitiseCommitAuthor bounds by code points, never splitting a surrogate pair", () => {
+		const name = sanitiseCommitAuthor("𐐰𐐱".repeat(31));
+		expect(name).toBeDefined();
+		expect([...(name as string)]).toHaveLength(60);
+		expect((name as string).length).toBe(120);
 	});
 });
 

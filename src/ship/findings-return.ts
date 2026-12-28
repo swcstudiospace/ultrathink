@@ -33,14 +33,13 @@ const FINDINGS_RETURN_MARKER = "muse:findings-returned:v1";
  */
 export function sanitiseCommitAuthor(raw: string | undefined): string | undefined {
 	if (raw === undefined) return undefined;
-	const name = raw
-		.replace(/[^\p{L}\p{N} .[\]-]/gu, "")
-		.trim()
-		.slice(0, 60);
-	if (name.length === 0) return undefined;
-	const chars = [...name];
+	const cleaned = raw.replace(/[^\p{L}\p{N} .[\]-]/gu, "").trim();
+	// The bound is in code points, not UTF-16 units: a unit slice can
+	// split a surrogate pair and leave a lone half in the rendered name.
+	const chars = [...cleaned].slice(0, 60);
+	if (chars.length === 0) return undefined;
 	if (chars.every((ch) => ch === chars[0])) return undefined;
-	return name;
+	return chars.join("");
 }
 
 /** GitHub login shape: alphanumerics and single hyphens, no leading or trailing hyphen, at most 39 chars. */

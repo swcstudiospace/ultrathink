@@ -1730,6 +1730,17 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 				fr.addressedTo.length > 80 ||
 				/[\u0000-\u001f\u007f]/.test(fr.addressedTo) ||
 				(fr.addressedVia !== "session" && fr.addressedVia !== "pr-author") ||
+				// The addressee is held to what the return path can create
+				// (resolveReturnAddressee / sanitiseCommitAuthor in
+				// findings-return.ts): a session identity is a sanitised
+				// commit-author name - no "@", at most 60 code points; a
+				// PR-author addressee is a GitHub login or the generic
+				// fallback text. Anything else was not written by it.
+				(fr.addressedVia === "session" &&
+					([...fr.addressedTo].length > 60 || fr.addressedTo.includes("@"))) ||
+				(fr.addressedVia === "pr-author" &&
+					fr.addressedTo !== "the PR author" &&
+					!/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(fr.addressedTo)) ||
 				(fr.bundlePosted !== undefined && typeof fr.bundlePosted !== "boolean") ||
 				(fin !== undefined &&
 					(typeof fin !== "object" ||
