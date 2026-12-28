@@ -199,7 +199,12 @@ export function postMuseCheck(input: {
 		input.review.score !== null && judgedScore !== input.review.score
 			? ` (reviewer self-assessed ${input.review.score}/${GREPTILE_MAX_SCORE})`
 			: "";
-	const summary = `${museCheckSummary({ score: judgedScore, comments: input.review.comments, ...(driverOpen !== undefined ? { findingCount: driverOpen } : {}) })}${divergence}${failure}`;
+	const summaryInput = {
+		score: judgedScore,
+		comments: input.review.comments,
+		...(driverOpen !== undefined ? { findingCount: driverOpen } : {}),
+	};
+	const summary = `${museCheckSummary(summaryInput)}${divergence}${failure}`;
 	const title =
 		judgedScore === null
 			? "Muse review failed"
