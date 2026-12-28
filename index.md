@@ -1,6 +1,6 @@
 # Codebase wiki
 
-- [.github](pages/_github-bdcc6a2a85f645f6.md): This directory configures GitHub issue intake, dependency updates, and the CI, security, review, release, and maintenance workflows for the repository.
+- [.github](pages/_github-bdcc6a2a85f645f6.md): This module defines the repository's GitHub issue intake, dependency automation, CodeQL configuration, and GitHub Actions workflows.
 - [.semgrep](pages/_semgrep-44f235169b7c1375.md): This part of the codebase provides annotated sample code for testing the `no-dynamic-code` rule in `.semgrep/rules/no-dynamic-code.ts`.
 - [adapters](pages/adapters-4b5174ed2e5d220f.md): This module adapts the engine's command interface to each host, gating execution on declared capabilities, host version, and host entry-point presence, and p...
 - [adapters/pstack](pages/adapters--pstack-068879a3348b510c.md): This module provides the `adapters/pstack` poteto-mode scripts for watching GitHub pull-request stacks until they are ready, blocked, or merged, plus standal...
