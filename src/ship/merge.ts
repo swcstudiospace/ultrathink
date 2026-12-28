@@ -40,7 +40,11 @@ const SHADOW_OFF_VALUES: { [value: string]: boolean } = {
  */
 export function driverScoreGateMode(
 	config: Pick<ShipConfig, "driverScoreGate">,
-	env: Record<string, string | undefined> = process.env,
+	// Required, deliberately no process.env default (F-6): every gating
+	// decision in a run must be judged under the SAME env the run was
+	// given. A default anywhere in this family let one surface judge by
+	// an injected env while another silently judged by process.env.
+	env: Record<string, string | undefined>,
 ): DriverScoreGateMode {
 	const raw = env[DRIVER_SCORE_SHADOW_ENV]?.trim().toLowerCase();
 	if (raw !== undefined && raw !== "") {
@@ -100,7 +104,7 @@ export function gatingScoreSource(
 export function gatingScore(
 	config: Pick<ShipConfig, "driverScoreGate">,
 	review: Pick<ReviewResult, "score" | "driverScore">,
-	env: Record<string, string | undefined> = process.env,
+	env: Record<string, string | undefined>,
 ): number | null {
 	// Fail closed on a missing self-assessed score, as the gate always has:
 	// a driver score never substitutes for a review that produced no score.
@@ -119,7 +123,7 @@ export function gatingScore(
 export function gateScoreLogLine(
 	config: Pick<ShipConfig, "driverScoreGate">,
 	review: Pick<ReviewResult, "score" | "driverScore">,
-	env: Record<string, string | undefined> = process.env,
+	env: Record<string, string | undefined>,
 ): string {
 	const mode = driverScoreGateMode(config, env);
 	const selfAssessed =
@@ -155,15 +159,31 @@ export function isReviewWaiver(
  * reviewer-"none" waiver for the review's head (or, with no review, for the gated head) also passes this side;
  * without a review or a waiver it fails.
  */
+/**
+ * True only for a genuinely score-less native-verdict review (CodeRabbit):
+ * a verdict is present AND no score of either kind was produced. A review
+ * carrying a verdict alongside a score is judged by its gating score -
+ * never by the verdict - so the gate and the check can never diverge on a
+ * self-asserted "pass" (F-10/F-14/F-16). Producers honour this shape
+ * (CodeRabbit's base is score: null with no driverScore; scored providers
+ * never set verdict); this predicate makes the gate enforce the shape
+ * rather than trust it.
+ */
+export function isScoreLessVerdictReview(
+	review: Pick<ReviewResult, "score" | "driverScore" | "verdict">,
+): boolean {
+	return review.verdict !== undefined && review.score === null && review.driverScore === undefined;
+}
+
 export function reviewPasses(
 	config: ShipConfig,
 	review: ReviewResult | undefined,
-	waiver?: ReviewWaiver,
-	env: Record<string, string | undefined> = process.env,
+	waiver: ReviewWaiver | undefined,
+	env: Record<string, string | undefined>,
 ): boolean {
 	if (isReviewWaiver(config, waiver, review?.headSha)) return true;
 	if (!review || review.status !== "completed") return false;
-	if (review.verdict !== undefined) {
+	if (isScoreLessVerdictReview(review)) {
 		return review.verdict === "pass" && (!config.requireNoComments || review.comments.length === 0);
 	}
 	const score = gatingScore(config, review, env);
@@ -176,13 +196,14 @@ export function mergeGate(input: {
 	status: PrStatus;
 	latest?: ReviewResult;
 	waiver?: ReviewWaiver;
-	env?: Record<string, string | undefined>;
+	// Required (F-6): see driverScoreGateMode - no process.env fallback.
+	env: Record<string, string | undefined>;
 }): {
 	ok: boolean;
 	reason: string;
 } {
 	const { config, status, latest, waiver } = input;
-	const env = input.env ?? process.env;
+	const env = input.env;
 	const fail = (reason: string) => ({ ok: false, reason });
 	const waived = isReviewWaiver(config, waiver, status.headSha);
 	if (!waived) {
@@ -190,7 +211,7 @@ export function mergeGate(input: {
 		if (latest.status !== "completed") return fail(`review ${latest.status}`);
 		if (latest.headSha && latest.headSha !== status.headSha)
 			return fail("review is for an older commit");
-		if (latest.verdict !== undefined) {
+		if (isScoreLessVerdictReview(latest)) {
 			if (latest.verdict === "fail")
 				return fail(
 					latest.comments.length > 0

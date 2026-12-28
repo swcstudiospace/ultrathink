@@ -271,8 +271,11 @@ export interface ReviewResult {
 	score: number | null;
 	/**
 	 * Native verdict for a score-less provider (CodeRabbit): "pass" when it has no open findings, "fail" when it
-	 * does. When present, `reviewPasses`/`mergeGate` judge this verdict (plus open comments) instead of demanding
-	 * a numeric score. Absent for Greptile and Claude, which are judged by `score`.
+	 * does. When present on a genuinely score-less review (score null, no driverScore), `reviewPasses`/`mergeGate`
+	 * judge this verdict (plus open comments) instead of demanding a numeric score. A review carrying any score
+	 * is judged by that score even if a verdict is also present - the gate enforces the score-less shape
+	 * (isScoreLessVerdictReview) rather than trusting producers to keep the two apart. Absent for Greptile and
+	 * Claude, which are judged by `score`.
 	 */
 	verdict?: "pass" | "fail";
 	/**

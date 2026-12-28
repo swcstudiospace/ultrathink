@@ -1945,7 +1945,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					...(input.reviewerSha ? { reviewerSha: input.reviewerSha } : {}),
 					ledger,
 					...(driverScore ? { driverScore } : {}),
-					driverScoreGate: driverScoreGateMode(config),
+					driverScoreGate: driverScoreGateMode(config, env),
 					...(lastStageRuns.length > 0 ? { stages: lastStageRuns } : {}),
 					...(lastCiSuitesInfo ? { ciSuites: lastCiSuitesInfo } : {}),
 					...(readjudicatedThisRun.length > 0 ? { readjudicated: readjudicatedThisRun } : {}),

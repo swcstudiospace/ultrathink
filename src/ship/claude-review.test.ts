@@ -209,14 +209,14 @@ describe("reviewWithClaude", () => {
 		const result = await reviewWithClaude({ ...input, run });
 		expect(result.status).toBe("completed");
 		expect(result.score).toBe(5);
-		expect(reviewPasses(config, result)).toBe(true);
+		expect(reviewPasses(config, result, undefined, {})).toBe(true);
 	});
 
 	test("score below 5 with comments completes but does not pass the gate", async () => {
 		const { run } = fakeRun(ok('{"score": 4, "comments": ["race in cache write"]}'));
 		const result = await reviewWithClaude({ ...input, run });
 		expect(result.status).toBe("completed");
-		expect(reviewPasses(config, result)).toBe(false);
+		expect(reviewPasses(config, result, undefined, {})).toBe(false);
 	});
 
 	test("non-JSON reply fails with no score", async () => {
