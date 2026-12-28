@@ -1183,7 +1183,17 @@ describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "010" })).toBe(10);
 		// Present-but-malformed fails loud like the manual lane (no silent
 		// fallback to 10, no partial parseInt reads).
-		for (const bad of ["0", "-2", "abc", "4abc", "10abc", "2.9", "10.5", " 2x", "9999999999999999999"]) {
+		for (const bad of [
+			"0",
+			"-2",
+			"abc",
+			"4abc",
+			"10abc",
+			"2.9",
+			"10.5",
+			" 2x",
+			"9999999999999999999",
+		]) {
 			expect(() => resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: bad })).toThrow(
 				"ULTRATHINK_REVIEW_MAX_ROUNDS must be a positive integer",
 			);
