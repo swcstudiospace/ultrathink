@@ -104,6 +104,7 @@ import { postMuseCheck, postMuseSkippedCheck } from "./muse-check.ts";
 import {
 	fixMuseFindings,
 	isReviewArtifactPath,
+	resolveFixLoopMaxRoundsInput,
 	runMuseFixLoop,
 	type MuseFixAuthor,
 	type MuseFixLoopOutcome,
@@ -179,6 +180,12 @@ export interface MuseCiInput {
 	/** PR head branch; fix commits are pushed here. Required for the fix loop. */
 	headRef?: string;
 	config?: ShipConfig;
+	/**
+	 * Hard round cap for the fix loop (default: resolveFixLoopMaxRounds(),
+	 * i.e. ULTRATHINK_REVIEW_MAX_ROUNDS or 10). Injected explicitly so
+	 * callers/tests never mutate process.env to raise it.
+	 */
+	maxRounds?: number;
 	timeoutMs?: number;
 	now?: () => number;
 	/**
@@ -699,6 +706,9 @@ function syncWaveLabelsWithGh(input: {
  * and nothing is armed (REQ-MR-05).
  */
 export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome> {
+	// Fail loud on an injected cap the env path would reject, even when
+	// this run never reaches the fix loop (a passing first review).
+	resolveFixLoopMaxRoundsInput(input.maxRounds);
 	// F-69 (round 3): capture the driver thread baseline at entry, BEFORE any review/TREX round can create a dormant same-pid native thread via captured FFI -- a baseline first taken at a later pre-fix check would adopt that thread as trusted.
 	const driverThreadBaselineEarly = trexNativeTaskCount();
 	const baseRun = input.run ?? defaultRun;
@@ -2494,6 +2504,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 	};
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
+		...(input.maxRounds !== undefined ? { maxRounds: input.maxRounds } : {}),
+		// startRound is this run's initial review (1-based, ledger lastRound + 1);
+		// priorRounds excludes it, since the loop counts `initial` itself.
+		priorRounds: startRound - 1,
 		run,
 		cwd: input.cwd,
 		initial,
