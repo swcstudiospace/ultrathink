@@ -130,8 +130,10 @@ export function postMuseCheck(input: {
 	review: Pick<ReviewResult, "score" | "comments" | "error" | "driverScore">;
 	/**
 	 * The judged score for this review (`checkScore` in merge.ts: the
-	 * driver-computed score whenever one was computed, in every mode;
-	 * fail-closed null when the review itself failed). REQUIRED - there
+	 * driver-computed score in gate mode, the reviewer's self-assessed
+	 * score in shadow mode - and the self-assessed score when no driver
+	 * score was computed; fail-closed null when the review itself
+	 * failed). REQUIRED - there
 	 * is deliberately no fallback to the reviewer's self-assessed score:
 	 * an omitted judged score was the F-5 divergence, where an un-updated
 	 * caller silently re-authorised the model-controlled number as the
