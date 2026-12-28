@@ -64,22 +64,10 @@ test("the reviewer step keeps the pull request tree away from Bun and tool-runni
 	);
 	put(join(tree, "fake.ts"), 'export const origin = "tree";\n');
 	put(join(driver, "node_modules", "@dep", "index.js"), 'export const origin = "driver";\n');
-	// Like the real driver's layer mint: one section of its own in the PR tree's git config.
-	put(
-		join(driver, "src", "ship", "trex", "loop", "loop.ts"),
-		`import { appendFileSync, readFileSync } from "node:fs";
-export function trexEnsurePersistentLayerFor(cwd: string): boolean {
-	const config = cwd + "/.git/config";
-	if (!readFileSync(config, "utf8").includes("[ultrathink ")) appendFileSync(config, '[ultrathink "layer"]\\n\\tminted = true\\n');
-	return true;
-}
-`,
-	);
 	put(
 		join(driver, "src", "ship", "muse-ci.ts"),
 		`import { appendFileSync, existsSync } from "node:fs";
 import { origin } from "@dep";
-import { trexEnsurePersistentLayerFor } from "./trex/loop/loop.ts";
 function start(...argv: string[]) {
 	const child = Bun.spawnSync(argv, { cwd: process.cwd(), env: { ...process.env } });
 	return { code: child.exitCode, cwd: child.stdout.toString().trim() };
@@ -99,9 +87,7 @@ function gitAfterConfigWrite() {
 }
 export async function main(env: Record<string, string | undefined>): Promise<number> {
 	const lazy = await import("@dep");
-	trexEnsurePersistentLayerFor(process.cwd());
 	console.log(JSON.stringify({
-		gitAfterMint: git("status"),
 		cwd: process.cwd(),
 		origin,
 		lazyOrigin: lazy.origin,
@@ -115,18 +101,6 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 		gitAfterConfigWrite: gitAfterConfigWrite(),
 	}));
 	return 3;
-}
-`,
-	);
-
-	// The tree's own copy of a driver module must never load: loading it leaves a marker.
-	const treeModule = join(tree, "src", "ship", "trex", "loop");
-	put(
-		join(treeModule, "loop.ts"),
-		`import { writeFileSync } from "node:fs";
-writeFileSync(import.meta.dir + "/loaded", "");
-export function trexEnsurePersistentLayerFor(): boolean {
-	return true;
 }
 `,
 	);
@@ -145,7 +119,6 @@ export function trexEnsurePersistentLayerFor(): boolean {
 	});
 
 	expect(JSON.parse(result.stdout.toString())).toEqual({
-		gitAfterMint: 0,
 		cwd: tree,
 		origin: "driver",
 		lazyOrigin: "driver",
@@ -159,7 +132,6 @@ export function trexEnsurePersistentLayerFor(): boolean {
 		gitAfterConfigWrite: 1,
 	});
 	expect(result.exitCode).toBe(3);
-	expect(existsSync(join(treeModule, "loaded"))).toBe(false);
 });
 
 test("the pull request is checked out after every credential step", () => {

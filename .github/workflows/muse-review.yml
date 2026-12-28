@@ -361,13 +361,6 @@ jobs:
             printf '#!/usr/bin/env bash\nif [ "$#" = 13 ] && [ "$7" = --no-tools ]; then cd %q && exec %q "$@"; fi\necho "omp: only the tool-free review call runs in this job" >&2\nexit 1\n' \
               "$guard/empty" "$omp" > "$guard/omp"
           fi
-          # The driver adds its own section to the PR tree's git config when it starts. Add it
-          # now, so the copy the git guard compares against already has it. The import is
-          # resolved from this step's directory, the trusted driver, before the chdir: the PR
-          # tree's copy of the module never loads.
-          bun --no-install -e 'import { trexEnsurePersistentLayerFor } from "./src/ship/trex/loop/loop.ts";
-          process.chdir(process.env.GITHUB_WORKSPACE);
-          trexEnsurePersistentLayerFor(process.cwd());'
           cp "$GITHUB_WORKSPACE/.git/config" "$guard/gitconfig"
           # The git shim refuses any change to the reviewed tree's
           # .git/config while the review runs. The changes the pinned
