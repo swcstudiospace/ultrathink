@@ -5,7 +5,7 @@
 - [adapters](pages/adapters-4b5174ed2e5d220f.md): This module adapts the engine's command interface to each host, gating execution on declared capabilities, host version, and host entry-point presence, and p...
 - [adapters/pstack](pages/adapters--pstack-068879a3348b510c.md): This module provides the `adapters/pstack` poteto-mode scripts for watching GitHub pull-request stacks until they are ready, blocked, or merged, plus standal...
 - [bazel](pages/bazel-aa0e09c406dd0db1.md): This module provides Bash scripts that run test suites and a smoke check inside Bazel's test environment.
-- [clients](pages/clients-8f4d9088121acfab.md): This module contains the local client drivers and test doubles for conducting an Ultrathink planning session through files and a remote MCP endpoint.
+- [clients](pages/clients-8f4d9088121acfab.md): This module provides file-based drivers, a transport client, and a minimal answerer for running Ultrathink planning sessions from the Muse client.
 - [conformance](pages/conformance-6c1d6cedf276ea3f.md): This module defines a shared conformance suite and per-host subjects that check each host exposes its declared commands through a common interface.
 - [core](pages/core-0d45f5fd462b8c70.md): This module defines capability resolution for commands and the host-agnostic port interfaces through which core interacts with its environment.
 - [deploy](pages/deploy-b7bd55c11b781b0c.md): This part of the codebase contains the deploy, release, TLS, backup, snapshot, restore, and drift-checking shell tooling for the ultrathink services.
