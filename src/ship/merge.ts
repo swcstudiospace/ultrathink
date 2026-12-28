@@ -50,12 +50,6 @@ export function driverScoreGateMode(
 	return config.driverScoreGate ?? "gate";
 }
 
-/**
- * The score the gate judges for a review: the driver-computed score when one
- * was recorded and the mode is "gate"; otherwise the reviewer's self-assessed
- * score. A score-less native verdict (CodeRabbit) is never judged by score -
- * callers check `verdict` before consulting this.
- */
 /** The score the verdict CHECK judges (ULTRATHINK-56): exactly the score
  * the merge gate judges (`gatingScore`), in gate and shadow modes alike.
  * The check is the surface branch protection acts on, so its conclusion
@@ -72,6 +66,31 @@ export function checkScore(
 	return gatingScore(config, review, env);
 }
 
+/** Which score `gatingScore` judges: the ledger driver score, or the
+ * reviewer's self-assessed score. Named by the mode that produced the
+ * judged score, never inferred from its value - the two can be equal,
+ * and only the source says which count (ledger or comments) belongs
+ * with it. Null exactly when there is no judged score (fail-closed). */
+export type GatingScoreSource = "driver" | "reviewer";
+
+export function gatingScoreSource(
+	config: Pick<ShipConfig, "driverScoreGate">,
+	review: Pick<ReviewResult, "score" | "driverScore">,
+	env: Record<string, string | undefined> = process.env,
+): GatingScoreSource | null {
+	if (review.score === null) return null;
+	if (driverScoreGateMode(config, env) === "gate" && review.driverScore !== undefined) {
+		return "driver";
+	}
+	return "reviewer";
+}
+
+/**
+ * The score the gate judges for a review: the driver-computed score when one
+ * was recorded and the mode is "gate"; otherwise the reviewer's self-assessed
+ * score. A score-less native verdict (CodeRabbit) is never judged by score -
+ * callers check `verdict` before consulting this.
+ */
 export function gatingScore(
 	config: Pick<ShipConfig, "driverScoreGate">,
 	review: Pick<ReviewResult, "score" | "driverScore">,
@@ -134,13 +153,14 @@ export function reviewPasses(
 	config: ShipConfig,
 	review: ReviewResult | undefined,
 	waiver?: ReviewWaiver,
+	env: Record<string, string | undefined> = process.env,
 ): boolean {
 	if (isReviewWaiver(config, waiver, review?.headSha)) return true;
 	if (!review || review.status !== "completed") return false;
 	if (review.verdict !== undefined) {
 		return review.verdict === "pass" && (!config.requireNoComments || review.comments.length === 0);
 	}
-	const score = gatingScore(config, review);
+	const score = gatingScore(config, review, env);
 	if (score === null || score < config.minScore) return false;
 	return !config.requireNoComments || review.comments.length === 0;
 }
@@ -150,11 +170,13 @@ export function mergeGate(input: {
 	status: PrStatus;
 	latest?: ReviewResult;
 	waiver?: ReviewWaiver;
+	env?: Record<string, string | undefined>;
 }): {
 	ok: boolean;
 	reason: string;
 } {
 	const { config, status, latest, waiver } = input;
+	const env = input.env ?? process.env;
 	const fail = (reason: string) => ({ ok: false, reason });
 	const waived = isReviewWaiver(config, waiver, status.headSha);
 	if (!waived) {
@@ -173,10 +195,10 @@ export function mergeGate(input: {
 				return fail(`${latest.comments.length} open review comment(s)`);
 			}
 		} else {
-			const score = gatingScore(config, latest);
+			const score = gatingScore(config, latest, env);
 			if (score === null) return fail("review has no score");
 			if (score < config.minScore) {
-				const onDriver = driverScoreGateMode(config) === "gate" && latest.driverScore !== undefined;
+				const onDriver = driverScoreGateMode(config, env) === "gate" && latest.driverScore !== undefined;
 				return fail(
 					onDriver
 						? `driver score ${score}/${GREPTILE_MAX_SCORE} is below ${config.minScore}/${GREPTILE_MAX_SCORE} (reviewer self-assessed ${latest.score}/${GREPTILE_MAX_SCORE})`

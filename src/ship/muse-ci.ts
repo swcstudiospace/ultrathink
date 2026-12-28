@@ -88,6 +88,7 @@ import {
 	checkScore,
 	driverScoreGateMode,
 	gateScoreLogLine,
+	gatingScoreSource,
 	mergeGate,
 	reviewPasses,
 } from "./merge.ts";
@@ -1639,7 +1640,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			advisory((session) =>
 				session.review({
 					head: reviewedHead,
-					passed: reviewPasses(config, result),
+					passed: reviewPasses(config, result, undefined, env),
 					round,
 					score: scored.score,
 					open: scored.openBlockers + scored.openMajors + scored.openMinors,
@@ -1651,7 +1652,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// Both scores on the run log every round: in gate mode this is the
 		// audit trail for the score that judged the round; in shadow mode it
 		// is the shadow contract itself (log both, gate on self-assessed).
-		console.log(`muse-ci: round ${round}: ${gateScoreLogLine(config, result)}`);
+		console.log(`muse-ci: round ${round}: ${gateScoreLogLine(config, result, env)}`);
 		// Five-suite shadow wiring: panel/TREX/enforcement/calibration/
 		// KB feed for this round, recorded on the verdict only. The
 		// session records its own failures as skipped/failed stages;
@@ -1733,7 +1734,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// (`checkScore` == `gatingScore`): driver-computed in
 			// gate mode, self-assessed in shadow mode - in shadow the
 			// driver score is logged (gateScoreLogLine), never judged.
-			gateScore: checkScore(config, latest),
+			gateScore: checkScore(config, latest, env),
+			gateScoreSource: gatingScoreSource(config, latest, env),
 			...(workOrder ? { workOrderText: buildWorkOrderCheckText(workOrder) } : {}),
 			...(kbRequest ? { kbRequestText: buildKbRequestMarker(kbRequest) } : {}),
 		});
@@ -1771,7 +1773,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					"trex quarantine: abandoned-live loop or unrestored paths in shared cwd; refusing patch collection/merge",
 			};
 		}
-		const gate = mergeGate({ config, status: fresh, latest });
+		const gate = mergeGate({ config, status: fresh, latest, env });
 		const pushedThisRun = finalHead !== startHead;
 		// A conflict is a surface's to resolve. The gate below still refuses the merge.
 		// No wave opens on a review that never completed.
@@ -1797,7 +1799,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// the review side has passed, wait for the checks to conclude and arm
 		// only on green; on red, hold the merge and name the failed checks.
 		const reviewOk =
-			reviewPasses(config, latest) &&
+			reviewPasses(config, latest, undefined, env) &&
 			(latest.headSha ?? finalHead) === fresh.headSha &&
 			fresh.state === "OPEN" &&
 			fresh.mergeable !== "CONFLICTING";
@@ -1841,7 +1843,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						reason: `could not re-read PR #${input.prNumber} status before merge`,
 					};
 				}
-				const recheck = mergeGate({ config, status: current, latest });
+				const recheck = mergeGate({ config, status: current, latest, env });
 				if (!recheck.ok) {
 					return {
 						status: "blocked",
@@ -2031,7 +2033,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		stopNote = `${input2.reason} Escalated to the Session Lane (Wonder): a work order is marked on the verdict check for the Muse session queue (trigger: ${input2.kind}).${waved}`;
 	};
 
-	if (initial.status === "completed" && reviewPasses(config, initial)) return finish(initial);
+	if (initial.status === "completed" && reviewPasses(config, initial, undefined, env)) return finish(initial);
 	// A round with no verdict is silent: marked here, and again by the host if this never posts.
 	const silentEvidence = (round: ReviewResult) => ({
 		requires: [...ESCALATION_REQUIRES],
@@ -3469,7 +3471,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			head = fixed.headSha;
 			return fixed;
 		},
-		passes: (result) => reviewPasses(config, result),
+		passes: (result) => reviewPasses(config, result, undefined, env),
 		detail: (result) => result.error,
 		stop: () =>
 			advisory((session) => {

@@ -8,6 +8,7 @@ import {
 	driverScoreGateMode,
 	gateScoreLogLine,
 	gatingScore,
+	gatingScoreSource,
 	checkScore,
 	mergeGate,
 	reviewPasses,
@@ -164,6 +165,18 @@ describe("checkScore (ULTRATHINK-56, F-3: check == gate in both modes)", () => {
 	test("falls back to the self-assessed score only when no driver score exists", () => {
 		expect(checkScore(gateConfig, review({ score: 4 }), NO_ENV)).toBe(4);
 		expect(checkScore(shadowConfig, review({ score: 5 }), NO_ENV)).toBe(5);
+	});
+
+	test("gatingScoreSource names the source by mode, not by value, and the gate judges by the same env (F-6/F-8)", () => {
+		const equal = review({ score: 4, driverScore: driverScore(4) });
+		expect(gatingScoreSource(shadowConfig, equal, NO_ENV)).toBe("reviewer");
+		expect(gatingScoreSource(gateConfig, equal, NO_ENV)).toBe("driver");
+		expect(gatingScoreSource(gateConfig, review({ score: null, driverScore: driverScore(5) }), NO_ENV)).toBeNull();
+		const result = review({ score: 5, driverScore: driverScore(3) });
+		const shadowEnv = { [DRIVER_SCORE_SHADOW_ENV]: "on" };
+		expect(reviewPasses(gateConfig, result, undefined, shadowEnv)).toBe(true);
+		expect(mergeGate({ config: gateConfig, status, latest: result, env: shadowEnv }).ok).toBe(true);
+		expect(checkScore(gateConfig, result, shadowEnv)).toBe(5);
 	});
 
 	test("fails closed: no self-assessed score, no judged score", () => {

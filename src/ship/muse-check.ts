@@ -140,6 +140,16 @@ export function postMuseCheck(input: {
 	 */
 	gateScore: number | null;
 	/**
+	 * Which score `gateScore` is (`gatingScoreSource` in merge.ts):
+	 * "driver" when the ledger driver score judged it, "reviewer" when
+	 * the reviewer's self-assessed score did (shadow mode). Carried
+	 * explicitly because the two can be equal by value, and equality
+	 * cannot tell them apart: only a driver-judged score may take the
+	 * ledger's open count as its finding count. Absent or null never
+	 * takes the ledger count.
+	 */
+	gateScoreSource?: "driver" | "reviewer" | null;
+	/**
 	 * Session Lane escalation text (DESIGN §7): when the driver marks a work
 	 * order on this verdict, the text rides in the check output - the surface
 	 * the review host receives as check_run webhooks and turns into the
@@ -172,10 +182,14 @@ export function postMuseCheck(input: {
 	// pair the driver score with an incoherent comment count); when it
 	// diverges from the self-assessment, name that assessment in the
 	// summary so the failure/success conclusion cannot be misread.
+	// The ledger count is taken from the score's SOURCE, never from
+	// value equality: in shadow mode a self-assessed score that happens
+	// to equal the driver score came from the reviewer, and pairing it
+	// with the ledger count would misstate the judged score's findings.
 	const driverOpen =
-		input.review.driverScore !== undefined &&
-		input.gateScore !== undefined &&
-		input.gateScore === input.review.driverScore.score
+		input.gateScoreSource === "driver" &&
+		input.gateScore !== null &&
+		input.review.driverScore !== undefined
 			? input.review.driverScore.openBlockers +
 				input.review.driverScore.openMajors +
 				input.review.driverScore.openMinors +

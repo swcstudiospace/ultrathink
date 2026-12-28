@@ -262,6 +262,7 @@ describe("postMuseCheck gateScore (one truth, ULTRATHINK-56)", () => {
 				},
 			},
 			gateScore: 4.5,
+			gateScoreSource: "driver",
 		});
 		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
 		expect(payload.conclusion).toBe("failure");
@@ -269,6 +270,30 @@ describe("postMuseCheck gateScore (one truth, ULTRATHINK-56)", () => {
 		expect(payload.output.summary).toContain("1 finding");
 		expect(payload.output.summary).not.toContain("0 finding");
 		expect(payload.actions?.[0]?.identifier).toBe(MUSE_FIX_ACTION_ID);
+	});
+
+	test("F-8: a reviewer score equal by value to the driver score takes the comment count, not the ledger count", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: {
+				score: 4,
+				comments: [{ body: "a" }, { body: "b" }],
+				driverScore: {
+					score: 4, rubricVersion: "v2", openBlockers: 0, openMajors: 0,
+					openMinors: 3, openNits: 0, minorDeduction: 1, caps: [], missingStages: [], stagesComplete: true,
+				},
+			},
+			gateScore: 4,
+			gateScoreSource: "reviewer",
+		});
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
+		expect(payload.output.summary).toContain("4/5");
+		expect(payload.output.summary).toContain("2 findings");
+		expect(payload.output.summary).not.toContain("3 findings");
 	});
 
 	test("without a gate score the self-assessed score still drives the check (legacy callers)", () => {
