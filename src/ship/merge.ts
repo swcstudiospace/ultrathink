@@ -56,17 +56,20 @@ export function driverScoreGateMode(
  * score. A score-less native verdict (CodeRabbit) is never judged by score -
  * callers check `verdict` before consulting this.
  */
-/** The score the verdict CHECK judges (ULTRATHINK-56): the driver-computed
- * score whenever one was computed, in gate and shadow modes alike. The
- * check is the surface branch protection and readers act on, so it never
- * presents the reviewer's self-assessment as the verdict when a ledger
- * score exists - the merge decision keeps using `gatingScore` (shadow
- * mode's self-assessed steering is a merge posture, not a display one).
+/** The score the verdict CHECK judges (ULTRATHINK-56): exactly the score
+ * the merge gate judges (`gatingScore`), in gate and shadow modes alike.
+ * The check is the surface branch protection acts on, so its conclusion
+ * must never diverge from the gate's decision in the same run: in shadow
+ * mode both judge the reviewer's self-assessed score (driver score
+ * logged only), in gate mode both judge the driver-computed score.
  * Fail-closed like the gate: a review that produced no self-assessed
  * score has no judged score, however the ledger scored it. */
-export function checkScore(review: Pick<ReviewResult, "score" | "driverScore">): number | null {
-	if (review.score === null) return null;
-	return review.driverScore?.score ?? review.score;
+export function checkScore(
+	config: Pick<ShipConfig, "driverScoreGate">,
+	review: Pick<ReviewResult, "score" | "driverScore">,
+	env: Record<string, string | undefined> = process.env,
+): number | null {
+	return gatingScore(config, review, env);
 }
 
 export function gatingScore(

@@ -134,19 +134,40 @@ describe("driver-score gate (Wave 2 flip, SPE-47511)", () => {
 	});
 });
 
-describe("checkScore (ULTRATHINK-56, F-2)", () => {
-	test("judges by the driver score whenever one was computed", () => {
-		expect(checkScore(review({ score: 5, driverScore: driverScore(4.5) }))).toBe(4.5);
-		expect(checkScore(review({ score: 4, driverScore: driverScore(5) }))).toBe(5);
+describe("checkScore (ULTRATHINK-56, F-3: check == gate in both modes)", () => {
+	test("gate mode judges by the driver score, matching gatingScore", () => {
+		expect(checkScore(gateConfig, review({ score: 5, driverScore: driverScore(4.5) }), NO_ENV)).toBe(4.5);
+		expect(checkScore(gateConfig, review({ score: 4, driverScore: driverScore(5) }), NO_ENV)).toBe(5);
+	});
+
+	test("shadow mode judges by the self-assessed score in both directions (F-3)", () => {
+		// driver 5 must not conclude success while the shadow gate blocks on self 4...
+		expect(checkScore(shadowConfig, review({ score: 4, driverScore: driverScore(5) }), NO_ENV)).toBe(4);
+		// ...and driver <5 must not conclude failure while the shadow gate passes on self 5.
+		expect(checkScore(shadowConfig, review({ score: 5, driverScore: driverScore(3) }), NO_ENV)).toBe(5);
+		const shadowEnv = { [DRIVER_SCORE_SHADOW_ENV]: "on" };
+		expect(checkScore(gateConfig, review({ score: 5, driverScore: driverScore(3) }), shadowEnv)).toBe(5);
+	});
+
+	test("checkScore always equals gatingScore (one-truth invariant)", () => {
+		for (const cfg of [gateConfig, shadowConfig]) {
+			for (const r of [
+				review({ score: 5, driverScore: driverScore(3) }),
+				review({ score: 4, driverScore: driverScore(5) }),
+				review({ score: 4 }),
+				review({ score: null, driverScore: driverScore(5) }),
+			])
+				expect(checkScore(cfg, r, NO_ENV)).toBe(gatingScore(cfg, r, NO_ENV));
+		}
 	});
 
 	test("falls back to the self-assessed score only when no driver score exists", () => {
-		expect(checkScore(review({ score: 4 }))).toBe(4);
-		expect(checkScore(review({ score: 5 }))).toBe(5);
+		expect(checkScore(gateConfig, review({ score: 4 }), NO_ENV)).toBe(4);
+		expect(checkScore(shadowConfig, review({ score: 5 }), NO_ENV)).toBe(5);
 	});
 
 	test("fails closed: no self-assessed score, no judged score", () => {
-		expect(checkScore(review({ score: null, driverScore: driverScore(5) }))).toBeNull();
-		expect(checkScore(review({ score: null }))).toBeNull();
+		expect(checkScore(gateConfig, review({ score: null, driverScore: driverScore(5) }), NO_ENV)).toBeNull();
+		expect(checkScore(gateConfig, review({ score: null }), NO_ENV)).toBeNull();
 	});
 });

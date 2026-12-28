@@ -1728,14 +1728,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			repo: input.repo,
 			headSha: finalHead,
 			review: latest,
-			// One truth (ULTRATHINK-56): the verdict check concludes on the
-			// same score this gate judges, never the self-assessed number.
-			// The check judges by the driver-computed score in every
-			// mode (ULTRATHINK-56, F-2): gatingScore's shadow-mode
-			// self-assessed value steers the MERGE decision, never the
-			// check's conclusion - a green check must never rest on the
-			// reviewer's own number.
-			gateScore: checkScore(latest),
+			// One truth (ULTRATHINK-56): the verdict check concludes on
+			// exactly the score this run's merge gate judges
+			// (`checkScore` == `gatingScore`): driver-computed in
+			// gate mode, self-assessed in shadow mode - in shadow the
+			// driver score is logged (gateScoreLogLine), never judged.
+			gateScore: checkScore(config, latest),
 			...(workOrder ? { workOrderText: buildWorkOrderCheckText(workOrder) } : {}),
 			...(kbRequest ? { kbRequestText: buildKbRequestMarker(kbRequest) } : {}),
 		});

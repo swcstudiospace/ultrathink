@@ -6,10 +6,12 @@
  * "success" only for a score of 5 and "failure" otherwise, and its summary
  * embeds the score (`x/5`) and the finding count. One truth (ULTRATHINK-56):
  * when the caller supplies the score the merge gate judges (`gateScore` -
- * the driver-computed score in gate mode), the conclusion, title and summary
- * are all computed from THAT score, so the status context can never carry a
- * different number from the gate's; the reviewer's self-assessed score stays
- * visible as data in the verdict comment. `parseMuseScore` reads a
+ * the gating score: driver-computed in gate mode, self-assessed in shadow
+ * mode), the conclusion, title and summary are all computed from THAT
+ * score, so the status context can never carry a different number from
+ * the gate's; any divergence from the reviewer's self-assessed score is
+ * named in the summary and the finding count follows the ledger the
+ * judged score was computed from, never the raw comments alone. `parseMuseScore` reads a
  * Muse review body back into a score with the same `d / 5` shape as Greptile's
  * `parseScore`; anything unparseable is null, never a guess. A failing review
  * with findings carries the Fix with Muse check-run action
@@ -47,10 +49,15 @@ export function museCheckConclusion(score: number | null): "success" | "failure"
 	return score === GREPTILE_MAX_SCORE ? "success" : "failure";
 }
 
-/** One-line summary embedding the score (`x/5`) and the finding count. */
-export function museCheckSummary(review: Pick<ReviewResult, "score" | "comments">): string {
+/** One-line summary embedding the score (`x/5`) and the finding count.
+ * `findingCount` overrides the reviewer-comment count when the judged
+ * score was computed from the findings ledger (driver score), whose open
+ * count - not the raw comment count - is what the score was derived from. */
+export function museCheckSummary(
+	review: Pick<ReviewResult, "score" | "comments"> & { findingCount?: number },
+): string {
 	const score = review.score === null ? "no score" : `${review.score}/${GREPTILE_MAX_SCORE}`;
-	const n = review.comments.length;
+	const n = review.findingCount ?? review.comments.length;
 	return `Muse review: ${score}, ${n} finding${n === 1 ? "" : "s"}`;
 }
 
@@ -120,15 +127,15 @@ export function postMuseCheck(input: {
 	/** owner/repo */
 	repo: string;
 	headSha: string;
-	review: Pick<ReviewResult, "score" | "comments" | "error">;
+	review: Pick<ReviewResult, "score" | "comments" | "error" | "driverScore">;
 	/**
-	 * The driver-computed score for this review (`checkScore` in merge.ts:
-	 * computed from the findings ledger, in gate and shadow modes alike). When supplied, the check's conclusion, title and
+	 * The gating score for this review (`checkScore` in merge.ts: exactly
+	 * `gatingScore` - driver-computed in gate mode, self-assessed in
+	 * shadow mode). When supplied, the check's conclusion, title and
 	 * summary are computed from it instead of the reviewer's self-assessed
-	 * score, so the check run and the gate state one truth (ULTRATHINK-56).
-	 * Every driver call site supplies it; absent only where no driver
-	 * score exists (a caller whose review never built a findings ledger),
-	 * where the self-assessed score is used, as before.
+	 * score, so the check run and the gate state one truth (ULTRATHINK-56)
+	 * in BOTH modes. Every driver call site supplies it; absent only where
+	 * no judged score exists, where the self-assessed score is used.
 	 */
 	gateScore?: number | null;
 	/**
@@ -158,7 +165,26 @@ export function postMuseCheck(input: {
 		judgedScore === null && input.review.error
 			? `\n\n${redactSecrets(input.review.error).slice(0, 2000)}`
 			: "";
-	const summary = `${museCheckSummary({ score: judgedScore, comments: input.review.comments })}${failure}`;
+	// F-4: when the judged score came from the ledger, the count must be
+	// the ledger's open count that produced it (a self-assessed 5/5 with
+	// raw comments, or 0 comments with a security-stage finding, must not
+	// pair the driver score with an incoherent comment count); when it
+	// diverges from the self-assessment, name that assessment in the
+	// summary so the failure/success conclusion cannot be misread.
+	const driverOpen =
+		input.review.driverScore !== undefined &&
+		input.gateScore !== undefined &&
+		input.gateScore === input.review.driverScore.score
+			? input.review.driverScore.openBlockers +
+				input.review.driverScore.openMajors +
+				input.review.driverScore.openMinors +
+				input.review.driverScore.openNits
+			: undefined;
+	const divergence =
+		input.review.score !== null && judgedScore !== input.review.score
+			? ` (reviewer self-assessed ${input.review.score}/${GREPTILE_MAX_SCORE})`
+			: "";
+	const summary = `${museCheckSummary({ score: judgedScore, comments: input.review.comments, ...(driverOpen !== undefined ? { findingCount: driverOpen } : {}) })}${divergence}${failure}`;
 	const title =
 		judgedScore === null
 			? "Muse review failed"
@@ -176,7 +202,8 @@ export function postMuseCheck(input: {
 			summary,
 			...(checkText.length > 0 ? { text: checkText } : {}),
 		},
-		...(conclusion === "failure" && input.review.comments.length > 0
+		...(conclusion === "failure" &&
+		(input.review.comments.length > 0 || (driverOpen !== undefined && driverOpen > 0))
 			? {
 					actions: [
 						{

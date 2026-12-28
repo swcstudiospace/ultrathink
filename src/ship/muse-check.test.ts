@@ -186,6 +186,11 @@ describe("postMuseCheck gateScore (one truth, ULTRATHINK-56)", () => {
 		expect(payload.conclusion).toBe("failure");
 		expect(payload.output.title).toContain("4.5/5");
 		expect(payload.output.summary).toContain("4.5/5");
+		// F-4: count/text stay coherent under divergence (self 5 + 1 comment
+		// vs judged 4.5): the count names the comment, and the divergent
+		// self-assessment is labeled as such, never presented as the verdict.
+		expect(payload.output.summary).toContain("1 finding");
+		expect(payload.output.summary).toContain("reviewer self-assessed 5/5");
 		expect(payload.actions?.[0]?.identifier).toBe(MUSE_FIX_ACTION_ID);
 	});
 
@@ -231,6 +236,33 @@ describe("postMuseCheck gateScore (one truth, ULTRATHINK-56)", () => {
 		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
 		expect(payload.output.title).toBe("Muse review failed");
 		expect(payload.output.summary).toContain("review leg exploded");
+	});
+
+	test("F-4: judged by the ledger, the count is the ledger open count - not raw comments", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			// Self-assessed 5/5, no reviewer comments, but the ledger that
+			// produced the judged 4.5 carries 1 open minor.
+			review: {
+				score: 5,
+				comments: [],
+				driverScore: {
+					score: 4.5, rubricVersion: "v2", openBlockers: 0, openMajors: 0,
+					openMinors: 1, openNits: 0, minorDeduction: 0.5, caps: [], missingStages: [], stagesComplete: true,
+				},
+			},
+			gateScore: 4.5,
+		});
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
+		expect(payload.conclusion).toBe("failure");
+		expect(payload.output.summary).toContain("4.5/5");
+		expect(payload.output.summary).toContain("1 finding");
+		expect(payload.output.summary).not.toContain("0 finding");
+		expect(payload.actions?.[0]?.identifier).toBe(MUSE_FIX_ACTION_ID);
 	});
 
 	test("without a gate score the self-assessed score still drives the check (legacy callers)", () => {
