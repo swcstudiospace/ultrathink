@@ -38,6 +38,13 @@
  *      The emitted-id set per PR lives in the store, so write-back is
  *      exactly-once per finding per PR across heads and restarts.
  *
+ * PRIVATE REPOSITORIES ONLY: a pack quotes knowledge-base excerpts into a
+ * PR comment, and on a public repository anyone can read it. A pack is
+ * assembled only when the delivery says `repository.private === true`; a
+ * public repository, or a delivery that does not say, gets no pack and no
+ * Substrate query. Write-back and index refresh are unaffected: neither
+ * publishes anything.
+ *
  * Posture (Phase 3): packs are RECORDED, not fed - the reviewer child's
  * prompt is untouched; feeding is the Phase 7 ablation's decision. The
  * pack comment and the verdict's KB line state this on their face.
@@ -1016,6 +1023,8 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 				// A marker naming another repo than the delivery's is not ours to serve.
 				if (
 					request &&
+					// Fail closed: excerpts are only ever posted where the public cannot read them.
+					repository?.private === true &&
 					request.repo === repoFullName &&
 					prNumber !== undefined &&
 					headSha !== undefined &&
