@@ -479,13 +479,13 @@ function formatStagedFiles(run: Run, cwd: string, timeoutMs: number): string | u
 }
 
 /** One observable step of the fix loop, for the review continuum node's transition log (ULTRATHINK-53). */
-export type MuseFixLoopEvent =
+type MuseFixLoopEvent =
 	| { kind: "round"; round: number; headSha: string; score: number | null }
 	| { kind: "fix"; round: number; headSha: string };
 /** The fix loop's hard round-cap env - the same variable the manual fix lane budgets by. */
-const FIX_LOOP_MAX_ROUNDS_ENV = "ULTRATHINK_REVIEW_MAX_ROUNDS";
+export const FIX_LOOP_MAX_ROUNDS_ENV = "ULTRATHINK_REVIEW_MAX_ROUNDS";
 /** The cap's default: the manual fix lane's bound (SERVER_BUDGET_DEFAULTS.maxRounds). */
-const FIX_LOOP_MAX_ROUNDS_DEFAULT = 10;
+export const FIX_LOOP_MAX_ROUNDS_DEFAULT = 10;
 
 /**
  * Resolves the hard round cap: ULTRATHINK_REVIEW_MAX_ROUNDS when it names
@@ -606,6 +606,9 @@ export interface MuseFixLoopOutcome {
 /** Deadline for the two cheap git reads that fingerprint a head. */
 const FINGERPRINT_TIMEOUT_MS = 30_000;
 
+/** Prior-head fingerprints seeded per run: ample for any real lineage (the round cap is 10 a run), never unbounded. */
+const MAX_PRIOR_HEAD_FINGERPRINTS = 64;
+
 /**
  * A reviewed head's content fingerprint: its tree (what the files hold, whatever commit carries them)
  * and its author, sanitised because it is untrusted text that reaches the verdict. Undefined when git
@@ -702,10 +705,19 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 		lineage.push({ head, author: first.author });
 	}
 	// Prior runs' reviewed heads seed the same sets (ULTRATHINK-53): the
-	// record, not this process, is the convergence memory.
+	// record, not this process, is the convergence memory. The list is
+	// restored from a comment-borne record, so it is untrusted: entries
+	// that do not parse as hex object names never reach git, and the
+	// fingerprinting itself is bounded - seeding must not make unbounded
+	// git calls before the loop starts. Entries past the bound still join
+	// seenHeads, so head-level cycle detection keeps their names.
+	let fingerprintedPriors = 0;
 	for (const priorHead of input.priorReviewedHeads ?? []) {
 		if (seenHeads.has(priorHead)) continue;
 		seenHeads.add(priorHead);
+		if (!/^[0-9a-f]{7,64}$/i.test(priorHead)) continue;
+		if (fingerprintedPriors >= MAX_PRIOR_HEAD_FINGERPRINTS) continue;
+		fingerprintedPriors += 1;
 		const prior = headFingerprint(run, input.cwd, priorHead);
 		if (prior && !seenTrees.has(prior.tree)) {
 			seenTrees.set(prior.tree, { head: priorHead, author: prior.author });

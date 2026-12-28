@@ -13,7 +13,10 @@
  * OPEN (a poison delivery is scanned and skipped; recording never throws
  * into the control plane), and enablement is a watermark - the first tick
  * baselines every stored delivery as scanned-without-recording, so
- * deploying this service never replays history.
+ * deploying this service never replays history. A store error is not
+ * poison: it leaves the delivery unscanned, so the next tick retries the
+ * nodes the error stranded (re-recording is prefix-checked in the store,
+ * so the retry can never rewrite history).
  */
 import {
 	parseReviewNodeCheckText,
@@ -27,7 +30,7 @@ import { MUSE_VERDICT_CHECK_NAME } from "./work-orders.ts";
 /** The Bot's app slug; only its verdict checks are trusted to carry node records. */
 const MUSE_BOT_APP_SLUG = "muse-code-review";
 
-export interface ReviewNodeSummary {
+interface ReviewNodeSummary {
 	scanned: number;
 	recorded: number;
 }
@@ -70,6 +73,20 @@ export function detectNodeLog(delivery: StoredDelivery): ReviewNodeLog | undefin
 	// A marker naming another repo than the delivery's is not ours to record.
 	const repository = asRecord(root.repository);
 	if (!repository || asText(repository.full_name) !== log.repo) return undefined;
+	// The log must also belong to THIS check, not merely to this repo: its
+	// latest node is the node for the head the verdict was computed on, and
+	// its PR is one of the PRs the check names. Without the binding, any
+	// check-shaped delivery could record nodes for a head or a PR it never
+	// reviewed - the store would hold a landed history no run produced.
+	const headSha = asText(checkRun.head_sha);
+	if (headSha !== undefined && log.nodes.at(-1)?.headSha !== headSha) return undefined;
+	const pullRequests = Array.isArray(checkRun.pull_requests) ? checkRun.pull_requests : [];
+	const namesThePr = pullRequests.some((entry) => {
+		const pr = asRecord(entry);
+		return pr !== undefined && pr.number === log.pr;
+	});
+	if (pullRequests.length > 0 && !namesThePr) return undefined;
+	if (headSha === undefined && pullRequests.length === 0) return undefined;
 	return log;
 }
 
@@ -105,34 +122,61 @@ export function createReviewNodeService(deps: {
 		runOnce(limit = 25): ReviewNodeSummary {
 			const summary: ReviewNodeSummary = { scanned: 0, recorded: 0 };
 			if (deps.store.getNodeState("baselined") === null) {
-				const baselined = deps.store.baselineNodeScans(now());
-				deps.store.setNodeState("baselined", String(now()));
+				// One instant, used for both the baseline rows and the
+				// eligibility bound below: a delivery received at or before
+				// it is pre-enablement history, never to be recorded.
+				const baselineAt = now();
+				const baselined = deps.store.baselineNodeScans(baselineAt);
+				deps.store.setNodeState("baselined", String(baselineAt));
 				if (baselined > 0) {
 					log(
 						`ultrathink-review review-nodes: baselined ${baselined} pre-enablement deliveries (scanned, not recorded)`,
 					);
 				}
 			}
-			const deliveries = deps.store.listNodeUnscannedDeliveries(limit);
+			const baselinedAt = Number(deps.store.getNodeState("baselined") ?? 0);
+			const deliveries = deps.store.listNodeUnscannedDeliveries(limit, baselinedAt);
 			for (const delivery of deliveries) {
 				summary.scanned += 1;
+				let failed = false;
 				try {
 					const nodeLog = detectNodeLog(delivery);
 					if (nodeLog) {
 						for (const node of nodeLog.nodes) {
-							deps.store.recordReviewNode(toSnapshot(node), now());
-							summary.recorded += 1;
+							try {
+								const outcome = deps.store.recordReviewNode(toSnapshot(node), now());
+								// Only an actual write counts as recorded: a
+								// re-recorded snapshot is a verified no-op in
+								// the store, and a divergent one is rejected.
+								if (outcome === "recorded") {
+									summary.recorded += 1;
+								} else if (outcome === "rejected") {
+									// A divergent snapshot is permanent, not
+									// transient: logged, scanned, never retried
+									// into a different answer.
+									log(
+										`ultrathink-review review-nodes: divergent snapshot rejected for ${node.key} (delivery ${delivery.deliveryId})`,
+									);
+								}
+							} catch (error) {
+								failed = true;
+								log(
+									`ultrathink-review review-nodes: record error: ${error instanceof Error ? error.message : String(error)}`,
+								);
+							}
 						}
 					}
 				} catch (error) {
-					// Fail open, always: a poison delivery is scanned and
-					// skipped, never a wedge in front of every later record.
+					failed = true;
 					log(
 						`ultrathink-review review-nodes: scan error: ${error instanceof Error ? error.message : String(error)}`,
 					);
-				} finally {
-					deps.store.recordNodeScan(delivery.deliveryId, now());
 				}
+				// Fail open, always: a poison delivery is scanned and
+				// skipped, never a wedge in front of every later record. A
+				// store error is different - the delivery stays unscanned,
+				// so the next tick retries the nodes the error stranded.
+				if (!failed) deps.store.recordNodeScan(delivery.deliveryId, now());
 			}
 			return summary;
 		},

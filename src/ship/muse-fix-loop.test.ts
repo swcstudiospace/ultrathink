@@ -11,6 +11,8 @@ import { runShip, type ShipDeps } from "./cli.ts";
 import type { Github } from "./github.ts";
 import {
 	fixMuseFindings,
+	FIX_LOOP_MAX_ROUNDS_DEFAULT,
+	FIX_LOOP_MAX_ROUNDS_ENV,
 	MUSE_FIX_BOT_AUTHOR,
 	museFixPrompt,
 	runMuseFixLoop,
@@ -1173,6 +1175,14 @@ describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
 		expect(outcome.reason).not.toContain("21/10");
 	});
 
+	test("the round-cap env name and default are exported contract (F-9)", () => {
+		// The wiki contract names both as exports of this module: other lanes
+		// and tests read the cap's variable name and default from here.
+		expect(FIX_LOOP_MAX_ROUNDS_ENV).toBe("ULTRATHINK_REVIEW_MAX_ROUNDS");
+		expect(FIX_LOOP_MAX_ROUNDS_DEFAULT).toBe(10);
+		expect(resolveFixLoopMaxRounds({})).toBe(FIX_LOOP_MAX_ROUNDS_DEFAULT);
+	});
+
 	test("resolveFixLoopMaxRounds mirrors the manual lane: env wins, default 10, malformed throws", () => {
 		expect(resolveFixLoopMaxRounds({})).toBe(10);
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "" })).toBe(10);
@@ -1264,6 +1274,38 @@ describe("runMuseFixLoop continuum record (ULTRATHINK-53)", () => {
 		});
 		expect(outcome.status).toBe("needs-fixes");
 		expect(outcome.reason).toContain("already-reviewed head h9");
+	});
+
+	test("prior heads are validated and bounded before fingerprinting (F-8)", async () => {
+		const shown: string[] = [];
+		const hexHeads = Array.from({ length: 70 }, (_, i) => i.toString(16).padStart(40, "0"));
+		const run: Run = (argv) => {
+			if (argv[1] === "show") {
+				shown.push(argv[4] ?? "");
+				return { exitCode: 0, stdout: `${"f".repeat(40)}\ndev\n`, stderr: "" };
+			}
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			run,
+			initial: completed(5, [], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			priorReviewedHeads: ["--upload-pack=x", "-h", ...hexHeads],
+			review: async () => completed(5, [], "h1"),
+			fix: async () => ({ ok: true, headSha: "h1", committed: true }),
+			passes,
+		});
+		expect(outcome.status).toBe("passed");
+		// The option-like entries never reached git: every fingerprinted
+		// prior head is a hex object name (the current head "h0" is the
+		// live run's own, fingerprinted through the trusted path).
+		expect(shown.filter((sha) => sha !== "h0").every((sha) => /^[0-9a-f]{7,64}$/i.test(sha))).toBe(
+			true,
+		);
+		// And the seeding fingerprinted at most the bounded number of priors.
+		expect(shown.filter((sha) => sha !== "h0").length).toBeLessThanOrEqual(64);
 	});
 
 	test("a throwing observer never breaks the loop", async () => {

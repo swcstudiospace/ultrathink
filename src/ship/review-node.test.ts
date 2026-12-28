@@ -21,10 +21,15 @@ import {
 	parseReviewNodeCheckText,
 	parseReviewNodeLog,
 	renderReviewNodeLog,
+	REVIEW_HELD_REASONS,
+	REVIEW_NODE_CHECK_PREFIX,
+	REVIEW_NODE_MARKER,
 	reviewNodeGateQuestion,
 	reviewNodeHoldReason,
+	reviewNodeKey,
 	reviewNodePhase,
 	serialiseReviewNodeLog,
+	type ReviewNode,
 	type ReviewNodeLog,
 } from "./review-node.ts";
 
@@ -173,5 +178,167 @@ describe("render (ULTRATHINK-51)", () => {
 		expect(lines[0]).toContain("**landed**");
 		expect(lines.join("\n")).toContain("round");
 		expect(lines.join("\n")).toContain("LAND -> landed");
+	});
+});
+
+describe("review node public constants", () => {
+	test("the held reasons, key format and markers are the module contract", () => {
+		expect(REVIEW_HELD_REASONS).toEqual([
+			"converge_stop",
+			"cycling",
+			"silent_round",
+			"degraded",
+			"blocked",
+			"failed",
+		]);
+		expect(reviewNodeKey("o/r", 7, "aaaa1111")).toBe("o/r#7@aaaa1111");
+		expect(REVIEW_NODE_MARKER).toBe("muse-review-node");
+		expect(REVIEW_NODE_CHECK_PREFIX).toBe("muse:review-node:v1 ");
+	});
+});
+
+describe("review node decode strictness (F-3/F-4/F-11)", () => {
+	const asCheckText = (value: unknown) =>
+		`${REVIEW_NODE_CHECK_PREFIX}${Buffer.from(JSON.stringify(value)).toString("base64")}`;
+	const validNode: ReviewNode = {
+		key: "o/r#7@aaaa1111",
+		repo: "o/r",
+		pr: 7,
+		headSha: "aaaa1111",
+		tier: 0,
+		transitions: [
+			{
+				at: T0,
+				actor: "driver",
+				event: "proposed",
+				to: "proposed",
+				evidence: "head aaaa1111 seen",
+			},
+			{ at: T1, actor: "driver", event: "ACTIVATE", from: "proposed", to: "active" },
+		],
+	};
+	const validLog: ReviewNodeLog = { repo: "o/r", pr: 7, nodes: [validNode] };
+
+	test("a well-formed log parses", () => {
+		expect(parseReviewNodeCheckText(asCheckText(validLog))).toEqual(validLog);
+	});
+
+	test("identity fields are bounded and integral", () => {
+		expect(parseReviewNodeCheckText(asCheckText({ ...validLog, pr: -1 }))).toBeUndefined();
+		expect(parseReviewNodeCheckText(asCheckText({ ...validLog, pr: 7.5 }))).toBeUndefined();
+		expect(parseReviewNodeCheckText(asCheckText({ ...validLog, repo: "" }))).toBeUndefined();
+		expect(
+			parseReviewNodeCheckText(asCheckText({ ...validLog, nodes: [{ ...validNode, tier: -1 }] })),
+		).toBeUndefined();
+		expect(
+			parseReviewNodeCheckText(asCheckText({ ...validLog, nodes: [{ ...validNode, tier: 0.5 }] })),
+		).toBeUndefined();
+		expect(
+			parseReviewNodeCheckText(
+				asCheckText({ ...validLog, nodes: [{ ...validNode, headSha: "" }] }),
+			),
+		).toBeUndefined();
+	});
+
+	test("a node is bound to the log's repo and PR, and keys are unique", () => {
+		const foreign = { ...validNode, pr: 999, key: "o/r#999@aaaa1111" };
+		expect(
+			parseReviewNodeCheckText(asCheckText({ ...validLog, nodes: [foreign] })),
+		).toBeUndefined();
+		const otherRepo = { ...validNode, repo: "o/other", key: "o/other#7@aaaa1111" };
+		expect(
+			parseReviewNodeCheckText(asCheckText({ ...validLog, nodes: [otherRepo] })),
+		).toBeUndefined();
+		expect(
+			parseReviewNodeCheckText(asCheckText({ ...validLog, nodes: [validNode, validNode] })),
+		).toBeUndefined();
+	});
+
+	test("transition fields must be bounded strings when present", () => {
+		const badEvidence = {
+			...validNode,
+			transitions: [validNode.transitions[0], { ...validNode.transitions[1], evidence: 42 }],
+		};
+		expect(
+			parseReviewNodeCheckText(asCheckText({ ...validLog, nodes: [badEvidence] })),
+		).toBeUndefined();
+	});
+
+	test("a history the kernel machine cannot reproduce is refused", () => {
+		// LAND straight out of proposed: the machine refuses it, so a log
+		// claiming it was tampered with after the fact.
+		const tampered = {
+			...validNode,
+			transitions: [
+				validNode.transitions[0],
+				{
+					at: T1,
+					actor: "driver",
+					event: "LAND",
+					from: "proposed",
+					to: "landed",
+					note: "driver score 5/5",
+				},
+			],
+		};
+		expect(
+			parseReviewNodeCheckText(asCheckText({ ...validLog, nodes: [tampered] })),
+		).toBeUndefined();
+		// An ACTIVATE whose recorded endpoint disagrees with the machine.
+		const divergent = {
+			...validNode,
+			transitions: [
+				validNode.transitions[0],
+				{ at: T1, actor: "driver", event: "ACTIVATE", from: "proposed", to: "held" },
+			],
+		};
+		expect(
+			parseReviewNodeCheckText(asCheckText({ ...validLog, nodes: [divergent] })),
+		).toBeUndefined();
+	});
+});
+
+describe("review node supersession (F-5)", () => {
+	test("a new head holds a still-proposed prior node, recording supersession once", () => {
+		const log: ReviewNodeLog = { repo: "o/r", pr: 7, nodes: [] };
+		const first = ensureReviewNode(log, { headSha: "head0001", at: T0 });
+		expect(reviewNodePhase(first)).toBe("proposed");
+		ensureReviewNode(log, { headSha: "head0002", at: T1 });
+		expect(reviewNodePhase(first)).toBe("held");
+		expect(reviewNodeHoldReason(first)).toBe("superseded");
+		ensureReviewNode(log, { headSha: "head0003", at: T2 });
+		expect(first.transitions.filter((t) => t.event === "superseded")).toHaveLength(1);
+	});
+
+	test("superseding an already-held node records the event but keeps its hold reason", () => {
+		const log: ReviewNodeLog = { repo: "o/r", pr: 7, nodes: [] };
+		const first = ensureReviewNode(log, { headSha: "head0001", at: T0 });
+		applyPhaseEvent(first, { type: "ACTIVATE", at: T1 }, { actor: "driver" });
+		holdReviewNode(first, { at: T2, reason: "cycling", detail: "same tree twice" });
+		ensureReviewNode(log, { headSha: "head0002", at: T3 });
+		expect(reviewNodePhase(first)).toBe("held");
+		expect(reviewNodeHoldReason(first)).toBe("cycling");
+		expect(first.transitions.some((t) => t.event === "superseded")).toBe(true);
+	});
+});
+
+describe("review node rendering (F-14)", () => {
+	test("record text is one line and markdown-inert", () => {
+		const { log, node } = freshLog();
+		applyPhaseEvent(node, { type: "ACTIVATE", at: T1 }, { actor: "driver" });
+		appendNodeEvent(node, {
+			event: "round",
+			actor: "driver",
+			at: T2,
+			evidence: "waived by @owner\n- fake LAND -> landed [click](https://example.invalid) `x`",
+		});
+		const lines = renderReviewNodeLog(log);
+		const joined = lines.join("\n");
+		expect(joined).not.toContain("@owner");
+		expect(joined).not.toContain("[click]");
+		expect(joined).not.toContain("`x`");
+		// The forged second line never materialised as its own history line:
+		// the evidence lives inside exactly one transition line.
+		expect(lines.filter((line) => line.includes("fake LAND"))).toHaveLength(1);
 	});
 });
