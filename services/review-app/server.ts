@@ -274,7 +274,7 @@ if (import.meta.main) {
 					process.stderr.write(`${message}\n`);
 				},
 			});
-			every(15000, "review-nodes: tick failed", () => reviewNodes.runOnce());
+			every(15000, "review-nodes: tick failed", async () => reviewNodes.runOnce());
 		}
 	}
 	const stop = (): void => {
