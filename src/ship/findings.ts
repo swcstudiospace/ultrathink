@@ -1403,6 +1403,24 @@ export function applyDispositionMarkers(
 			}
 			if (finding.disposition.status === "addressed" || finding.disposition.status === "superseded")
 				continue;
+			// Idempotence for replayed mixed comments (F-15): a marker that
+			// already produced this finding's current disposition - same
+			// comment, same status - is satisfied, not re-applied, so the
+			// disposition keeps its original round/head provenance instead
+			// of being re-stamped by every replay of an un-burned comment.
+			// This must precede the terminal-decided and reopen-only-decided
+			// guards below: a replayed decided marker on an already-decided
+			// finding, and a replayed reopen on the open finding it produced,
+			// are both already applied, not ignored.
+			if (
+				(finding.disposition.status === status ||
+					(status === "reopen" && finding.disposition.status === "open")) &&
+				finding.disposition.evidence ===
+					`disposition marker in comment ${comment.id} by ${comment.author}`
+			) {
+				satisfiedFromComment = true;
+				continue;
+			}
 			// Terminal owner ruling (ULTRATHINK-57): a decided finding is
 			// closed for every later round and head of this PR. No marker
 			// but an owner's reopen moves it - a fresh waiver or dispute
@@ -1423,20 +1441,6 @@ export function applyDispositionMarkers(
 					commentId: comment.id,
 					author: comment.author,
 				});
-				continue;
-			}
-			// Idempotence for replayed mixed comments (F-15): a marker that
-			// already produced this finding's current disposition - same
-			// comment, same status - is satisfied, not re-applied, so the
-			// disposition keeps its original round/head provenance instead
-			// of being re-stamped by every replay of an un-burned comment.
-			if (
-				(finding.disposition.status === status ||
-					(status === "reopen" && finding.disposition.status === "open")) &&
-				finding.disposition.evidence ===
-					`disposition marker in comment ${comment.id} by ${comment.author}`
-			) {
-				satisfiedFromComment = true;
 				continue;
 			}
 			// Latest allowlisted marker wins among open/disputed/waived/

@@ -1929,6 +1929,92 @@ describe("owner-decided findings are terminal (ULTRATHINK-57)", () => {
 		expect(r.ignored[0]?.reason).toContain("only to a decided finding");
 	});
 
+	test("F-15: a replayed decided marker in an un-burned mixed comment is satisfied, not ignored", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
+		const mixed = [
+			{
+				id: 510,
+				author: "acme",
+				body: "muse-disposition: F-1 decided owner ruling: the flagged rows stay removed\nmuse-disposition: F-2 waived accepted risk after review",
+			},
+		];
+		const first = applyDispositionMarkers(ledger, mixed, {
+			round: 1,
+			headSha: "a".repeat(40),
+			allowedAuthors: ["acme"],
+		});
+		expect(first.applied.map((f) => f.id)).toEqual(["F-1"]);
+		expect(first.ignored[0]?.reason).toBe("unknown finding id");
+		expect(ledger.appliedDispositionCommentIds ?? []).not.toContain(510);
+		reconcileRound(ledger, [raw({ body: "second issue", path: "src/b.ts" })], {
+			round: 2,
+			headSha: HEAD_B,
+		});
+		const replay = applyDispositionMarkers(ledger, mixed, {
+			round: 3,
+			headSha: HEAD_B,
+			allowedAuthors: ["acme"],
+		});
+		expect(replay.ignored).toEqual([]);
+		expect(replay.applied.map((f) => f.id)).toEqual(["F-2"]);
+		const decided = ledger.findings.find((f) => f.id === "F-1") as Finding;
+		expect(decided.disposition.status).toBe("decided");
+		expect(decided.disposition.round).toBe(1);
+		expect(ledger.findings.find((f) => f.id === "F-2")?.disposition.status).toBe("waived");
+		expect(ledger.appliedDispositionCommentIds).toContain(510);
+		// A decided marker from a different comment is still terminal-ignored.
+		const distinct = applyDispositionMarkers(
+			ledger,
+			[
+				{
+					id: 511,
+					author: "acme",
+					body: "muse-disposition: F-1 decided owner ruling: the flagged rows stay removed",
+				},
+			],
+			{ round: 4, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(distinct.applied).toEqual([]);
+		expect(distinct.ignored[0]?.reason).toContain("terminal owner ruling");
+	});
+
+	test("F-15: a replayed reopen marker in an un-burned mixed comment is satisfied, not ignored", () => {
+		const ledger = seededDecided();
+		const mixed = [
+			{
+				id: 512,
+				author: "acme",
+				body: "muse-disposition: F-1 reopen the ruling no longer holds\nmuse-disposition: F-2 waived accepted risk after review",
+			},
+		];
+		const first = applyDispositionMarkers(ledger, mixed, {
+			round: 2,
+			headSha: HEAD_B,
+			allowedAuthors: ["acme"],
+		});
+		expect(first.applied.map((f) => f.id)).toEqual(["F-1"]);
+		expect(first.ignored[0]?.reason).toBe("unknown finding id");
+		expect(ledger.appliedDispositionCommentIds ?? []).not.toContain(512);
+		reconcileRound(ledger, [raw({ body: "second issue", path: "src/b.ts" })], {
+			round: 3,
+			headSha: HEAD_B,
+		});
+		const replay = applyDispositionMarkers(ledger, mixed, {
+			round: 4,
+			headSha: HEAD_B,
+			allowedAuthors: ["acme"],
+		});
+		expect(replay.ignored).toEqual([]);
+		expect(replay.applied.map((f) => f.id)).toEqual(["F-2"]);
+		const reopened = ledger.findings.find((f) => f.id === "F-1") as Finding;
+		expect(reopened.disposition.status).toBe("open");
+		expect(reopened.disposition.round).toBe(2);
+		expect(reopened.disposition.evidence).toContain("512");
+		expect(ledger.findings.find((f) => f.id === "F-2")?.disposition.status).toBe("waived");
+		expect(ledger.appliedDispositionCommentIds).toContain(512);
+	});
+
 	test("a decided closure survives serialise/parse and re-derives only against its live marker", () => {
 		const ledger = seededDecided();
 		const parsed = parseLedgerFromComment(ledgerCommentBlock(ledger));
