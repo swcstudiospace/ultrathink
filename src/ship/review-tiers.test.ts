@@ -45,8 +45,7 @@ describe("evaluateEscalation (UPLIFT Q3)", () => {
 	test("below the trigger nothing happens", () => {
 		expect(evaluateEscalation({ ...base, unresolvedRounds: 0 }).action).toBe("none");
 		expect(
-			evaluateEscalation({ ...base, unresolvedRounds: ESCALATION_UNRESOLVED_ROUNDS - 1 })
-				.action,
+			evaluateEscalation({ ...base, unresolvedRounds: ESCALATION_UNRESOLVED_ROUNDS - 1 }).action,
 		).toBe("none");
 	});
 

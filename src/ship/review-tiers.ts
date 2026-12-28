@@ -22,12 +22,12 @@
  * each rung's model resolves from its own env override, so re-pinning a
  * rung is an env change, not a code change.
  */
-import type { ReviewLeg } from "./review-hierarchy.ts";
+import type { HierarchyLeg } from "./review-hierarchy.ts";
 
 /** One rung of the escalation ladder: the leg that reviews, and the env its model resolves from. */
 export interface ReviewTier {
 	tier: number;
-	leg: ReviewLeg;
+	leg: HierarchyLeg;
 	/** Env overrides applied to the review call at this tier (model pins). */
 	modelEnv: Record<string, string>;
 	description: string;
@@ -69,8 +69,7 @@ export function resolveReviewTiers(
 			tier: 2,
 			leg: "openrouter",
 			modelEnv: {
-				[TIER2_OPENROUTER_MODEL_ENV]:
-					env[TIER2_MODEL_OVERRIDE_ENV] ?? TIER2_DEFAULT_MODEL,
+				[TIER2_OPENROUTER_MODEL_ENV]: env[TIER2_MODEL_OVERRIDE_ENV] ?? TIER2_DEFAULT_MODEL,
 			},
 			description: "openrouter leg, stronger :free model",
 		},
