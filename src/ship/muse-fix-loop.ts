@@ -470,6 +470,11 @@ function formatStagedFiles(run: Run, cwd: string, timeoutMs: number): string | u
 	return add.exitCode === 0 ? undefined : `git add failed: ${add.stderr}`;
 }
 
+/** One observable step of the fix loop, for the review continuum node's transition log (ULTRATHINK-53). */
+export type MuseFixLoopEvent =
+	| { kind: "round"; round: number; headSha: string; score: number | null }
+	| { kind: "fix"; round: number; headSha: string };
+
 export interface MuseFixLoopInput {
 	run?: Run;
 	cwd: string;
@@ -490,6 +495,20 @@ export interface MuseFixLoopInput {
 	passes: (result: ReviewResult) => boolean;
 	/** One-line audit detail per round; defaults to the review's error. */
 	detail?: (result: ReviewResult) => string | undefined;
+	/**
+	 * Heads a PRIOR run already reviewed for this PR (ULTRATHINK-53): the
+	 * seen-heads and seen-trees sets start from the record, so a fresh run
+	 * resuming after a kill recognises a fix that cycles back to an
+	 * already-reviewed head or tree instead of re-reviewing it as new.
+	 */
+	priorReviewedHeads?: Iterable<string>;
+	/**
+	 * Observer for the loop's rounds and fixes (ULTRATHINK-53): the driver
+	 * appends each event to the review node's transition log as it happens;
+	 * the stop itself is recorded by the caller from the returned outcome.
+	 * Advisory - a throwing observer never breaks the loop.
+	 */
+	onEvent?: (event: MuseFixLoopEvent) => void;
 	/**
 	 * Asked before each fix: a reason why another automated round would not be a
 	 * meaningful attempt stops the loop (the caller hands the PR to a surface).
@@ -565,6 +584,14 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 	const rounds: ReviewResult[] = [];
 	const attempts: ShipAttempt[] = [];
 	let head = input.headSha;
+	const emit = (event: MuseFixLoopEvent) => {
+		try {
+			input.onEvent?.(event);
+		} catch {
+			// The node record is advisory; the loop's own outcome never
+			// depends on its observer.
+		}
+	};
 	const record = (result: ReviewResult): void => {
 		rounds.push(result);
 		const detail = input.detail === undefined ? result.error : input.detail(result);
@@ -581,6 +608,7 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 			score: result.score,
 			...(detail === undefined ? {} : { detail }),
 		});
+		emit({ kind: "round", round: rounds.length, headSha: head, score: result.score });
 	};
 	record(input.initial);
 	const seenHeads = new Set<string>([head]);
@@ -591,6 +619,17 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 	if (first) {
 		seenTrees.set(first.tree, { head, author: first.author });
 		lineage.push({ head, author: first.author });
+	}
+	// Prior runs' reviewed heads seed the same sets (ULTRATHINK-53): the
+	// record, not this process, is the convergence memory.
+	for (const priorHead of input.priorReviewedHeads ?? []) {
+		if (seenHeads.has(priorHead)) continue;
+		seenHeads.add(priorHead);
+		const prior = headFingerprint(run, input.cwd, priorHead);
+		if (prior && !seenTrees.has(prior.tree)) {
+			seenTrees.set(prior.tree, { head: priorHead, author: prior.author });
+			lineage.push({ head: priorHead, author: prior.author });
+		}
 	}
 	let current = input.initial;
 	for (;;) {
@@ -671,6 +710,7 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 		}
 		seenHeads.add(fixed.headSha);
 		head = fixed.headSha;
+		emit({ kind: "fix", round: rounds.length, headSha: head });
 		current = await input.review(head);
 		record(current);
 	}

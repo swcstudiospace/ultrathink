@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * ULTRATHINK-50/51/52/54/55: the review continuum node - one node per PR
+ * head, phases folded by the kernel machine, the record serialised into
+ * the verdict comment and marked on the verdict check for the host store.
+ */
+import { describe, expect, test } from "bun:test";
+import {
+	appendNodeEvent,
+	applyPhaseEvent,
+	approveReviewGate,
+	buildReviewNodeCheckText,
+	ensureReviewNode,
+	escalateReviewNode,
+	gateReviewNode,
+	holdReviewNode,
+	landReviewNode,
+	latestNode,
+	nodeForHead,
+	parseReviewNodeCheckText,
+	parseReviewNodeLog,
+	renderReviewNodeLog,
+	reviewNodeGateQuestion,
+	reviewNodeHoldReason,
+	reviewNodePhase,
+	serialiseReviewNodeLog,
+	type ReviewNodeLog,
+} from "./review-node.ts";
+
+const T0 = "2026-12-28T00:00:00.000Z";
+const T1 = "2026-12-28T00:01:00.000Z";
+const T2 = "2026-12-28T00:02:00.000Z";
+const T3 = "2026-12-28T00:03:00.000Z";
+const T4 = "2026-12-28T00:04:00.000Z";
+
+function freshLog(): { log: ReviewNodeLog; node: ReturnType<typeof ensureReviewNode> } {
+	const log: ReviewNodeLog = { repo: "swcstudiospace/claude-ultrathink", pr: 625, nodes: [] };
+	const node = ensureReviewNode(log, { headSha: "aaaa1111", at: T0 });
+	return { log, node };
+}
+
+describe("review node lifecycle (ULTRATHINK-51/52)", () => {
+	test("a head opens proposed, activates, records rounds, and lands only with evidence", () => {
+		const { node } = freshLog();
+		expect(reviewNodePhase(node)).toBe("proposed");
+		applyPhaseEvent(node, { type: "ACTIVATE", at: T1 }, { actor: "driver" });
+		appendNodeEvent(node, {
+			event: "round",
+			actor: "driver",
+			at: T2,
+			evidence: "round 1 driver score 4.5/5",
+		});
+		expect(reviewNodePhase(node)).toBe("active");
+		landReviewNode(node, { at: T3, evidence: "driver score 5/5; merge armed at aaaa1111" });
+		expect(reviewNodePhase(node)).toBe("landed");
+		// landed is final: the kernel refuses to reopen it.
+		expect(() =>
+			applyPhaseEvent(node, { type: "ACTIVATE", at: T4 }, { actor: "driver" }),
+		).toThrow(/refused/);
+	});
+
+	test("LAND without an evidence reference is refused and changes nothing", () => {
+		const { node } = freshLog();
+		applyPhaseEvent(node, { type: "ACTIVATE", at: T1 }, { actor: "driver" });
+		expect(() => landReviewNode(node, { at: T2, evidence: "" })).toThrow(/refused/);
+		expect(reviewNodePhase(node)).toBe("active");
+	});
+
+	test("an illegal transition (LAND from proposed) is refused", () => {
+		const { node } = freshLog();
+		expect(() => landReviewNode(node, { at: T1, evidence: "score 5/5" })).toThrow(/refused/);
+		expect(reviewNodePhase(node)).toBe("proposed");
+	});
+
+	test("a held node names its reason kind and resumes to its origin phase", () => {
+		const { node } = freshLog();
+		applyPhaseEvent(node, { type: "ACTIVATE", at: T1 }, { actor: "driver" });
+		holdReviewNode(node, {
+			at: T2,
+			reason: "cycling",
+			detail: "finding F-2 (src/a.ts:1) repeated across 2 rounds at 4.5/5",
+		});
+		expect(reviewNodePhase(node)).toBe("held");
+		expect(reviewNodeHoldReason(node)).toBe("cycling");
+		applyPhaseEvent(node, { type: "RESUME", at: T3 }, { actor: "driver" });
+		expect(reviewNodePhase(node)).toBe("active");
+	});
+
+	test("an owner waiver gates the node and the approval returns it to active", () => {
+		const { node } = freshLog();
+		applyPhaseEvent(node, { type: "ACTIVATE", at: T1 }, { actor: "driver" });
+		gateReviewNode(node, { at: T2, question: "waive F-1? (owner disposition)" });
+		expect(reviewNodePhase(node)).toBe("gated");
+		expect(reviewNodeGateQuestion(node)).toContain("waive F-1");
+		approveReviewGate(node, { at: T3, waiver: "waived by @owner: accepted risk" });
+		expect(reviewNodePhase(node)).toBe("active");
+		landReviewNode(node, { at: T4, evidence: "driver score 5/5 after waiver" });
+		expect(reviewNodePhase(node)).toBe("landed");
+	});
+});
+
+describe("supersession across heads (ULTRATHINK-51)", () => {
+	test("a new head holds a still-open prior node and leaves a landed node final", () => {
+		const log: ReviewNodeLog = { repo: "o/r", pr: 7, nodes: [] };
+		const first = ensureReviewNode(log, { headSha: "head0001", at: T0 });
+		applyPhaseEvent(first, { type: "ACTIVATE", at: T1 }, { actor: "driver" });
+		const second = ensureReviewNode(log, { headSha: "head0002", at: T2 });
+		expect(reviewNodePhase(first)).toBe("held");
+		expect(reviewNodeHoldReason(first)).toBe("superseded");
+		expect(second.headSha).toBe("head0002");
+		expect(latestNode(log)).toBe(second);
+		// Re-ensuring the same head returns the same node, no duplicate.
+		expect(ensureReviewNode(log, { headSha: "head0002", at: T3 })).toBe(second);
+		expect(log.nodes).toHaveLength(2);
+		expect(nodeForHead(log, "head0001")).toBe(first);
+	});
+});
+
+describe("tier escalation record (ULTRATHINK-54)", () => {
+	test("escalation moves the tier and records the trigger as evidence", () => {
+		const { node } = freshLog();
+		applyPhaseEvent(node, { type: "ACTIVATE", at: T1 }, { actor: "driver" });
+		escalateReviewNode(node, {
+			at: T2,
+			toTier: 1,
+			evidence: "2 unresolved rounds below 5/5",
+		});
+		expect(node.tier).toBe(1);
+		expect(node.transitions.at(-1)?.event).toBe("escalate");
+		expect(reviewNodePhase(node)).toBe("active");
+	});
+});
+
+describe("serialisation (ULTRATHINK-51)", () => {
+	test("the comment block and the check text round-trip the same log", () => {
+		const { log, node } = freshLog();
+		applyPhaseEvent(node, { type: "ACTIVATE", at: T1 }, { actor: "driver" });
+		holdReviewNode(node, { at: T2, reason: "converge_stop", detail: "no progress at 4/5" });
+		const body = `verdict text\n${serialiseReviewNodeLog(log)}\n`;
+		const fromComment = parseReviewNodeLog(body);
+		expect(fromComment).toEqual(log);
+		const fromCheck = parseReviewNodeCheckText(
+			`some output\n${buildReviewNodeCheckText(log)}\nmore`,
+		);
+		expect(fromCheck).toEqual(log);
+		if (fromComment) {
+			expect(reviewNodePhase(fromComment.nodes[0]!)).toBe("held");
+			expect(reviewNodeHoldReason(fromComment.nodes[0]!)).toBe("converge_stop");
+		}
+	});
+
+	test("malformed or key-tampered payloads parse to undefined", () => {
+		expect(parseReviewNodeLog("no marker here")).toBeUndefined();
+		expect(parseReviewNodeCheckText("nothing")).toBeUndefined();
+		const { log } = freshLog();
+		const tampered = {
+			...log,
+			nodes: log.nodes.map((n) => ({ ...n, key: "forged#key@x" })),
+		};
+		const text = `muse:review-node:v1 ${Buffer.from(JSON.stringify(tampered)).toString("base64")}`;
+		expect(parseReviewNodeCheckText(text)).toBeUndefined();
+	});
+});
+
+describe("render (ULTRATHINK-51)", () => {
+	test("the render shows the latest node's phase, tier and history", () => {
+		const { log, node } = freshLog();
+		applyPhaseEvent(node, { type: "ACTIVATE", at: T1 }, { actor: "driver" });
+		appendNodeEvent(node, { event: "round", actor: "driver", at: T2, evidence: "score 5/5" });
+		landReviewNode(node, { at: T3, evidence: "driver score 5/5" });
+		const lines = renderReviewNodeLog(log);
+		expect(lines[0]).toContain("**landed**");
+		expect(lines.join("\n")).toContain("round");
+		expect(lines.join("\n")).toContain("LAND -> landed");
+	});
+});

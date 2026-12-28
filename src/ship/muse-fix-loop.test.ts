@@ -1080,3 +1080,56 @@ describe("ship review with reviewer muse", () => {
 		expect(seen.some((argv) => argv.includes("muse"))).toBe(false);
 	});
 });
+
+describe("runMuseFixLoop continuum record (ULTRATHINK-53)", () => {
+	test("emits round and fix events as they happen", async () => {
+		const events: unknown[] = [];
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["finding"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async () => completed(5, [], "h1"),
+			fix: async () => ({ ok: true, headSha: "h1", committed: true }),
+			passes,
+			onEvent: (event) => events.push(event),
+		});
+		expect(outcome.status).toBe("passed");
+		expect(events).toEqual([
+			{ kind: "round", round: 1, headSha: "h0", score: 4 },
+			{ kind: "fix", round: 1, headSha: "h1" },
+			{ kind: "round", round: 2, headSha: "h1", score: 5 },
+		]);
+	});
+
+	test("a fix returning to a PRIOR run's reviewed head stops as cycling", async () => {
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["finding"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			priorReviewedHeads: ["h9"],
+			review: async () => completed(5, [], "hx"),
+			fix: async () => ({ ok: true, headSha: "h9", committed: true }),
+			passes,
+		});
+		expect(outcome.status).toBe("needs-fixes");
+		expect(outcome.reason).toContain("already-reviewed head h9");
+	});
+
+	test("a throwing observer never breaks the loop", async () => {
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(5, [], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async () => completed(5, [], "hx"),
+			fix: async () => ({ ok: true, headSha: "hx", committed: true }),
+			passes,
+			onEvent: () => {
+				throw new Error("observer down");
+			},
+		});
+		expect(outcome.status).toBe("passed");
+	});
+});

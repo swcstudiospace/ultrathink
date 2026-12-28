@@ -31,6 +31,7 @@ import {
 	type ManifestDeps,
 } from "./manifest.ts";
 import { createKbPackService } from "./kb-packs.ts";
+import { createReviewNodeService } from "./review-nodes.ts";
 import { createMergeService } from "./merge.ts";
 import { scheduleTick, type Schedule } from "./scheduler.ts";
 import { openReviewStore, type ReviewStore } from "./store.ts";
@@ -264,6 +265,16 @@ if (import.meta.main) {
 				},
 			});
 			every(15000, "kb-packs: tick failed", () => kbPacks.runOnce());
+			// Review continuum nodes (ULTRATHINK-51): scan stored verdict
+			// checks for driver-marked node logs and record them into the
+			// store's node tables. Fails open like the other scanners.
+			const reviewNodes = createReviewNodeService({
+				store,
+				log: (message) => {
+					process.stderr.write(`${message}\n`);
+				},
+			});
+			every(15000, "review-nodes: tick failed", () => reviewNodes.runOnce());
 		}
 	}
 	const stop = (): void => {
