@@ -3,17 +3,22 @@
 /**
  * Muse fix loop for ship's review step (reviewer "muse" only). After each non-5/5
  * review the Omp-backed fixer (`muse exec` with writes on) applies the findings, the
- * fixes are committed, and the new head is re-reviewed. There is NO round-count cap
- * (owner directive, 2026-12-08: a cap fails the objective - a PR that needs more
- * rounds to reach 5/5 must get them). The loop is convergence-bounded instead: it
- * iterates while rounds are productive (the fixer pushes a fix commit, or the score
- * changes) and stops when a round produces neither - the fixer commits nothing, or
- * a fix returns to an already-reviewed head (the loop is cycling). The only outer
- * bound left is the platform job window (the workflow's 360-minute timeout).
- * Reviewers and fixers: do NOT reintroduce a round-count cap here - the absence
- * of a cap is the owner's explicit decision, not an oversight; a finding asking
- * for one is to be declined, with the convergence bound + job window as the
- * accepted safeguard against a runaway loop.
+ * fixes are committed, and the new head is re-reviewed. The loop is convergence-
+ * bounded (it iterates while rounds are productive - the fixer pushes a fix commit,
+ * or the score changes - and stops when a round produces neither: the fixer commits
+ * nothing, or a fix returns to an already-reviewed head, the loop is cycling) AND
+ * hard-capped at FIX_LOOP_MAX_ROUNDS rounds (owner directive, 2026-12-28,
+ * superseding the no-cap directive of 2026-12-08 after uncapped runs hit the
+ * usage limit). The cap mirrors the manual fix lane's round bound: the same env
+ * (ULTRATHINK_REVIEW_MAX_ROUNDS) and the same default (10, SERVER_BUDGET_DEFAULTS
+ * in services/review-app/repo-config.ts); the manual lane counts its rounds
+ * cumulatively per PR from branch history, this cap bounds one run's loop.
+ * At the cap the loop stops as a terminal handoff (status needs-fixes,
+ * capped: true, the cap named in the reason) - never a silent stop, and a
+ * round that passes is never refused by the cap. Tier escalation
+ * (ULTRATHINK-54) triggers at N=2 unresolved rounds, well before the cap;
+ * the cap is the hard ceiling behind it. The remaining outer bound is the
+ * platform job window (the workflow's 360-minute timeout).
  * Every round records one ShipAttempt for the audit trail. Commits are authored
  * as github-actions[bot] unless the caller passes another identity.
  */
@@ -470,6 +475,23 @@ function formatStagedFiles(run: Run, cwd: string, timeoutMs: number): string | u
 	return add.exitCode === 0 ? undefined : `git add failed: ${add.stderr}`;
 }
 
+/** The fix loop's hard round-cap env - the same variable the manual fix lane budgets by. */
+export const FIX_LOOP_MAX_ROUNDS_ENV = "ULTRATHINK_REVIEW_MAX_ROUNDS";
+/** The cap's default: the manual fix lane's bound (SERVER_BUDGET_DEFAULTS.maxRounds). */
+export const FIX_LOOP_MAX_ROUNDS_DEFAULT = 10;
+
+/**
+ * Resolves the hard round cap: ULTRATHINK_REVIEW_MAX_ROUNDS when it names
+ * a positive integer, the manual lane's default of 10 otherwise - the
+ * same parse-and-fallback the manual lane's budget env gets.
+ */
+export function resolveFixLoopMaxRounds(
+	env: Record<string, string | undefined> = process.env,
+): number {
+	const raw = Number.parseInt(env[FIX_LOOP_MAX_ROUNDS_ENV] ?? "", 10);
+	return Number.isFinite(raw) && raw > 0 ? raw : FIX_LOOP_MAX_ROUNDS_DEFAULT;
+}
+
 export interface MuseFixLoopInput {
 	run?: Run;
 	cwd: string;
@@ -491,6 +513,13 @@ export interface MuseFixLoopInput {
 	/** One-line audit detail per round; defaults to the review's error. */
 	detail?: (result: ReviewResult) => string | undefined;
 	/**
+	 * Hard round cap for this run (default: resolveFixLoopMaxRounds()).
+	 * When the rounds on record reach it, the loop stops as a terminal
+	 * handoff (capped) instead of fixing again; a passing round is never
+	 * refused by it.
+	 */
+	maxRounds?: number;
+	/**
 	 * Asked before each fix: a reason why another automated round would not be a
 	 * meaningful attempt stops the loop (the caller hands the PR to a surface).
 	 * This is a convergence bound like the cycle checks, never a round cap.
@@ -509,6 +538,8 @@ export interface MuseFixLoopOutcome {
 	status: "passed" | "blocked" | "needs-fixes";
 	/** Why a non-passing loop stopped. */
 	reason?: string;
+	/** True when the loop stopped at the hard round cap - a terminal handoff, not convergence. */
+	capped?: boolean;
 }
 
 /** Deadline for the two cheap git reads that fingerprint a head. */
@@ -565,6 +596,7 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 	const rounds: ReviewResult[] = [];
 	const attempts: ShipAttempt[] = [];
 	let head = input.headSha;
+	const maxRounds = input.maxRounds ?? resolveFixLoopMaxRounds();
 	const record = (result: ReviewResult): void => {
 		rounds.push(result);
 		const detail = input.detail === undefined ? result.error : input.detail(result);
@@ -627,6 +659,19 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 		const stopped = input.stop?.();
 		if (stopped !== undefined) {
 			return { rounds, attempts, headSha: head, status: "needs-fixes", reason: stopped };
+		}
+		if (rounds.length >= maxRounds) {
+			// The hard cap (owner directive, 2026-12-28): a terminal
+			// handoff in the manual lane's shape - the rounds used and
+			// the bound are both named, and no further model call is made.
+			return {
+				rounds,
+				attempts,
+				headSha: head,
+				status: "needs-fixes",
+				capped: true,
+				reason: `round cap reached: ${rounds.length}/${maxRounds} rounds used (${FIX_LOOP_MAX_ROUNDS_ENV}); the review hands off instead of iterating further`,
+			};
 		}
 		const fixed = await fix(current.comments, head, rounds.length);
 		if (!fixed.ok) {

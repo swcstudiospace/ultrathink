@@ -14,6 +14,7 @@ import {
 	MUSE_FIX_BOT_AUTHOR,
 	museFixPrompt,
 	runMuseFixLoop,
+	resolveFixLoopMaxRounds,
 } from "./muse-fix-loop.ts";
 import { MUSE_OAUTH_TOKEN_ENV } from "../muse/complete.ts";
 import { MUSE_REVIEW_MODEL, usesMuseReviewer } from "./muse-review.ts";
@@ -129,7 +130,7 @@ describe("runMuseFixLoop", () => {
 		expect(asked).toBe(1);
 	});
 
-	test("runs past 10 rounds while productive, then stops when the fixer commits nothing", async () => {
+	test("runs past 10 rounds while productive under a raised cap, then stops when the fixer commits nothing", async () => {
 		const reviewCalls: string[] = [];
 		const fixCalls: string[] = [];
 		const outcome = await runMuseFixLoop({
@@ -137,6 +138,7 @@ describe("runMuseFixLoop", () => {
 			initial: completed(4, ["src/x.ts: still broken"], "h0"),
 			headSha: "h0",
 			now: () => 7,
+			maxRounds: 25,
 			review: async (headSha) => {
 				reviewCalls.push(headSha);
 				return completed(4, ["src/x.ts: still broken"], headSha);
@@ -150,7 +152,7 @@ describe("runMuseFixLoop", () => {
 		});
 		expect(outcome.status).toBe("needs-fixes");
 		expect(outcome.reason).toMatch(/committed no changes/);
-		// No cap: 12 productive fix rounds ran (initial + 12 re-reviews).
+		// Under the raised cap: 12 productive fix rounds ran (initial + 12 re-reviews).
 		expect(outcome.rounds).toHaveLength(13);
 		expect(outcome.attempts).toHaveLength(13);
 		expect(reviewCalls).toHaveLength(12);
@@ -182,12 +184,13 @@ describe("runMuseFixLoop", () => {
 		expect(reviewCalls).toEqual(["h1"]);
 	});
 
-	test("passes on a late round: no cap on the passing path either", async () => {
+	test("passes on a late round under a raised cap", async () => {
 		const outcome = await runMuseFixLoop({
 			cwd: "/repo",
 			initial: completed(4, ["src/x.ts: still broken"], "h0"),
 			headSha: "h0",
 			now: () => 7,
+			maxRounds: 25,
 			review: async (headSha) =>
 				headSha === "h11"
 					? completed(5, [], headSha)
@@ -1078,5 +1081,55 @@ describe("ship review with reviewer muse", () => {
 		expect(ship?.attempts).toHaveLength(1);
 		expect(ship?.attempts?.[0]?.outcome).toBe("needs-fixes");
 		expect(seen.some((argv) => argv.includes("muse"))).toBe(false);
+	});
+});
+
+describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
+	test("stops at the hard cap as a terminal handoff, naming the rounds used", async () => {
+		let fixes = 0;
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["finding"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			maxRounds: 3,
+			review: async (headSha) => completed(4, ["finding"], headSha),
+			fix: async () => {
+				fixes++;
+				return { ok: true, headSha: `h${fixes}`, committed: true };
+			},
+			passes,
+		});
+		expect(outcome.status).toBe("needs-fixes");
+		expect(outcome.capped).toBe(true);
+		expect(outcome.rounds).toHaveLength(3);
+		// Two fixes produced rounds 2 and 3; the cap refused a third fix.
+		expect(fixes).toBe(2);
+		expect(outcome.reason).toContain("round cap reached: 3/3");
+		expect(outcome.reason).toContain("ULTRATHINK_REVIEW_MAX_ROUNDS");
+	});
+
+	test("a passing round at the cap still passes - the cap never refuses a pass", async () => {
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["finding"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			maxRounds: 2,
+			review: async () => completed(5, [], "h1"),
+			fix: async () => ({ ok: true, headSha: "h1", committed: true }),
+			passes,
+		});
+		expect(outcome.status).toBe("passed");
+		expect(outcome.capped).toBeUndefined();
+		expect(outcome.rounds).toHaveLength(2);
+	});
+
+	test("resolveFixLoopMaxRounds mirrors the manual lane: env wins, default 10", () => {
+		expect(resolveFixLoopMaxRounds({})).toBe(10);
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "4" })).toBe(4);
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "0" })).toBe(10);
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "-2" })).toBe(10);
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "abc" })).toBe(10);
 	});
 });
