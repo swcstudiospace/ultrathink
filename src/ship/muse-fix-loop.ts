@@ -479,9 +479,9 @@ function formatStagedFiles(run: Run, cwd: string, timeoutMs: number): string | u
 }
 
 /** The fix loop's hard round-cap env - the same variable the manual fix lane budgets by. */
-const FIX_LOOP_MAX_ROUNDS_ENV = "ULTRATHINK_REVIEW_MAX_ROUNDS";
+export const FIX_LOOP_MAX_ROUNDS_ENV = "ULTRATHINK_REVIEW_MAX_ROUNDS";
 /** The cap's default: the manual fix lane's bound (SERVER_BUDGET_DEFAULTS.maxRounds). */
-const FIX_LOOP_MAX_ROUNDS_DEFAULT = 10;
+export const FIX_LOOP_MAX_ROUNDS_DEFAULT = 10;
 
 /**
  * Resolves the hard round cap: ULTRATHINK_REVIEW_MAX_ROUNDS when it names

@@ -119,6 +119,18 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 `,
 	);
 
+	// The tree's own copy of a driver module must never load: loading it leaves a marker.
+	const treeModule = join(tree, "src", "ship", "trex", "loop");
+	put(
+		join(treeModule, "loop.ts"),
+		`import { writeFileSync } from "node:fs";
+writeFileSync(import.meta.dir + "/loaded", "");
+export function trexEnsurePersistentLayerFor(): boolean {
+	return true;
+}
+`,
+	);
+
 	const cwd = step?.["working-directory"]?.replace("${{ runner.temp }}", runnerTemp) ?? tree;
 	const result = Bun.spawnSync(["bash", "-c", step?.run ?? ""], {
 		cwd,
@@ -147,6 +159,7 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 		gitAfterConfigWrite: 1,
 	});
 	expect(result.exitCode).toBe(3);
+	expect(existsSync(join(treeModule, "loaded"))).toBe(false);
 });
 
 test("the pull request is checked out after every credential step", () => {

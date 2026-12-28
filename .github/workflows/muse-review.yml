@@ -303,7 +303,8 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           # A run started by the reviewer's own fix push only grades that head: the
           # run that pushed it owns the fix loop, and each extra loop pushes again.
-          # With no head branch the driver cannot fix or push.
+          # With no head branch the driver cannot fix or push. Only the App's pushes
+          # can start such a run: pushes with github.token start no workflow.
           HEAD_REF: ${{ github.actor != 'muse-code-review[bot]' && steps.pr.outputs.ref || '' }}
           PR_AUTHOR_LOGIN: ${{ steps.pr.outputs.author }}
           # Muse Code Review App identity (identity cutover): when the org
@@ -361,7 +362,9 @@ jobs:
               "$guard/empty" "$omp" > "$guard/omp"
           fi
           # The driver adds its own section to the PR tree's git config when it starts. Add it
-          # now, so the copy the git guard compares against already has it.
+          # now, so the copy the git guard compares against already has it. The import is
+          # resolved from this step's directory, the trusted driver, before the chdir: the PR
+          # tree's copy of the module never loads.
           bun --no-install -e 'import { trexEnsurePersistentLayerFor } from "./src/ship/trex/loop/loop.ts";
           process.chdir(process.env.GITHUB_WORKSPACE);
           trexEnsurePersistentLayerFor(process.cwd());'

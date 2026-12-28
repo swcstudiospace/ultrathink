@@ -10,6 +10,8 @@ import { fileStore } from "../workflow/phase-loop-store.ts";
 import { runShip, type ShipDeps } from "./cli.ts";
 import type { Github } from "./github.ts";
 import {
+	FIX_LOOP_MAX_ROUNDS_DEFAULT,
+	FIX_LOOP_MAX_ROUNDS_ENV,
 	fixMuseFindings,
 	MUSE_FIX_BOT_AUTHOR,
 	museFixPrompt,
@@ -1174,8 +1176,8 @@ describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
 	});
 
 	test("resolveFixLoopMaxRounds mirrors the manual lane: env wins, default 10, malformed throws", () => {
-		expect(resolveFixLoopMaxRounds({})).toBe(10);
-		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "" })).toBe(10);
+		expect(resolveFixLoopMaxRounds({})).toBe(FIX_LOOP_MAX_ROUNDS_DEFAULT);
+		expect(resolveFixLoopMaxRounds({ [FIX_LOOP_MAX_ROUNDS_ENV]: "" })).toBe(10);
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "  " })).toBe(10);
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "4" })).toBe(4);
 		// Well-formed spellings the manual lane accepts keep working.
