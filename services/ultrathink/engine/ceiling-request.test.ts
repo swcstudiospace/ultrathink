@@ -12,7 +12,8 @@ function input(server: ReturnType<typeof fakeSubstrate>) {
 		ledger: {
 			spentForDay: () => 400,
 			spentForRun: () => 300,
-			extend: (runId: string, key: string, tokens: number) => void grants.push([runId, key, tokens]),
+			extend: (runId: string, key: string, tokens: number) =>
+				void grants.push([runId, key, tokens]),
 		},
 		dailyTokenCeiling: 1000,
 		runId: "r1",
@@ -37,12 +38,19 @@ describe("ceiling extension request", () => {
 		const request = input(server);
 		expect((await requestCeiling(request))?.key).toBe("s1|plan|0");
 		expect(request.grants).toEqual([["r1", "s1|plan|0", 500]]);
-		expect(server.reported("ultrathink.budget.daily")[0]).toMatchObject({ graph_id: "s1", payload: { remaining: 600 } });
-		expect(server.acts[0]).toMatchObject({ input: { planSessionId: "s1", spentTokens: 300, requestedTokens: 500 } });
+		expect(server.reported("ultrathink.budget.daily")[0]).toMatchObject({
+			graph_id: "s1",
+			payload: { remaining: 600 },
+		});
+		expect(server.acts[0]).toMatchObject({
+			input: { planSessionId: "s1", spentTokens: 300, requestedTokens: 500 },
+		});
 	});
 
 	test("a denied request leaves the ceiling", async () => {
-		const request = input(fakeSubstrate({ "CF-ULTRATHINK-05 grant": { state: "denied", tokens: 0 } }));
+		const request = input(
+			fakeSubstrate({ "CF-ULTRATHINK-05 grant": { state: "denied", tokens: 0 } }),
+		);
 		expect(await requestCeiling(request)).toBeUndefined();
 		expect(request.grants).toEqual([]);
 	});

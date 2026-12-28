@@ -717,7 +717,10 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 			tokens,
 			deadlineSeconds:
 				config.planTimeoutMs > 0
-					? Math.max(60, Math.min(CEILING_DECISION_SECONDS, Math.floor(config.planTimeoutMs / 1000)))
+					? Math.max(
+							60,
+							Math.min(CEILING_DECISION_SECONDS, Math.floor(config.planTimeoutMs / 1000)),
+						)
 					: CEILING_DECISION_SECONDS,
 			signal: job.controller.signal,
 			now,
@@ -1117,7 +1120,14 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 		try {
 			const graphId = readSession(stateDir, sessionId)?.plan?.graphId;
 			if (graphId === undefined) return;
-			await reportDailyBudget({ env, ledger, dailyTokenCeiling: config.dailyTokenCeiling, graphId, host: GROKBOT_ENGINE_HOST, now: now() });
+			await reportDailyBudget({
+				env,
+				ledger,
+				dailyTokenCeiling: config.dailyTokenCeiling,
+				graphId,
+				host: GROKBOT_ENGINE_HOST,
+				now: now(),
+			});
 		} catch (error) {
 			opts.logger?.error(`reportBudget: ${failureLabel(error)}`);
 		}

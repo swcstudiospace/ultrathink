@@ -29,11 +29,18 @@ export interface CeilingInput {
 }
 
 /** The request's key once its grant is in the ledger; undefined when it is off, refused, denied or not decided. */
-export async function requestCeiling(input: CeilingInput): Promise<{ key: string; dataplane: Dataplane } | undefined> {
+export async function requestCeiling(
+	input: CeilingInput,
+): Promise<{ key: string; dataplane: Dataplane } | undefined> {
 	const { env, ledger, sessionId, host, signal } = input;
 	// A remainder cannot be granted against without a daily ceiling to take it from.
 	if (input.dailyTokenCeiling <= 0) return undefined;
-	const dataplane = createDataplane({ env, host, signal, ...(input.fetch ? { fetch: input.fetch } : {}) });
+	const dataplane = createDataplane({
+		env,
+		host,
+		signal,
+		...(input.fetch ? { fetch: input.fetch } : {}),
+	});
 	if (!dataplane || !(await dataplane.registerGraph(sessionId))) return undefined;
 	const reported = await reportDailyBudget({
 		env,

@@ -118,7 +118,11 @@ async function recallTodos(
 }
 
 /** Commit lines and side effects of a successful tool call, for a tracked plan with the data plane on. Fail-open. */
-async function dataplaneEffects(input: HookInput, sessionId: string, stateDir: string): Promise<void> {
+async function dataplaneEffects(
+	input: HookInput,
+	sessionId: string,
+	stateDir: string,
+): Promise<void> {
 	if (process.env.ULTRATHINK_DATAPLANE !== "1" || isErrorToolResult(input)) return;
 	try {
 		const graphId = readSession(stateDir, sessionId)?.plan?.graphId;

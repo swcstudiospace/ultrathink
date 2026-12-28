@@ -64,61 +64,128 @@ function oneOf<T extends string>(flags: Flags, name: string, values: readonly T[
 }
 
 /** The fact a reporting verb states, or undefined for a verb that states none. */
-export function factOf(verb: string, flags: Flags, readFile: (path: string) => string = (path) => readFileSync(path, "utf8")): Fact | undefined {
+export function factOf(
+	verb: string,
+	flags: Flags,
+	readFile: (path: string) => string = (path) => readFileSync(path, "utf8"),
+): Fact | undefined {
 	const graphId = need(flags, "graph");
 	switch (verb) {
 		case "delegate":
 			return { action: "ultrathink.plan.delegate", graphId, payload: { to: need(flags, "to") } };
 		case "amend-ack":
-			return { action: "ultrathink.plan.amend.ack", graphId, payload: { amendment: need(flags, "amendment") } };
+			return {
+				action: "ultrathink.plan.amend.ack",
+				graphId,
+				payload: { amendment: need(flags, "amendment") },
+			};
 		case "wave-ack":
-			return { action: "ultrathink.wave.ack", graphId, payload: { gate: need(flags, "gate"), instructionDigest: factDigest(need(flags, "instruction")) } };
+			return {
+				action: "ultrathink.wave.ack",
+				graphId,
+				payload: {
+					gate: need(flags, "gate"),
+					instructionDigest: factDigest(need(flags, "instruction")),
+				},
+			};
 		case "node-failed":
-			return { action: "ultrathink.node.failed", graphId, nodeId: need(flags, "node"), payload: {} };
+			return {
+				action: "ultrathink.node.failed",
+				graphId,
+				nodeId: need(flags, "node"),
+				payload: {},
+			};
 		case "side-effect":
-			return { action: "ultrathink.node.side_effect", graphId, nodeId: need(flags, "node"), payload: { effectId: need(flags, "effect"), reversible: !flags.has("irreversible") } };
+			return {
+				action: "ultrathink.node.side_effect",
+				graphId,
+				nodeId: need(flags, "node"),
+				payload: { effectId: need(flags, "effect"), reversible: !flags.has("irreversible") },
+			};
 		case "compensation-step":
-			return { action: "ultrathink.compensation.step", graphId, payload: { compensation: need(flags, "compensation"), effectId: need(flags, "effect"), ok: !flags.has("failed") } };
+			return {
+				action: "ultrathink.compensation.step",
+				graphId,
+				payload: {
+					compensation: need(flags, "compensation"),
+					effectId: need(flags, "effect"),
+					ok: !flags.has("failed"),
+				},
+			};
 		case "stage-usage":
-			return { action: "ultrathink.stage.usage", graphId, payload: { request: need(flags, "request"), tokens: count(flags, "tokens") } };
+			return {
+				action: "ultrathink.stage.usage",
+				graphId,
+				payload: { request: need(flags, "request"), tokens: count(flags, "tokens") },
+			};
 		case "overlap-accept": {
 			const overlap = need(flags, "overlap");
 			const owners = flags.get("owner");
-			if (owners === undefined) return { action: "ultrathink.overlap.accept", graphId, payload: { overlap, first: need(flags, "first") } };
+			if (owners === undefined)
+				return {
+					action: "ultrathink.overlap.accept",
+					graphId,
+					payload: { overlap, first: need(flags, "first") },
+				};
 			const pairs = owners.map((entry) => {
 				const at = entry.lastIndexOf("=");
 				if (at < 1) throw new UsageError();
 				return [entry.slice(0, at), entry.slice(at + 1)] as const;
 			});
-			return { action: "ultrathink.overlap.accept", graphId, payload: { overlap, split: splitDigest(Object.fromEntries(pairs)) } };
+			return {
+				action: "ultrathink.overlap.accept",
+				graphId,
+				payload: { overlap, split: splitDigest(Object.fromEntries(pairs)) },
+			};
 		}
 		case "contest-candidate":
 			return {
 				action: "ultrathink.contest.candidate",
 				graphId,
-				payload: { contest: need(flags, "contest"), engine: need(flags, "engine"), planDigest: factDigest(readFile(need(flags, "plan"))) },
+				payload: {
+					contest: need(flags, "contest"),
+					engine: need(flags, "engine"),
+					planDigest: factDigest(readFile(need(flags, "plan"))),
+				},
 			};
 		case "drift-verdict":
 			return {
 				action: "ultrathink.drift.verdict",
 				graphId,
-				payload: { drift: need(flags, "drift"), headCommit: need(flags, "head"), interfacesChanged: oneOf(flags, "interfaces", ["changed", "unchanged"]) === "changed" },
+				payload: {
+					drift: need(flags, "drift"),
+					headCommit: need(flags, "head"),
+					interfacesChanged: oneOf(flags, "interfaces", ["changed", "unchanged"]) === "changed",
+				},
 			};
 		case "tracker-closed":
-			return { action: "ultrathink.tracker.closed", graphId, payload: { saga: need(flags, "saga"), externalId: need(flags, "external-id") } };
+			return {
+				action: "ultrathink.tracker.closed",
+				graphId,
+				payload: { saga: need(flags, "saga"), externalId: need(flags, "external-id") },
+			};
 		case "erasure-confirmed":
 		case "erasure-unreachable":
 			return {
-				action: verb === "erasure-confirmed" ? "ultrathink.erasure.surface_confirmed" : "ultrathink.erasure.surface_unreachable",
+				action:
+					verb === "erasure-confirmed"
+						? "ultrathink.erasure.surface_confirmed"
+						: "ultrathink.erasure.surface_unreachable",
 				graphId,
-				payload: { erasure: need(flags, "erasure"), surface: oneOf(flags, "surface", ["memory", "tracker", "local", "ledger"]) },
+				payload: {
+					erasure: need(flags, "erasure"),
+					surface: oneOf(flags, "surface", ["memory", "tracker", "local", "ledger"]),
+				},
 			};
 		case "constraint-verdict":
 			return {
 				action: "ultrathink.constraint.verdict",
 				graphId,
 				nodeId: need(flags, "node"),
-				payload: { constraint: need(flags, "constraint"), held: oneOf(flags, "held", ["yes", "no"]) === "yes" },
+				payload: {
+					constraint: need(flags, "constraint"),
+					held: oneOf(flags, "held", ["yes", "no"]) === "yes",
+				},
 			};
 		default:
 			return undefined;
@@ -135,7 +202,10 @@ export interface DataplaneCommandInput {
 }
 
 /** Exit 0 sent or clear, 1 not sent or held, 2 usage. Never throws. */
-export async function runDataplaneCommand(args: readonly string[], input: DataplaneCommandInput = {}): Promise<{ code: number; text: string }> {
+export async function runDataplaneCommand(
+	args: readonly string[],
+	input: DataplaneCommandInput = {},
+): Promise<{ code: number; text: string }> {
 	const env = input.env ?? process.env;
 	const cwd = input.cwd ?? process.cwd();
 	const [verb = "", ...rest] = args;
@@ -150,7 +220,10 @@ export async function runDataplaneCommand(args: readonly string[], input: Datapl
 			host,
 			...(input.fetch ? { fetch: input.fetch } : {}),
 		});
-		const off = { code: 1, text: "the data plane is off: set ULTRATHINK_DATAPLANE=1 and a Substrate URL; nothing was sent" };
+		const off = {
+			code: 1,
+			text: "the data plane is off: set ULTRATHINK_DATAPLANE=1 and a Substrate URL; nothing was sent",
+		};
 		if (verb === "fence") {
 			writePlanState(stateDir, need(flags, "graph"), { fence: count(flags, "fence") });
 			return { code: 0, text: "fence recorded" };
@@ -161,10 +234,19 @@ export async function runDataplaneCommand(args: readonly string[], input: Datapl
 			if (!dataplane) return off;
 			if (verb === "close") {
 				const held = await closeNode({ dataplane }, graphId, nodeId);
-				return held === undefined ? { code: 0, text: `${nodeId}: clear to close` } : { code: 1, text: `HOLD ${nodeId}: ${held}` };
+				return held === undefined
+					? { code: 0, text: `${nodeId}: clear to close` }
+					: { code: 1, text: `HOLD ${nodeId}: ${held}` };
 			}
-			const lines = await startNode({ dataplane, stateDir, cwd, ...(input.run ? { run: input.run } : {}) }, graphId, nodeId);
-			return { code: lines.some((line) => line.startsWith("HOLD")) ? 1 : 0, text: lines.join("\n") || `${nodeId}: clear to start` };
+			const lines = await startNode(
+				{ dataplane, stateDir, cwd, ...(input.run ? { run: input.run } : {}) },
+				graphId,
+				nodeId,
+			);
+			return {
+				code: lines.some((line) => line.startsWith("HOLD")) ? 1 : 0,
+				text: lines.join("\n") || `${nodeId}: clear to start`,
+			};
 		}
 		if (verb === "erasure-approve") {
 			// The second approval is the operator's own `start` call: the server reads who made it from the bearer.
@@ -184,6 +266,9 @@ export async function runDataplaneCommand(args: readonly string[], input: Datapl
 			: { code: 1, text: `not reported: Substrate did not accept ${fact.action}` };
 	} catch (error) {
 		if (error instanceof UsageError) return { code: 2, text: USAGE };
-		return { code: 1, text: `ultrathink: dataplane: ${error instanceof Error ? error.name : "error"}` };
+		return {
+			code: 1,
+			text: `ultrathink: dataplane: ${error instanceof Error ? error.name : "error"}`,
+		};
 	}
 }

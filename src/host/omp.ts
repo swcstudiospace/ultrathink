@@ -3403,9 +3403,16 @@ export function createOmpExtension(
 							if (!gateCheck.allowed) return sendSessionText(sessionId, ctx, gateCheck.reason);
 							// A plan handed to another host is not dispatched from this one.
 							const coordination = graphId
-								? lifecycleContext({ env: environment.read(), url: flightConfig(cwd).substrate.url, host: "omp", stateDir: dir, cwd })
+								? lifecycleContext({
+										env: environment.read(),
+										url: flightConfig(cwd).substrate.url,
+										host: "omp",
+										stateDir: dir,
+										cwd,
+									})
 								: undefined;
-							const fenced = coordination && graphId ? await fenceRefusal(coordination, graphId) : undefined;
+							const fenced =
+								coordination && graphId ? await fenceRefusal(coordination, graphId) : undefined;
 							if (fenced) return sendSessionText(sessionId, ctx, fenced);
 							const guarded = spawnGuarded(preflight.spawn, {
 								stateDir: dir,

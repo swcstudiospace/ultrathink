@@ -902,31 +902,31 @@ if (import.meta.main) {
 			: service === "dataplane"
 				? runDataplaneCommand(argv.slice(1))
 				: service === "decisions"
-				? runDecisionsCommand(argv.slice(1), { cwd: process.cwd(), stateDir: resolveStateDir() })
-				: service === "hindsight"
-					? runHindsightCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
-					: service === "ragflow"
-						? runRagflowCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
-						: service === "teach"
-							? runTeachCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
-							: service === "doctor"
-								? runDoctorCommand(argv.slice(1)).then(({ output, exitCode }) => ({
-										code: exitCode,
-										text: output,
-									}))
-								: service === "stack"
-									? dispatchStack(argv.slice(1), { cwd: process.cwd(), env: process.env })
-									: service === "prune"
-										? runPruneCommand(argv.slice(1), {
-												cwd: process.cwd(),
-												env: process.env,
-												now: pruneClock(process.env),
-											}).then(({ output, exitCode }) => ({ code: exitCode, text: output }))
-										: service === "review"
-											? runReviewCommand(argv.slice(1), { cwd: process.cwd() })
-											: service === "grok" && isGrokLaneVerb(argv[1])
-												? runGrokCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
-												: undefined;
+					? runDecisionsCommand(argv.slice(1), { cwd: process.cwd(), stateDir: resolveStateDir() })
+					: service === "hindsight"
+						? runHindsightCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
+						: service === "ragflow"
+							? runRagflowCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
+							: service === "teach"
+								? runTeachCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
+								: service === "doctor"
+									? runDoctorCommand(argv.slice(1)).then(({ output, exitCode }) => ({
+											code: exitCode,
+											text: output,
+										}))
+									: service === "stack"
+										? dispatchStack(argv.slice(1), { cwd: process.cwd(), env: process.env })
+										: service === "prune"
+											? runPruneCommand(argv.slice(1), {
+													cwd: process.cwd(),
+													env: process.env,
+													now: pruneClock(process.env),
+												}).then(({ output, exitCode }) => ({ code: exitCode, text: output }))
+											: service === "review"
+												? runReviewCommand(argv.slice(1), { cwd: process.cwd() })
+												: service === "grok" && isGrokLaneVerb(argv[1])
+													? runGrokCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
+													: undefined;
 	if (command) {
 		command.then(({ code, text }) => {
 			process.stdout.write(`${text}\n`, () => process.exit(code));

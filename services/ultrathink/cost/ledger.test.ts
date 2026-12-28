@@ -109,7 +109,9 @@ describe("token ledger", () => {
 		ledger.extend(runId, "k", 50);
 		ledger.extend(runId, "k", 50);
 		expect(ledger.headroom(runId)).toEqual({ tokens: 50, reason: CEILING_RUN });
-		expect(() => ledger.reserve({ runId, phase: "b", attempt: 1, estimatedTokens: 50 })).not.toThrow();
+		expect(() =>
+			ledger.reserve({ runId, phase: "b", attempt: 1, estimatedTokens: 50 }),
+		).not.toThrow();
 	});
 
 	test("headroom is undefined when both ceilings are zero", () => {

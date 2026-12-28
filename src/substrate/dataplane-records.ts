@@ -20,8 +20,10 @@ const MAX_DEPENDENTS = 64;
 /** The server's token shape: ids outside it are sent as their digest. */
 const TOKEN = /^[A-Za-z0-9._/:-]{1,100}$/;
 
-const token = (value: string): string => (TOKEN.test(value) ? value : factDigest(value).slice(0, 32));
-const inRepo = (repo: string | undefined): { repo?: string } => (repo === undefined ? {} : { repo });
+const token = (value: string): string =>
+	TOKEN.test(value) ? value : factDigest(value).slice(0, 32);
+const inRepo = (repo: string | undefined): { repo?: string } =>
+	repo === undefined ? {} : { repo };
 
 /** The last node nothing depends on: the plan's criteria and recalled constraints are settled when it closes. */
 export function closingNode(plan: TrackPlan): string | undefined {
@@ -30,10 +32,20 @@ export function closingNode(plan: TrackPlan): string | undefined {
 }
 
 /** CF-ULTRATHINK-08: the revision the executor's acknowledgement and output are compared against. */
-export async function publishSpec(dataplane: Dataplane, graphId: string, spec: string, repo: string | undefined): Promise<void> {
+export async function publishSpec(
+	dataplane: Dataplane,
+	graphId: string,
+	spec: string,
+	repo: string | undefined,
+): Promise<void> {
 	// A longer spec cannot be sent, and a shortened one would have another digest.
 	if (spec.length > MAX_SPEC_CHARS) return;
-	await dataplane.create("CF-ULTRATHINK-08", { planSessionId: graphId, spec, executors: [dataplane.surface], ...inRepo(repo) });
+	await dataplane.create("CF-ULTRATHINK-08", {
+		planSessionId: graphId,
+		spec,
+		executors: [dataplane.surface],
+		...inRepo(repo),
+	});
 }
 
 /** CF-ULTRATHINK-14 and 15: what must be settled before the closing node is closed. A recalled pitfall binds. */
@@ -55,9 +67,16 @@ export async function recordClosure(
 			...inRepo(input.repo),
 		});
 	}
-	const criteria = new Set(extractAcceptanceCriteria(input.spec).map((criterion) => criterion.slice(0, MAX_TEXT_CHARS)));
+	const criteria = new Set(
+		extractAcceptanceCriteria(input.spec).map((criterion) => criterion.slice(0, MAX_TEXT_CHARS)),
+	);
 	for (const criterion of [...criteria].slice(0, MAX_CRITERIA)) {
-		await dataplane.create("CF-ULTRATHINK-15", { planSessionId, criterion, nodeId, ...inRepo(input.repo) });
+		await dataplane.create("CF-ULTRATHINK-15", {
+			planSessionId,
+			criterion,
+			nodeId,
+			...inRepo(input.repo),
+		});
 	}
 }
 
@@ -70,7 +89,8 @@ export async function recordAssumptions(
 ): Promise<void> {
 	const dependents = plan.linearIssues.slice(0, MAX_DEPENDENTS).map((issue) => issue.nodeId);
 	for (const item of clarifications) {
-		if (item.default === undefined || (item.answer !== undefined && item.source !== "assumed")) continue;
+		if (item.default === undefined || (item.answer !== undefined && item.source !== "assumed"))
+			continue;
 		await dataplane.create("CF-ULTRATHINK-03", {
 			planSessionId: plan.graphId,
 			questionId: factDigest(item.question).slice(0, 32),
@@ -105,24 +125,46 @@ export async function recordFollowUp(
 }
 
 /** After the stage boundary: a follow-up that produced another plan replaced the earlier one, else it left it as is. */
-export async function settleFollowUp(dataplane: Dataplane, followUp: FollowUp, graphId: string): Promise<void> {
+export async function settleFollowUp(
+	dataplane: Dataplane,
+	followUp: FollowUp,
+	graphId: string,
+): Promise<void> {
 	const replaced = graphId !== followUp.priorGraphId;
 	const classified = await dataplane.act("CF-ULTRATHINK-18", followUp.key, "classify", {
 		effect: replaced ? "replace" : "aside",
 		hostSessionId: followUp.hostSessionId,
 	});
 	if (!classified.ok) return;
-	if (replaced) await dataplane.act("CF-ULTRATHINK-18", followUp.key, "restart", { newSession: graphId });
+	if (replaced)
+		await dataplane.act("CF-ULTRATHINK-18", followUp.key, "restart", { newSession: graphId });
 	else await dataplane.act("CF-ULTRATHINK-18", followUp.key, "answer_aside");
 }
 
 /** CF-ULTRATHINK-09: the saga of one tracker row, in `writing`, before its result is reported. */
 export async function openSaga(
 	dataplane: Dataplane,
-	input: { planSessionId: string; system: "linear" | "notion"; nodeKey: string; title: string; repo?: string },
+	input: {
+		planSessionId: string;
+		system: "linear" | "notion";
+		nodeKey: string;
+		title: string;
+		repo?: string;
+	},
 ): Promise<void> {
 	const { planSessionId, system, nodeKey, title, repo } = input;
-	const created = await dataplane.create("CF-ULTRATHINK-09", { planSessionId, system, nodeKey, title: title.slice(0, 500) || nodeKey, ...inRepo(repo) });
-	if (!created.ok || (created.result.state !== "intended" && created.result.state !== "partial")) return;
-	await dataplane.act("CF-ULTRATHINK-09", created.result.key, created.result.state === "intended" ? "claim" : "retry");
+	const created = await dataplane.create("CF-ULTRATHINK-09", {
+		planSessionId,
+		system,
+		nodeKey,
+		title: title.slice(0, 500) || nodeKey,
+		...inRepo(repo),
+	});
+	if (!created.ok || (created.result.state !== "intended" && created.result.state !== "partial"))
+		return;
+	await dataplane.act(
+		"CF-ULTRATHINK-09",
+		created.result.key,
+		created.result.state === "intended" ? "claim" : "retry",
+	);
 }

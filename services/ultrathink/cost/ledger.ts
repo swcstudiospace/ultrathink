@@ -137,9 +137,12 @@ export function createLedger(
 
 	return {
 		extend(runId, grantKey, tokens) {
-			if (!Number.isSafeInteger(tokens) || tokens <= 0) throw new Error("tokens must be a positive integer");
+			if (!Number.isSafeInteger(tokens) || tokens <= 0)
+				throw new Error("tokens must be a positive integer");
 			try {
-				db.query("INSERT OR IGNORE INTO token_ceiling_grants (run_id, grant_key, tokens) VALUES (?, ?, ?)").run(runId, grantKey, tokens);
+				db.query(
+					"INSERT OR IGNORE INTO token_ceiling_grants (run_id, grant_key, tokens) VALUES (?, ?, ?)",
+				).run(runId, grantKey, tokens);
 			} catch (error) {
 				throw new LedgerWriteError("token ceiling grant could not be recorded", { cause: error });
 			}

@@ -17,7 +17,14 @@ import type { Clarification } from "../hitl/types.ts";
 import type { Run } from "../ship/types.ts";
 import type { RecalledLesson } from "../teach/types.ts";
 import type { TrackPlan, TrackingRefs } from "../track/types.ts";
-import { type FollowUp, openSaga, publishSpec, recordAssumptions, recordClosure, settleFollowUp } from "./dataplane-records.ts";
+import {
+	type FollowUp,
+	openSaga,
+	publishSpec,
+	recordAssumptions,
+	recordClosure,
+	settleFollowUp,
+} from "./dataplane-records.ts";
 import { createDataplane, type Dataplane, type DataplaneOptions, factDigest } from "./dataplane.ts";
 
 const PLAN_ID = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
@@ -56,9 +63,18 @@ export interface LifecycleContext {
 }
 
 /** The context a hook works with, or undefined while the data plane is off. */
-export function lifecycleContext(input: DataplaneOptions & { stateDir: string; cwd: string; run?: Run }): LifecycleContext | undefined {
+export function lifecycleContext(
+	input: DataplaneOptions & { stateDir: string; cwd: string; run?: Run },
+): LifecycleContext | undefined {
 	const dataplane = createDataplane(input);
-	return dataplane && { dataplane, stateDir: input.stateDir, cwd: input.cwd, ...(input.run ? { run: input.run } : {}) };
+	return (
+		dataplane && {
+			dataplane,
+			stateDir: input.stateDir,
+			cwd: input.cwd,
+			...(input.run ? { run: input.run } : {}),
+		}
+	);
 }
 
 function planFile(stateDir: string, graphId: string): string {
@@ -79,7 +95,10 @@ export function writePlanState(stateDir: string, graphId: string, patch: PlanSta
 	if (!PLAN_ID.test(graphId)) return;
 	try {
 		mkdirSync(join(stateDir, "dataplane"), { recursive: true });
-		writeFileAtomic(planFile(stateDir, graphId), JSON.stringify({ ...readPlanState(stateDir, graphId), ...patch }));
+		writeFileAtomic(
+			planFile(stateDir, graphId),
+			JSON.stringify({ ...readPlanState(stateDir, graphId), ...patch }),
+		);
 	} catch {
 		// reason: fail-open: without the file the next step reports less, it never blocks
 	}
@@ -165,7 +184,12 @@ export async function reportRepoDiff(context: LifecycleContext, graphId: string)
 		action: "ultrathink.repo.diff",
 		graphId,
 		...(repo === undefined ? {} : { repo }),
-		payload: { baseCommit, headCommit: head, paths: withinPayload(paths), renamedFrom: withinPayload(renamedFrom) },
+		payload: {
+			baseCommit,
+			headCommit: head,
+			paths: withinPayload(paths),
+			renamedFrom: withinPayload(renamedFrom),
+		},
 	});
 	return reported && context.dataplane.compare(graphId, baseCommit, head, repo);
 }
@@ -200,34 +224,67 @@ export async function publishPlan(
 	await dataplane.report({ action: "ultrathink.plan.revision", graphId, payload: { revision: 1 } });
 	if (repo !== undefined) {
 		for (const [nodeId, paths] of cited) {
-			await dataplane.report({ action: "ultrathink.plan.paths", graphId, nodeId, repo, payload: { paths } });
+			await dataplane.report({
+				action: "ultrathink.plan.paths",
+				graphId,
+				nodeId,
+				repo,
+				payload: { paths },
+			});
 		}
 	}
 	if (input.recallFailure !== undefined) {
-		await dataplane.report({ action: "ultrathink.constraint.recall_failed", graphId, payload: { why: input.recallFailure.slice(0, 200) } });
+		await dataplane.report({
+			action: "ultrathink.constraint.recall_failed",
+			graphId,
+			payload: { why: input.recallFailure.slice(0, 200) },
+		});
 	}
 	// The revision exists before it is acknowledged, or the acknowledgement moves nothing.
 	await publishSpec(dataplane, graphId, input.spec, repo);
 	await dataplane.report({ action: "ultrathink.spec.ack", graphId, payload: { specDigest } });
-	await recordClosure(dataplane, plan, { spec: input.spec, lessons: input.lessons ?? [], ...(repo === undefined ? {} : { repo }) });
+	await recordClosure(dataplane, plan, {
+		spec: input.spec,
+		lessons: input.lessons ?? [],
+		...(repo === undefined ? {} : { repo }),
+	});
 	await recordAssumptions(dataplane, plan, input.clarifications ?? [], repo);
-	await dataplane.report({ action: "ultrathink.stage.boundary", graphId, payload: { stage: "plan" } });
+	await dataplane.report({
+		action: "ultrathink.stage.boundary",
+		graphId,
+		payload: { stage: "plan" },
+	});
 	if (priorGraphId !== undefined && priorGraphId !== graphId) {
 		// The planner reached a boundary for the earlier plan too, and the repository may have moved since it.
-		await dataplane.report({ action: "ultrathink.stage.boundary", graphId: priorGraphId, payload: { stage: "plan" } });
+		await dataplane.report({
+			action: "ultrathink.stage.boundary",
+			graphId: priorGraphId,
+			payload: { stage: "plan" },
+		});
 		await reportRepoDiff(context, priorGraphId);
 	}
 	if (input.followUp !== undefined) await settleFollowUp(dataplane, input.followUp, graphId);
 }
 
 /** The executor finished a turn: what it built was built against the spec it was handed. */
-export async function reportSpec(context: Pick<LifecycleContext, "dataplane" | "stateDir">, graphId: string): Promise<void> {
+export async function reportSpec(
+	context: Pick<LifecycleContext, "dataplane" | "stateDir">,
+	graphId: string,
+): Promise<void> {
 	const { specDigest } = readPlanState(context.stateDir, graphId);
-	if (specDigest !== undefined) await context.dataplane.report({ action: "ultrathink.spec.report", graphId, payload: { specDigest } });
+	if (specDigest !== undefined)
+		await context.dataplane.report({
+			action: "ultrathink.spec.report",
+			graphId,
+			payload: { specDigest },
+		});
 }
 
 /** The fence check for this host; a reason to stop, or undefined. An unanswered check transfers nothing. */
-export async function fenceRefusal(context: Pick<LifecycleContext, "dataplane" | "stateDir">, graphId: string): Promise<string | undefined> {
+export async function fenceRefusal(
+	context: Pick<LifecycleContext, "dataplane" | "stateDir">,
+	graphId: string,
+): Promise<string | undefined> {
 	const fence = readPlanState(context.stateDir, graphId).fence ?? 0;
 	const answer = await context.dataplane.fence(graphId, hostId(context.stateDir), fence);
 	return answer.ok && !answer.result.allowed
@@ -236,22 +293,34 @@ export async function fenceRefusal(context: Pick<LifecycleContext, "dataplane" |
 }
 
 /** Asked before work on a node starts: the fence, the wave gate and drift. Each line is a hold or a stated gap. */
-export async function startNode(context: LifecycleContext, graphId: string, nodeId: string): Promise<string[]> {
+export async function startNode(
+	context: LifecycleContext,
+	graphId: string,
+	nodeId: string,
+): Promise<string[]> {
 	const lines: string[] = [];
 	const fenced = await fenceRefusal(context, graphId);
 	if (fenced !== undefined) lines.push(`HOLD ${nodeId}: ${fenced}`);
 	const gate = await context.dataplane.dispatch(graphId, nodeId);
 	if (!gate.ok) lines.push(`${nodeId}: wave gate unreadable (${gate.reason}); treated as open`);
 	else if (!gate.result.allowed && gate.result.basis !== "unknown-node") {
-		lines.push(`HOLD ${nodeId}: wave ${gate.result.wave} is held; do not start it until the gate is released`);
+		lines.push(
+			`HOLD ${nodeId}: wave ${gate.result.wave} is held; do not start it until the gate is released`,
+		);
 	}
 	const head = headCommit(context);
 	if (head !== undefined) {
 		await reportRepoDiff(context, graphId);
 		const drift = await context.dataplane.drift(graphId, nodeId, head);
 		if (!drift.ok) lines.push(`${nodeId}: drift unknown (${drift.reason})`);
-		else if (drift.result.blocked) lines.push(`HOLD ${nodeId}: the repository drifted (${drift.result.status}); revalidate ${drift.result.drift} first`);
-		else if (drift.result.status === "unknown" && head !== readPlanState(context.stateDir, graphId).baseCommit) {
+		else if (drift.result.blocked)
+			lines.push(
+				`HOLD ${nodeId}: the repository drifted (${drift.result.status}); revalidate ${drift.result.drift} first`,
+			);
+		else if (
+			drift.result.status === "unknown" &&
+			head !== readPlanState(context.stateDir, graphId).baseCommit
+		) {
 			lines.push(`${nodeId}: drift unknown (nothing has compared the plan with ${head})`);
 		}
 	}
@@ -260,7 +329,9 @@ export async function startNode(context: LifecycleContext, graphId: string, node
 	else {
 		for (const { key, state, paths } of overlap.result.overlaps) {
 			if (state !== "detected" && state !== "notified") continue;
-			lines.push(`${nodeId}: another session plans to edit ${paths.slice(0, 5).join(", ")}; agree an order (overlap-accept --overlap ${key})`);
+			lines.push(
+				`${nodeId}: another session plans to edit ${paths.slice(0, 5).join(", ")}; agree an order (overlap-accept --overlap ${key})`,
+			);
 		}
 	}
 	writePlanState(context.stateDir, graphId, { node: nodeId });
@@ -268,22 +339,39 @@ export async function startNode(context: LifecycleContext, graphId: string, node
 }
 
 /** Asked before a node is closed. A reason to keep it open, or undefined; unreadable closure keeps it open. */
-export async function closeNode(context: Pick<LifecycleContext, "dataplane">, graphId: string, nodeId: string): Promise<string | undefined> {
-	await context.dataplane.report({ action: "ultrathink.node.report", graphId, nodeId, payload: {} });
+export async function closeNode(
+	context: Pick<LifecycleContext, "dataplane">,
+	graphId: string,
+	nodeId: string,
+): Promise<string | undefined> {
+	await context.dataplane.report({
+		action: "ultrathink.node.report",
+		graphId,
+		nodeId,
+		payload: {},
+	});
 	const [constraints, evidence] = await Promise.all([
 		context.dataplane.constraintClosure(graphId, nodeId),
 		context.dataplane.evidenceClosure(graphId, nodeId),
 	]);
 	const reasons: string[] = [];
-	for (const [name, answer] of [["constraint", constraints], ["criterion", evidence]] as const) {
+	for (const [name, answer] of [
+		["constraint", constraints],
+		["criterion", evidence],
+	] as const) {
 		if (!answer.ok) reasons.push(`${name} closure unreadable (${answer.reason})`);
-		else if (!answer.result.closable) reasons.push(`open ${name}(s): ${answer.result.open.map((item) => `${item.key} ${item.state}`).join(", ")}`);
+		else if (!answer.result.closable)
+			reasons.push(
+				`open ${name}(s): ${answer.result.open.map((item) => `${item.key} ${item.state}`).join(", ")}`,
+			);
 	}
 	return reasons.length === 0 ? undefined : reasons.join("; ");
 }
 
 /** The pre-image line ranges a commit changed, which are the lines an earlier review cited. */
-export function changedLines(patch: string): { path: string; startLine: number; endLine: number }[] {
+export function changedLines(
+	patch: string,
+): { path: string; startLine: number; endLine: number }[] {
 	const ranges: { path: string; startLine: number; endLine: number }[] = [];
 	let path: string | undefined;
 	for (const line of patch.split("\n")) {
@@ -298,7 +386,11 @@ export function changedLines(patch: string): { path: string; startLine: number; 
 }
 
 /** After a shell command: a commit reports the lines it changed; commits, pushes and PRs are the node's side effects. */
-export async function reportShellEffects(context: LifecycleContext, graphId: string, command: string): Promise<void> {
+export async function reportShellEffects(
+	context: LifecycleContext,
+	graphId: string,
+	command: string,
+): Promise<void> {
 	const committed = /\bgit\b[^&|;\n]*\bcommit\b/.test(command);
 	const pushed = /\bgit\b(?![^&|;\n]*\bstash\b)[^&|;\n]*\bpush\b/.test(command);
 	const opened = /\bgh\s+pr\s+create\b/.test(command);
@@ -308,7 +400,12 @@ export async function reportShellEffects(context: LifecycleContext, graphId: str
 	const { repo, node, lastCommit, baseCommit } = readPlanState(context.stateDir, graphId);
 	const effect = async (effectId: string): Promise<void> => {
 		if (node !== undefined) {
-			await context.dataplane.report({ action: "ultrathink.node.side_effect", graphId, nodeId: node, payload: { effectId, reversible: true } });
+			await context.dataplane.report({
+				action: "ultrathink.node.side_effect",
+				graphId,
+				nodeId: node,
+				payload: { effectId, reversible: true },
+			});
 		}
 	};
 	// Until a commit is made after the plan's, HEAD is not this plan's work.
@@ -317,7 +414,12 @@ export async function reportShellEffects(context: LifecycleContext, graphId: str
 		if (repo !== undefined) {
 			const patch = git(context, ["show", "--unified=0", "--format=", "--no-color", head]) ?? "";
 			for (const range of changedLines(patch)) {
-				await context.dataplane.report({ action: "ultrathink.commit.lines", graphId, repo, payload: { commit: head, ...range } });
+				await context.dataplane.report({
+					action: "ultrathink.commit.lines",
+					graphId,
+					repo,
+					payload: { commit: head, ...range },
+				});
 			}
 		}
 		await effect(`commit:${head}`);
@@ -330,54 +432,102 @@ type Rows = { system: "linear" | "notion"; rows: ReadonlyMap<string, string> }[]
 
 function trackerRows(refs: TrackingRefs): Rows {
 	return [
-		{ system: "linear", rows: new Map([...Object.entries(refs.linear.nodes), ...Object.entries(refs.linear.steps)].map(([key, ref]) => [key, ref.id])) },
-		{ system: "notion", rows: new Map([...Object.entries(refs.notion.nodes), ...Object.entries(refs.notion.steps)]) },
+		{
+			system: "linear",
+			rows: new Map(
+				[...Object.entries(refs.linear.nodes), ...Object.entries(refs.linear.steps)].map(
+					([key, ref]) => [key, ref.id],
+				),
+			),
+		},
+		{
+			system: "notion",
+			rows: new Map([...Object.entries(refs.notion.nodes), ...Object.entries(refs.notion.steps)]),
+		},
 	];
 }
 
-const sagaKey = (graphId: string, system: string, nodeKey: string): string => `${graphId}|${system}|${nodeKey}`;
+const sagaKey = (graphId: string, system: string, nodeKey: string): string =>
+	`${graphId}|${system}|${nodeKey}`;
 
 /** Before an earlier plan's rows are written again: which stable keys already have a row. */
-export async function reportTrackerLookup(dataplane: Dataplane, plan: TrackPlan, existing: TrackingRefs): Promise<void> {
+export async function reportTrackerLookup(
+	dataplane: Dataplane,
+	plan: TrackPlan,
+	existing: TrackingRefs,
+): Promise<void> {
 	for (const { system, rows } of trackerRows(existing)) {
 		for (const { nodeId } of plan.linearIssues) {
 			const externalId = rows.get(nodeId);
 			await dataplane.report({
 				action: "ultrathink.tracker.lookup",
 				graphId: plan.graphId,
-				payload: { saga: sagaKey(plan.graphId, system, nodeId), found: externalId !== undefined, ...(externalId === undefined ? {} : { externalId }) },
+				payload: {
+					saga: sagaKey(plan.graphId, system, nodeId),
+					found: externalId !== undefined,
+					...(externalId === undefined ? {} : { externalId }),
+				},
 			});
 		}
 	}
 }
 
 /** What the tracker writes returned: a row per key that has one, and the failure for a node left without. */
-export async function reportTrackerResults(dataplane: Dataplane, plan: TrackPlan, refs: TrackingRefs): Promise<void> {
+export async function reportTrackerResults(
+	dataplane: Dataplane,
+	plan: TrackPlan,
+	refs: TrackingRefs,
+): Promise<void> {
 	const error = refs.errors.join("; ").slice(0, 500);
 	const titles = new Map([
 		...plan.linearIssues.map((issue): [string, string] => [issue.nodeId, issue.title]),
-		...plan.linearSubIssues.map((sub): [string, string] => [`${sub.nodeId}.${sub.step}`, sub.title]),
+		...plan.linearSubIssues.map((sub): [string, string] => [
+			`${sub.nodeId}.${sub.step}`,
+			sub.title,
+		]),
 	]);
 	const { repo } = plan.task;
 	for (const { system, rows } of trackerRows(refs)) {
-		const result = async (nodeKey: string, outcome: { externalId: string } | { error: string }): Promise<void> => {
-			await openSaga(dataplane, { planSessionId: plan.graphId, system, nodeKey, title: titles.get(nodeKey) ?? nodeKey, ...(repo === undefined ? {} : { repo }) });
-			await dataplane.report({ action: "ultrathink.tracker.result", graphId: plan.graphId, payload: { saga: sagaKey(plan.graphId, system, nodeKey), ...outcome } });
+		const result = async (
+			nodeKey: string,
+			outcome: { externalId: string } | { error: string },
+		): Promise<void> => {
+			await openSaga(dataplane, {
+				planSessionId: plan.graphId,
+				system,
+				nodeKey,
+				title: titles.get(nodeKey) ?? nodeKey,
+				...(repo === undefined ? {} : { repo }),
+			});
+			await dataplane.report({
+				action: "ultrathink.tracker.result",
+				graphId: plan.graphId,
+				payload: { saga: sagaKey(plan.graphId, system, nodeKey), ...outcome },
+			});
 		};
 		for (const [nodeKey, externalId] of rows) await result(nodeKey, { externalId });
 		if (!refs.errors.some((note) => note.toLowerCase().startsWith(system))) continue;
-		for (const { nodeId } of plan.linearIssues) if (!rows.has(nodeId)) await result(nodeId, { error });
+		for (const { nodeId } of plan.linearIssues)
+			if (!rows.has(nodeId)) await result(nodeId, { error });
 	}
 }
 
 const WAVE_TODO = /^Wave \d+: ([^(]+)/;
 
 /** The nodes a todo stands for: the sub-issues it names, else the node ids of a wave todo. */
-function nodesOfTodo(content: string, namedNodes: (content: string) => readonly string[]): readonly string[] {
+function nodesOfTodo(
+	content: string,
+	namedNodes: (content: string) => readonly string[],
+): readonly string[] {
 	const named = namedNodes(content);
 	if (named.length > 0) return named;
 	const wave = WAVE_TODO.exec(content)?.[1];
-	return wave === undefined ? [] : wave.split(",").map((id) => id.trim()).filter(Boolean);
+	return wave === undefined
+		? []
+		: wave
+				.split(",")
+				.map((id) => id.trim())
+				.filter(Boolean);
 }
 
 /**
@@ -396,7 +546,8 @@ export async function trackTodos(
 	const finished = new Set<string>(stored.held);
 	for (const item of todos) {
 		if (item.status === before.get(item.content) || item.status === "pending") continue;
-		for (const node of nodesOfTodo(item.content, namedNodes)) (item.status === "in_progress" ? started : finished).add(node);
+		for (const node of nodesOfTodo(item.content, namedNodes))
+			(item.status === "in_progress" ? started : finished).add(node);
 	}
 	const lines: string[] = [];
 	for (const node of started) lines.push(...(await startNode(context, graphId, node)));
@@ -406,9 +557,13 @@ export async function trackTodos(
 		if (reason !== undefined) {
 			held.add(node);
 			lines.push(`HOLD ${node}: not closed, ${reason}`);
-		} else if (stored.held?.includes(node)) lines.push(`${node}: closure check passed; it can be closed now`);
+		} else if (stored.held?.includes(node))
+			lines.push(`${node}: closure check passed; it can be closed now`);
 	}
-	writePlanState(context.stateDir, graphId, { todos: todos.map(({ content, status }) => ({ content, status })), held: [...held] });
+	writePlanState(context.stateDir, graphId, {
+		todos: todos.map(({ content, status }) => ({ content, status })),
+		held: [...held],
+	});
 	return { lines, held };
 }
 

@@ -39,7 +39,12 @@ export interface FactPayloads {
 	"ultrathink.contest.candidate": { contest: string; engine: string; planDigest: string };
 	"ultrathink.spec.ack": { specDigest: string };
 	"ultrathink.spec.report": { specDigest: string };
-	"ultrathink.repo.diff": { baseCommit: string; headCommit: string; paths: readonly string[]; renamedFrom: readonly string[] };
+	"ultrathink.repo.diff": {
+		baseCommit: string;
+		headCommit: string;
+		paths: readonly string[];
+		renamedFrom: readonly string[];
+	};
 	"ultrathink.drift.verdict": { drift: string; headCommit: string; interfacesChanged: boolean };
 	"ultrathink.tracker.result": { saga: string; externalId?: string; error?: string };
 	"ultrathink.tracker.lookup": { saga: string; found: boolean; externalId?: string };
@@ -112,7 +117,12 @@ export interface Dataplane {
 	/** Makes a feature's record; the same input replays it. */
 	create(feature: string, input: Record<string, unknown>): Promise<Answer<RecordAnswer>>;
 	/** Moves a feature's record. */
-	act(feature: string, key: string, action: string, input?: Record<string, unknown>): Promise<Answer<RecordAnswer>>;
+	act(
+		feature: string,
+		key: string,
+		action: string,
+		input?: Record<string, unknown>,
+	): Promise<Answer<RecordAnswer>>;
 	/** Registers a plan no tracker registered, so records can be made about it. */
 	registerGraph(graphId: string): Promise<boolean>;
 	/** CF-ULTRATHINK-05: the decision on a token ceiling request. */
@@ -122,7 +132,12 @@ export interface Dataplane {
 	/** CF-ULTRATHINK-02: may an executor dispatch this node. */
 	dispatch(planSessionId: string, nodeId: string): Promise<Answer<DispatchAnswer>>;
 	/** CF-ULTRATHINK-10: compare the plan's commit with the repository's head; creating it again replays. */
-	compare(planSessionId: string, baseCommit: string, headCommit: string, repo: string | undefined): Promise<boolean>;
+	compare(
+		planSessionId: string,
+		baseCommit: string,
+		headCommit: string,
+		repo: string | undefined,
+	): Promise<boolean>;
 	/** CF-ULTRATHINK-10: may this node run at `headCommit`. */
 	drift(planSessionId: string, nodeId: string, headCommit: string): Promise<Answer<DriftAnswer>>;
 	/** CF-ULTRATHINK-12: may this host dispatch with its fence. */
@@ -150,7 +165,11 @@ export function factDigest(value: unknown): string {
 
 /** The resolution digest an overlap split is accepted by: path owners in the record's (sorted) path order. */
 export function splitDigest(owners: Readonly<Record<string, string>>): string {
-	return factDigest(Object.keys(owners).sort().map((path) => [path, owners[path]])).slice(0, 32);
+	return factDigest(
+		Object.keys(owners)
+			.sort()
+			.map((path) => [path, owners[path]]),
+	).slice(0, 32);
 }
 
 /** The text of a JSON-RPC reply, from a JSON body or the `data:` lines of an event stream. */
@@ -172,9 +191,12 @@ function rpcReply(text: string): unknown {
 /** The text of a `tools/call` reply's first content block. */
 function toolText(reply: unknown): { text: string; isError: boolean } | undefined {
 	const result = isRecord(reply) && isRecord(reply.result) ? reply.result : undefined;
-	const content = result && Array.isArray(result.content) ? (result.content[0] as unknown) : undefined;
+	const content =
+		result && Array.isArray(result.content) ? (result.content[0] as unknown) : undefined;
 	const text = isRecord(content) && typeof content.text === "string" ? content.text : undefined;
-	return result === undefined || text === undefined ? undefined : { text, isError: result.isError === true };
+	return result === undefined || text === undefined
+		? undefined
+		: { text, isError: result.isError === true };
 }
 
 /** A data plane tool's outcome: its `field` when it succeeded, else why not. */
@@ -231,7 +253,12 @@ export function createDataplane(options: DataplaneOptions): Dataplane | undefine
 	};
 
 	const tool = (name: string, args: Record<string, unknown>): Promise<Response | undefined> =>
-		post("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+		post("/mcp", {
+			jsonrpc: "2.0",
+			id: 1,
+			method: "tools/call",
+			params: { name, arguments: args },
+		});
 
 	/** The JSON-RPC reply of one tool call, or why there is none. */
 	const rpc = async (name: string, args: Record<string, unknown>): Promise<Answer<unknown>> => {
@@ -249,13 +276,20 @@ export function createDataplane(options: DataplaneOptions): Dataplane | undefine
 		}
 	};
 
-	const answer = async <T>(name: string, args: Record<string, unknown>, field: "result" | "record"): Promise<Answer<T>> => {
+	const answer = async <T>(
+		name: string,
+		args: Record<string, unknown>,
+		field: "result" | "record",
+	): Promise<Answer<T>> => {
 		const reply = await rpc(name, args);
 		return reply.ok ? toolAnswer<T>(reply.result, field) : reply;
 	};
 
-	const query = <T>(feature: string, name: string, input: Record<string, unknown>): Promise<Answer<T>> =>
-		answer<T>("dataplane_query", { feature, query: name, input }, "result");
+	const query = <T>(
+		feature: string,
+		name: string,
+		input: Record<string, unknown>,
+	): Promise<Answer<T>> => answer<T>("dataplane_query", { feature, query: name, input }, "result");
 
 	const create = (feature: string, input: Record<string, unknown>): Promise<Answer<RecordAnswer>> =>
 		answer<RecordAnswer>("dataplane_act", { feature, action: "create", input }, "record");
@@ -266,7 +300,11 @@ export function createDataplane(options: DataplaneOptions): Dataplane | undefine
 		surface,
 		create,
 		act: (feature, key, action, input) =>
-			answer<RecordAnswer>("dataplane_act", { feature, key, action, ...(input === undefined ? {} : { input }) }, "record"),
+			answer<RecordAnswer>(
+				"dataplane_act",
+				{ feature, key, action, ...(input === undefined ? {} : { input }) },
+				"record",
+			),
 		async registerGraph(graphId) {
 			const reply = await rpc("graph_register", { graph_id: graphId, surface });
 			const content = reply.ok ? toolText(reply.result) : undefined;
@@ -290,13 +328,23 @@ export function createDataplane(options: DataplaneOptions): Dataplane | undefine
 			return response.ok;
 		},
 		async compare(planSessionId, baseCommit, headCommit, repo) {
-			const created = await create("CF-ULTRATHINK-10", { planSessionId, baseCommit, headCommit, ...(repo === undefined ? {} : { repo }) });
+			const created = await create("CF-ULTRATHINK-10", {
+				planSessionId,
+				baseCommit,
+				headCommit,
+				...(repo === undefined ? {} : { repo }),
+			});
 			return created.ok;
 		},
-		dispatch: (planSessionId, nodeId) => query("CF-ULTRATHINK-02", "dispatch", { planSessionId, nodeId }),
-		drift: (planSessionId, nodeId, headCommit) => query("CF-ULTRATHINK-10", "node", { planSessionId, nodeId, headCommit }),
-		fence: (planSessionId, host, fence) => query("CF-ULTRATHINK-12", "fence", { planSessionId, host, fence }),
-		constraintClosure: (planSessionId, nodeId) => query("CF-ULTRATHINK-14", "closure", { planSessionId, nodeId }),
-		evidenceClosure: (planSessionId, nodeId) => query("CF-ULTRATHINK-15", "closure", { planSessionId, nodeId }),
+		dispatch: (planSessionId, nodeId) =>
+			query("CF-ULTRATHINK-02", "dispatch", { planSessionId, nodeId }),
+		drift: (planSessionId, nodeId, headCommit) =>
+			query("CF-ULTRATHINK-10", "node", { planSessionId, nodeId, headCommit }),
+		fence: (planSessionId, host, fence) =>
+			query("CF-ULTRATHINK-12", "fence", { planSessionId, host, fence }),
+		constraintClosure: (planSessionId, nodeId) =>
+			query("CF-ULTRATHINK-14", "closure", { planSessionId, nodeId }),
+		evidenceClosure: (planSessionId, nodeId) =>
+			query("CF-ULTRATHINK-15", "closure", { planSessionId, nodeId }),
 	};
 }

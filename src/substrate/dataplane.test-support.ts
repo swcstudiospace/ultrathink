@@ -44,19 +44,36 @@ export function fakeSubstrate(answers: Record<string, unknown> = {}): FakeSubstr
 			events.push(body);
 			return new Response("{}", { status: 202 });
 		}
-		const params = body.params as { name: string; arguments: { feature: string; query?: string; action?: string; key?: string } };
+		const params = body.params as {
+			name: string;
+			arguments: { feature: string; query?: string; action?: string; key?: string };
+		};
 		const respondWith = (outcome: unknown): Response => {
-			const reply = { jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify(outcome) }] } };
-			return new Response(`event: message\ndata: ${JSON.stringify(reply)}\n\n`, { headers: { "content-type": "text/event-stream" } });
+			const reply = {
+				jsonrpc: "2.0",
+				id: 1,
+				result: { content: [{ type: "text", text: JSON.stringify(outcome) }] },
+			};
+			return new Response(`event: message\ndata: ${JSON.stringify(reply)}\n\n`, {
+				headers: { "content-type": "text/event-stream" },
+			});
 		};
 		if (params.name === "graph_register") return respondWith({});
 		const { feature, query, action, key } = params.arguments;
 		if (params.name === "dataplane_act") {
 			acts.push(params.arguments);
 			const name = `${feature} ${action}`;
-			const record = name in answers ? answers[name] : { key: key ?? `${feature}|${acts.length}`, state: feature === "CF-ULTRATHINK-09" ? "intended" : "moved" };
+			const record =
+				name in answers
+					? answers[name]
+					: {
+							key: key ?? `${feature}|${acts.length}`,
+							state: feature === "CF-ULTRATHINK-09" ? "intended" : "moved",
+						};
 			if (record === null) throw new Error("unreachable");
-			return respondWith(record === false ? { ok: false, code: "dataplane.forbidden" } : { ok: true, record });
+			return respondWith(
+				record === false ? { ok: false, code: "dataplane.forbidden" } : { ok: true, record },
+			);
 		}
 		const name = `${feature} ${query}`;
 		queries.push(name);
@@ -69,6 +86,7 @@ export function fakeSubstrate(answers: Record<string, unknown> = {}): FakeSubstr
 		events,
 		queries,
 		acts,
-		reported: (action) => events.filter((event) => isRecord(event.payload) && event.payload.action === action),
+		reported: (action) =>
+			events.filter((event) => isRecord(event.payload) && event.payload.action === action),
 	};
 }

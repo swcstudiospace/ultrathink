@@ -119,11 +119,15 @@ export function runStop(stdin: string, deps: StopDeps = {}): string | undefined 
 }
 
 /** Reports which spec revision the finished turn was built against; nothing while the data plane is off. */
-export async function reportStopSpec(stdin: string, deps: StopDeps & { fetch?: typeof fetch } = {}): Promise<void> {
+export async function reportStopSpec(
+	stdin: string,
+	deps: StopDeps & { fetch?: typeof fetch } = {},
+): Promise<void> {
 	const env = deps.env ?? process.env;
 	if (env.ULTRATHINK_DATAPLANE !== "1" || (deps.child ?? isChildInvocation())) return;
 	const input = parseEnvelope(stdin) as { session_id?: unknown; cwd?: unknown };
-	if (typeof input.session_id !== "string" || isSubagentEnvelope(input as Record<string, unknown>)) return;
+	if (typeof input.session_id !== "string" || isSubagentEnvelope(input as Record<string, unknown>))
+		return;
 	const stateDir = deps.stateDir ?? defaultStateDir(deps.env);
 	const graphId = readSession(stateDir, input.session_id)?.plan?.graphId;
 	if (graphId === undefined) return;

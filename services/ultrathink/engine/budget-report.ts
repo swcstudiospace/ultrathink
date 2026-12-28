@@ -17,7 +17,11 @@ export async function reportDailyBudget(input: {
 	fetch?: typeof fetch;
 }): Promise<boolean> {
 	if (input.dailyTokenCeiling <= 0) return false;
-	const dataplane = createDataplane({ env: input.env, host: input.host, ...(input.fetch ? { fetch: input.fetch } : {}) });
+	const dataplane = createDataplane({
+		env: input.env,
+		host: input.host,
+		...(input.fetch ? { fetch: input.fetch } : {}),
+	});
 	if (!dataplane) return false;
 	const spent = input.ledger.spentForDay(new Date(input.now).toISOString().slice(0, 10));
 	return dataplane.report({
