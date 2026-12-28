@@ -18,7 +18,7 @@ import { defaultRun } from "./run.ts";
 import type { Run } from "./types.ts";
 
 /** Marker line opening the bundle comment, so the return is findable on the PR. */
-export const FINDINGS_RETURN_MARKER = "muse:findings-returned:v1";
+const FINDINGS_RETURN_MARKER = "muse:findings-returned:v1";
 
 /**
  * Sanitises a git author name for the bundle's addressee line: the same

@@ -63,6 +63,7 @@ import {
 	type DispositionComment,
 	type Finding,
 	type FindingLedger,
+	type FindingsReturnRecord,
 	type IgnoredMarker,
 	type RawFinding,
 	type ReAdjudicationSnapshot,
@@ -3599,13 +3600,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					`${MUSE_BOT_SLUG}[bot]`,
 				],
 			});
-			ledger.findingsReturn = {
+			const returnRecord: FindingsReturnRecord = {
 				round: ledger.lastRound,
 				headSha: returnHead,
 				findingIds: open.map((finding) => finding.id),
 				addressedTo: addressee.addressedTo,
 				addressedVia: addressee.addressedVia,
 			};
+			ledger.findingsReturn = returnRecord;
 			const bundle = buildFindingsReturnBundle({
 				repo: input.repo,
 				prNumber: input.prNumber,
