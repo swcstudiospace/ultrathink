@@ -37,6 +37,19 @@ describe("resolveReviewTiers (OD-1 Option A)", () => {
 		expect(tiers[1]?.modelEnv[TIER1_CLAUDE_MODEL_ENV]).toBe("claude-opus-9-9");
 		expect(tiers[2]?.modelEnv[TIER2_OPENROUTER_MODEL_ENV]).toBe("other/model:free");
 	});
+
+	test("tier 2's pin names the variable the live review consumes (F-1)", () => {
+		expect(TIER2_OPENROUTER_MODEL_ENV).toBe("ULTRATHINK_OPENROUTER_MODEL");
+	});
+
+	test("a set-but-empty override falls back to the ruled default (F-2)", () => {
+		const tiers = resolveReviewTiers({
+			ULTRATHINK_REVIEW_TIER1_CLAUDE_MODEL: "",
+			ULTRATHINK_REVIEW_TIER2_OPENROUTER_MODEL: "   ",
+		});
+		expect(tiers[1]?.modelEnv[TIER1_CLAUDE_MODEL_ENV]).toBe(TIER1_DEFAULT_MODEL);
+		expect(tiers[2]?.modelEnv[TIER2_OPENROUTER_MODEL_ENV]).toBe(TIER2_DEFAULT_MODEL);
+	});
 });
 
 describe("evaluateEscalation (UPLIFT Q3)", () => {
@@ -68,6 +81,15 @@ describe("evaluateEscalation (UPLIFT Q3)", () => {
 		const d = evaluateEscalation({ unresolvedRounds: 5, currentTier: 2, tierCount: 3 });
 		expect(d.action).toBe("hold");
 		if (d.action === "hold") expect(d.reason).toContain("ladder exhausted");
+	});
+
+	test("an empty repeated-finding key is no detection (F-3)", () => {
+		expect(
+			evaluateEscalation({ ...base, unresolvedRounds: 1, repeatedFindingKey: "" }).action,
+		).toBe("none");
+		expect(
+			evaluateEscalation({ ...base, unresolvedRounds: 1, repeatedFindingKey: "   " }).action,
+		).toBe("none");
 	});
 
 	test("tier 1 escalates to tier 2", () => {

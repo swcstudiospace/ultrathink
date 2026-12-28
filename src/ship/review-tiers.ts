@@ -39,12 +39,29 @@ export const TIER1_CLAUDE_MODEL_ENV = "ULTRATHINK_CLAUDE_REVIEW_MODEL";
 export const TIER1_MODEL_OVERRIDE_ENV = "ULTRATHINK_REVIEW_TIER1_CLAUDE_MODEL";
 /** Tier 1's ruled default: a Sonnet-class model (OD-1 Option A). */
 export const TIER1_DEFAULT_MODEL = "claude-sonnet-5-5";
-/** Tier 2's model env: the variable the OpenRouter leg's model resolves from. */
-export const TIER2_OPENROUTER_MODEL_ENV = "ULTRATHINK_REVIEW_MODEL";
+/**
+ * Tier 2's model env: the variable the OpenRouter leg's model resolves
+ * from in the live review - the one the muse-review workflow passes
+ * (`.github/workflows/muse-review.yml`). (F-1: this previously named
+ * ULTRATHINK_REVIEW_MODEL, which only the hierarchy module's own
+ * resolver reads; a pin written to it would never reach the leg that
+ * actually reviews.)
+ */
+export const TIER2_OPENROUTER_MODEL_ENV = "ULTRATHINK_OPENROUTER_MODEL";
 /** Operator override for tier 2's model pin. */
 export const TIER2_MODEL_OVERRIDE_ENV = "ULTRATHINK_REVIEW_TIER2_OPENROUTER_MODEL";
 /** Tier 2's ruled default: a stronger `:free` model than the muse ember (OD-1 Option A). */
 export const TIER2_DEFAULT_MODEL = "z-ai/glm-5.3:free";
+
+/**
+ * An env pin: a set-but-empty (or whitespace-only) variable is the
+ * usual shape of an unset workflow variable, so it falls back to the
+ * ruled default instead of pinning an empty model (F-2).
+ */
+function envPin(env: Record<string, string | undefined>, name: string, fallback: string): string {
+	const raw = env[name]?.trim();
+	return raw ? raw : fallback;
+}
 
 /** The ruled ladder (OD-1 Option A), models resolved from env overrides. */
 export function resolveReviewTiers(
@@ -61,7 +78,7 @@ export function resolveReviewTiers(
 			tier: 1,
 			leg: "claude",
 			modelEnv: {
-				[TIER1_CLAUDE_MODEL_ENV]: env[TIER1_MODEL_OVERRIDE_ENV] ?? TIER1_DEFAULT_MODEL,
+				[TIER1_CLAUDE_MODEL_ENV]: envPin(env, TIER1_MODEL_OVERRIDE_ENV, TIER1_DEFAULT_MODEL),
 			},
 			description: "claude leg, Sonnet-class model",
 		},
@@ -69,7 +86,7 @@ export function resolveReviewTiers(
 			tier: 2,
 			leg: "openrouter",
 			modelEnv: {
-				[TIER2_OPENROUTER_MODEL_ENV]: env[TIER2_MODEL_OVERRIDE_ENV] ?? TIER2_DEFAULT_MODEL,
+				[TIER2_OPENROUTER_MODEL_ENV]: envPin(env, TIER2_MODEL_OVERRIDE_ENV, TIER2_DEFAULT_MODEL),
 			},
 			description: "openrouter leg, stronger :free model",
 		},
@@ -102,9 +119,14 @@ export function evaluateEscalation(input: {
 	/** Total rungs on the ladder. */
 	tierCount: number;
 }): EscalationDecision {
+	// An empty or whitespace-only key carries no identity: it is the
+	// absence of a detection, not a repeated finding (F-3).
+	const repeatedKey =
+		input.repeatedFindingKey !== undefined && input.repeatedFindingKey.trim() !== ""
+			? input.repeatedFindingKey
+			: undefined;
 	const triggered =
-		input.unresolvedRounds >= ESCALATION_UNRESOLVED_ROUNDS ||
-		input.repeatedFindingKey !== undefined;
+		input.unresolvedRounds >= ESCALATION_UNRESOLVED_ROUNDS || repeatedKey !== undefined;
 	if (!triggered) {
 		return {
 			action: "none",
@@ -112,8 +134,8 @@ export function evaluateEscalation(input: {
 		};
 	}
 	const trigger =
-		input.repeatedFindingKey !== undefined
-			? `repeated identical finding ${input.repeatedFindingKey}`
+		repeatedKey !== undefined
+			? `repeated identical finding ${repeatedKey}`
 			: `${input.unresolvedRounds} unresolved rounds below the gate score`;
 	if (input.currentTier + 1 < input.tierCount) {
 		return {
