@@ -353,8 +353,89 @@ jobs:
               "$guard/empty" "$omp" > "$guard/omp"
           fi
           cp "$GITHUB_WORKSPACE/.git/config" "$guard/gitconfig"
-          printf '#!/usr/bin/env bash\nif ! cmp -s %q %q; then echo "git: the config of the pull request tree changed during the review" >&2; exit 1; fi\nexec %q "$@"\n' \
-            "$guard/gitconfig" "$GITHUB_WORKSPACE/.git/config" "$(command -v git)" > "$guard/git"
+          # The git shim refuses any change to the reviewed tree's
+          # .git/config while the review runs. The changes the pinned
+          # driver itself makes to that file are exactly the ones its own
+          # git-surface digest normalises away (trex/loop/loop.ts): its
+          # TREX layer anchors itself with [ultrathink
+          # "trex-quarantine-<hash>"] and [ultrathink
+          # "trex-quarantine-genesis-<hash>"] sections whose only keys
+          # are at/mac/genesis (trexEnsurePersistentLayerFor; F-67/F-72),
+          # it unsets the checkout's http extraheader before pushing as
+          # the Bot (F-57), and its section cleanup can leave a blank
+          # line behind. The comparison therefore strips, from both
+          # copies, those anchor sections' verified key lines (any other
+          # line - a section header included, however indented - ends the
+          # exemption and is compared), extraheader lines and blank
+          # lines. Two further guards keep the exemptions narrow: the
+          # current extraheader lines must be the snapshot's own or none
+          # at all, so only the driver's removal is tolerated, never an
+          # addition or a value change; and the anchor sections are
+          # pinned in the guard dir as an append-only record: the
+          # recorded anchors may only be matched exactly or grown by
+          # whole appended anchor sections (the driver's incremental
+          # mint), so a rewrite or partial edit refuses the call - only
+          # their wholesale disappearance, the driver's own cleanup
+          # shape, clears the pin (the anchors' MAC and the corroborating
+          # journal/keyring anchors stay the driver's to verify). Every
+          # other added, changed or removed config line still refuses.
+          cat > "$guard/git" <<SHIM
+          #!/usr/bin/env bash
+          strip_driver_surface() {
+            awk '
+              /^\[ultrathink "trex-quarantine-[^"]*"\][[:space:]]*$/ { inanchor = 1; next }
+              inanchor && /^\t(at|mac|genesis) = / { next }
+              { inanchor = 0 }
+              /^[[:space:]]*(http\.)?extraheader[[:space:]]*=/ { next }
+              /^[[:space:]]*$/ { next }
+              { print }
+            ' "\$1"
+          }
+          anchor_sections() {
+            awk '
+              /^\[ultrathink "trex-quarantine-[^"]*"\][[:space:]]*$/ { inanchor = 1; print; next }
+              inanchor && /^\t(at|mac|genesis) = / { print; next }
+              { inanchor = 0 }
+            ' "\$1"
+          }
+          extraheaders() {
+            grep -E '^[[:space:]]*(http\.)?extraheader[[:space:]]*=' "\$1" || true
+          }
+          snap_extra="\$(extraheaders "$guard/gitconfig")"
+          cur_extra="\$(extraheaders "$GITHUB_WORKSPACE/.git/config")"
+          if [ -n "\$cur_extra" ] && [ "\$cur_extra" != "\$snap_extra" ]; then
+            echo "git: the config of the pull request tree changed during the review" >&2
+            exit 1
+          fi
+          cur_anchors="\$(anchor_sections "$GITHUB_WORKSPACE/.git/config")"
+          recorded=""
+          if [ -f "$guard/anchors" ]; then
+            recorded="\$(cat "$guard/anchors")"
+          fi
+          # Append-only pin (F-5): the recorded anchors may only be
+          # matched exactly or grown by whole appended anchor sections -
+          # the driver's mint writes the quarantine and genesis sections
+          # as two separate direct-fs appends, and a git call may land
+          # between them. Any other non-empty state (a rewritten value,
+          # a partial removal, a reordered set) refuses the call; the
+          # empty state is the driver's cleanup and clears the pin.
+          case "\$cur_anchors" in
+            "\$recorded"*) : ;;
+            "") : ;;
+            *)
+              echo "git: the config of the pull request tree changed during the review" >&2
+              exit 1
+              ;;
+          esac
+          if [ "\$cur_anchors" != "\$recorded" ]; then
+            printf '%s' "\$cur_anchors" > "$guard/anchors"
+          fi
+          if ! cmp -s <(strip_driver_surface "$guard/gitconfig") <(strip_driver_surface "$GITHUB_WORKSPACE/.git/config"); then
+            echo "git: the config of the pull request tree changed during the review" >&2
+            exit 1
+          fi
+          exec "$(command -v git)" "\$@"
+          SHIM
           chmod +x "$guard"/{qwen,git}
           if [ -e "$guard/omp" ]; then chmod +x "$guard/omp"; fi
           export PATH="$guard:$PATH"
