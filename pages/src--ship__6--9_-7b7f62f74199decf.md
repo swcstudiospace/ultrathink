@@ -50,6 +50,7 @@ This module in `src/ship/muse-ci.ts` drives one pull-request review run: reviewi
 - `services/review-app/actions-fix.ts`
 - `services/review-app/escalation.ts`
 - `services/review-app/fix-pipeline.ts`
+- `services/review-app/review-nodes.ts`
 - `src/claude/hook.ts`
 - `src/claude/origin-seal.ts`
 - `src/claude/output.ts`
@@ -64,7 +65,6 @@ This module in `src/ship/muse-ci.ts` drives one pull-request review run: reviewi
 - `src/kb/cli.ts`
 - `src/kb/lifecycle.ts`
 - `src/review/muse-ember.ts`
-- `src/review/omp-openrouter.ts`
 
 ## Files
 
