@@ -120,6 +120,36 @@ CREATE TABLE IF NOT EXISTS kb_pack_emissions (
 	created_at INTEGER NOT NULL,
 	updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS review_nodes (
+	key TEXT PRIMARY KEY,
+	repo TEXT NOT NULL,
+	pr_number INTEGER NOT NULL,
+	head_sha TEXT NOT NULL,
+	phase TEXT NOT NULL,
+	tier INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS review_node_transitions (
+	node_key TEXT NOT NULL REFERENCES review_nodes(key),
+	seq INTEGER NOT NULL,
+	at TEXT NOT NULL,
+	actor TEXT NOT NULL,
+	event TEXT NOT NULL,
+	from_phase TEXT,
+	to_phase TEXT,
+	note TEXT,
+	evidence TEXT,
+	PRIMARY KEY (node_key, seq)
+);
+CREATE TABLE IF NOT EXISTS review_node_scans (
+	delivery_id TEXT PRIMARY KEY,
+	scanned_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS review_node_state (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
 `;
 
 /**
@@ -244,6 +274,41 @@ export interface StoredDelivery {
 
 /** One KB-pack emission in its dedupe ledger; the same shape as a work-order emission. */
 export type KbPackEmission = WorkOrderEmission;
+
+/** One recorded transition of a review continuum node (ULTRATHINK-51), as stored. */
+interface ReviewNodeTransitionRecord {
+	at: string;
+	actor: string;
+	event: string;
+	from?: string;
+	to?: string;
+	note?: string;
+	evidence?: string;
+}
+
+/**
+ * One review continuum node snapshot (ULTRATHINK-51): the shape the driver
+ * serialises (src/ship/review-node.ts) and the host stores - identity, the
+ * folded phase, the current tier and the full append-only transition log.
+ */
+interface ReviewNodeSnapshot {
+	key: string;
+	repo: string;
+	pr: number;
+	headSha: string;
+	phase: string;
+	tier: number;
+	transitions: ReviewNodeTransitionRecord[];
+}
+
+/**
+ * The outcome of recording one review-node snapshot (ULTRATHINK-51):
+ * `recorded` - the snapshot wrote (a new node, or new transitions appended);
+ * `unchanged` - the snapshot is exactly what is stored, a verified no-op;
+ * `rejected` - the snapshot diverges from the stored history (shorter, or
+ * different at any stored position) and nothing was written.
+ */
+type ReviewNodeRecordOutcome = "recorded" | "unchanged" | "rejected";
 
 /** One work-order emission in the dedupe ledger: `pending` while in flight, then its transport. */
 /**
@@ -425,6 +490,32 @@ export interface ReviewStore {
 		input: { transport: string; orderRef?: string; detail?: string; now: number },
 	): void;
 	getKbPackEmission(dedupeKey: string): KbPackEmission | null;
+	/**
+	 * Records one review-node snapshot (ULTRATHINK-51): the stored history
+	 * is append-only, so a snapshot is accepted only as an exact extension
+	 * of it - the node row's phase/tier move only when new transitions
+	 * append, and a shorter or divergent snapshot is rejected whole.
+	 * Idempotent - re-recording the same snapshot changes nothing.
+	 */
+	recordReviewNode(node: ReviewNodeSnapshot, now: number): ReviewNodeRecordOutcome;
+	/** Reconstructs one stored review node by key, or null. */
+	getReviewNode(key: string): ReviewNodeSnapshot | null;
+	/** Every stored review node for one PR, in creation order. */
+	listReviewNodes(repo: string, prNumber: number): ReviewNodeSnapshot[];
+	/**
+	 * Deliveries the review-node service has not scanned yet, oldest first
+	 * (its own watermark). Only deliveries received after `receivedAfter`
+	 * (the enablement baseline instant) are eligible: one received at or
+	 * before it is pre-enablement history, however late it was inserted.
+	 */
+	listNodeUnscannedDeliveries(limit: number, receivedAfter: number): StoredDelivery[];
+	/** Marks one delivery scanned by the review-node service, whether or not it carried a node. */
+	recordNodeScan(deliveryId: string, now: number): void;
+	/** The review-node enablement baseline, mirroring baselineKbPackScans. */
+	baselineNodeScans(now: number): number;
+	/** One review-node service state value (the enablement baseline flag), or null. */
+	getNodeState(key: string): string | null;
+	setNodeState(key: string, value: string): void;
 	getJob(id: string): ReviewJob | null;
 	listJobsForPr(repoId: number, prNumber: number): ReviewJob[];
 	/** Enqueues a job without a delivery (reconciler). Same supersede/existing-head rules as deliveries. */
@@ -607,6 +698,85 @@ function createStore(db: Database): ReviewStore {
 		`INSERT OR IGNORE INTO kb_pack_scans (delivery_id, scanned_at)
 		 SELECT delivery_id, ? FROM deliveries WHERE received_at < ?`,
 	);
+	const upsertReviewNode = db.query(
+		`INSERT INTO review_nodes (key, repo, pr_number, head_sha, phase, tier, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET phase = excluded.phase, tier = excluded.tier, updated_at = excluded.updated_at`,
+	);
+	const insertReviewNodeTransition = db.query(
+		`INSERT OR IGNORE INTO review_node_transitions
+		 (node_key, seq, at, actor, event, from_phase, to_phase, note, evidence)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	);
+	const selectReviewNode = db.query<
+		{ key: string; repo: string; pr_number: number; head_sha: string; phase: string; tier: number },
+		[string]
+	>("SELECT key, repo, pr_number, head_sha, phase, tier FROM review_nodes WHERE key = ?");
+	const selectReviewNodesForPr = db.query<
+		{ key: string; repo: string; pr_number: number; head_sha: string; phase: string; tier: number },
+		[string, number]
+	>(
+		"SELECT key, repo, pr_number, head_sha, phase, tier FROM review_nodes WHERE repo = ? AND pr_number = ? ORDER BY created_at ASC, key ASC",
+	);
+	const selectReviewNodeTransitions = db.query<
+		{
+			at: string;
+			actor: string;
+			event: string;
+			from_phase: string | null;
+			to_phase: string | null;
+			note: string | null;
+			evidence: string | null;
+		},
+		[string]
+	>(
+		"SELECT at, actor, event, from_phase, to_phase, note, evidence FROM review_node_transitions WHERE node_key = ? ORDER BY seq ASC",
+	);
+	const selectNodeUnscannedDeliveries = db.query<StoredDeliveryRow, [number, number]>(
+		`SELECT d.delivery_id, d.event, d.action, d.payload, d.received_at
+		 FROM deliveries d
+		 LEFT JOIN review_node_scans s ON s.delivery_id = d.delivery_id
+		 WHERE s.delivery_id IS NULL AND d.received_at > ?
+		 ORDER BY d.received_at ASC
+		 LIMIT ?`,
+	);
+	const insertNodeScan = db.query(
+		"INSERT OR IGNORE INTO review_node_scans (delivery_id, scanned_at) VALUES (?, ?)",
+	);
+	// The baseline covers everything stored when it runs - insertion is the
+	// dividing line, so a skewed or backfilled received_at can neither slip
+	// a pre-enablement delivery past it nor hide a stored one from it.
+	const baselineNodeScanRows = db.query(
+		`INSERT OR IGNORE INTO review_node_scans (delivery_id, scanned_at)
+		 SELECT delivery_id, ? FROM deliveries`,
+	);
+	const selectNodeState = db.query<{ value: string }, [string]>(
+		"SELECT value FROM review_node_state WHERE key = ?",
+	);
+	const upsertNodeState = db.query(
+		"INSERT INTO review_node_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+	);
+	const readReviewNode = (key: string): ReviewNodeSnapshot | null => {
+		const row = selectReviewNode.get(key);
+		if (!row) return null;
+		return {
+			key: row.key,
+			repo: row.repo,
+			pr: row.pr_number,
+			headSha: row.head_sha,
+			phase: row.phase,
+			tier: row.tier,
+			transitions: selectReviewNodeTransitions.all(key).map((t) => ({
+				at: t.at,
+				actor: t.actor,
+				event: t.event,
+				...(t.from_phase ? { from: t.from_phase } : {}),
+				...(t.to_phase ? { to: t.to_phase } : {}),
+				...(t.note ? { note: t.note } : {}),
+				...(t.evidence ? { evidence: t.evidence } : {}),
+			})),
+		};
+	};
 	const selectKbPackState = db.query<{ value: string }, [string]>(
 		"SELECT value FROM kb_pack_state WHERE key = ?",
 	);
@@ -1021,6 +1191,98 @@ function createStore(db: Database): ReviewStore {
 		},
 		baselineKbPackScans(now) {
 			return baselineKbScans.run(now, now).changes;
+		},
+		recordReviewNode(node, now) {
+			let outcome: ReviewNodeRecordOutcome = "recorded";
+			db.transaction(() => {
+				const stored = readReviewNode(node.key);
+				if (stored) {
+					// Append-only: the incoming snapshot must extend the
+					// stored history exactly. A shorter snapshot would
+					// regress the phase; a divergent one would pair new
+					// phase/tier values with transitions that never led
+					// there. Both are rejected whole - nothing is written.
+					if (node.transitions.length < stored.transitions.length) {
+						outcome = "rejected";
+						return;
+					}
+					for (let seq = 0; seq < stored.transitions.length; seq += 1) {
+						const have = stored.transitions[seq]!;
+						const incoming = node.transitions[seq]!;
+						if (
+							have.at !== incoming.at ||
+							have.actor !== incoming.actor ||
+							have.event !== incoming.event ||
+							(have.from ?? null) !== (incoming.from ?? null) ||
+							(have.to ?? null) !== (incoming.to ?? null) ||
+							(have.note ?? null) !== (incoming.note ?? null) ||
+							(have.evidence ?? null) !== (incoming.evidence ?? null)
+						) {
+							outcome = "rejected";
+							return;
+						}
+					}
+					if (node.transitions.length === stored.transitions.length) {
+						outcome = "unchanged";
+						return;
+					}
+				}
+				upsertReviewNode.run(
+					node.key,
+					node.repo,
+					node.pr,
+					node.headSha,
+					node.phase,
+					node.tier,
+					now,
+					now,
+				);
+				node.transitions.forEach((t, seq) => {
+					if (stored && seq < stored.transitions.length) return;
+					insertReviewNodeTransition.run(
+						node.key,
+						seq,
+						t.at,
+						t.actor,
+						t.event,
+						t.from ?? null,
+						t.to ?? null,
+						t.note ?? null,
+						t.evidence ?? null,
+					);
+				});
+			})();
+			return outcome;
+		},
+		getReviewNode(key) {
+			return readReviewNode(key);
+		},
+		listReviewNodes(repo, prNumber) {
+			return selectReviewNodesForPr
+				.all(repo, prNumber)
+				.map((row) => readReviewNode(row.key))
+				.filter((node) => node !== null);
+		},
+		listNodeUnscannedDeliveries(limit, receivedAfter) {
+			return selectNodeUnscannedDeliveries.all(receivedAfter, limit).map((row) => ({
+				deliveryId: row.delivery_id,
+				event: row.event,
+				action: row.action,
+				payload: row.payload,
+				receivedAt: row.received_at,
+			}));
+		},
+		recordNodeScan(deliveryId, now) {
+			insertNodeScan.run(deliveryId, now);
+		},
+		baselineNodeScans(now) {
+			return baselineNodeScanRows.run(now).changes;
+		},
+		getNodeState(key) {
+			return selectNodeState.get(key)?.value ?? null;
+		},
+		setNodeState(key, value) {
+			upsertNodeState.run(key, value);
 		},
 		claimKbPackEmission(input) {
 			const inserted = insertKbEmission.run(
