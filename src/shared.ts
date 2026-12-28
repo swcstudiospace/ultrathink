@@ -134,6 +134,9 @@ export type TimerSeam = {
 };
 
 /** The platform timers. Repeating timers are unref'd, so they never keep the process alive. */
+/** The message of the error a cancelled planning call rejects with. */
+export const PLANNING_CANCELLED_MESSAGE = "Ultrathink planning was cancelled";
+
 export const platformTimers: TimerSeam = {
 	setTimeout: (fn, ms) => setTimeout(fn, ms),
 	clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),

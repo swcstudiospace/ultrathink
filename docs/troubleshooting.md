@@ -168,7 +168,7 @@ A full plan makes several model calls (uplift, graph, one fill per node, clarifi
 
 | Host | Bound | What happens at the bound |
 |---|---|---|
-| Claude Code | Hook timeout 86 400 s (`hooks/hooks.json`, 24 h). `claude.budgetMs` and `claude.callTimeoutMs` are unlimited by default. | Not reached in practice. A provider call that hangs holds the prompt until you cancel it; set `claude.callTimeoutMs` to bound each call. |
+| Claude Code | Hook timeout 86 400 s (`hooks/hooks.json`, 24 h). `claude.budgetMs` is unlimited by default; `claude.callTimeoutMs` ends each call after 300 s. | Not reached in practice. |
 | Grok Build | 600 s `UserPromptSubmit` timeout in `${GROK_HOME:-~/.grok}/hooks/ultrathink.json` | Grok stops the hook and the prompt goes through unplanned; a plan still running at 600 s is lost. Set `claude.budgetMs` below 600000 (for example `540000`) to receive the plan built so far instead. |
 | Muse Code | 600 s (`timeoutMs: 600000` in `.muse-plugin/plugin.json`) | Same, and the same `claude.budgetMs` setting applies. |
 | Hermes Agent | Hermes' `plugins.hook_callback_timeout` minus 15 s, when that cap is positive and leaves at least 90 s (30 s by default; set the Hermes cap to 600). No positive host cap means the bridge waits until the engine exits | The planner kills Bun's process group at that deadline and no context is added. See [Hermes: the plan never arrives](#hermes-the-plan-never-arrives). |
@@ -179,7 +179,7 @@ To make plans faster, lower `think.maxNodes`, raise `claude.concurrency`, set `c
 
 ## Under load
 
-Everything below describes a machine or a provider account that is busy: many agent sessions, builds and test runs at once, or a rate-limited provider. ultrathink is built to keep delivering real plans in that state, and to say so when it cannot. It adds no deadline beyond `claude.callTimeoutMs` (120 s per call) and `claude.budgetMs` (30 minutes per run). Beyond those two timers, a slow plan is a slow plan, and only the host's own hook timeout (see the table above) or a cancellation ends one.
+Everything below describes a machine or a provider account that is busy: many agent sessions, builds and test runs at once, or a rate-limited provider. ultrathink is built to keep delivering real plans in that state, and to say so when it cannot. It adds no deadline beyond `claude.callTimeoutMs` (300 s per call by default) and `claude.budgetMs` (none by default). Beyond those two timers, a slow plan is a slow plan, and only the host's own hook timeout (see the table above) or a cancellation ends one.
 
 | Symptom | Cause | Fix |
 |---|---|---|

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Planning: `claude.budgetMs` now defaults to `0` (no deadline). The 15-minute default cut high-effort native plans off and left fallback nodes. A positive budget that runs out is now named in the record instead of "Ultrathink planning was cancelled".
 - Failover: a probe rejected for its request (such as HTTP 400) no longer keeps every later call on that candidate, so a recovered primary is tried again.
 - Flow evaluation: a timeout, network error or server error is no longer repeated as a repair, so it stays within `decisions.timeoutMs` and one retry.
 - Server planning: a call still waiting for a plan slot is charged nothing when the plan ends, and is not sent if the circuit breaker has opened meanwhile.
