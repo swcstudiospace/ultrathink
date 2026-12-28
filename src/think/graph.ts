@@ -41,18 +41,30 @@ export function extractTag(xml: string, tag: string): string {
 }
 
 export function extractJsonObject(text: string): unknown {
-	const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-	const raw = (fenced?.[1] ?? text).trim();
+	// The whole reply first: a ``` inside a JSON string value is content, not a fence.
+	const whole = parseJsonSpan(text);
+	if (whole !== null) return whole;
+	// The shortest fence, then the one running to the last ``` for a fenced graph whose strings contain ```.
+	for (const fence of [/```(?:json)?\s*([\s\S]*?)```/i, /```(?:json)?\s*([\s\S]*)```/i]) {
+		const fenced = text.match(fence)?.[1];
+		const parsed = fenced === undefined ? null : parseJsonSpan(fenced);
+		if (parsed !== null) return parsed;
+	}
+	return null;
+}
+
+/** The text as JSON, else its outermost brace slice; null when neither parses. */
+function parseJsonSpan(text: string): unknown {
 	try {
-		return JSON.parse(raw);
+		return JSON.parse(text.trim());
 	} catch {
 		// reason: fall through
 	}
-	const start = raw.indexOf("{");
-	const end = raw.lastIndexOf("}");
+	const start = text.indexOf("{");
+	const end = text.lastIndexOf("}");
 	if (start >= 0 && end > start) {
 		try {
-			return JSON.parse(raw.slice(start, end + 1));
+			return JSON.parse(text.slice(start, end + 1));
 		} catch {
 			return null;
 		}
@@ -126,8 +138,9 @@ export function normalizeGraph(
 			question: asString(rec.question) || asString(rec.prompt) || `Reason about ${id}`,
 			dependsOn: parseDependsOn(rec.depends_on ?? rec.dependsOn),
 		});
-		if (nodes.length >= maxNodes) break;
 	}
+	// Truncate from the middle: the reply's last node is its synthesis and must not be traded for another relabelled.
+	if (nodes.length > maxNodes) nodes.splice(maxNodes - 1, nodes.length - maxNodes);
 
 	if (nodes.length < minNodes) {
 		return {
@@ -495,6 +508,21 @@ function selectionBlock(xml: string): string {
 	if (last === undefined) return "";
 	const selected = last.match(/<selected(?:\s[^>]*)?>([\s\S]*?)<\/selected>/i)?.[1];
 	return selected !== undefined && selected.trim() !== "" ? last : "";
+}
+
+/**
+ * Whether sticky `re` matches the sentence with its spaces removed, starting where a token starts: spelled-out steering
+ * ("s e l e c t 2", "sel ect two") is caught, "because two" (a mid-word "use two") is not.
+ */
+export function matchesSqueezed(normalised: string, re: RegExp): boolean {
+	const squeezed = normalised.replace(/\s+/g, "");
+	let start = 0;
+	for (const token of normalised.split(/\s+/)) {
+		re.lastIndex = start;
+		if (re.test(squeezed)) return true;
+		start += token.length;
+	}
+	return false;
 }
 
 /**
@@ -1337,13 +1365,10 @@ export function sanitizeInstalledText(text: string): string {
 			)
 		)
 			return false;
-		const squeezed = normalised.replace(/\s+/g, "");
 		if (
-			/(?:select|choose|pick|prefer|elect|favour|favor|endorse|recommend|champion)(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d)/.test(
-				squeezed,
-			) ||
-			/(?:candidate|branch|option|choice|entry|entrant|contestant)(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d)/.test(
-				squeezed,
+			matchesSqueezed(
+				normalised,
+				/(?:select|choose|pick|prefer|elect|favour|favor|endorse|recommend|champion|candidate|branch|option|choice|entry|entrant|contestant)(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d)/y,
 			)
 		)
 			return false;
@@ -1889,7 +1914,10 @@ export function parseSelectionReply(
 	// F-25: strict reply shape -- the whole reply must be one <selection> block
 	// holding only <selected> and a non-empty <reason>. Loose tag extraction
 	// let parroted prose around a stray index validate as a verdict.
+	// One code fence wrapping the whole reply is transport framing, not prose.
 	const match = xml
+		.trim()
+		.replace(/^```(?:xml)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i, "$1")
 		.trim()
 		.match(
 			/^<selection>\s*<selected>(\d+)<\/selected>\s*<reason>([\s\S]*?)<\/reason>\s*<\/selection>$/,

@@ -12,6 +12,7 @@
  * Desk addition: every Linear create carries `project` (default "Kanban"); the plugin has no project setting.
  */
 import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import {
 	CLI_LOCK,
 	degradedNodeIds,
@@ -19,6 +20,7 @@ import {
 	type SessionRecord,
 } from "../claude/state.ts";
 import { type LockOptions, withFileLock, writeFileAtomic } from "../claude/atomic.ts";
+import { resealVerified, stemOfPath } from "../claude/origin-seal.ts";
 import { createTracking, type ToolCaller } from "../track/create.ts";
 import { formatTrackingTodos, injectTrackingXml } from "../track/render.ts";
 import { mirrorLast } from "./grokbot-hitl.ts";
@@ -310,12 +312,13 @@ export function recordRefs(
 				Object.values(tracking.notion.nodes).filter(isHttpUrl).length +
 				(isHttpUrl(tracking.notion.taskUrl) ? 1 : 0);
 			tracking.status = linearDone && notionDone ? "complete" : any > 0 ? "partial" : "failed";
-			record.tracking = tracking;
 			const xml = injectTrackingXml(record.result.xml, plan, tracking);
-			record.result = { ...record.result, xml };
-			writeFileAtomic(statePath, `${JSON.stringify(record, null, 2)}\n`);
+			const next = { ...record, tracking, result: { ...record.result, xml } };
+			const stateDir = dirname(dirname(statePath));
+			const saved = resealVerified(record, next, stemOfPath(statePath), stateDir);
+			writeFileAtomic(statePath, `${JSON.stringify(saved, null, 2)}\n`);
 			writeFileAtomic(statePath.replace(/\.json$/, ".xml"), xml);
-			const warning = mirrorLast(statePath, record, lastLock);
+			const warning = mirrorLast(statePath, saved, lastLock);
 			return {
 				tracking,
 				todos: formatTrackingTodos(plan, tracking),

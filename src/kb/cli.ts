@@ -1488,8 +1488,7 @@ async function runSync(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<
 }
 
 type ManifestLoad =
-	| { entries: { repo: string; branch: string | null | undefined }[] }
-	| { error: string };
+	{ entries: { repo: string; branch: string | null | undefined }[] } | { error: string };
 
 function loadManifest(manifestPath: string): ManifestLoad {
 	let raw: string;
@@ -1730,6 +1729,11 @@ async function runDaemon(deps: KbCliDeps, args: ParsedArgs, dir: string): Promis
 		daemon = new Daemon({
 			dir,
 			...(presync !== undefined ? { presync } : {}),
+			drain: {
+				manifestPath: resolve(deps.cwd ?? process.cwd(), args.manifest ?? join("kb", "repos.json")),
+				env: deps.env,
+				embed: deps.embedClient,
+			},
 			build: () =>
 				defaultDaemonBuild(dir, {
 					repoRoot: deps.cwd ?? process.cwd(),

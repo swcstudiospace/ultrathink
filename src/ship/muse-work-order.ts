@@ -19,8 +19,15 @@
  */
 import type { ReviewComment, ReviewResult } from "./types.ts";
 
-/** The four escalation triggers of DESIGN §7.2, verbatim. */
-export type WorkOrderTriggerKind = "converge_stop" | "cycling" | "workflow_files" | "summons";
+/** The escalation triggers: DESIGN §7.2's four, then the two review-continuum ones. */
+export type WorkOrderTriggerKind =
+	"converge_stop" | "cycling" | "workflow_files" | "summons" | "silent_round" | "non_converge";
+
+/**
+ * Capability tokens a `silent_round` or `non_converge` order carries in
+ * `trigger.evidence.requires`: a more capable seat than the one that failed.
+ */
+export const ESCALATION_REQUIRES: readonly string[] = ["frontier-reasoning"];
 
 /** The §7.3 work order as the driver emits it (the host adds transport ids). */
 export interface WorkOrder {
@@ -48,7 +55,14 @@ export function buildWorkOrderMarker(order: WorkOrder): string {
 	return `${MUSE_WORK_ORDER_MARKER_PREFIX}${JSON.stringify(order).replace(/-->/g, "--\\u003e")}${MUSE_WORK_ORDER_MARKER_SUFFIX}`;
 }
 
-const TRIGGER_KINDS: readonly string[] = ["converge_stop", "cycling", "workflow_files", "summons"];
+const TRIGGER_KINDS: readonly string[] = [
+	"converge_stop",
+	"cycling",
+	"workflow_files",
+	"summons",
+	"silent_round",
+	"non_converge",
+];
 
 /**
  * Parses the first well-formed marker out of a text (check output, comment,

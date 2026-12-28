@@ -41,6 +41,9 @@ export interface SourceInventory {
 	readonly commands: readonly string[];
 }
 
+/** What a manifest directory holds: this runtime's valid manifest, one that cannot be read, or neither. */
+export type InstallProbe = "installed" | "unreadable" | "none";
+
 export interface PlanContext {
 	/** Absolute path of the Ultrathink clone the sources are read from. */
 	readonly cloneRoot: string;
@@ -53,7 +56,7 @@ export interface PlanContext {
 	/** Whether an absolute path is an existing directory; picks the first default config root that is. */
 	readonly exists: (absolutePath: string) => boolean;
 	/** Whether `manifestDir` holds a valid install manifest the installer wrote for `runtime`. */
-	readonly installed: (manifestDir: string, runtime: string) => boolean;
+	readonly installed: (manifestDir: string, runtime: string) => InstallProbe;
 }
 
 /** How a source file is rewritten: kept as a skill, rewritten as a Markdown command, or wrapped in a TOML command. */
@@ -203,8 +206,12 @@ function resolveConfigRoot(
 		.filter((candidate) => classify(candidate) === "global")
 		.map((candidate) => resolve(expandHome(candidate, ctx.home)));
 	// An install stays where it was written even after an earlier default appears.
+	// An unreadable manifest may be an install, so it is chosen only when no readable one exists: loading it then
+	// reports the error, and it never takes the place of a real install elsewhere.
+	const probes = globals.map((candidate) => ctx.installed(join(candidate, MANIFEST_DIR), id));
 	const root =
-		globals.find((candidate) => ctx.installed(join(candidate, MANIFEST_DIR), id)) ??
+		globals[probes.indexOf("installed")] ??
+		globals[probes.indexOf("unreadable")] ??
 		globals.find((candidate) => ctx.exists(candidate)) ??
 		globals[0];
 	return root === undefined ? fail(`${id} declares no global config root`) : { ok: true, root };

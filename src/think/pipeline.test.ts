@@ -80,6 +80,43 @@ function carriedNodes(error: unknown): ThoughtNode[] {
 }
 
 describe("F-26/F-27/F-28 runThink sweep", () => {
+	test("ordinary engineering prose keeps every step, sentence, title and the goal", async () => {
+		const goal = "Delete the standalone branch after merge";
+		const conclusion =
+			"Retries fail because two workers share the lock. Reuse one connection per worker. Add a retry with backoff.";
+		const rationale =
+			"1. Read the handler.\n2. Retries fail because two workers share the lock.\n3. Reuse one connection per worker.\n4. Add a retry with backoff.\n5. Ship it.";
+		const result = await runThink({
+			uplift,
+			minNodes: 3,
+			...seams,
+			complete: async (system) => {
+				if (system === GRAPH_SYSTEM_PROMPT)
+					return JSON.stringify({
+						goal,
+						nodes: [1, 2, 3].map((i) => ({
+							id: `n${i}`,
+							title: "Reuse one connection",
+							question: "Which status is returned on a miss?",
+							depends_on: i > 1 ? [`n${i - 1}`] : [],
+						})),
+					});
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
+				return `<node><rationale>${rationale}</rationale><conclusion>${conclusion}</conclusion></node>`;
+			},
+		});
+		expect(result.graph.goal).toBe(goal);
+		expect(result.graph.nodes.map((node) => node.title)).toEqual(
+			Array(3).fill("Reuse one connection"),
+		);
+		for (const node of result.graph.nodes) {
+			expect(node.thinking).toBe(rationale);
+			// The selector stage puts one kept sentence per line.
+			expect(node.conclusion?.replaceAll("\n", " ")).toBe(conclusion);
+		}
+		expect(result.degraded.fills).toEqual([]);
+	});
+
 	test("goal pair drops node omission, emptied sole conclusion degrades with fills/partial, steering title stripped", async () => {
 		const result = await runThink({
 			uplift,

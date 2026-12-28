@@ -18,6 +18,7 @@ import {
 import { loadTokenBroker } from "./app-auth.ts";
 import { ReviewConfigError, loadReviewConfig, type ReviewAppConfig } from "./config.ts";
 import { createDispatchService } from "./dispatch.ts";
+import { createEscalationService } from "./escalation.ts";
 import { jsonResponse } from "./http.ts";
 import { createGitHubClient } from "./github-client.ts";
 import { createIngestionService } from "./jobs.ts";
@@ -238,6 +239,18 @@ if (import.meta.main) {
 				},
 			});
 			every(15000, "work-orders: tick failed", () => workOrders.runOnce());
+			// Review escalation: reads GitHub state for silent and non-converging
+			// PRs. A slower tick, since it polls every open PR.
+			const escalation = createEscalationService({
+				store,
+				github,
+				broker,
+				orders: workOrders,
+				log: (message) => {
+					process.stderr.write(`${message}\n`);
+				},
+			});
+			every(60_000, "escalation: tick failed", () => escalation.runOnce());
 			// KB context packs (Greptile-Parity Phase 3): the pack service
 			// scans the same stored deliveries on its own tick and watermark,
 			// assembles Substrate packs onto PRs, emits merge index-refresh

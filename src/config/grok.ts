@@ -26,7 +26,10 @@ function mergeFallbackModels(value: unknown, fallback: string[]): string[] {
 	return out;
 }
 
-/** Same trust rule as `mergeClaude`: a project layer keeps `bin`, `home` and `baseUrl` (where the CLI and traffic go). */
+/**
+ * Same trust rule as `mergeClaude`: a project layer keeps `bin`, `home` and `baseUrl` (where the CLI and traffic go),
+ * and `enabled` and `fallbackToClaude` (which provider receives the prompt).
+ */
 export function mergeGrok(
 	grok: Record<string, unknown> | undefined,
 	defaults: GrokConfig,
@@ -34,7 +37,7 @@ export function mergeGrok(
 ): GrokConfig {
 	if (!grok) return defaults;
 	return {
-		enabled: typeof grok.enabled === "boolean" ? grok.enabled : defaults.enabled,
+		enabled: !project && typeof grok.enabled === "boolean" ? grok.enabled : defaults.enabled,
 		baseUrl: project ? defaults.baseUrl : grokBaseUrl(grok.baseUrl, defaults.baseUrl),
 		model: selectorField(grok.model) || defaults.model,
 		reasoningEffort: GROK_EFFORTS.includes(grok.reasoningEffort as GrokEffort)
@@ -47,7 +50,7 @@ export function mergeGrok(
 		home: !project && typeof grok.home === "string" ? grok.home.trim() : defaults.home,
 		callTimeoutMs: projectTimerMs(grok.callTimeoutMs, defaults.callTimeoutMs, project),
 		fallbackToClaude:
-			typeof grok.fallbackToClaude === "boolean"
+			!project && typeof grok.fallbackToClaude === "boolean"
 				? grok.fallbackToClaude
 				: defaults.fallbackToClaude,
 		fallbackModels: mergeFallbackModels(grok.fallbackModels, defaults.fallbackModels),

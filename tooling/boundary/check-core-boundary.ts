@@ -46,10 +46,14 @@ const FORBIDDEN_REPO_DIRS: readonly string[] = [
 	"src/cursor",
 ];
 
+// What may sit between `import`/`export` and `from`: anything but a quote or `;`, plus whole comments, which may hold
+// those. Each comment alternative can only match the complete comment, so the pattern never backtracks exponentially.
+const CLAUSE = String.raw`(?:[^'"\x60;/]|/(?![*/])|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\n]*(?=\n|$))*?`;
+
 // Group 1 is the quote character, group 2 is the specifier.
 const SPECIFIER_PATTERNS: readonly RegExp[] = [
 	// import ... from "x", import type ... from "x", export ... from "x", export * from "x"
-	/\b(?:import|export)\b[^'"`;]*?\bfrom\s*(['"])([^'"`\n]+)\1/g,
+	new RegExp(String.raw`\b(?:import|export)\b${CLAUSE}\bfrom\s*(['"])([^'"\x60\n]+)\1`, "g"),
 	// side-effect import: import "x"
 	/\bimport\s*(['"])([^'"`\n]+)\1/g,
 	// dynamic import("x") and require("x")

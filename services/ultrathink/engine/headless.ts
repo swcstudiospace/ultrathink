@@ -647,6 +647,14 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 		let release: ReleaseOutcome = "ignored";
 		try {
 			const text = await call(admit);
+			// An answer without admission means a model was reached past the breaker: a failed upstream call, so it is
+			// counted and charged like one. Checked here, after the await, so admitted calls gain no extra tick.
+			if (!admitted)
+				throw new PlanCompleterError(
+					"upstream",
+					"other",
+					new Error("plan backend answered without running beforeSend"),
+				);
 			release = "success";
 			return text;
 		} catch (error) {
@@ -780,13 +788,6 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 						},
 					});
 				});
-				// An answer without admission means a model was reached past the breaker: refuse it and keep the reservation
-				// counted. Checked here, not on the backend's promise: an extra tick there would let a queued call pass the
-				// breaker before this failure or success is recorded.
-				if (!dispatched) {
-					dispatched = true;
-					throw new Error("plan backend answered without running beforeSend");
-				}
 				const { usage } = reported;
 				job.report = undefined;
 				emit("ok", usage);
