@@ -154,7 +154,7 @@ export function postMuseCheck(input: {
 	const conclusion = museCheckConclusion(judgedScore);
 	// A failed review says why on the check: the leg errors, redacted.
 	const failure =
-		input.review.score === null && input.review.error
+		judgedScore === null && input.review.error
 			? `\n\n${redactSecrets(input.review.error).slice(0, 2000)}`
 			: "";
 	const summary = `${museCheckSummary({ score: judgedScore, comments: input.review.comments })}${failure}`;

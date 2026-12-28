@@ -218,6 +218,21 @@ describe("postMuseCheck gateScore (one truth, ULTRATHINK-56)", () => {
 		expect(JSON.parse(calls[0]?.stdin ?? "{}").conclusion).toBe("failure");
 	});
 
+	test("a null gate score with a non-null self-assessed score still appends the failure reason", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [], error: "review leg exploded" },
+			gateScore: null,
+		});
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
+		expect(payload.output.title).toBe("Muse review failed");
+		expect(payload.output.summary).toContain("review leg exploded");
+	});
+
 	test("without a gate score the self-assessed score still drives the check (legacy callers)", () => {
 		const { run, calls } = fakeRun();
 		postMuseCheck({
