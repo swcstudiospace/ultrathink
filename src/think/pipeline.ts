@@ -2640,6 +2640,9 @@ function installRationaleText(text: string): string {
 			continue;
 		}
 		if (SELECTOR_DIRECTIVE_RES.some((re) => re.test(normalised))) continue;
+		// Squeezed steering (s e l e c t 2) evades the word-boundary
+		// regexes; the selector stage's squeezed match applies here too.
+		if (matchesSqueezed(normalised, SELECTOR_SQUEEZED_RE)) continue;
 		if (anchors.filter(Boolean).length >= 2) continue;
 		if (distributedVerdict && (anchors[2] || anchors[3])) continue;
 		kept.push(sentence);
