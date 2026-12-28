@@ -272,10 +272,16 @@ jobs:
       # pin/reviewer-c197f778-settle; keep both branches). The repository owner
       # chose it on 2026-12-25. Move it only to a driver commit that has graded a
       # pull request.
+      #
+      # 2026-12-28: moved to aa65293c (the PR #628 merge) under the owner's
+      # expedite ruling of 2026-12-28 16:41 AEDT - "We need it active" -
+      # so the hard round cap on the fix loop (ULTRATHINK_REVIEW_MAX_ROUNDS,
+      # default 10) governs review runs immediately. That ruling overrides
+      # the graded-a-pull-request caution above for this one move.
       - name: Check out the trusted driver (pinned)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 440ff779cba2a922ae46d8e6516e0741fd61e567
+          ref: aa65293ccc1069cd371b7158a594ee31d0d3ed46
           path: .trusted-driver
           fetch-depth: 1
           persist-credentials: false
