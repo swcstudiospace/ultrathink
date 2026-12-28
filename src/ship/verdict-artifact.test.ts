@@ -51,6 +51,7 @@ describe("verdict artifact", () => {
 			disputed: 0,
 			waived: 0,
 			"false-positive": 0,
+			decided: 0,
 		});
 		expect(parseVerdictArtifact(JSON.parse(renderVerdictArtifactJson(artifact)))).toEqual(artifact);
 	});
