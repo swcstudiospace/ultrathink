@@ -1,41 +1,39 @@
-<!-- openwiki:v1 {"module":"services/ultrathink/oauth","sourcesHash":"11fff42de436c9dd412e73d82883df00cd9906b1e30236486e326bf3a805bde1","sourceSha":"221ecd476277ed281415fec046f714415b8c187b","sources":["services/ultrathink/oauth/oauth.ts"]} -->
+<!-- openwiki:v1 {"module":"services/ultrathink/oauth","sourcesHash":"df196223bd71e288c9081970b7447eabd8ae705044a822dd589d7015690713a9","sourceSha":"aa65293ccc1069cd371b7158a594ee31d0d3ed46","sources":["services/ultrathink/oauth/oauth.ts"]} -->
 # services/ultrathink/oauth
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module implements the OAuth 2.1 authorization-code flow with PKCE for the MCP endpoint in `services/ultrathink/oauth/oauth.ts`.
+`services/ultrathink/oauth/oauth.ts` implements the OAuth 2.1 authorization-code flow with PKCE for the MCP endpoint, including discovery, dynamic client registration, token issuance and rotation, revocation, and bearer-token verification.
 
 ## Interface
 
-- `createOAuth(options: OAuthOptions)` returns an `OAuth` object configured with `origin`, `stateDir`, `auth`, optional `now`, `redirectOrigins`, `maxClients`, `schedule`, `audit`, and `logger`.
-- `OAuth` exposes `resource`, `resourceMetadataUrl`, `protectedResourceMetadata()`, `authorizationServerMetadata()`, `register()`, `authorize()`, `token()`, `revoke()`, `verifyAccessToken()`, `classifyBearer()`, and `clientIdForAccessToken()`.
-- Also exported are `DEFAULT_REDIRECT_ORIGINS`, `normalizeOrigins()`, `writeFileDurably()`, `DurableFs`, `OAuthOptions`, and `OAuth`.
-- No external callers are shown in the given source; within it, `createOAuth` wires the returned handlers to an internal store, limiters, and a periodic sweep.
+- Exports `createOAuth(options: OAuthOptions): OAuth`, `normalizeOrigins`, `writeFileDurably`, types `OAuthOptions`, `OAuth`, `DurableFs`, and constant `DEFAULT_REDIRECT_ORIGINS` (`[link removed]`, `[link removed]`, `[link removed]`, `[link removed]`).
+- `OAuthOptions` requires `origin`, `stateDir`, and `auth: Auth`; optional `now`, `redirectOrigins`, `maxClients` (default 200), `schedule`, `audit`, and `logger`. No external callers are shown in the given source.
+- Returned `OAuth` exposes `resource` (`${origin}/mcp`), `resourceMetadataUrl`, `protectedResourceMetadata()`, `authorizationServerMetadata()`, `register(req, ip?)`, `authorize(req, ip)`, `token(req, ip?)`, `revoke(req, ip?)`, `verifyAccessToken(token)`, `classifyBearer(token)`, and `clientIdForAccessToken(token)`.
+- `authorize` dispatches `GET` to consent creation and other methods to the POST handler (approve or `action=poll`). `token` dispatches on `grant_type` to code exchange or refresh rotation.
 
 ## Contracts
 
-- Registration accepts only public clients: `token_endpoint_auth_method` must be `none`, `response_types` only `code`, and `grant_types` a subset of `authorization_code` and `refresh_token`, defaulting to `authorization_code` when omitted.
-- Redirect URIs are limited to 1–5 values of at most 2048 characters, with no fragment or credentials; non-loopback URIs must be `https` on an allowed origin, while `http` is accepted only for `localhost`, `127.0.0.1`, or `[::1]`, where the port is ignored when matching.
-- Authorization requires `response_type=code`, a 43-character `code_challenge` with method `S256`, and `resource` equal to `${origin}/mcp` optionally with a trailing slash; redirects that follow include `state` when present and always `iss`.
-- Pending approvals expire after 10 minutes, authorization codes after 60 seconds, access tokens after 1 hour, refresh tokens after 30 days, and a rotated refresh token is retained spent for 5 minutes.
-- Secrets, codes, and tokens are stored keyed by SHA-256 digest; presenting a used code or a used refresh token revokes the whole grant, and a state-save failure after issuing tokens rolls the issuance back.
-- Form parameters appearing twice, control characters, oversized bodies (8192 bytes), and unsupported values are refused with `400 invalid_request` or endpoint-specific errors; unknown clients at the token endpoint get `401 invalid_client`, while `revoke` always answers `200` and only revokes when an empty or matching `client_id` is supplied.
-- Pending requests are capped at 200 total and 5 per client; clients are capped at `maxClients` (default 200), and per-IP and per-client fixed-window rate limits return `429` with `Retry-After`.
-- An invalid `scope` is dropped rather than refusing the authorization request; metadata and JSON responses carry `no-store` headers, and metadata overrides that with `public, max-age=3600`.
+- Only SHA-256 digests (`digest()`) of codes and tokens are used as store keys; raw values are returned once at issuance. Secrets are `prefix + randomBytes(32)` base64url.
+- Redirect URIs: 1–5 at registration, no fragment or userinfo, `https` only on `allowedRedirectOrigins` or `http` on `localhost`/`127.0.0.1`/`[::1]`; matching is exact except loopback port is ignored. PKCE requires `S256` and a 43-char challenge; verifiers must match `VERIFIER_PATTERN` and are compared with `timingSafeEqual`.
+- TTLs: code 60s, access 1h, refresh 30 days, pending 10 min. Limits: 200 pending total, 5 per client, sweep every 30s when a scheduler exists. Rate limits per IP: register 10/hour, authorize 30/min, token 60/min plus 30/min per `client_id`, revoke 60/min; limiter table evicts expired then oldest entries.
+- Code exchange and refresh require the issuing client, a live grant whose `clientId`/`resource` match the record, and `resource` equal to `resource` or `resource/` when presented. A used code or used refresh token revokes the whole grant (`revokeGrant` deletes grant, all its tokens, and its codes). Refresh is refused with 429 once a grant holds `MAX_SPENT_REFRESH_RECORDS` (1440) unexpired spent records.
+- If `persist()` throws after tokens are issued, the code/refresh record's `used` flag is restored, issued tokens are removed via `undo`, grant `lastUsedAt` is restored, and a 500 `server_error` is returned. `verifyAccessToken` additionally requires `record.resource === resource` and consistent client/grant records; `classifyBearer` returns `absent` for `null`/empty.
+- Forms reject duplicate parameters and control characters via `formRefusal`/`checkedFields`; bodies over 8192 bytes or with oversized `Content-Length` are refused through `readBodyText`.
+- `revoke` always returns 200 for a well-formed request, revoking the whole grant when the token exists and a named `client_id` matches; unsaved revocations are re-persisted on a retry before the 200.
 
 ## Connections
 
-- `../auth/auth.ts` provides `Auth` (`signApproval`, `verifyApproval`, `newApprovalNonce`, `login`, `allowApprovalAttempt`), `ApprovalProof`, and `MAX_PASSWORD_CHARS`.
-- `../obs/audit.ts` and `../obs/log.ts` provide `AuditEvent`, `createLogger`, `failureLabel`, and `Logger`; audit sink exceptions are swallowed, and security refusals are recorded via `getSecurityLogger` from `../security/events.ts` without the refused value.
-- `../security/body.ts` (`readBodyPrefix`), `../security/encoding.ts` (`encodeHtml`, `encodeHtmlAttribute`), and `../security/validation.ts` (`ArrayValidator`, `ObjectValidator`, `StringValidator`) bound and check input and escape HTML output.
-- Node built-ins `node:crypto`, `node:fs`, and `node:path` provide hashing, constant-time comparison, random secrets, and the durable store file `oauth.json` under `stateDir`, written via a randomly named temp file, `fsync`, rename, and directory `fsync`.
+- Depends on `../auth/auth.ts` (`Auth`, `ApprovalProof`, `MAX_PASSWORD_CHARS`) for password login, approval-attempt limiting, approval nonce/sign/verify; `../obs/audit.ts` and `../obs/log.ts` for audit events and logging; `../security/body.ts`, `../security/encoding.ts`, `../security/events.ts`, `../security/validation.ts` for bounded body reads, HTML encoding, validation-failure logging, and validators.
+- Uses Node `crypto`, `fs`, and `path`; persists to `oauth.json` under `stateDir` via `writeFileDurably` (exclusive temp file, fsync, rename, directory fsync). `loadStore` opens with `O_NOFOLLOW`, sets mode `0o600`, moves unparseable or misshapen content to `<​path>.corrupt-<​stamp>` and starts empty, and rethrows other read errors.
 
 ## Review notes
 
-- Check any change to TTL, cap, or limiter constants against the pending, code, token, grant, and client pruning rules that depend on them, including idle eviction that protects granted clients and clients with pending or in-progress approvals.
-- Verify redirect changes preserve the loopback port exception, the per-response `form-action` origin in consent pages, and HTML escaping of the client-supplied name and redirect origin.
-- Verify persisted pending requests are still rejected unless their timing fields and approval signature verify, and that nonce comparison and PKCE comparison stay length-checked and constant-time.
-- Check that failure paths after `persist()` still undo token issuance, restore prior timestamps, and revoke grants on code or refresh-token reuse, and that the sweeper still stops when no pending requests remain.
+- Check any TTL, cap, or `prune()` change against spent-refresh retention: pruning tokens early removes reuse detection, and pruning grants/clients is gated on live codes/tokens, pending requests, and `approving` state.
+- Check pending-request restore and `findPending`: signature verification via `auth.verifyApproval`, `expiresAt === createdAt + PENDING_TTL_MS`, and nonce comparison must stay consistent between `tickApproval`, `proofOf`, and persisted records.
+- Check redirect and CSP changes together: `consentPage` derives `form-action` from the redirect origin (scheme-only for `[::1]`), and all dynamic values pass through `encodeHtml`/`encodeHtmlAttribute`.
+- Note the asymmetry that `clientIdForAccessToken` checks only kind and expiry, unlike `verifyAccessToken`; confirm callers' expectations before changing either.
+- Verify scheduler behaviour when `now` is injected (no default sweep) and that audit-sink exceptions remain swallowed while disk failures in `sweep` only log.
 
 <!-- openwiki:generated -->
 

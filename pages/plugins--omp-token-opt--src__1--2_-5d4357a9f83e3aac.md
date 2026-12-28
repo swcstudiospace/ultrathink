@@ -1,44 +1,46 @@
-<!-- openwiki:v1 {"module":"plugins/omp-token-opt/src (1/2)","sourcesHash":"d1ceabdc539e63c126afb33a285351c499cdb9b977bec77b2743b428448b6717","sourceSha":"64c69c7076302d830db21c11dc4a0be65faf178b","sources":["plugins/omp-token-opt/src/bounded-set.ts","plugins/omp-token-opt/src/budget.ts","plugins/omp-token-opt/src/compress.ts","plugins/omp-token-opt/src/core.ts","plugins/omp-token-opt/src/elide.ts","plugins/omp-token-opt/src/estimate.ts","plugins/omp-token-opt/src/flags.ts","plugins/omp-token-opt/src/graph.ts","plugins/omp-token-opt/src/index-test-helpers.ts","plugins/omp-token-opt/src/index.ts"]} -->
+<!-- openwiki:v1 {"module":"plugins/omp-token-opt/src (1/2)","sourcesHash":"5139dd2b6c050b135fceec300a12007f802d55e2f2993997200742308964ae0b","sourceSha":"aa65293ccc1069cd371b7158a594ee31d0d3ed46","sources":["plugins/omp-token-opt/src/bounded-set.ts","plugins/omp-token-opt/src/budget.ts","plugins/omp-token-opt/src/compress.ts","plugins/omp-token-opt/src/core.ts","plugins/omp-token-opt/src/elide.ts","plugins/omp-token-opt/src/estimate.ts","plugins/omp-token-opt/src/flags.ts","plugins/omp-token-opt/src/graph.ts","plugins/omp-token-opt/src/index-test-helpers.ts","plugins/omp-token-opt/src/index.ts"]} -->
 # plugins/omp-token-opt/src (1/2)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of `plugins/omp-token-opt/src` reduces tool-result and command token cost inside a host, with session accounting, guarded shell rewrites, and optional graph queries.
+This part of the codebase implements token-saving transformations, session accounting, and host wiring for the `omp-token-opt` plugin.
 
 ## Interface
 
-- `plugins/omp-token-opt/src/index.ts`: default `tokenOpt(pi)` calls `createTokenOpt(createOmpHost(pi), ompCoreDeps())` from `plugins/omp-token-opt/src/core.ts` and `plugins/omp-token-opt/src/host/omp.ts` (not shown here).
-- `plugins/omp-token-opt/src/core.ts`: `createTokenOpt(host, deps)` registers tools `graph_query`, `read_span`, `graph_path`, `graph_explain`, commands `token-status`/`token-opt`, and handlers for `sessionStart`, `sessionCompact`, `turnStart`, `toolCall`, `toolResult`, `messageEnd`, `providerRequest`, `agentStart`, `shutdown` subject to `host.capabilities`. Also exports `TRUSTED_BIN_DIRS`, `SHELL_LIKE_TOOLS`, `COMMAND_FIELDS`, `KNOWN_NON_SHELL_TOOLS`, `isShellLikeTool`, `isKnownNonShellTool`, `isDelegationTool`, `commandFieldsOf`, `commandFieldOf`, `targetsPluginSource`, `isLikelyShellCall`, `shellCommandField`, `defaultRtkBinary`, `hasShellBreakout`; `CoreDeps` allows replacing flags, `rtkExtensionPresent`, and `rtkBinary`.
-- `plugins/omp-token-opt/src/bounded-set.ts`: `BoundedSet` with `add`, `has`, `size`.
-- `plugins/omp-token-opt/src/budget.ts`: `Tier`, `SessionBudget`, `parseSessionBudget`, `createSessionBudget`, `capFor`.
-- `plugins/omp-token-opt/src/compress.ts`: `DEFAULT_CAP` (6000), `balanceDirectionalIsolates`, `headTail`, `shrinkToolText`.
-- `plugins/omp-token-opt/src/elide.ts`: `BLOB_MIN_CHARS` (400), `Elision`, `elideBlobs(text, key)`.
-- `plugins/omp-token-opt/src/estimate.ts`: `estimateTokens`, `formatTokens`.
-- `plugins/omp-token-opt/src/flags.ts`: `FLAG_NAMES`, `FlagName`, `Flags`, `FLAG_ENV`, `ALL_FLAGS_OFF`, `readFlags`.
-- `plugins/omp-token-opt/src/graph.ts`: `GraphifyResult`, `graphStamp`, `runGraphify`, test-only `setGraphifyBinForTests`.
-- `plugins/omp-token-opt/src/index-test-helpers.ts`: test types plus `cleanups`, `drainCleanups`, `tempDir`, `useHome`, `mount`, `liveOf`, `statusOf`.
+- `plugins/omp-token-opt/src/bounded-set.ts` exports `BoundedSet`, an LRU string set used by `plugins/omp-token-opt/src/core.ts` for deduplication and message tracking.
+- `plugins/omp-token-opt/src/budget.ts` exports `Tier`, `SessionBudget`, `parseSessionBudget`, `createSessionBudget`, and `capFor`; `core.ts` uses them to enforce session limits and derive output caps.
+- `plugins/omp-token-opt/src/compress.ts` exports `DEFAULT_CAP`, `balanceDirectionalIsolates`, `headTail`, and `shrinkToolText`; `core.ts` and `plugins/omp-token-opt/src/elide.ts` use them for truncation and balancing.
+- `plugins/omp-token-opt/src/core.ts` exports `CoreDeps`, `TRUSTED_BIN_DIRS`, `SHELL_LIKE_TOOLS`, `COMMAND_FIELDS`, `KNOWN_NON_SHELL_TOOLS`, `isShellLikeTool`, `isKnownNonShellTool`, `isDelegationTool`, `commandFieldsOf`, `commandFieldOf`, `targetsPluginSource`, `isLikelyShellCall`, `shellCommandField`, `defaultRtkBinary`, `hasShellBreakout`, and `createTokenOpt`. `createTokenOpt(host, deps)` registers tools, commands, and event handlers on the supplied `Host`.
+- `plugins/omp-token-opt/src/elide.ts` exports `BLOB_MIN_CHARS`, `Elision`, and `elideBlobs`; `core.ts` calls `elideBlobs` for non-`read` results when enabled.
+- `plugins/omp-token-opt/src/estimate.ts` exports `estimateTokens` and `formatTokens`.
+- `plugins/omp-token-opt/src/flags.ts` exports `FLAG_NAMES`, `FlagName`, `Flags`, `FLAG_ENV`, `ALL_FLAGS_OFF`, and `readFlags`; `core.ts` reads flags if `CoreDeps.flags` is absent.
+- `plugins/omp-token-opt/src/graph.ts` exports `GraphifyResult`, `setGraphifyBinForTests`, `graphStamp`, and `runGraphify`; `core.ts` wraps it in `graph_query`, `graph_path`, and `graph_explain` when `host.capabilities.inProcess` is true.
+- `plugins/omp-token-opt/src/index.ts` default-exports `tokenOpt(pi)`, which calls `createTokenOpt(createOmpHost(pi), ompCoreDeps())`.
+- `plugins/omp-token-opt/src/index-test-helpers.ts` exports test utilities including `mount`, `tempDir`, `useEnv`, `useHome`, `cleanups`, and `drainCleanups`.
 
 ## Contracts
 
-- `BoundedSet` throws `RangeError` unless `max` is a safe integer in `[1, 1_000_000]`; `add`/`has` delete then re-insert the value, and `add` evicts the first (oldest) entry when size exceeds `max`.
-- `parseSessionBudget` returns a positive safe integer only for a trimmed all-digit string, otherwise `null`. `createSessionBudget` throws `RangeError` for a non-positive or unsafe limit; `spend` counts non-finite or negative input as 0, tier is `minimal` at `used >= limit`, `tight` at `used * 5 >= limit * 4`, else `normal`, and `events()` returns a copy capped at 50 tier transitions. `capFor` returns `baseCap` for `normal`, otherwise `max(200, floor(baseCap/2))` for `tight` and `max(200, floor(baseCap/5))` for `minimal`.
-- `shrinkToolText` catches internal errors and returns an unchanged result; invalid `cap` falls back to `DEFAULT_CAP`, non-string/empty input yields empty unchanged text, text below `min(4000, limit)` or matching its editable-source checks is unchanged, duplicate consecutive lines collapse to `line ×count`, longer text goes through `headTail` at 60/40 head/tail, and a result with `saved <​= 0` is discarded. `headTail` and `balanceDirectionalIsolates` adjust cuts around surrogate pairs, regional indicators, ZWJ extenders, and U+2066–U+2069 isolates, inserting `… omitted N chars …`.
-- `estimateTokens` is `ceil(length/4)` for non-empty strings, else 0. `readFlags` turns a flag on only for trimmed case-insensitive `1`/`true`/`on`.
-- In `plugins/omp-token-opt/src/core.ts`, `toolResult` returns `undefined` for errors, empty `texts`, or hosts without `rewriteToolResult`; repeated results over 200 chars per session/tool are replaced by a pointer via SHA-256 in a `BoundedSet(4096)`. `toolCall` rewrite requires `rewriteToolInput && spawnLocalPrograms`, accepts only exit-0 single-line `rtk ` output passing `hasShellBreakout`, and returns `{requiresApproval: true, dangerous: true}` copies for multi-field, delegation, plugin-source-targeting, non-string-command, already-`rtk`, or breakout cases.
-- `elideBlobs` replaces single-line runs of 400+ blob characters or wrapped blocks totalling 400+ only when the run has at least 12 distinct characters, chunking markers to 200 lines and 6000 chars; `key` is invoked at most once. `runGraphify` spawns an argv array (never a shell string), caps stdout/stderr at 8000 bytes each, times out at 20s, caches only successful `query`/`path`/`explain` by cwd+args+graph stamp up to 32 entries, and returns exit 127/2/124/1 result objects for missing binary/graph/timeout/failure.
+- `BoundedSet` throws `RangeError` unless `max` is a safe integer in `[1, 1_000_000]`; `add` and `has` refresh recency and insertion beyond `max` evicts the oldest entry.
+- `createSessionBudget` throws `RangeError` unless the limit is a positive safe integer; `parseSessionBudget` returns `null` for unset, empty, zero, negative, fractional, or non-numeric input. `spend` treats non-finite or negative input as `0`, tiers change at 80% and 100% of the limit, and `events()` returns a copy capped at 50 entries. `capFor` returns the base cap for `normal`, half for `tight`, one-fifth for `minimal`, floored at 200.
+- `shrinkToolText` and `balanceDirectionalIsolates` catch internal errors and return the original or empty string; `shrinkToolText` returns unchanged text when estimated saving is non-positive, when text is below the threshold, or when `looksLikeEditableSource` matches.
+- `headTail` and related helpers in `compress.ts` adjust cuts to avoid lone surrogates, dangling ZWJ, split regional-indicator pairs, and unbalanced directional isolates, and insert an omitted-character marker.
+- `elideBlobs` replaces only runs meeting length and distinct-character thresholds and calls its `key` callback at most once; otherwise it returns the input unchanged with `count: 0`.
+- `core.ts` distinguishes fail-open paths (for example ledger, sink, and status failures) from fail-closed tool-call paths returning `requiresApproval: true` with `dangerous: true` for multi-field, delegation, non-string, breakout, already-`rtk`, or plugin-source-targeting calls.
 
 ## Connections
 
-- `plugins/omp-token-opt/src/core.ts` depends on `node:crypto`, `node:fs`, `node:os`, `node:path`, `node:url`, `Bun.spawn` (via `runRtkRaw`), and internal modules `bounded-set.ts`, `budget.ts`, `compress.ts`, `elide.ts`, `normalize.ts`, `estimate.ts`, `flags.ts`, `skim.ts`, `graph.ts`, `host/types.ts`, `pointer.ts`, `refresh.ts`, `remote-sink.ts`, `shared-cache.ts`, `ledger.ts`.
-- `plugins/omp-token-opt/src/compress.ts` depends only on `estimate.ts`; `plugins/omp-token-opt/src/elide.ts` imports `DEFAULT_CAP` from `compress.ts`; `plugins/omp-token-opt/src/graph.ts` imports `node:fs`, `node:path`, `Bun.which`/`Bun.spawn`, and the `LeaseOutcome` type from `shared-cache.ts`.
-- Environment inputs read in the shown code include `TOKEN_OPT_SESSION_TOKEN_BUDGET`, `TOKEN_OPT_GRAPH_BUDGET`, `TOKEN_OPT_RTK`, `TOKEN_OPT_TENANT`, `TOKEN_OPT_TIMESCALE_URL`, `TOKEN_OPT_SHARED_CACHE_URL`, and the `TOKEN_OPT_FF_*` names in `FLAG_ENV`.
+- `core.ts` imports Node `crypto`, `fs`, `os`, `path`, and `url` APIs and sibling modules `bounded-set.ts`, `budget.ts`, `compress.ts`, `elide.ts`, `normalize.ts`, `estimate.ts`, `flags.ts`, `skim.ts`, `graph.ts`, `host/types.ts`, `pointer.ts`, `refresh.ts`, `remote-sink.ts`, `shared-cache.ts`, and `ledger.ts`.
+- `compress.ts` depends only on `estimate.ts`; `elide.ts` depends on `compress.ts` for `DEFAULT_CAP`.
+- `graph.ts` uses `Bun.which`, `Bun.spawn`, and `Bun.sleep`, plus `node:fs` and `node:path`.
+- `core.ts` spawns `rtk` and graph-related work through `Bun.spawn`, restricts trusted binary directories, and sanitizes the spawn environment.
 
 ## Review notes
 
-- Check any change to caps and thresholds together: `DEFAULT_CAP`, `NOOP_UNDER`, `MIN_CAP`, `BLOB_MIN_CHARS`, `SEEN_MAX_ENTRIES` (4096), graph `CAP` (8000), and ledger/budget interaction through `capNow`, `spendBudget`, `bookTelescoped` in `core.ts`.
-- Check that new tool/field spellings are handled in `SHELL_LIKE_TOOLS`, `COMMAND_FIELDS`, `isCommandFieldName`, `isWriteLikeTool`, and `targetsPluginSource` in `core.ts`, including separator/case variants and the plugin-root path resolution.
-- Check failure paths remain distinct: several `core.ts` handlers swallow errors, `toolResult` substitutes `FAIL_CLOSED_TEXT` when normalization is on, and `rewriteWithRtk` distinguishes dangerous failures from missing/suppressed `rtk`.
-- Check cache keys and invalidation: dedupe hashes include session and tool name, graph L1 keys include `graphStamp`, and `sessionCompact`/`sessionStart` clear `seenResults`.
+- Check LRU order, tier boundary arithmetic, event-log truncation, and token-cap flooring in `budget.ts` and `bounded-set.ts`.
+- Check grapheme, surrogate, regional-indicator, and isolate handling in `compress.ts` whenever cut logic changes; verify omitted counts and `saved === baseline - current`.
+- In `core.ts`, verify shell/delegation/write-like classification, command-field detection, `targetsPluginSource` path resolution, trusted-binary ownership/mode checks, `hasShellBreakout`, and that budget spend and ledger recording happen exactly once per emission.
+- In `graph.ts`, verify cache keys include the `graph.json` stamp, keyed-cache bypass when the stamp is `"none"`, L2 timeout behaviour, singleflight lease handling, output capping, and exit-code mapping.
+- Confirm new flags default off in `flags.ts` and that `index.ts` host wiring remains limited to constructing the host and calling `createTokenOpt`.
 
 <!-- openwiki:generated -->
 

@@ -1,42 +1,48 @@
-<!-- openwiki:v1 {"module":"src/grok","sourcesHash":"28d3b6f21b24e4b41ab15895bcf84a1dbb27589fcfc6388904c23b585a36b49d","sourceSha":"221ecd476277ed281415fec046f714415b8c187b","sources":["src/grok/auth.ts","src/grok/check.ts","src/grok/complete.ts","src/grok/label.ts","src/grok/login.ts","src/grok/types.ts"]} -->
+<!-- openwiki:v1 {"module":"src/grok","sourcesHash":"7a05bb51115fe13ecba9b02145454c1b9d293ea057371dfb3e8a6c7731220db0","sourceSha":"aa65293ccc1069cd371b7158a594ee31d0d3ed46","sources":["src/grok/auth.ts","src/grok/check.ts","src/grok/complete.ts","src/grok/label.ts","src/grok/login.ts","src/grok/types.ts"]} -->
 # src/grok
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module provides the optional Grok thinking engine, reusing a Grok CLI login session over an HTTP proxy or CLI subprocess, with login, health-check, and labelling support.
+The `src/grok` module implements the optional Grok thinking engine, reusing a Grok CLI login session over HTTP or CLI transports.
 
-## Interface
+## Interface (exported names and what calls them)
 
-- `src/grok/types.ts`: exports `GrokEffort`, `GROK_EFFORTS`, `grokSupportsEffort`, `grokWireEffort`, `GrokTransport`, `GROK_TRANSPORTS`, `GrokConfig`, `DEFAULT_GROK_CONFIG`, and `GROK_CLIENT_VERSION_FALLBACK`. `grokWireEffort` is called by `src/grok/complete.ts` and `src/grok/label.ts`; defaults and the fallback version are used by `src/grok/complete.ts` and `src/grok/auth.ts`.
-- `src/grok/auth.ts`: exports `GrokAuth`, `GrokAuthStatus`, `GrokAuthError`, `GrokHttpError`, `grokHome`, `grokChildEnv`, `readGrokAuth`, `grokClientVersion`, `isGrokAuthExpired`, `grokAuthStatus`, `EnsureFreshOptions`, `ensureFreshGrokAuth`, `grokAuthStatusFresh`, and `grokHeaders`. `ensureFreshGrokAuth` is the default refresh in `src/grok/complete.ts`; `grokAuthStatus` is the default status function in `src/grok/check.ts` and `src/grok/login.ts`.
-- `src/grok/complete.ts`: exports `Completer`, `GrokCallInfo`, `GrokCompleteOptions`, `buildResponsesBody`, `parseResponsesText`, `grokComplete`, `createGrokCompleter`, and `isGrokAuthError`. `grokComplete` is the default completer in `src/grok/check.ts`; `createGrokCompleter` wraps it with a caller-supplied `AbortSignal`.
-- `src/grok/check.ts`: exports `GrokCheckOptions`, `GrokCheckDeps`, `GrokCheckResult`, and `runGrokCheck`, which is the default check in `src/grok/login.ts`.
-- `src/grok/login.ts`: exports `GrokLoginOptions`, `GrokLoginDeps`, `GrokLoginResult`, `writeGrokHome`, and `runGrokLogin`.
-- `src/grok/label.ts`: exports `grokEngineLabel`; no caller is visible in the given sources.
+- `src/grok/types.ts`: `GrokEffort`, `GROK_EFFORTS`, `GrokTransport`, `GROK_TRANSPORTS`, `GrokConfig`, `DEFAULT_GROK_CONFIG`, `GROK_CLIENT_VERSION_FALLBACK`, `grokSupportsEffort(model)`, and `grokWireEffort(model, effort)`.
+- `src/grok/auth.ts`: `GrokAuth`, `GrokAuthStatus`, `GrokAuthError`, `GrokHttpError`, `grokHome()`, `grokChildEnv()`, `readGrokAuth()`, `grokClientVersion()`, `isGrokAuthExpired()`, `grokAuthStatus()`, `EnsureFreshOptions`, `ensureFreshGrokAuth()`, `grokAuthStatusFresh()`, and `grokHeaders()`. `grokComplete()` uses the refresh, version, header, and expiry functions; `runGrokCheck()` and `runGrokLogin()` use `grokAuthStatus` as their default status function; `runGrokLogin()` also uses `grokChildEnv()`.
+- `src/grok/complete.ts`: `Completer`, `GrokCallInfo`, `GrokCompleteOptions`, `buildResponsesBody()`, `parseResponsesText()`, `grokComplete()`, `createGrokCompleter()`, and `isGrokAuthError()`. `runGrokCheck()` calls `grokComplete` by default, and `createGrokCompleter()` returns a function that forwards its signal to `grokComplete()`.
+- `src/grok/check.ts`: `GrokCheckOptions`, `GrokCheckDeps`, `GrokCheckResult`, and `runGrokCheck()`. `runGrokLogin()` uses `runGrokCheck` as its default post-login check.
+- `src/grok/label.ts`: `grokEngineLabel()`, which calls `grokWireEffort()`.
+- `src/grok/login.ts`: `GrokLoginOptions`, `GrokLoginDeps`, `GrokLoginResult`, `writeGrokHome()`, and `runGrokLogin()`.
 
-## Contracts
+## Contracts (invariants and failure behaviour the code enforces)
 
-- `readGrokAuth` in `src/grok/auth.ts` reads the first value of `auth.json` under `grokHome`, requires a non-empty string token, and otherwise returns `undefined`; optional fields pass through `optionalString`/`parseIso` validation. `GrokAuthStatus` carries no token field. `isGrokAuthExpired` treats a token as expired when `expiresAt - skewMs <​= now`, with a 60s default skew and no expiry when `expiresAt` is absent.
-- `ensureFreshGrokAuth` returns the stored session unchanged when it is missing, unexpired without `force`, lacking a refresh token, or the caller signal is already aborted. Concurrent callers for one home share one flight in the module-level `inflight` map; a completed refresh is reused for 60s unless forced. When the last waiter aborts, the shared controller aborts. CLI spawn errors are caught and the re-read session is returned; if that session is still expired after a timed-out refresh, `refreshTimedOut` is set.
-- `grokChildEnv` copies only the allowlisted names in `GROK_CHILD_ENV_NAMES`; `src/grok/login.ts` additionally deletes `XAI_API_KEY` for the login child, while `src/grok/complete.ts` forces `GROK_SUBAGENTS`, `GROK_MEMORY`, and `GROK_WEB_FETCH` to `0` for CLI calls.
-- `grokComplete` in `src/grok/complete.ts` rejects an already-aborted signal, defaults model and effort from `DEFAULT_GROK_CONFIG`, and dispatches on `transport`. The HTTP path throws `GrokAuthError` for missing, expired, or rejected logins; on 401/403 it force-refreshes once and retries only with a changed, unexpired token, except that a 403 matching `MODEL_REFUSAL` becomes `GrokHttpError`. An `incomplete` reply status, length stop reasons, missing text, and bodies over 4 MB are errors. Both transports run through `withGrokRetry` with 3 attempts, 1s base, and 8s cap; auth, spawn `ENOENT`/`EACCES`, timeout, and overflow failures are classified non-transient, truncated replies transient.
-- The CLI path rejects models starting with `-`, writes the user prompt to a temporary directory, runs with `--tools none`, a fixed disallowed-tools list, `--max-turns 1`, plan permission mode, and explicit denies, and parses only `.text` from JSON output with `end_turn` as the sole accepted defined stop reason.
-- `runGrokCheck` sends a fixed one-word probe, catches completion errors, classifies them, redacts and truncates the message to 240 characters, and returns exit code 1; success returns exit code 0 with model, elapsed seconds, optional token counts, account email, home, and transport.
-- `runGrokLogin` returns exit code 2 for a non-absolute home, exit code 1 when spawning fails, the CLI exits non-zero, no session is found, or the optional config write/winner check fails. `writeGrokHome` throws without writing when the existing file is invalid JSON, is not an object, or has a non-object `grok` key.
+- `readGrokAuth()` reads `auth.json` under the resolved home, takes the first object value, and returns `undefined` when the file, entry, or token is missing or has the wrong shape. `GrokAuthStatus` is constructed without a token field. `isGrokAuthExpired()` returns true only when `expiresAt` is set and `expiresAt - skewMs <​= now`; the default skew is 60 seconds.
+- `ensureFreshGrokAuth()` returns the stored session unchanged when it is missing, unexpired without `force`, lacks a refresh token, or the caller signal is already aborted. Concurrent refreshes for one home share one flight keyed by home; a completed non-forced refresh is reused for 60 seconds. Each waiter decrements a count on settle or abort, and the shared controller aborts when the count reaches zero and the flight has not settled. Spawn errors are caught, the flight is removed, and the session is re-read from disk; when the refresh timed out and the re-read session remains expired, the result carries `refreshTimedOut: true`.
+- `grokChildEnv()` copies only the listed allowlist names that are present in the source environment. The CLI transport additionally sets fixed `GROK_SUBAGENTS`, `GROK_MEMORY`, and `GROK_WEB_FETCH` values of `"0"`; `runGrokLogin()` deletes `XAI_API_KEY` from its child environment, while `grokChildEnv()` itself includes it when present.
+- `grokComplete()` rejects immediately on a pre-aborted signal. Any transport other than `"cli"` takes the HTTP path. The HTTP path throws `GrokAuthError` for a missing session, an expired session, or a 401/403 that remains after one forced refresh; the forced refresh retries only when the token changed and is unexpired. A 401/403 body matching `MODEL_REFUSAL` instead throws `GrokHttpError`, as does any other non-2xx response, carrying status, redacted body, and parsed `Retry-After` when present. Bodies are read through a 4 MB prefix cap; an incomplete-status reply and CLI length stops become truncated-reply errors, and empty extracted text throws.
+- Both transports run through a retry policy of 3 attempts with 1000 ms base and 8000 ms cap. Auth errors, `ENOENT`/`EACCES`, and timeout or overflow messages are classified non-transient; truncated replies are transient; other failures delegate classification. The retry wrapper rethrows the unwrapped root error with an attached report. The CLI path rejects a model starting with `"-"`, runs in a temporary directory, passes a fixed disallowed-tools list and restrictive flags, and treats a non-`end_turn` stop reason as an error.
+- `buildResponsesBody()` includes `reasoning` only when an effort is supplied and `max_output_tokens` only for finite numbers of at least 1. `parseResponsesText()` collects `output_text` blocks from message items, falls back to `output_text`, and throws when the joined text is blank.
+- `runGrokCheck()` returns `exitCode: 1` with a classified, whitespace-collapsed, redacted message truncated to 240 characters plus a fix hint for `model-unavailable`, `auth`, `plan-limit`, and `rate-limit`; success returns `exitCode: 0` with model, elapsed seconds, optional token counts, account, home, and transport.
+- `runGrokLogin()` returns `exitCode: 2` when the resolved home is not absolute, and `exitCode: 1` when spawning fails, the CLI exits non-zero, no session exists afterward, config writing fails, or the winning config value differs from the lane home. `writeGrokHome()` throws without writing when the existing file is invalid JSON, is not a JSON object, or has a non-object `grok` value; otherwise it preserves other keys, detected indentation, trailing-newline state, and file mode, and writes through the atomic writer.
 
-## Connections
+## Connections (what it depends on)
 
-- `src/grok/auth.ts` depends on `node:os`, `node:path`, `readJson` from `src/shared.ts`, and `GROK_CLIENT_VERSION_FALLBACK` from `src/grok/types.ts`; refresh spawning uses `Bun.spawn`.
-- `src/grok/complete.ts` depends on `src/grok/auth.ts`, `src/grok/types.ts`, `abortError` from `src/claude/complete.ts`, `redactSecrets`, child/temp helpers and the retry kernel under `src/resilience/`, plus `src/shared.ts` and `src/completion-report.ts`.
-- `src/grok/check.ts` depends on failure classification, redaction, `grokAuthStatus`, and `grokComplete`. `src/grok/login.ts` depends on atomic-write and config-path helpers, `grokChildEnv`, `grokAuthStatus`, and `runGrokCheck`. `src/grok/types.ts` takes its default model from `src/route-defaults.ts`.
+- `src/grok/auth.ts` depends on `node:os`, `node:path`, `../resilience/child.ts`, and `../shared.ts`.
+- `src/grok/complete.ts` depends on `node:fs`, `node:path`, `./auth.ts`, `./types.ts`, `../claude/complete.ts`, `../uplift/skill.ts`, `../redact.ts`, `../resilience/child.ts`, `../resilience/retry.ts`, `../resilience/sleep.ts`, `../shared.ts`, and `../completion-report.ts`.
+- `src/grok/check.ts` depends on `../failover/classify.ts`, `../redact.ts`, `../shared.ts`, `./auth.ts`, `./complete.ts`, and `./types.ts`.
+- `src/grok/login.ts` depends on `node:fs`, `node:path`, `../claude/atomic.ts`, `../config.ts`, `../redact.ts`, `../shared.ts`, `./auth.ts`, `./check.ts`, and `./types.ts`, and its default spawn uses `Bun.spawn`.
+- `src/grok/types.ts` depends on `../route-defaults.ts`; `src/grok/label.ts` depends only on `./types.ts`.
 
-## Review notes
+## Review notes (what to check when it changes)
 
-- Check any change to `grokChildEnv`, login's `XAI_API_KEY` deletion, or CLI flags for widened environment or tool access, and check status, error, and check output paths for token-bearing fields before `redactSecrets` is applied.
-- Check expiry, single-flight, and reuse-window changes against the per-home `inflight`/`refreshedAt` maps, waiter counting, and `refreshTimedOut` propagation.
-- Check retry classification and the 401/403 branch so model refusals are not converted to login errors, refresh loops cannot exceed one forced retry, and truncated replies remain retryable.
-- Check `writeGrokHome` and the winning-home scan together: a write to a non-winning file must still surface the warning and exit code 1.
-- Check `grokWireEffort` regex changes against model names outside the `grok-4.5`–`grok-4.7` pattern and the `grok-4.5` `xhigh`-to-`high` downgrade.
+- Check that token values still flow only through `grokHeaders()` and the refresh child, and that new status, error, log, or JSON fields are built from redacted text rather than raw bodies, stderr, or exception strings.
+- Check the `grokChildEnv()` allowlist whenever a name is added or removed, and check the differing `XAI_API_KEY` handling between the refresh/CLI path and `runGrokLogin()`.
+- Check the singleflight keying, the 60-second reuse window, waiter counting, and controller abort in `ensureFreshGrokAuth()` for leaked waiters, premature aborts, or refreshes shared across different homes.
+- Check the HTTP 401/403 path so the forced refresh happens at most once and only retries on a changed, unexpired token, and so the `MODEL_REFUSAL` branch does not swallow genuine login failures.
+- Check retry classification changes against auth errors, spawn errors, timeouts, truncated replies, and HTTP status handling, since a misclassification changes attempt counts and the attached report.
+- Check CLI argument changes for model values beginning with `"-"`, the disallowed-tools list, permission and turn limits, and the temporary-directory prompt file.
+- Check `writeGrokHome()` and the user-config file priority logic together: a write to a lower-priority file must not appear to succeed while a higher-priority file still wins.
+- Check `grokSupportsEffort()` and `grokWireEffort()` regexes when model names change; the `xhigh` to `high` reduction applies only to the `grok-4.5` branch.
 
 <!-- openwiki:generated -->
 
