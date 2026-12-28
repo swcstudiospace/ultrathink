@@ -283,7 +283,7 @@ describe("runMuseFixLoop", () => {
 			headSha: "h0",
 			now: () => 7,
 			review: async () => {
-				throw new Error("state write failed: the ship state file could not be written");
+				throw new FixLoopStateWriteError();
 			},
 			fix: async () => ({ ok: true, headSha: "h1", committed: true }),
 			passes,

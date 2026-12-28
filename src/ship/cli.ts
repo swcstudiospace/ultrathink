@@ -1053,19 +1053,24 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 			// since the loop counts `initial` itself. The pre-loop write
 			// below persists `result` to the file but does not mutate this
 			// snapshot, so this stays the pre-run count on the fresh path.
-			// Identity by round fields (at/headSha/status, as writeReviewRound
-			// matches `replaces`), excluding at most one entry: `result` may be
-			// a re-parsed copy of a persisted round, and a duplicated persisted
-			// round must not be excluded twice (F-19).
-			const initialInShip = ship.rounds.findLastIndex(
-				(round) =>
-					round === result ||
-					(round.at === result.at &&
-						round.headSha === result.headSha &&
-						round.status === result.status),
-			);
-			const priorRounds = initialInShip >= 0 ? ship.rounds.length - 1 : ship.rounds.length;
-			if (!writeReviewRound(statePath, { result }, { pending: undefined }, deps.now()))
+			// Explicit persisted flag by identity only (F-25): this path is
+			// `!reusedRound`, so `result` is a fresh review object created
+			// after the `ship` snapshot was read and cannot be a re-parsed
+			// copy of a persisted round. Matching on at/headSha/status
+			// falsely excluded a prior DISTINCT round for the same head at
+			// the same ms, undercounting priorRounds by one past the cap.
+			// Only an identical object is already persisted; the pre-loop
+			// write then replaces that entry in place instead of appending.
+			const alreadyPersisted = ship.rounds.some((round) => round === result);
+			const priorRounds = alreadyPersisted ? ship.rounds.length - 1 : ship.rounds.length;
+			if (
+				!writeReviewRound(
+					statePath,
+					{ result, replaces: alreadyPersisted ? result : undefined },
+					{ pending: undefined },
+					deps.now(),
+				)
+			)
 				return { ...stateWriteFailed(), ready: false };
 			persistedRounds.add(result);
 			loop = await runMuseFixLoop({
