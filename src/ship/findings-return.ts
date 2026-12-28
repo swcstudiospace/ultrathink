@@ -23,20 +23,28 @@ const FINDINGS_RETURN_MARKER = "muse:findings-returned:v1";
 /**
  * Sanitises a git author name for the bundle's addressee line: the same
  * character discipline the fix loop's head fingerprint applies (an author
- * name is untrusted text that reaches a public comment), plus a rejection
- * of single-repeated-character strings, which are fixture filler, never a
- * name. Undefined when nothing usable remains.
+ * name is untrusted text that reaches a public comment), plus two
+ * tightenings for a text that is rendered, not fingerprinted: "@" is
+ * stripped, so a name like "@everyone" cannot become a mention in the
+ * bot's comment; and single-repeated-character strings are rejected,
+ * which are fixture filler, never a name (compared by code point, so a
+ * repeated astral character is caught too). Undefined when nothing
+ * usable remains.
  */
 export function sanitiseCommitAuthor(raw: string | undefined): string | undefined {
 	if (raw === undefined) return undefined;
 	const name = raw
-		.replace(/[^\p{L}\p{N} ._@[\]-]/gu, "")
+		.replace(/[^\p{L}\p{N} .[\]-]/gu, "")
 		.trim()
 		.slice(0, 60);
 	if (name.length === 0) return undefined;
-	if ([...name].every((ch) => ch === name[0])) return undefined;
+	const chars = [...name];
+	if (chars.every((ch) => ch === chars[0])) return undefined;
 	return name;
 }
+
+/** GitHub login shape: alphanumerics and single hyphens, no leading or trailing hyphen, at most 39 chars. */
+const LOGIN_SHAPE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 
 /**
  * Who the bundle is addressed to. First the originating session, identified
@@ -53,13 +61,17 @@ export function resolveReturnAddressee(input: {
 	botNames: readonly string[];
 }): { addressedTo: string; addressedVia: "session" | "pr-author" } {
 	const author = sanitiseCommitAuthor(input.commitAuthor);
-	if (
+	// A bot identity is recognised by the platform's "[bot]" suffix as
+	// well as by the configured names appearing anywhere in the string,
+	// so a decorated bot author ("name[bot] via CI") never poses as the
+	// originating session.
+	const isBot =
 		author !== undefined &&
-		!input.botNames.some((bot) => bot.toLowerCase() === author.toLowerCase())
-	)
-		return { addressedTo: author, addressedVia: "session" };
+		(author.toLowerCase().endsWith("[bot]") ||
+			input.botNames.some((bot) => author.toLowerCase().includes(bot.toLowerCase())));
+	if (author !== undefined && !isBot) return { addressedTo: author, addressedVia: "session" };
 	const login = input.prAuthor?.trim();
-	if (login !== undefined && login.length > 0 && login.length <= 80)
+	if (login !== undefined && LOGIN_SHAPE.test(login))
 		return { addressedTo: login, addressedVia: "pr-author" };
 	return { addressedTo: "the PR author", addressedVia: "pr-author" };
 }
@@ -93,10 +105,15 @@ export function buildFindingsReturnBundle(input: {
 	caps?: readonly string[];
 	findings: readonly Finding[];
 }): string {
+	// The PR-author form mentions the login; the generic fallback text is
+	// not a login and is rendered without the "@", which would read as a
+	// mention of nobody.
 	const addressee =
 		input.addressedVia === "session"
 			? `the originating session (${input.addressedTo})`
-			: `the originating session - addressed to the PR author (@${input.addressedTo})`;
+			: LOGIN_SHAPE.test(input.addressedTo)
+				? `the originating session - addressed to the PR author (@${input.addressedTo})`
+				: `the originating session - addressed to ${input.addressedTo}`;
 	const lines: string[] = [
 		`<!-- ${FINDINGS_RETURN_MARKER} -->`,
 		`## Findings returned for fix-up - for ${addressee}`,
@@ -139,6 +156,12 @@ export function postFindingsReturnComment(input: {
 	body: string;
 	timeoutMs?: number;
 }): { ok: true; id: number } | { ok: false; error: string } {
+	// The repo and PR number are interpolated into the API path; both are
+	// driver-supplied, and are still shape-checked before they reach it.
+	if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(input.repo))
+		return { ok: false, error: `unusable repo shape: ${input.repo}` };
+	if (!Number.isInteger(input.prNumber) || input.prNumber <= 0)
+		return { ok: false, error: `unusable PR number: ${input.prNumber}` };
 	const run = input.run ?? defaultRun;
 	const created = run(
 		[

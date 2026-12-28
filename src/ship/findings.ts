@@ -320,6 +320,13 @@ export interface FindingsReturnRecord {
 	addressedTo: string;
 	/** How the addressee was identified: the originating head's commit author (\"session\"), or the PR author fallback. */
 	addressedVia: "session" | "pr-author";
+	/**
+	 * Whether the bundle comment actually posted. A false record is not a
+	 * completed return - the session never saw its fix-up order - so a
+	 * later run on the same head retries the post instead of treating the
+	 * return as standing. Absent on records written before the field.
+	 */
+	bundlePosted?: boolean;
 	/** The final scoring pass's record, once a post-return push has been scored. */
 	finalScore?: {
 		/** The driver-computed score of the final pass, exactly as achieved. */
@@ -1686,13 +1693,21 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 		// imported only in its exact written shape, bound to the records
 		// this import itself validated - every returned id must name a
 		// finding in this ledger, and a recorded final score must be a
-		// score the rubric can produce (0..5 in half steps, recorded no
-		// earlier than the return). Even a well-shaped record takes no
-		// effect on its own authority: a later run honours it only after
-		// re-earning the merge in-run (a fresh completed review of a head
-		// the return does not name, plus driver-verified green CI), so a
-		// forged record can at worst assert a return that a real fix-up
-		// push then answers exactly as a genuine one would.
+		// score the rubric can produce (0..5 in half steps). Two further
+		// invariants are ones the genuine flow cannot break, so a record
+		// breaking them is not the driver's: the final score is recorded
+		// no earlier than the return round (equality is genuine - the
+		// imported round count derives from finding evidence and can lag
+		// the in-memory count the return was numbered with), and it
+		// scores a head the return does not name (a same-head "final
+		// pass" never happens - reconcile records one only for a
+		// different head). The blob's
+		// own reachability is narrow (readVerdictCommentBody accepts
+		// only the review bots' comments), and even a well-shaped record
+		// takes no effect on its own authority: a later run honours it
+		// only after re-earning the merge in-run (its own completed
+		// review of the head the record names, plus driver-verified
+		// green CI).
 		let findingsReturn: FindingsReturnRecord | undefined;
 		if (ledger.findingsReturn !== undefined) {
 			const fr = ledger.findingsReturn;
@@ -1713,7 +1728,9 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 				typeof fr.addressedTo !== "string" ||
 				fr.addressedTo.length === 0 ||
 				fr.addressedTo.length > 80 ||
+				/[\u0000-\u001f\u007f]/.test(fr.addressedTo) ||
 				(fr.addressedVia !== "session" && fr.addressedVia !== "pr-author") ||
+				(fr.bundlePosted !== undefined && typeof fr.bundlePosted !== "boolean") ||
 				(fin !== undefined &&
 					(typeof fin !== "object" ||
 						fin === null ||
@@ -1721,6 +1738,7 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 						!(fin.score >= 0 && fin.score <= 5) ||
 						!Number.isInteger(fin.score * 2) ||
 						!shaOk(fin.headSha) ||
+						fin.headSha === fr.headSha ||
 						!Number.isInteger(fin.round) ||
 						fin.round < fr.round))
 			)
@@ -1732,6 +1750,7 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 				findingIds: [...valid.findingIds],
 				addressedTo: valid.addressedTo,
 				addressedVia: valid.addressedVia,
+				...(valid.bundlePosted !== undefined ? { bundlePosted: valid.bundlePosted } : {}),
 				...(fin !== undefined
 					? { finalScore: { score: fin.score, headSha: fin.headSha, round: fin.round } }
 					: {}),

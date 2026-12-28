@@ -2936,6 +2936,26 @@ describe("findings return (owner review-flow ruling, 2026-12-29)", () => {
 		expect(ledger?.findingsReturn?.finalScore).toMatchObject({ score: 4, headSha: SHA_B });
 	});
 
+	test("the bundle addresses the originating session when the head's commit author names it", async () => {
+		const { run: scripted } = fixRun(FIX_TOUCHES_F3, 12);
+		const run: Run = (argv, opts) => {
+			// Only the addressee lookup asks git for the bare author name;
+			// the fix loop's fingerprint asks for tree+author together.
+			if (argv[0] === "git" && argv.includes("--format=%an"))
+				return { exitCode: 0, stdout: "Ove Session\n", stderr: "" };
+			return scripted(argv, opts);
+		};
+		const h = returnHarness({ reviews: [stillFailing], run });
+		await runMuseCiReview({ ...base, ...h, maxRounds: 2 });
+		expect(h.bundles).toHaveLength(1);
+		expect(h.bundles[0]).toContain("the originating session (Ove Session)");
+		const ledger = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		expect(ledger?.findingsReturn).toMatchObject({
+			addressedTo: "Ove Session",
+			addressedVia: "session",
+		});
+	});
+
 	test("a fix-up push with red CI stays blocked even with the final score recorded", async () => {
 		const priorVerdict = await capReturnVerdict();
 		const h = returnHarness({

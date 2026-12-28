@@ -1658,13 +1658,19 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		]);
 		const scored = result.driverScore;
 		// Final scoring pass (owner review-flow ruling, 2026-12-29): when a
-		// findings return is outstanding and this round scored a head the
-		// return does not name, that head is the originating session's
-		// fix-up push - this round's driver score is its final score,
-		// recorded in the ledger exactly as achieved. finishOutcome's gate
-		// reads the record; the score itself never gates there.
+		// findings return is outstanding and this round completed a review
+		// of a head the return does not name, that head is the originating
+		// session's fix-up push - this round's driver score is its final
+		// score, recorded in the ledger exactly as achieved. A round that
+		// did not complete is no scoring pass and records nothing.
+		// finishOutcome's gate reads the record; the score itself never
+		// gates there.
 		const findingsReturn = ledger.findingsReturn;
-		if (findingsReturn && reviewedHead !== findingsReturn.headSha) {
+		if (
+			findingsReturn &&
+			result.status === "completed" &&
+			reviewedHead !== findingsReturn.headSha
+		) {
 			findingsReturn.finalScore = {
 				score: scored.score,
 				headSha: reviewedHead,
@@ -1808,12 +1814,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// head, the record satisfies the gate's score side - the merge
 		// still waits for green CI below, verified by the driver in-run.
 		const finalScore = ledger.findingsReturn?.finalScore;
-		const returnFor = (headSha: string): { score: number } | undefined =>
+		const returnFor = (headSha: string): { score: number; headSha: string } | undefined =>
 			finalScore !== undefined &&
 			finalScore.headSha === headSha &&
 			latest.status === "completed" &&
-			(latest.headSha ?? finalHead) === headSha
-				? { score: finalScore.score }
+			latest.headSha === headSha
+				? { score: finalScore.score, headSha: finalScore.headSha }
 				: undefined;
 		const gateFor = (status: PrStatus) => {
 			const exemption = returnFor(status.headSha);
@@ -3574,8 +3580,45 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const returnHead = lastRound.headSha ?? head;
 		const maxRounds = resolveFixLoopMaxRoundsInput(input.maxRounds);
 		const roundsUsed = startRound - 1 + loop.rounds.length;
+		const postBundle =
+			input.postComment ??
+			((body: string) =>
+				postFindingsReturnComment({
+					run,
+					cwd: input.cwd,
+					repo: input.repo,
+					prNumber: input.prNumber,
+					body,
+					timeoutMs,
+				}));
+		const bundleFor = (record: FindingsReturnRecord, findings: Finding[]): string =>
+			buildFindingsReturnBundle({
+				repo: input.repo,
+				prNumber: input.prNumber,
+				addressedTo: record.addressedTo,
+				addressedVia: record.addressedVia,
+				roundsUsed: Math.min(roundsUsed, maxRounds),
+				maxRounds,
+				headSha: returnHead,
+				score: lastRound.driverScore?.score ?? null,
+				caps: lastRound.driverScore?.caps ?? [],
+				findings,
+			});
 		const existing = ledger.findingsReturn;
-		if (existing && existing.headSha === returnHead && existing.finalScore === undefined) {
+		if (existing && existing.headSha === returnHead && existing.bundlePosted === false) {
+			// The return was recorded but its bundle never posted - the
+			// session never saw its fix-up order, so the return has not
+			// happened in any sense that matters. Retry the post from the
+			// standing record; the record itself is not rewritten.
+			const returned = ledger.findings.filter((finding) =>
+				existing.findingIds.includes(finding.id),
+			);
+			const posted = postBundle(bundleFor(existing, returned));
+			existing.bundlePosted = posted.ok;
+			stopNote = posted.ok
+				? `Round cap reached (${Math.min(roundsUsed, maxRounds)}/${maxRounds}): the findings returned in round ${existing.round} were re-posted to the originating session (${existing.addressedTo}) - the original bundle post had failed, and the return is not complete until the session can see it. The PR merges after that session's push is scored once more and CI is green - the recorded score does not gate (owner ruling, 2026-12-29). Nothing was merged or armed.`
+				: `Round cap reached (${Math.min(roundsUsed, maxRounds)}/${maxRounds}): the findings returned in round ${existing.round} still could not be posted (${posted.error}); the return stands in the review ledger and the post is retried on the next run. Nothing was merged or armed.`;
+		} else if (existing && existing.headSha === returnHead) {
 			// A re-run on the returned head re-hits the cap by construction
 			// (the count is cumulative): the return already stands, so
 			// neither re-post the bundle nor re-record it.
@@ -3607,34 +3650,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				addressedTo: addressee.addressedTo,
 				addressedVia: addressee.addressedVia,
 			};
+			const posted = postBundle(bundleFor(returnRecord, open));
+			returnRecord.bundlePosted = posted.ok;
 			ledger.findingsReturn = returnRecord;
-			const bundle = buildFindingsReturnBundle({
-				repo: input.repo,
-				prNumber: input.prNumber,
-				addressedTo: addressee.addressedTo,
-				addressedVia: addressee.addressedVia,
-				roundsUsed: Math.min(roundsUsed, maxRounds),
-				maxRounds,
-				headSha: returnHead,
-				score: lastRound.driverScore?.score ?? null,
-				caps: lastRound.driverScore?.caps ?? [],
-				findings: open,
-			});
-			const posted = (
-				input.postComment ??
-				((body: string) =>
-					postFindingsReturnComment({
-						run,
-						cwd: input.cwd,
-						repo: input.repo,
-						prNumber: input.prNumber,
-						body,
-						timeoutMs,
-					}))
-			)(bundle);
 			stopNote = posted.ok
 				? `Round cap reached (${Math.min(roundsUsed, maxRounds)}/${maxRounds}): the ${open.length} outstanding finding(s) were returned to the originating session (${addressee.addressedTo}) in a PR comment for its own fix-up pass, and recorded in the review ledger as findings-returned; no Session Lane handoff was opened. The PR merges after that session's push is scored once more and CI is green - the recorded score does not gate (owner ruling, 2026-12-29). Nothing was merged or armed.`
-				: `Round cap reached (${Math.min(roundsUsed, maxRounds)}/${maxRounds}): the ${open.length} outstanding finding(s) are recorded in the review ledger as findings-returned to the originating session (${addressee.addressedTo}), but the bundle comment could not be posted (${posted.error}); no Session Lane handoff was opened. The PR merges after that session's push is scored once more and CI is green - the recorded score does not gate (owner ruling, 2026-12-29). Nothing was merged or armed.`;
+				: `Round cap reached (${Math.min(roundsUsed, maxRounds)}/${maxRounds}): the ${open.length} outstanding finding(s) are recorded in the review ledger as findings-returned to the originating session (${addressee.addressedTo}), but the bundle comment could not be posted (${posted.error}); the post is retried on the next run and no Session Lane handoff was opened. The PR merges after that session's push is scored once more and CI is green - the recorded score does not gate (owner ruling, 2026-12-29). Nothing was merged or armed.`;
 		}
 	} else if (loop.status !== "passed") {
 		// Never a silent stop: the convergence exit is stated plainly in the

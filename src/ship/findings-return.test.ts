@@ -14,6 +14,7 @@ import {
 } from "./findings.ts";
 import {
 	buildFindingsReturnBundle,
+	postFindingsReturnComment,
 	resolveReturnAddressee,
 	sanitiseCommitAuthor,
 } from "./findings-return.ts";
@@ -62,6 +63,7 @@ function returnedLedger(): FindingLedger {
 		findingIds: ["F-1"],
 		addressedTo: "ove-author",
 		addressedVia: "pr-author",
+		bundlePosted: true,
 	};
 	return ledger;
 }
@@ -75,6 +77,7 @@ describe("findings-return ledger record", () => {
 			findingIds: ["F-1"],
 			addressedTo: "ove-author",
 			addressedVia: "pr-author",
+			bundlePosted: true,
 		});
 	});
 
@@ -103,6 +106,33 @@ describe("findings-return ledger record", () => {
 		const ledger = returnedLedger();
 		if (ledger.findingsReturn)
 			ledger.findingsReturn.finalScore = { score: 4, headSha: SHA_B, round: 1 };
+		expect(parseLedgerFromComment(ledgerCommentBlock(ledger))).toBeUndefined();
+	});
+
+	test("a final score from the return's own round is accepted", () => {
+		// The imported round count derives from finding evidence and can
+		// lag the in-memory count the return was numbered with, so the
+		// genuine final pass can carry the return's own round number.
+		const ledger = returnedLedger();
+		if (ledger.findingsReturn)
+			ledger.findingsReturn.finalScore = { score: 4, headSha: SHA_B, round: 2 };
+		const parsed = parseLedgerFromComment(ledgerCommentBlock(ledger));
+		expect(parsed?.findingsReturn?.finalScore).toEqual({ score: 4, headSha: SHA_B, round: 2 });
+	});
+
+	test("a final score on the return's own head is refused wholesale", () => {
+		// The genuine final pass scores a head the return does not name; a
+		// same-head record asserts a pass that never happened.
+		const ledger = returnedLedger();
+		if (ledger.findingsReturn)
+			ledger.findingsReturn.finalScore = { score: 4, headSha: SHA_A, round: 3 };
+		expect(parseLedgerFromComment(ledgerCommentBlock(ledger))).toBeUndefined();
+	});
+
+	test("a non-boolean bundlePosted is refused wholesale", () => {
+		const ledger = returnedLedger();
+		if (ledger.findingsReturn)
+			(ledger.findingsReturn as { bundlePosted?: unknown }).bundlePosted = "yes";
 		expect(parseLedgerFromComment(ledgerCommentBlock(ledger))).toBeUndefined();
 	});
 
@@ -136,6 +166,22 @@ describe("resolveReturnAddressee", () => {
 		).toEqual({ addressedTo: "ove-login", addressedVia: "pr-author" });
 	});
 
+	test("an unlisted bot author is recognised by the [bot] suffix", () => {
+		expect(
+			resolveReturnAddressee({
+				commitAuthor: "dependabot[bot]",
+				prAuthor: "ove-login",
+				botNames: bots,
+			}),
+		).toEqual({ addressedTo: "ove-login", addressedVia: "pr-author" });
+	});
+
+	test("a pr author that is not a GitHub login falls back to the generic addressee", () => {
+		expect(
+			resolveReturnAddressee({ commitAuthor: undefined, prAuthor: "bad login!", botNames: bots }),
+		).toEqual({ addressedTo: "the PR author", addressedVia: "pr-author" });
+	});
+
 	test("fixture filler is not a session identity", () => {
 		expect(
 			resolveReturnAddressee({ commitAuthor: "x", prAuthor: "ove-login", botNames: bots }),
@@ -156,6 +202,15 @@ describe("resolveReturnAddressee", () => {
 		expect(sanitiseCommitAuthor("xxxxxx")).toBeUndefined();
 		expect(sanitiseCommitAuthor("   ")).toBeUndefined();
 		expect(sanitiseCommitAuthor(undefined)).toBeUndefined();
+	});
+
+	test("sanitiseCommitAuthor strips @, so a name cannot become a mention", () => {
+		expect(sanitiseCommitAuthor("@everyone")).toBe("everyone");
+		expect(sanitiseCommitAuthor("Ove @home")).toBe("Ove home");
+	});
+
+	test("sanitiseCommitAuthor rejects repeated astral characters as filler", () => {
+		expect(sanitiseCommitAuthor("𐐰𐐰")).toBeUndefined();
 	});
 });
 
@@ -196,5 +251,35 @@ describe("buildFindingsReturnBundle", () => {
 		});
 		expect(body).toContain("the originating session (Ove Session)");
 		expect(body).toContain("None open for scoring");
+	});
+
+	test("the generic fallback is rendered without a mention", () => {
+		const body = buildFindingsReturnBundle({
+			repo: "acme/app",
+			prNumber: 7,
+			addressedTo: "the PR author",
+			addressedVia: "pr-author",
+			roundsUsed: 10,
+			maxRounds: 10,
+			headSha: SHA_A,
+			score: 3,
+			findings: [finding({})],
+		});
+		expect(body).toContain("addressed to the PR author");
+		expect(body).not.toContain("@the PR author");
+	});
+});
+
+describe("postFindingsReturnComment", () => {
+	test("an unusable repo or PR number is refused before any gh call", () => {
+		const run = () => {
+			throw new Error("run must not be called");
+		};
+		expect(
+			postFindingsReturnComment({ run, cwd: "/repo", repo: "not-a-repo", prNumber: 7, body: "b" }),
+		).toMatchObject({ ok: false });
+		expect(
+			postFindingsReturnComment({ run, cwd: "/repo", repo: "acme/app", prNumber: 0, body: "b" }),
+		).toMatchObject({ ok: false });
 	});
 });
