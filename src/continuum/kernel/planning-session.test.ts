@@ -5,6 +5,7 @@ import { type GateState, planGateAllowed } from "../../host/completion-gate.ts";
 import { createPlanningSession, type PlanningSession } from "./planning-driver.ts";
 import {
 	GATE_PROJECTION,
+	PLANNING_LIMITS,
 	type PlanningCommand,
 	type PlanningState,
 } from "./planning-session.machine.ts";
@@ -75,6 +76,66 @@ function gatePath(from: GateState, to: GateState): GateState[] {
 }
 
 describe("planning session chart", () => {
+	test("a graph the chart could never finish is refused, and the id stays usable", () => {
+		const session = createPlanningSession({ inactivityMs: 0 });
+		apply(session, { type: "UPLIFTED" });
+		const graphs = [
+			[],
+			[{ id: "a" }, { id: "a" }],
+			[{ id: "a", dependsOn: ["missing"] }],
+			[{ id: "a", dependsOn: ["a"] }],
+			[
+				{ id: "a", dependsOn: ["b"] },
+				{ id: "b", dependsOn: ["a"] },
+			],
+			Array.from({ length: PLANNING_LIMITS.nodes + 1 }, (_, i) => ({ id: `n${i}` })),
+		];
+		for (const nodes of graphs)
+			expect(session.send("graph", { type: "GRAPHED", nodes })).toBe("refused");
+		expect(session.send("graph", GRAPH)).toBe("applied");
+		session.stop();
+	});
+
+	test("cancelling while a model call is open fails the session", () => {
+		const session = createPlanningSession({ inactivityMs: 0 });
+		apply(session, { type: "NEEDS_MODEL" }, { type: "CANCEL" });
+		expect(session.state()).toBe("failed");
+		expect(session.needsModel()).toBe(false);
+		session.stop();
+	});
+
+	test("a pass needs bounded, non-empty evidence", () => {
+		const session = createPlanningSession({ inactivityMs: 0 });
+		apply(session, { type: "UPLIFTED" }, { type: "GRAPHED", nodes: [{ id: "a" }] });
+		apply(session, { type: "NODE_START", nodeId: "a" }, { type: "NODE_DONE", nodeId: "a" });
+		apply(
+			session,
+			{ type: "CLARIFIED" },
+			{ type: "DISTILLED" },
+			{ type: "EXECUTE" },
+			{ type: "VALIDATE" },
+		);
+		expect(send(session, { type: "PASS", evidence: "  " })).toBe("refused");
+		expect(
+			send(session, { type: "PASS", evidence: "x".repeat(PLANNING_LIMITS.evidence + 1) }),
+		).toBe("refused");
+		apply(session, { type: "PASS", evidence: "suite green" });
+		expect(session.state()).toBe("complete");
+		session.stop();
+	});
+
+	test("a malformed stored session is refused", () => {
+		const first = createPlanningSession({ inactivityMs: 0 });
+		const stored = first.persist();
+		first.stop();
+		expect(() => createPlanningSession({ restore: { ...stored, version: "0.9.0" } })).toThrow(
+			"version",
+		);
+		expect(() => createPlanningSession({ restore: { ...stored, snapshot: {} as never } })).toThrow(
+			"malformed",
+		);
+	});
+
 	test("every reachable step follows the CompletionGate transition table", () => {
 		const clock = fakeClock();
 		const first = createPlanningSession({ clock });
@@ -83,7 +144,9 @@ describe("planning session chart", () => {
 		const seen = new Set([JSON.stringify(queue[0]?.snapshot)]);
 		const reached = new Set<PlanningState>(["uplift"]);
 		const illegal: string[] = [];
-		for (const from of queue) {
+		// Breadth first: states found on the way are appended and visited in turn.
+		for (let next = 0; next < queue.length; next++) {
+			const from = queue[next] as (typeof queue)[number];
 			for (const event of ALPHABET) {
 				const session = createPlanningSession({ clock, restore: from });
 				const before = session.state();
@@ -124,6 +187,9 @@ describe("planning session chart", () => {
 		const session = createPlanningSession({ inactivityMs: 0 });
 		apply(session, { type: "UPLIFTED" }, GRAPH);
 		expect(send(session, { type: "NODE_START", nodeId: "b" })).toBe("refused");
+		expect(send(session, { type: "NODE_DONE", nodeId: "a" })).toBe("refused"); // not started
+		apply(session, { type: "NODE_START", nodeId: "a" }, { type: "NODE_NEEDS_MODEL", nodeId: "a" });
+		expect(send(session, { type: "NODE_DONE", nodeId: "a" })).toBe("refused"); // only a fallback closes an open call
 		apply(session, { type: "NODE_DONE", nodeId: "a", fallback: true });
 		expect(session.state()).toBe("tot");
 		expect(send(session, { type: "NODE_DONE", nodeId: "a" })).toBe("refused");
@@ -181,7 +247,14 @@ describe("planning session chart", () => {
 		stalled.stop();
 
 		const planned = createPlanningSession({ clock, restore: stored });
-		apply(planned, { type: "GRAPHED", nodes: [] }, { type: "CLARIFIED" }, { type: "DISTILLED" });
+		apply(
+			planned,
+			{ type: "GRAPHED", nodes: [{ id: "a" }] },
+			{ type: "NODE_START", nodeId: "a" },
+			{ type: "NODE_DONE", nodeId: "a" },
+			{ type: "CLARIFIED" },
+			{ type: "DISTILLED" },
+		);
 		clock.advance(1_000);
 		expect(planned.state()).toBe("ready");
 		planned.stop();

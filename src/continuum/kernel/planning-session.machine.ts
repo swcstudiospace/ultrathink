@@ -11,10 +11,13 @@
  * After `ready` the chart follows the CompletionGate edges (see `GATE_PROJECTION`); the conformance test holds the two
  * together. Conformance only: the gate and the session journal stay the authority.
  */
-import { assign, sendParent, sendTo, setup } from "xstate";
+import { assign, enqueueActions, sendParent, sendTo, setup } from "xstate";
 import type { GateState } from "../../host/completion-gate.ts";
 
 export const PLANNING_MACHINE_VERSION = "1.0.0";
+
+/** Bounds on what a graph or a verdict may carry: every node is an actor, and all of it is persisted. */
+export const PLANNING_LIMITS = { nodes: 256, id: 128, dependsOn: 64, evidence: 4096 } as const;
 
 export type PlanningState =
 	| "uplift"
@@ -81,6 +84,38 @@ type PlanningEvent =
 	/** Sent by a node actor when it reaches `done`. */
 	| { type: "NODE_SETTLED"; nodeId: string; fallback: boolean };
 
+/**
+ * A graph the chart can run: non-empty and bounded, unique ids, every dependency present, and no cycle (a node on a
+ * cycle, itself included, could never start).
+ */
+export function isRunnableGraph(nodes: readonly GraphNodeInput[]): boolean {
+	if (nodes.length === 0 || nodes.length > PLANNING_LIMITS.nodes) return false;
+	const edges = new Map<string, readonly string[]>();
+	for (const { id, dependsOn = [] } of nodes) {
+		if (
+			id === "" ||
+			id.length > PLANNING_LIMITS.id ||
+			dependsOn.length > PLANNING_LIMITS.dependsOn ||
+			edges.has(id)
+		)
+			return false;
+		edges.set(id, dependsOn);
+	}
+	const visiting = new Set<string>();
+	const done = new Set<string>();
+	const acyclic = (id: string): boolean => {
+		if (done.has(id)) return true;
+		const next = edges.get(id);
+		if (next === undefined || visiting.has(id)) return false;
+		visiting.add(id);
+		if (!next.every(acyclic)) return false;
+		visiting.delete(id);
+		done.add(id);
+		return true;
+	};
+	return [...edges.keys()].every(acyclic);
+}
+
 interface PlanningContext {
 	inactivityMs: number;
 	/** Graph node id -> ids it depends on. */
@@ -106,11 +141,25 @@ export const planningNodeMachine = setup({
 	id: "planning-node",
 	context: ({ input }) => ({ nodeId: input.nodeId, fallback: false }),
 	initial: "waiting",
-	on: { NODE_DONE: { target: ".done", actions: "recordDone" } },
 	states: {
 		waiting: { on: { NODE_START: { target: "thinking" } } },
-		thinking: { on: { NODE_NEEDS_MODEL: { target: "needsModel" } } },
-		needsModel: { on: { NODE_MODEL_ANSWERED: { target: "thinking" } } },
+		thinking: {
+			on: {
+				NODE_NEEDS_MODEL: { target: "needsModel" },
+				NODE_DONE: { target: "done", actions: "recordDone" },
+			},
+		},
+		// An unanswered model call may only be closed with a fallback.
+		needsModel: {
+			on: {
+				NODE_MODEL_ANSWERED: { target: "thinking" },
+				NODE_DONE: {
+					guard: ({ event }) => event.fallback === true,
+					target: "done",
+					actions: "recordDone",
+				},
+			},
+		},
 		done: {
 			type: "final",
 			entry: sendParent(({ context }) => ({
@@ -132,19 +181,15 @@ export const planningSessionMachine = setup({
 	delays: { inactivity: ({ context }) => context.inactivityMs },
 	guards: {
 		watched: ({ context }) => context.inactivityMs > 0,
-		validGraph: ({ event }) => {
-			if (event.type !== "GRAPHED") return false;
-			const ids = new Set(event.nodes.map((node) => node.id));
-			return (
-				ids.size === event.nodes.length &&
-				event.nodes.every((node) => (node.dependsOn ?? []).every((id) => ids.has(id)))
-			);
-		},
+		validGraph: ({ event }) => event.type === "GRAPHED" && isRunnableGraph(event.nodes),
 		dependenciesSettled: ({ context, event }) =>
 			event.type === "NODE_START" &&
 			context.nodes[event.nodeId]?.every((id) => context.settled.includes(id)) === true,
 		allSettled: ({ context }) => context.settled.length === Object.keys(context.nodes).length,
-		hasEvidence: ({ event }) => event.type === "PASS" && event.evidence.trim() !== "",
+		hasEvidence: ({ event }) =>
+			event.type === "PASS" &&
+			event.evidence.trim() !== "" &&
+			event.evidence.length <= PLANNING_LIMITS.evidence,
 	},
 	actions: {
 		spawnNodes: assign(({ event, spawn }) => {
@@ -161,8 +206,11 @@ export const planningSessionMachine = setup({
 			({ event }) => `node:${(event as NodeEvent).nodeId}`,
 			({ event }) => event as NodeEvent,
 		),
+		stopNodes: enqueueActions(({ context, enqueue }) => {
+			for (const id of Object.keys(context.nodes)) enqueue.stopChild(`node:${id}`);
+		}),
 		recordSettled: assign(({ context, event }) =>
-			event.type === "NODE_SETTLED"
+			event.type === "NODE_SETTLED" && !context.settled.includes(event.nodeId)
 				? {
 						settled: [...context.settled, event.nodeId],
 						degraded: event.fallback ? [...context.degraded, event.nodeId] : context.degraded,
@@ -220,6 +268,7 @@ export const planningSessionMachine = setup({
 						},
 						tot: {
 							always: { target: "clarify", guard: "allSettled" },
+							exit: "stopNodes",
 							on: {
 								NODE_START: { guard: "dependenciesSettled", actions: "forwardToNode" },
 								NODE_NEEDS_MODEL: { actions: "forwardToNode" },
@@ -256,9 +305,10 @@ export const planningSessionMachine = setup({
 				},
 				watchdog: {
 					initial: "armed",
-					on: { TOUCH: { target: ".armed", reenter: true } },
 					states: {
 						armed: {
+							// On `armed`, not the region: re-entering a parallel region restarts every region, the stage included.
+							on: { TOUCH: { target: "armed", reenter: true } },
 							after: {
 								inactivity: { target: "#planning-session.failed", guard: "watched" },
 							},

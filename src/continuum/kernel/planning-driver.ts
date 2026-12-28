@@ -54,21 +54,37 @@ export interface PlanningSession {
 	stop(): void;
 }
 
-interface PlanningSessionOptions {
-	/** Ignored on restore: the persisted window stands. */
-	inactivityMs?: number;
-	clock?: Clock;
-	/** A value from `persist()`. The watchdog window restarts in full on restore. */
-	restore?: PersistedPlanningSession;
-}
+/** Applied event ids remembered; an older redelivery is judged by the chart again. */
+const APPLIED_LIMIT = 1024;
+
+/**
+ * A new session, or a restored one: a restore keeps its persisted window, so no `inactivityMs` can be given with it.
+ * The stored value is trusted like the gate's own state: whoever can write it controls the session.
+ */
+type PlanningSessionOptions = { clock?: Clock } & (
+	| { inactivityMs?: number; restore?: never }
+	| { restore: PersistedPlanningSession; inactivityMs?: never }
+);
 
 type NodeRef = ActorRefFrom<typeof planningNodeMachine>;
 
+function assertStored(stored: PersistedPlanningSession): void {
+	if (stored.version !== PLANNING_MACHINE_VERSION) {
+		throw new Error(`planning snapshot version ${stored.version} is not supported`);
+	}
+	const snapshot = stored.snapshot as { status?: unknown; value?: unknown } | undefined;
+	if (
+		typeof snapshot?.status !== "string" ||
+		snapshot.value === undefined ||
+		!Array.isArray(stored.applied)
+	) {
+		throw new Error("planning snapshot is malformed");
+	}
+}
+
 export function createPlanningSession(options: PlanningSessionOptions = {}): PlanningSession {
 	const { restore, clock } = options;
-	if (restore && restore.version !== PLANNING_MACHINE_VERSION) {
-		throw new Error(`planning snapshot version ${restore.version} is not supported`);
-	}
+	if (restore) assertStored(restore);
 	const actor = createActor(planningSessionMachine, {
 		input: {
 			inactivityMs: Math.min(options.inactivityMs ?? DEFAULT_INACTIVITY_MS, MAX_TIMER_MS),
@@ -82,6 +98,7 @@ export function createPlanningSession(options: PlanningSessionOptions = {}): Pla
 	};
 	// Restored delayed transitions are not scheduled again; TOUCH re-arms the watchdog.
 	if (restore) touch();
+	/** Insertion-ordered, so the oldest id is dropped first. */
 	const applied = new Set(restore?.applied);
 
 	const node = (nodeId: string): NodeRef | undefined =>
@@ -108,19 +125,26 @@ export function createPlanningSession(options: PlanningSessionOptions = {}): Pla
 			const snapshot = actor.getSnapshot();
 			const value = snapshot.value;
 			if (typeof value === "string") return false;
-			if (state() === "tot")
-				return Object.keys(snapshot.context.nodes).some((id) => nodeState(id) === "needsModel");
-			return JSON.stringify(value).includes('"needsModel"');
+			const stage = (value as { planning: { stage: string | Record<string, string> } }).planning
+				.stage;
+			if (typeof stage === "string")
+				return (
+					stage === "tot" &&
+					Object.keys(snapshot.context.nodes).some((id) => nodeState(id) === "needsModel")
+				);
+			return Object.values(stage)[0] === "needsModel";
 		},
-		degradedNodes: () => actor.getSnapshot().context.degraded,
+		degradedNodes: () => [...actor.getSnapshot().context.degraded],
 		send(id, event) {
 			if (applied.has(id)) return "duplicate";
+			// `can` and `send` run on one thread with nothing between them, so the answer cannot go stale.
 			if (!actor.getSnapshot().can(event)) return "refused";
 			if ("nodeId" in event && node(event.nodeId)?.getSnapshot().can(event) !== true)
 				return "refused";
 			actor.send(event);
 			touch();
 			applied.add(id);
+			if (applied.size > APPLIED_LIMIT) applied.delete(applied.values().next().value as string);
 			return "applied";
 		},
 		persist: () => ({
