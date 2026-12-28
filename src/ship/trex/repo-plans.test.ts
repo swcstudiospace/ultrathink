@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEchoSandboxHost } from "./host.ts";
+import { useReadOnlyInterpreter } from "./interpreter.test.helpers.ts";
 import { fsArtifactChecker, loadRepoRunPlan, resolveTrexHost } from "./repo-plans.ts";
 
 function tmpRepo(): string {
@@ -111,14 +112,19 @@ describe("resolveTrexHost", () => {
 	};
 
 	test("all three runner signals with no socket or seams resolves the runner host", async () => {
-		const resolved = await resolveTrexHost({ ...runnerEnv });
-		expect(resolved.reason).toBe("runner-host");
-		const host = resolved.host;
-		if (!host) throw new Error("expected a host");
-		// The runner host is the one-slot-per-job adapter (SPE-51264).
-		expect(host.limits.slots).toBe(1);
-		expect(resolved.drain).toBeDefined();
-		await resolved.drain?.();
+		const interpreter = useReadOnlyInterpreter();
+		try {
+			const resolved = await resolveTrexHost({ ...runnerEnv });
+			expect(resolved.reason).toBe("runner-host");
+			const host = resolved.host;
+			if (!host) throw new Error("expected a host");
+			// The runner host is the one-slot-per-job adapter (SPE-51264).
+			expect(host.limits.slots).toBe(1);
+			expect(resolved.drain).toBeDefined();
+			await resolved.drain?.();
+		} finally {
+			interpreter.restore();
+		}
 	});
 
 	test("each runner signal missing or different in turn falls through to realm-transport-missing", async () => {

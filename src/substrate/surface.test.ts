@@ -86,6 +86,14 @@ describe("resolveSubstrateToken precedence", () => {
 		expect(blank.asked).toEqual(["/etc/substrate/tokens/omp"]);
 	});
 
+	test("with SUBSTRATE_TOKENS_DIR unset the user's own file is the last resort", () => {
+		const { read } = fakeRead({ "/home/u/.config/substrate/omp.token": "own" });
+		expect(resolveSubstrateToken({ HOME: "/home/u" }, "omp", read)).toBe("own");
+		expect(
+			resolveSubstrateToken({ HOME: "/home/u", SUBSTRATE_TOKENS_DIR: "/d" }, "omp", read),
+		).toBeNull();
+	});
+
 	test("each surface reads its own file", () => {
 		const { read } = fakeRead({ "/d/omp": "omp-token", "/d/pi": "pi-token" });
 		const env = { SUBSTRATE_TOKENS_DIR: "/d" };

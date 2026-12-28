@@ -18,6 +18,7 @@ import {
 	MAX_DIFF_BYTES,
 	parseReview,
 } from "./claude-review.ts";
+import { SAFE_DIFF_FLAGS } from "./git-safe-diff.ts";
 import { defaultRun } from "./run.ts";
 import { GREPTILE_MAX_SCORE, type ReviewResult, type Run, type ShipConfig } from "./types.ts";
 
@@ -83,6 +84,8 @@ export async function reviewWithMuse(input: {
 	now?: () => number;
 	/** CI uplift prefix (trusted, our own text) prepended to the review prompt; absent = unchanged. */
 	promptPrefix?: string;
+	/** Untrusted background, already fenced, appended after the diff; absent = unchanged. */
+	reference?: string;
 }): Promise<ReviewResult> {
 	const run = input.run ?? defaultRun;
 	// Fail closed: CI/headless review has no CLI login to fall back to, so no
@@ -115,7 +118,7 @@ export async function reviewWithMuse(input: {
 	});
 	if (fetched.exitCode !== 0) return failed(`git fetch failed: ${fetched.stderr}`);
 	// The reviewed commit, not the live PR head: the diff is exactly origin/base...headSha.
-	const diff = run(["git", "diff", `origin/${base}...${input.headSha}`], {
+	const diff = run(["git", "diff", ...SAFE_DIFF_FLAGS, `origin/${base}...${input.headSha}`], {
 		cwd: input.cwd,
 		timeoutMs: input.timeoutMs,
 	});
@@ -136,7 +139,7 @@ export async function reviewWithMuse(input: {
 	try {
 		writeFileSync(
 			promptFile,
-			`${input.promptPrefix ? `${input.promptPrefix}\n\n` : ""}${claudeReviewPrompt(nonce)}\n\n${fenceDiff(diff.stdout, nonce)}`,
+			`${input.promptPrefix ? `${input.promptPrefix}\n\n` : ""}${claudeReviewPrompt(nonce)}\n\n${fenceDiff(diff.stdout, nonce)}${input.reference ? `\n\n${input.reference}` : ""}`,
 			{
 				encoding: "utf8",
 				mode: 0o600,
@@ -204,7 +207,9 @@ export async function reviewWithMuse(input: {
 			...(comment.line ? { line: comment.line } : {}),
 			severity: comment.severity,
 			kind: comment.kind,
+			...(comment.priorId ? { priorId: comment.priorId } : {}),
 		})),
+		...(parsed.resolved ? { resolved: parsed.resolved } : {}),
 		headSha: input.headSha,
 		at: (input.now ?? Date.now)(),
 	};

@@ -1,0 +1,113 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("@rules_python//python:defs.bzl", "py_test")
+load("@tracked_files//:files.bzl", "TRACKED")
+
+exports_files([
+    "bazel/python_smoke_test.py",
+    "bazel/run_bridge_test.sh",
+    "bazel/run_bun_suite.sh",
+    "bazel/smoke_test.sh",
+])
+
+# Bazel smoke tests for the baseline. Real targets live next to their sources.
+sh_test(
+    name = "bazel_smoke",
+    srcs = ["bazel/smoke_test.sh"],
+    size = "small",
+)
+
+py_test(
+    name = "python_smoke",
+    srcs = ["bazel/python_smoke_test.py"],
+    main = "bazel/python_smoke_test.py",
+    python_version = "3.13",
+)
+
+# The packages below the root. A glob stops at package boundaries, so each one
+# adds its own :tree to :bun_tree.
+SUBPACKAGES = ["hosts/prime-agent"]
+
+# Fails the load for a tracked package :bun_tree would silently leave out.
+# kb/ is in .bazelignore.
+[
+    fail("add //%s:tree to //:bun_tree (SUBPACKAGES in BUILD.bazel)" % package)
+    for package in [f.rpartition("/")[0] for f in TRACKED if f.rpartition("/")[2] in ("BUILD", "BUILD.bazel")]
+    if package and package not in SUBPACKAGES and not (package + "/").startswith("kb/")
+]
+
+# The tree the wrapper-first Bun targets run: the committed files, minus kb/.
+# Bazel has no Bun ruleset and rules_js does not consume bun.lock, so the
+# Bun suites are wrapped, not re-platformed — see docs/bazel.md.
+filegroup(
+    name = "bun_tree",
+    srcs = [
+        f
+        for f in glob(
+            ["**"],
+            # Never committed, and large or cyclic to walk.
+            exclude = [
+                "**/node_modules/**",
+                "bazel-*/**",
+                ".git/**",
+                ".wt/**",
+            ],
+        )
+        if f in TRACKED
+    ] + ["//%s:tree" % package for package in SUBPACKAGES],
+)
+
+# Files hosts/prime-agent/bridge_test.py copies out of the repository root
+# (it resolves the root from its own path): the launcher, its runner, the
+# hooks manifest and the adapter tree.
+filegroup(
+    name = "prime_agent_bridge_data",
+    srcs = [f for f in glob(["adapters/**"]) if f in TRACKED] + [
+        "bin/run-bun",
+        "bin/ultrathink-adapter",
+        "hooks/hooks.json",
+    ],
+    visibility = ["//hosts/prime-agent:__pkg__"],
+)
+
+# The wrappers run the Bun release pinned in MODULE.bazel, which is linux
+# x86_64 only; Bazel skips them on other hosts (use `bun run test` there).
+BUN_PLATFORM = [
+    "@platforms//cpu:x86_64",
+    "@platforms//os:linux",
+]
+
+BUN_DATA = ["@bun_linux_x64//:bun"]
+
+BUN_ENV = {"BUN_BIN": "$(rootpath @bun_linux_x64//:bun)"}
+
+# The services/ Bun suite, run by the repository's own runner
+# (scripts/run-tests.sh) inside a writable copy of the tree.
+# Baseline at introduction (Texas, bun 1.5.0): 2993 pass, 0 fail, 2 skip.
+sh_test(
+    name = "bun_test_services",
+    srcs = ["bazel/run_bun_suite.sh"],
+    args = ["services"],
+    data = [":bun_tree"] + BUN_DATA,
+    env = BUN_ENV,
+    target_compatible_with = BUN_PLATFORM,
+    size = "large",
+    timeout = "long",
+)
+
+# The src/ Bun suite, same wrapper. Tagged manual at introduction: on hosts
+# without Landlock the trex sandbox suites refuse to run (their runner host
+# requires it), and the suite is baseline-red there — Texas, bun 1.5.0:
+# 10247 pass, 170 fail, 2 errors across 446 files, identical from the
+# estate's own checkout, i.e. pre-existing and unrelated to Bazel. The
+# legacy CI keeps covering it; drop the tag when the baseline is green.
+sh_test(
+    name = "bun_test_src",
+    srcs = ["bazel/run_bun_suite.sh"],
+    args = ["src"],
+    data = [":bun_tree"] + BUN_DATA,
+    env = BUN_ENV,
+    target_compatible_with = BUN_PLATFORM,
+    size = "large",
+    timeout = "long",
+    tags = ["manual"],
+)

@@ -11,7 +11,12 @@
  * is a guardrail violation, whatever tier the run reported for it.
  */
 import { DEFAULT_ROUTER_CONFIG } from "./config.ts";
-import { MAX_WONDER_INHERITANCE_HOPS, verifyDecisionTraceMac, verifyWonderTraceMac, wasIssuedWonderId } from "./router.ts";
+import {
+	MAX_WONDER_INHERITANCE_HOPS,
+	verifyDecisionTraceMac,
+	verifyWonderTraceMac,
+	wasIssuedWonderId,
+} from "./router.ts";
 import {
 	isRouterTier,
 	type RouteUsage,
@@ -83,13 +88,30 @@ export interface GuardrailReport {
 
 const decisionDivergenceKey = (d: RoutingDecision): string =>
 	JSON.stringify([
-		d.tier, d.model, d.modelLabel, d.phase, d.decidingClassifier, d.reasoning,
-		d.escalationId ?? null, d.inheritedFromId ?? null, d.stickinessOverride,
-		d.isBudgetForced ?? null, d.isRuleMatched ?? null, d.timestamp,
-		d.signals?.heuristicTier ?? null, d.signals?.heuristicRule ?? null,
-		d.signals?.classifierTier ?? null, d.signals?.classifierStatus ?? null, d.signals?.confidenceScore ?? null,
-		d.escalation?.id ?? null, d.escalation?.decisionId ?? null, d.escalation?.classifierTier ?? null,
-		d.escalation?.confidenceScore ?? null, d.escalation?.at ?? null, d.wonderTraceMac ?? null, d.decisionTraceMac ?? null,
+		d.tier,
+		d.model,
+		d.modelLabel,
+		d.phase,
+		d.decidingClassifier,
+		d.reasoning,
+		d.escalationId ?? null,
+		d.inheritedFromId ?? null,
+		d.stickinessOverride,
+		d.isBudgetForced ?? null,
+		d.isRuleMatched ?? null,
+		d.timestamp,
+		d.signals?.heuristicTier ?? null,
+		d.signals?.heuristicRule ?? null,
+		d.signals?.classifierTier ?? null,
+		d.signals?.classifierStatus ?? null,
+		d.signals?.confidenceScore ?? null,
+		d.escalation?.id ?? null,
+		d.escalation?.decisionId ?? null,
+		d.escalation?.classifierTier ?? null,
+		d.escalation?.confidenceScore ?? null,
+		d.escalation?.at ?? null,
+		d.wonderTraceMac ?? null,
+		d.decisionTraceMac ?? null,
 	]);
 
 // F-6: a persisted Wonder record relabelled to medium/low with the Ember
@@ -101,14 +123,22 @@ const decisionDivergenceKey = (d: RoutingDecision): string =>
 // without a budget-forced downgrade. Genuine non-high records satisfy
 // none of these (build() derives phase/model from the tier; pin/rule
 // mediums keep their deciders; budget downgrades set isBudgetForced).
-const relabelledWonder = (d: RoutingDecision, adverseAt: number, config: RouterConfig = DEFAULT_ROUTER_CONFIG): boolean => {
+const relabelledWonder = (
+	d: RoutingDecision,
+	adverseAt: number,
+	config: RouterConfig = DEFAULT_ROUTER_CONFIG,
+): boolean => {
 	if (!isRouterTier(d.tier) || d.tier === "high") return false;
 	// F-4: no valid decision MAC (absent on a scrubbed copy, invalid after
 	// any field rewrite) — a genuine non-high record is stamped at issuance.
 	if (!verifyDecisionTraceMac(d, config)) return true;
 	// F-4: an id this process issued as Wonder, now presented as non-high,
 	// is relabelled whatever (attacker-controlled) fields were rewritten.
-	try { if (wasIssuedWonderId(d.id)) return true; } catch { /* ledger probe is best-effort */ }
+	try {
+		if (wasIssuedWonderId(d.id)) return true;
+	} catch {
+		/* ledger probe is best-effort */
+	}
 	// F-4: derivation consistency a genuine heuristics-decided record
 	// cannot violate: its tier is the heuristic tier (classifier-unavailable
 	// path, or classifier medium+heuristic medium agreement), unavailable
@@ -117,13 +147,30 @@ const relabelledWonder = (d: RoutingDecision, adverseAt: number, config: RouterC
 	if (d.decidingClassifier === "heuristics") {
 		const hs = d.signals;
 		if (hs?.heuristicTier && hs.heuristicTier !== d.tier) return true;
-		if (hs?.classifierStatus === "unavailable" && (hs.classifierTier !== null || hs.confidenceScore !== null)) return true;
-		if (hs?.classifierStatus === "ok" && hs.classifierTier === "medium" && typeof hs.confidenceScore === "number" && Number.isFinite(hs.confidenceScore) && hs.confidenceScore <= adverseAt) return true;
+		if (
+			hs?.classifierStatus === "unavailable" &&
+			(hs.classifierTier !== null || hs.confidenceScore !== null)
+		)
+			return true;
+		if (
+			hs?.classifierStatus === "ok" &&
+			hs.classifierTier === "medium" &&
+			typeof hs.confidenceScore === "number" &&
+			Number.isFinite(hs.confidenceScore) &&
+			hs.confidenceScore <= adverseAt
+		)
+			return true;
 	}
 	if (d.phase === "planning") return true;
 	if (d.decidingClassifier === "classifier+confidence") return true;
 	if (d.escalationId || d.wonderTraceMac) return true;
-	if (d.reasoning && /Escalated to Wonder for this turn only|earns Wonder, with an escalation record/.test(d.reasoning)) return true;
+	if (
+		d.reasoning &&
+		/Escalated to Wonder for this turn only|earns Wonder, with an escalation record/.test(
+			d.reasoning,
+		)
+	)
+		return true;
 	const s = d.signals;
 	return (
 		s?.classifierStatus === "ok" &&
@@ -177,7 +224,10 @@ export class RouterAccounting {
 		const idx = this.#decisions.findIndex((d) => d.id === decision.id);
 		if (idx === -1) {
 			this.#decisions.push(decision);
-		} else if (decisionDivergenceKey(this.#decisions[idx] as RoutingDecision) !== decisionDivergenceKey(decision)) {
+		} else if (
+			decisionDivergenceKey(this.#decisions[idx] as RoutingDecision) !==
+			decisionDivergenceKey(decision)
+		) {
 			this.#decisions[idx] = decision;
 			if (!this.#divergentIds.includes(decision.id)) this.#divergentIds.push(decision.id);
 		}
@@ -224,11 +274,23 @@ export class RouterAccounting {
 			totals.outputTokens += usage?.outputTokens ?? 0;
 			// F-6: a relabelled Wonder record's spend counts as Wonder, not
 			// by the tier/model it was rewritten to.
-			const relabelled = relabelledWonder(decision, this.adverseConfidenceAt, this.#config ?? DEFAULT_ROUTER_CONFIG);
+			const relabelled = relabelledWonder(
+				decision,
+				this.adverseConfidenceAt,
+				this.#config ?? DEFAULT_ROUTER_CONFIG,
+			);
 			if (isRouterTier(decision.tier)) {
 				add(totals.byTier[relabelled ? "high" : decision.tier], usage);
 			}
-			add(bucketFor(byModel, relabelled ? (this.#wonderTierModel?.label || DEFAULT_ROUTER_CONFIG.tiers.high.label) : decision.modelLabel), usage);
+			add(
+				bucketFor(
+					byModel,
+					relabelled
+						? this.#wonderTierModel?.label || DEFAULT_ROUTER_CONFIG.tiers.high.label
+						: decision.modelLabel,
+				),
+				usage,
+			);
 			add(bucketFor(byClassifier, decision.decidingClassifier), usage);
 		}
 		totals.byModel = Object.fromEntries(byModel);
@@ -264,7 +326,8 @@ export class RouterAccounting {
 				let depth = 0;
 				let escalationAt: number;
 				if (d.escalation) {
-					if (typeof d.escalation.at !== "number" || !Number.isFinite(d.escalation.at)) return false;
+					if (typeof d.escalation.at !== "number" || !Number.isFinite(d.escalation.at))
+						return false;
 					escalationAt = d.escalation.at;
 				} else {
 					let curId: string | undefined = d.inheritedFromId;
@@ -336,14 +399,16 @@ export class RouterAccounting {
 		}
 		const traces: WonderTrace[] = [];
 		const violations: string[] = this.#divergentIds.map(
-			(id) => `decision ${id}: divergent decision recorded under a reused id (possible pre-seeded/forged record)`,
+			(id) =>
+				`decision ${id}: divergent decision recorded under a reused id (possible pre-seeded/forged record)`,
 		);
 		let newEscalations = 0;
 		let wonderTurns = 0;
 		// F-8: token-weighted accounting alongside turn-weighted shares.
 		const tokensOf = (d: RoutingDecision): number => {
 			const u = this.#usage.get(d.id);
-			const n = (v?: number): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+			const n = (v?: number): number =>
+				typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
 			return n(u?.inputTokens) + n(u?.outputTokens);
 		};
 		let totalTokens = 0;
@@ -392,7 +457,8 @@ export class RouterAccounting {
 			// disagreement is reported below whether or not the turn
 			// traces, so foreign-model spend is never masked.
 			const modelMatchesWonder = wonderModel.model !== "" && decision.model === wonderModel.model;
-			const labelMatchesWonder = wonderModel.label !== "" && decision.modelLabel === wonderModel.label;
+			const labelMatchesWonder =
+				wonderModel.label !== "" && decision.modelLabel === wonderModel.label;
 			const onWonderModel = modelMatchesWonder || labelMatchesWonder;
 			// F-6: tier+model both relabelled — the record itself is
 			// inconsistent (phase/decider/signals/reasoning/MAC), so it is
@@ -406,7 +472,12 @@ export class RouterAccounting {
 					`decision ${decision.id}: landed on Wonder but was relabelled ${decision.tier} with no traceable escalation record`,
 				);
 			} else if (isRouterTier(decision.tier)) {
-				const expectedPhase = decision.tier === "high" ? "planning" : decision.tier === "medium" ? "implementation" : "lightweight";
+				const expectedPhase =
+					decision.tier === "high"
+						? "planning"
+						: decision.tier === "medium"
+							? "implementation"
+							: "lightweight";
 				if (decision.phase !== expectedPhase) {
 					violations.push(
 						`decision ${decision.id}: phase ${decision.phase} does not match tier ${decision.tier}`,
@@ -500,7 +571,10 @@ const pct = (share: number): string => `${(share * 100).toFixed(1)}%`;
 
 /** Escape a value for a markdown table cell ('|' splits rows); collapse newlines so it cannot forge a line. */
 const mdCell = (v: unknown): string =>
-	String(v ?? "").replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r\n|\r|\n/g, " ");
+	String(v ?? "")
+		.replace(/\\/g, "\\\\")
+		.replace(/\|/g, "\\|")
+		.replace(/\r\n|\r|\n/g, " ");
 /** One-line rendering for list items/headings: a newline could forge a clean-verdict line. */
 const mdLine = (v: unknown): string => String(v ?? "").replace(/\r\n|\r|\n/g, " ");
 

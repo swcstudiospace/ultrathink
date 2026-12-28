@@ -7,7 +7,9 @@ import {
 	existsSync,
 	mkdtempSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
+	readlinkSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -144,6 +146,25 @@ describe("kb drift", () => {
 		expect(verification.actualSha256).not.toBe(verification.expectedSha256);
 		// The consumer-side check rejects the bundle; the pointer stays exactly as it was.
 		expect(readGenerationPointer(dir)).toEqual(before);
+	});
+
+	test("publishing leaves no connection open on a bundle", async () => {
+		const openBundles = (dir: string): string[] =>
+			readdirSync("/proc/self/fd").flatMap((fd) => {
+				try {
+					const target = readlinkSync(join("/proc/self/fd", fd));
+					return target.startsWith(join(dir, "generations")) ? [target] : [];
+				} catch {
+					return []; // The handle that listed the directory is gone by now.
+				}
+			});
+		const { dir } = await fixtureChain();
+		if (existsSync("/proc/self/fd")) expect(openBundles(dir)).toEqual([]);
+		// So a later writer is the last one out, and folds its own writes in.
+		const db = new Database(bundlePath(dir, 1));
+		db.run("UPDATE meta SET value = value");
+		db.close();
+		expect(existsSync(`${bundlePath(dir, 1)}-wal`)).toBe(false);
 	});
 
 	test("drift check is clean on a healthy chain, then flags counts + hash after a seeded wrong row", async () => {
@@ -314,15 +335,9 @@ describe("kb drift", () => {
 
 	test("gen verify and gen status-view run through runKbCli", async () => {
 		const { root, dir, head } = await fixtureChain();
-		const fullPath = join(mkdtempSync(join(tmpdir(), "kb-drift-full-")), "full.db");
-		const { buildUnifiedIndex } = await import("./code-index.ts");
-		await buildUnifiedIndex({
-			repoRoot: root,
-			dbPath: fullPath,
-			embed: fakeEmbed(),
-			gitHead: head,
-			now: () => NOW,
-		});
+		const fullDir = mkdtempSync(join(tmpdir(), "kb-drift-full-"));
+		await bootstrapGenerations(fullDir, root, { embed: fakeEmbed(), now: () => NOW });
+		const fullPath = bundlePath(fullDir, 0);
 		const run: Run = () => ({ exitCode: 1, stdout: "", stderr: "unused" });
 		let out = "";
 		let errOut = "";
@@ -405,6 +420,45 @@ describe("kb drift", () => {
 		expect(manifest.escalatedToFullBuild).toBe(true);
 		expect(manifest.escalationReason).toContain("reconciliation:corrupt-bundle");
 		expect(verifyBundle(dir).ok).toBe(true);
+	});
+
+	test("an apply after a quarantine chains from the reverted head and never reuses the quarantined number", async () => {
+		const { root, dir, base, head } = await fixtureChain();
+		quarantineGeneration(dir, 1, "bad generation", NOW);
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.generation).toBe(2);
+		expect(manifest.parentGeneration).toBe(0);
+		const pointer = readGenerationPointer(dir);
+		expect(pointer?.currentGeneration).toBe(2);
+		expect(pointer?.generations.find((e) => e.generation === 1)?.status).toBe("quarantined");
+		expect(verifyBundle(dir).ok).toBe(true);
+	});
+
+	test("a pointer that skips a live newer generation is still corrupt", async () => {
+		const { dir, base } = await fixtureChain();
+		const path = join(dir, "generations.json");
+		const pointer = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+		writeFileSync(path, JSON.stringify({ ...pointer, currentGeneration: 0, headSha: base }));
+		expect(() => readGenerationPointer(dir)).toThrow(/newest live entry/);
+	});
+
+	test("an ordinary apply refuses the corrupt bundle that a reconciliation may replace", async () => {
+		const { root, dir, head } = await fixtureChain();
+		writeFileSync(bundlePath(dir, 1), "garbage\n".repeat(64));
+		writeFiles(root, { "src/app.ts": APP_V1 });
+		const next = commitAll(root, "third");
+		await expect(
+			applyGeneration(
+				dir,
+				{ repoRoot: root, baseSha: head, headSha: next, oversizeFraction: 0 },
+				{ embed: fakeEmbed(), now: () => NOW },
+			),
+		).rejects.toThrow(/refusing to chain/);
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(1);
 	});
 
 	test("quarantine record write failure leaves the pointer untouched", async () => {

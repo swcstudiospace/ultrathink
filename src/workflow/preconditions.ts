@@ -16,13 +16,7 @@ import type { OverrideDecision, PhaseName } from "./phase-loop.ts";
 
 /** Which caller input a precondition reads. */
 type PreconditionInputSource =
-	| "plan"
-	| "ship"
-	| "htil"
-	| "override"
-	| "workbook"
-	| "budget"
-	| "train";
+	"plan" | "ship" | "htil" | "override" | "workbook" | "budget" | "train";
 
 /** One evaluation result: pass, or fail with the refusal reason it names. */
 export type PreconditionOutcome = { ok: true } | { ok: false; reason: string };

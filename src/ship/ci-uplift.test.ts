@@ -102,9 +102,7 @@ describe("buildCiUpliftPrefix", () => {
 		expect(prefix).toContain(`${b64("42")}#42`);
 		expect(prefix).toContain(`(head ${b64("99")})`);
 		expect(prefix).toContain(`- ${data("123")}`);
-		expect(buildCiUpliftPrefix({ ...INPUT, goal: 7 as never })).toContain(
-			`Goal: ${data("7")}`,
-		);
+		expect(buildCiUpliftPrefix({ ...INPUT, goal: 7 as never })).toContain(`Goal: ${data("7")}`);
 		expect(buildCiUpliftPrefix({ ...INPUT, goal: { toString: () => "x" } as never })).toContain(
 			`Goal: ${data("x")}`,
 		);
@@ -181,7 +179,13 @@ describe("buildCiUpliftPrefix", () => {
 	test("F-29/F-30: cap never splits an escaped entity; quotes escape like production", () => {
 		const goal = `${"a".repeat(498)}<tail`;
 		const file = `${"b".repeat(298)}&tail`;
-		const prefix = buildCiUpliftPrefix({ ...INPUT, goal, changedFiles: [file, 'q"x.ts'], repo: 'a"b', headSha: 'h"y' });
+		const prefix = buildCiUpliftPrefix({
+			...INPUT,
+			goal,
+			changedFiles: [file, 'q"x.ts'],
+			repo: 'a"b',
+			headSha: 'h"y',
+		});
 		const lines = prefix.split("\n");
 		expect(lines).toContain(`Goal: ${"a".repeat(498)}`);
 		expect(lines).toContain(`- ${"b".repeat(298)}`);

@@ -39,6 +39,17 @@ export interface GitHubPullRequest {
 	headRepoFullName: string | null;
 	fork: boolean;
 	labels: string[];
+	createdAt?: string;
+}
+
+/** One commit of a PR, as escalation reads its round history. */
+export interface PullRequestCommitRecord {
+	sha: string;
+	message: string;
+	/** The git author name; GitHub may not link a Bot noreply address to an account. */
+	authorName: string;
+	/** Committer date in epoch ms; 0 when GitHub gives none. */
+	committedAt: number;
 }
 
 /** One check run as the publisher and merge gate read it. */
@@ -50,6 +61,8 @@ export interface CheckRunRecord {
 	headSha: string;
 	externalId?: string;
 	appId?: number;
+	appSlug?: string;
+	title?: string;
 }
 
 export interface CheckAnnotation {
@@ -104,7 +117,10 @@ export interface GitHubClient {
 	listOpenPullRequests(ownerRepo: string, token: string): Promise<GitHubPullRequest[]>;
 	listPullRequestFiles(ownerRepo: string, prNumber: number, token: string): Promise<string[]>;
 	getPullRequestDiff(ownerRepo: string, prNumber: number, token: string): Promise<string>;
-	listInstallationRepositories(token: string): Promise<{ id: number; fullName: string }[]>;
+	/** `hasOpenWork`: not archived, and with open issues or pull requests (GitHub counts both together). */
+	listInstallationRepositories(
+		token: string,
+	): Promise<{ id: number; fullName: string; hasOpenWork: boolean }[]>;
 	/** File text at a ref, or null when GitHub reports no such file. */
 	getRepoFileText(
 		ownerRepo: string,
@@ -112,7 +128,19 @@ export interface GitHubClient {
 		ref: string,
 		token: string,
 	): Promise<string | null>;
-	listCheckRuns(ownerRepo: string, ref: string, token: string): Promise<CheckRunRecord[]>;
+	/** With `checkName`, every run of that name on the ref, not only the latest per suite. */
+	listCheckRuns(
+		ownerRepo: string,
+		ref: string,
+		token: string,
+		checkName?: string,
+	): Promise<CheckRunRecord[]>;
+	/** The PR's commits, oldest first. */
+	listPullRequestCommits(
+		ownerRepo: string,
+		prNumber: number,
+		token: string,
+	): Promise<PullRequestCommitRecord[]>;
 	createCheckRun(
 		ownerRepo: string,
 		input: {
@@ -297,6 +325,7 @@ function toPullRequest(value: unknown): GitHubPullRequest {
 		headRepoFullName,
 		fork: headRepoFullName === null || headRepoFullName !== baseRepoFullName,
 		labels,
+		...(typeof pr.created_at === "string" ? { createdAt: pr.created_at } : {}),
 	};
 }
 
@@ -407,6 +436,7 @@ export function createGitHubClient(
 	function toCheckRun(value: unknown): CheckRunRecord {
 		const run = asRecord(value);
 		const app = run ? asRecord(run.app) : undefined;
+		const output = run ? asRecord(run.output) : undefined;
 		if (!run || typeof run.id !== "number" || typeof run.name !== "string") {
 			throw new GitHubApiError("check run response is malformed", 0);
 		}
@@ -418,6 +448,8 @@ export function createGitHubClient(
 			headSha: typeof run.head_sha === "string" ? run.head_sha : "",
 			...(typeof run.external_id === "string" ? { externalId: run.external_id } : {}),
 			...(typeof app?.id === "number" ? { appId: app.id } : {}),
+			...(typeof app?.slug === "string" ? { appSlug: app.slug } : {}),
+			...(typeof output?.title === "string" ? { title: output.title } : {}),
 		};
 	}
 
@@ -516,7 +548,13 @@ export function createGitHubClient(
 			return items.flatMap((item) => {
 				const repo = asRecord(item);
 				return repo && typeof repo.id === "number" && typeof repo.full_name === "string"
-					? [{ id: repo.id, fullName: repo.full_name }]
+					? [
+							{
+								id: repo.id,
+								fullName: repo.full_name,
+								hasOpenWork: repo.archived !== true && repo.open_issues_count !== 0,
+							},
+						]
 					: [];
 			});
 		},
@@ -549,12 +587,36 @@ export function createGitHubClient(
 			});
 			return text;
 		},
-		async listCheckRuns(ownerRepo, ref, token) {
+		async listCheckRuns(ownerRepo, ref, token, checkName) {
+			const filter =
+				checkName === undefined ? "" : `&filter=all&check_name=${encodeURIComponent(checkName)}`;
 			const items = await requestPages(
-				`${repoPath(ownerRepo)}/commits/${encodeURIComponent(ref)}/check-runs?per_page=100`,
+				`${repoPath(ownerRepo)}/commits/${encodeURIComponent(ref)}/check-runs?per_page=100${filter}`,
 				token,
 			);
 			return items.map(toCheckRun);
+		},
+		async listPullRequestCommits(ownerRepo, prNumber, token) {
+			const items = await requestPages(
+				`${repoPath(ownerRepo)}/pulls/${prNumber}/commits?per_page=100`,
+				token,
+			);
+			return items.flatMap((item) => {
+				const record = asRecord(item);
+				const commit = asRecord(record?.commit);
+				const author = asRecord(commit?.author);
+				const date = asRecord(commit?.committer)?.date;
+				return typeof record?.sha === "string"
+					? [
+							{
+								sha: record.sha,
+								message: typeof commit?.message === "string" ? commit.message : "",
+								authorName: typeof author?.name === "string" ? author.name : "",
+								committedAt: typeof date === "string" ? Date.parse(date) || 0 : 0,
+							},
+						]
+					: [];
+			});
 		},
 		async createCheckRun(ownerRepo, input, token) {
 			const { value } = await request(`${repoPath(ownerRepo)}/check-runs`, token, {

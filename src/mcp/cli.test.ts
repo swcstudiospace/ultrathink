@@ -14,6 +14,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+	ensureAnchorKey,
+	sessionsLexical,
+	verifyOriginSeal,
+	withOriginSeal,
+} from "../claude/origin-seal.ts";
 import type { SessionRecord } from "../claude/state.ts";
 import { resolveOpenRouterKey } from "../decisions/gate.ts";
 import { appendAttempts, writeShip } from "../ship/state.ts";
@@ -205,6 +211,17 @@ describe("track complete", () => {
 		expect(stderr).toContain("--state");
 		expect(readFileSync(path, "utf8")).toBe(JSON.stringify(record));
 		expect(existsSync(join(stateDir, "sessions", "s1.xml"))).toBe(false);
+	}, 60_000);
+
+	test("a sealed record stays verified once the tracking rows are written into its spec", async () => {
+		const path = session(undefined, { linear: { team: "Acme" } });
+		const stateDir = join(root, "state");
+		ensureAnchorKey(sessionsLexical(stateDir), false);
+		writeFileSync(path, JSON.stringify(withOriginSeal(record, "s1", stateDir)));
+		await inProcess(path, async () => ({ ...refsFor("n1"), status: "complete" }));
+		const saved = JSON.parse(readFileSync(path, "utf8")) as SessionRecord;
+		expect(saved.result.xml).not.toBe(record.result.xml);
+		expect(verifyOriginSeal(saved, "s1", stateDir)).toBe(true);
 	}, 60_000);
 
 	test("no linear.team or notion.dataSourceUrl exits 0 and names the config file and notion init", async () => {
@@ -658,10 +675,10 @@ describe("openrouter API-key provider", () => {
 		60_000,
 	);
 
-	test("the usage text says openrouter, hindsight, ragflow and coderabbit are API-key only", async () => {
+	test("the usage text says openrouter, hindsight, ragflow, coderabbit and plane are API-key only", async () => {
 		const { stderr } = await run("auth", "set-key");
 		expect(stderr).toContain(
-			"  ultrathink-mcp auth set-key <provider> (--stdin | --env-file <path> --var <NAME>)\n  (openrouter, hindsight, ragflow and coderabbit are API-key only: set-key, status and logout; never serve, check or login)\n",
+			"  ultrathink-mcp auth set-key <provider> (--stdin | --env-file <path> --var <NAME>)\n  (openrouter, hindsight, ragflow, coderabbit and plane are API-key only: set-key, status and logout; never serve, check or login)\n",
 		);
 	}, 60_000);
 
@@ -732,6 +749,7 @@ describe.each([
 	{ id: "hindsight", envVar: "HINDSIGHT_API_KEY", key: "hs-UTTESTKEY-0123456789abcdef" },
 	{ id: "ragflow", envVar: "RAGFLOW_API_KEY", key: "ragflow-UTTESTKEY-0123456789abcdef" },
 	{ id: "coderabbit", envVar: "CODERABBIT_API_KEY", key: "cr-UTTESTKEY-0123456789abcdef" },
+	{ id: "plane", envVar: "PLANE_API_KEY", key: "plane-UTTESTKEY-0123456789abcdef" },
 ] as const)("$id API-key provider", ({ id, envVar, key }) => {
 	const refusal = `ultrathink-mcp: ${id} is an API-key provider, not an MCP server: store its key with ultrathink-mcp auth set-key ${id} --stdin`;
 	const store = (): string => join(root, "credentials.json");

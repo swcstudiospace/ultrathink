@@ -2,6 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { resealVerified, stemOfPath } from "../claude/origin-seal.ts";
 import { createInterface } from "node:readline";
 import { claudeConfigPaths, loadConfig, type UltrathinkConfig, userConfigPath } from "../config.ts";
 import {
@@ -66,7 +67,7 @@ const USAGE = `usage:
   ultrathink-mcp serve <notion|linear|greptile>
   ultrathink-mcp auth status [--json]
   ultrathink-mcp auth set-key <provider> (--stdin | --env-file <path> --var <NAME>)
-  (openrouter, hindsight, ragflow and coderabbit are API-key only: set-key, status and logout; never serve, check or login)
+  (openrouter, hindsight, ragflow, coderabbit and plane are API-key only: set-key, status and logout; never serve, check or login)
   (the openrouter key is Jev's alone: stored in the credential store, with ULTRATHINK_OPENROUTER_KEY as the fallback)
   ultrathink-mcp auth login <provider> [--port <n>] [--redirect <url>] [--tailscale] [--no-listen]
   ultrathink-mcp auth logout <provider>
@@ -388,7 +389,8 @@ async function trackComplete(args: string[], seams: CliSeams): Promise<number> {
 				return undefined;
 			}
 			const xml = injectTrackingXml(current.result.xml, plan, tracking);
-			return { ...current, tracking, result: { ...current.result, xml } };
+			const next = { ...current, tracking, result: { ...current.result, xml } };
+			return resealVerified(current, next, stemOfPath(statePath), dirname(dirname(statePath)));
 		},
 		(next) => next.result.xml,
 	);

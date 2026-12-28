@@ -16,7 +16,7 @@
  * root already exists.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { constants, type Dirent } from "node:fs";
+import { closeSync, constants, type Dirent, fstatSync, openSync, readFileSync } from "node:fs";
 import {
 	chmod,
 	type FileHandle,
@@ -51,6 +51,7 @@ import {
 	type EnvMap,
 	type FileOp,
 	type InstallPlan,
+	type InstallProbe,
 	type InstallScope,
 	isManagedName,
 	MANAGED_PREFIX,
@@ -213,7 +214,33 @@ function planContext(options: EngineOptions, sources: SourceInventory): PlanCont
 		scope: options.scope,
 		sources,
 		exists: isDirectory,
+		installed: holdsInstall,
 	};
+}
+
+/** A stray directory, link or foreign file is not an install. Checked and read through one descriptor. */
+function holdsInstall(manifestDir: string, runtime: string): InstallProbe {
+	const file = join(manifestDir, MANIFEST_FILE);
+	let fd: number | undefined;
+	let text: string;
+	try {
+		fd = openSync(file, READ_FLAGS);
+		const info = fstatSync(fd);
+		if (!info.isFile() || info.size > MAX_INSPECT_BYTES) return "none";
+		text = readFileSync(fd, "utf8");
+	} catch (error) {
+		// A link (O_NOFOLLOW reports ELOOP) is no install, like a missing file; any other failure leaves it unknown.
+		return isMissing(error) || (error as NodeJS.ErrnoException).code === "ELOOP"
+			? "none"
+			: "unreadable";
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+	try {
+		return parseManifest(text, file).runtime === runtime ? "installed" : "none";
+	} catch {
+		return "none";
+	}
 }
 
 function report(

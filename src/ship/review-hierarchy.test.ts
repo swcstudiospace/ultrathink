@@ -292,6 +292,27 @@ describe("reviewWithHierarchy", () => {
 		expect(openrouter.calls).toHaveLength(1);
 	});
 
+	test("completer legs get reference text after the diff, never in the system prompt", async () => {
+		const qwen = fakeCompleter('{"score": 5, "comments": []}');
+		let seen: { user: string; system: string } | undefined;
+		await reviewWithHierarchy(
+			baseInput({
+				run: diffRun().run,
+				env: envAll,
+				museReview: failedMuse(),
+				reference: "WIKI PAGES",
+				providers: {
+					qwen: async (system, user) => {
+						seen = { system, user };
+						return qwen.complete(system, user);
+					},
+				},
+			}),
+		);
+		expect(seen?.user.endsWith("\n\nWIKI PAGES")).toBe(true);
+		expect(seen?.system).not.toContain("WIKI PAGES");
+	});
+
 	test("completer legs receive a JSON-only system instruction", async () => {
 		const { run } = diffRun();
 		const qwen = fakeCompleter('{"score": 5, "comments": []}');

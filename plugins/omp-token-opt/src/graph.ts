@@ -4,6 +4,7 @@ import type { LeaseOutcome } from "./shared-cache.ts";
 
 const TIMEOUT_MS = 20_000;
 const CAP = 8000;
+const CAP_MARKER = "\n[graphify: output capped]";
 const CACHE_LIMIT = 32;
 const CACHED_COMMANDS: Record<string, true> = { query: true, path: true, explain: true };
 const L2_TIMEOUT_MS = 300;
@@ -301,6 +302,8 @@ export async function runGraphify(
 	const killer = new AbortController();
 	const timer = setTimeout(() => killer.abort(), TIMEOUT_MS);
 	const onAbort = () => killer.abort();
+	let cappedStop = false;
+	let overflowed = false;
 	signal?.addEventListener("abort", onAbort, { once: true });
 	try {
 		const proc = Bun.spawn([bin, ...argv], {
@@ -311,14 +314,28 @@ export async function runGraphify(
 			signal: killer.signal,
 		});
 		const [stdout, stderr] = await Promise.all([
-			readCapped(proc.stdout, CAP, () => killer.abort()),
-			readCapped(proc.stderr, CAP, () => killer.abort()),
+			// One byte past CAP, so output of exactly CAP bytes is not taken for cut output.
+			readCapped(proc.stdout, CAP + 1, () => {
+				overflowed = true;
+				// Only a stop this cap caused counts: a timeout or caller abort that came first stays a failure.
+				cappedStop = !killer.signal.aborted;
+				killer.abort();
+			}),
+			readCapped(proc.stderr, CAP + 1, () => {
+				overflowed = true;
+				killer.abort();
+			}),
 		]);
-		const exitCode = await proc.exited;
+		const status = await proc.exited;
+		// SIGTERM is our own cap stop; a child that exited by itself has no signal code and keeps its status.
+		const exitCode = cappedStop && proc.signalCode === "SIGTERM" && !signal?.aborted ? 0 : status;
 		const combined =
 			stderr.length > 0 ? `${stdout}${stdout.length > 0 ? "\n" : ""}${stderr}` : stdout;
-		const text = combined.length <= CAP ? combined : combined.slice(0, CAP);
-		if (exitCode === 0 && useCache) {
+		const truncated = overflowed || combined.length > CAP;
+		const text = truncated
+			? `${combined.slice(0, CAP - CAP_MARKER.length)}${CAP_MARKER}`
+			: combined;
+		if (exitCode === 0 && useCache && !truncated) {
 			remember(key, text);
 			if (l2) writeL2(l2, key, text);
 		}

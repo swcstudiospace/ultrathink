@@ -31,7 +31,7 @@ jobs:
     # The `push` trigger above already pins the branch to the default (`main`);
     # a repo whose default branch differs must edit this trigger - intentional,
     # because the receiver dedupe key is repo+mergeSha, not ref.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

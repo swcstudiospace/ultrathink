@@ -38,7 +38,7 @@
  * Artifacts (best-effort writes under `.muse-review-artifacts/`):
  * `shadow-<round>.json`, `trex-<round>.json`, `certificate.json`.
  */
-import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createMuseCompleter, type MuseCompleter } from "../muse/complete.ts";
 import { redactSecrets } from "../redact.ts";
@@ -67,6 +67,7 @@ import {
 	type PilotEvidenceRecord,
 } from "./enforcement.ts";
 import type { RawFinding, StageRun } from "./findings.ts";
+import { SAFE_DIFF_FLAGS } from "./git-safe-diff.ts";
 import { MUSE_REVIEW_MODEL } from "./muse-review.ts";
 import {
 	adversaryAdapter,
@@ -369,7 +370,8 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			for (const p of parts) {
 				partIdx += 1;
 				if (partIdx % 16 === 0) {
-					if (Date.now() > redactState.deadline) throw new Error("redact deadline exceeded in overlapMerged"); // F-71: fail closed via outer catch, never scan synchronously past the deadline
+					if (Date.now() > redactState.deadline)
+						throw new Error("redact deadline exceeded in overlapMerged"); // F-71: fail closed via outer catch, never scan synchronously past the deadline
 					await yieldToLoop();
 				}
 				let k = Math.min(acc.length, p.length);
@@ -378,7 +380,8 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					k -= 1;
 					overlapIter += 1;
 					if ((overlapIter & 63) === 0) {
-						if (Date.now() > redactState.deadline) throw new Error("redact deadline exceeded in overlapMerged");
+						if (Date.now() > redactState.deadline)
+							throw new Error("redact deadline exceeded in overlapMerged");
 						await yieldToLoop();
 					}
 				}
@@ -410,7 +413,11 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 		// padded over 1 MiB must still be caught); the shared deadline above
 		// fails closed (scanBudgetExceeded) instead of publishing unscanned.
 		const scanTooLarge = (_parts: readonly string[]): boolean => scanBudgetExceeded;
-		const fragmentCoverLeak = async (parts: readonly string[], s: string, opts?: { allowSmallHead?: boolean }): Promise<boolean> => {
+		const fragmentCoverLeak = async (
+			parts: readonly string[],
+			s: string,
+			opts?: { allowSmallHead?: boolean },
+		): Promise<boolean> => {
 			// F-45: fragments may be as small as 1 char (a credential split
 			// into labelled 1-3 char chunks across strings must tile), and
 			// secrets shorter than 8 chars are no longer exempt. To keep
@@ -429,7 +436,10 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			// F-74: no length cap; the shared deadline bounds this DP and fails closed.
 			// F-60: oversized artefacts are scanned like any other (the
 			// deadline fails closed); size never skips the tiling.
-			if (scanTooLarge(parts)) { scanBudgetExceeded = true; return true; } // F-73: budget path fails closed, never returns clean
+			if (scanTooLarge(parts)) {
+				scanBudgetExceeded = true;
+				return true;
+			} // F-73: budget path fails closed, never returns clean
 			const dp = new Array<number>(s.length + 1).fill(Number.POSITIVE_INFINITY);
 			const dpLabelled = new Array<boolean>(s.length + 1).fill(false);
 			dp[0] = 0;
@@ -439,7 +449,10 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			const scanOpExceeded = async (): Promise<boolean> => {
 				scanOps += 1;
 				if (scanOps % 256 === 0) {
-					if (Date.now() > redactDeadline) { scanBudgetExceeded = true; return true; }
+					if (Date.now() > redactDeadline) {
+						scanBudgetExceeded = true;
+						return true;
+					}
 					await yieldToLoop();
 				}
 				return scanBudgetExceeded;
@@ -493,8 +506,12 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 						// F-70: 1-char fragments count only from a labelled/short part (or after a labelled
 						// fragment); for <8-char secrets <4-char fragments likewise require labelled context,
 						// so scattered single characters in honest long strings cannot tile a short secret.
-						void labelled; void dpLabPrev; // F-70: 1-char and (<4-char for <8-char secrets) fragments count from ANY part, labelled or not -- a secret split into single chars mid-line in long unlabelled filler must tile
-						dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (dpPrev[i] as number) + 1);
+						void labelled;
+						void dpLabPrev; // F-70: 1-char and (<4-char for <8-char secrets) fragments count from ANY part, labelled or not -- a secret split into single chars mid-line in long unlabelled filler must tile
+						dp[i + len] = Math.min(
+							dp[i + len] ?? Number.POSITIVE_INFINITY,
+							(dpPrev[i] as number) + 1,
+						);
 						if (labelled || dpLabPrev[i]) dpLabelled[i + len] = true;
 					}
 				}
@@ -565,8 +582,18 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 						(b) => `%${b.toString(16).padStart(2, "0")[upper ? "toUpperCase" : "toLowerCase"]()}`,
 					)
 					.join("");
-			const rot13Of = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode((c <= "Z" ? 65 : 97) + ((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26)));
-			let b32Form = ""; try { b32Form = Buffer.from(s, "utf8").toString("base32" as BufferEncoding); } catch { b32Form = ""; } // F-72 (round 3): guard base32 like loop.ts -- an unsupported-encoding throw must omit only this form, never fail-close the whole redaction (blockedThisRound)
+			const rot13Of = (x: string): string =>
+				x.replace(/[a-zA-Z]/g, (c) =>
+					String.fromCharCode(
+						(c <= "Z" ? 65 : 97) + ((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26),
+					),
+				);
+			let b32Form = "";
+			try {
+				b32Form = Buffer.from(s, "utf8").toString("base32" as BufferEncoding);
+			} catch {
+				b32Form = "";
+			} // F-72 (round 3): guard base32 like loop.ts -- an unsupported-encoding throw must omit only this form, never fail-close the whole redaction (blockedThisRound)
 			const rot13S = rot13Of(s);
 			const revRot13 = rot13Of(rev);
 			return [
@@ -617,7 +644,10 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			// contiguously or in labelled fragments must still be detected.
 			// F-60: oversized artefacts are scanned like any other (the
 			// deadline fails closed); size never skips rotation tilings.
-			if (scanTooLarge(parts)) { scanBudgetExceeded = true; return true; } // F-73: fail closed
+			if (scanTooLarge(parts)) {
+				scanBudgetExceeded = true;
+				return true;
+			} // F-73: fail closed
 			if (s.length < 2) return false;
 			const joinedParts = parts.join("");
 			// F-72: long harvested secrets (PEM ~1-2k) -- per-rotation fragment DP is unbounded and exceeds the deadline on honest artefacts (exact checks elsewhere cover in-order fragments).
@@ -627,13 +657,17 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				const dbl = s + s;
 				const n = s.length;
 				type RotState = { pos: number; bucket: number; lab: boolean; start: number };
-				let states = new Map<string, RotState>();
-				for (let start = 1; start < n; start += 1) states.set(`${start}:0:0`, { pos: start, bucket: 0, lab: false, start });
+				const states = new Map<string, RotState>();
+				for (let start = 1; start < n; start += 1)
+					states.set(`${start}:0:0`, { pos: start, bucket: 0, lab: false, start });
 				let rotOps = 0;
 				const rotExceeded = async (): Promise<boolean> => {
 					rotOps += 1;
 					if (rotOps % 256 === 0) {
-						if (Date.now() > redactDeadline) { scanBudgetExceeded = true; return true; }
+						if (Date.now() > redactDeadline) {
+							scanBudgetExceeded = true;
+							return true;
+						}
 						await yieldToLoop();
 					}
 					return scanBudgetExceeded;
@@ -642,11 +676,15 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				for (const part of parts) {
 					rotPartIdx += 1;
 					if (rotPartIdx % 16 === 0) {
-						if (Date.now() > redactDeadline) { scanBudgetExceeded = true; return true; }
+						if (Date.now() > redactDeadline) {
+							scanBudgetExceeded = true;
+							return true;
+						}
 						await yieldToLoop();
 					}
 					if (part.length === 0) continue;
-					const labelled = part.trim().length <= 3 || /^[^:=\s]{1,24}\s*[:=]\s*\S{1,3}$/.test(part.trim());
+					const labelled =
+						part.trim().length <= 3 || /^[^:=\s]{1,24}\s*[:=]\s*\S{1,3}$/.test(part.trim());
 					const snap = new Map(states);
 					for (const st of snap.values()) {
 						if (await rotExceeded()) return true;
@@ -656,7 +694,10 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 						while (lo <= hi) {
 							if (await rotExceeded()) return true;
 							const mid = (lo + hi) >> 1;
-							if (part.includes(dbl.slice(st.pos, st.pos + mid))) { best = mid; lo = mid + 1; } else hi = mid - 1;
+							if (part.includes(dbl.slice(st.pos, st.pos + mid))) {
+								best = mid;
+								lo = mid + 1;
+							} else hi = mid - 1;
 						}
 						for (let len = 1; len <= best; len += 1) {
 							if (await rotExceeded()) return true;
@@ -667,7 +708,8 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 							const nlab = labelled || st.lab;
 							const key = `${npos}:${nbucket}:${nlab ? 1 : 0}`;
 							const cur = states.get(key);
-							if (!cur || st.start < cur.start) states.set(key, { pos: npos, bucket: nbucket, lab: nlab, start: st.start });
+							if (!cur || st.start < cur.start)
+								states.set(key, { pos: npos, bucket: nbucket, lab: nlab, start: st.start });
 						}
 					}
 				}
@@ -684,7 +726,8 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				// F-50: probe with a 3-char head so a rotation split into
 				// <=3-char fragments (no 4-char contiguous head) still gates in.
 				// F-58: no contiguous-head gate -- a 1-2 char first fragment never contains rot.slice(0,3) contiguously.
-				if (await fragmentCoverLeak(parts, rot, { allowSmallHead: true })) // F-71: no length bound -- deadline fails closed instead
+				if (await fragmentCoverLeak(parts, rot, { allowSmallHead: true }))
+					// F-71: no length bound -- deadline fails closed instead
 					return true;
 			}
 			return false;
@@ -737,10 +780,15 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			t.replace(/[0-9a-fA-F]{2,}/g, (m) => {
 				if (m.length % 2 !== 0) return m;
 				const dec = Buffer.from(m, "hex").toString("utf8");
-				return dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec) && Buffer.from(dec, "utf8").toString("hex") === m.toLowerCase() ? dec : m;
+				return dec.length >= 1 &&
+					/^[\x20-\x7e]*$/.test(dec) &&
+					Buffer.from(dec, "utf8").toString("hex") === m.toLowerCase()
+					? dec
+					: m;
 			});
 		const decodeB64Runs = (t: string): string =>
-			t.replace(/[A-Za-z0-9+/_-]{2,}={0,2}/g, (m) => { // F-71: decode 2-char-source padded b64 runs too (canonical gate below bounds false positives)
+			t.replace(/[A-Za-z0-9+/_-]{2,}={0,2}/g, (m) => {
+				// F-71: decode 2-char-source padded b64 runs too (canonical gate below bounds false positives)
 				try {
 					const norm = m.replace(/-/g, "+").replace(/_/g, "/");
 					const dec = Buffer.from(norm, "base64").toString("utf8");
@@ -761,21 +809,27 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					let bits = "";
 					for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0");
 					let out = "";
-					for (let i = 0; i + 8 <= bits.length; i += 8) out += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2));
+					for (let i = 0; i + 8 <= bits.length; i += 8)
+						out += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2));
 					if (out.length < 1 || !/^[\x20-\x7e]*$/.test(out)) return m;
 					let rb = "";
 					for (const b of Buffer.from(out, "utf8")) rb += b.toString(2).padStart(8, "0");
 					let re = "";
-					for (let i = 0; i < rb.length; i += 5) re += alpha[Number.parseInt(rb.slice(i, i + 5).padEnd(5, "0"), 2)];
+					for (let i = 0; i < rb.length; i += 5)
+						re += alpha[Number.parseInt(rb.slice(i, i + 5).padEnd(5, "0"), 2)];
 					return re === clean ? out : m;
-				} catch { return m; }
+				} catch {
+					return m;
+				}
 			});
 		const decodeOnce = (t: string): string => {
 			// F-74: iterate to a fixpoint so double-encoded fragments decode too.
 			// F-73: also hex/base64-decode runs, so compositions like hex(pct(s)) and b64(html(s)) decode here.
 			let cur = t;
 			for (let i = 0; i < 5; i += 1) {
-				const next = decodeB32Runs(decodeB64Runs(decodeHexRuns(decodePct(decodeHtml(decodeFullwidth(cur)))))); // F-73
+				const next = decodeB32Runs(
+					decodeB64Runs(decodeHexRuns(decodePct(decodeHtml(decodeFullwidth(cur))))),
+				); // F-73
 				if (next === cur) break;
 				cur = next;
 			}
@@ -788,28 +842,58 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			for (const t of parts) {
 				for (const run of t.match(/[0-9A-Za-z+/=_-]{4,}/g) ?? []) {
 					for (let off = 0; off + 4 <= run.length; off += 1) {
-						for (const wlen of [2, 4, 5, 6, 7, 8, 12, 16]) { // F-73: base32 fragment windows
+						for (const wlen of [2, 4, 5, 6, 7, 8, 12, 16]) {
+							// F-73: base32 fragment windows
 							if (off + wlen > run.length) continue;
 							const w = run.slice(off, off + wlen);
 							if (/^[0-9a-fA-F]+$/.test(w) && w.length % 2 === 0) {
 								const dec = Buffer.from(w, "hex").toString("utf8");
-								if (dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec) && Buffer.from(dec, "utf8").toString("hex") === w.toLowerCase()) out.push(dec);
+								if (
+									dec.length >= 1 &&
+									/^[\x20-\x7e]*$/.test(dec) &&
+									Buffer.from(dec, "utf8").toString("hex") === w.toLowerCase()
+								)
+									out.push(dec);
 							}
 							if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(w)) {
 								try {
 									const norm = w.replace(/-/g, "+").replace(/_/g, "/");
 									const dec = Buffer.from(norm, "base64").toString("utf8");
 									const padded = norm.padEnd(Math.ceil(norm.length / 4) * 4, "=");
-									if (dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec) && Buffer.from(dec, "utf8").toString("base64") === padded) out.push(dec);
-								} catch { /* not b64 */ }
+									if (
+										dec.length >= 1 &&
+										/^[\x20-\x7e]*$/.test(dec) &&
+										Buffer.from(dec, "utf8").toString("base64") === padded
+									)
+										out.push(dec);
+								} catch {
+									/* not b64 */
+								}
 							}
-							if (/^[A-Za-z2-7]+={0,6}$/.test(w) && [0, 2, 4, 5, 7].includes(w.replace(/=+$/, "").length % 8)) { // F-73
+							if (
+								/^[A-Za-z2-7]+={0,6}$/.test(w) &&
+								[0, 2, 4, 5, 7].includes(w.replace(/=+$/, "").length % 8)
+							) {
+								// F-73
 								try {
-									const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; const clean = w.replace(/=+$/, "").toUpperCase();
-									let bits = ""; for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0");
-									let dec = ""; for (let i = 0; i + 8 <= bits.length; i += 8) dec += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2));
-									if (dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec)) { let rb = ""; for (const b of Buffer.from(dec, "utf8")) rb += b.toString(2).padStart(8, "0"); let re = ""; for (let i = 0; i < rb.length; i += 5) re += alpha[Number.parseInt(rb.slice(i, i + 5).padEnd(5, "0"), 2)]; if (re === clean) out.push(dec); }
-								} catch { /* not b32 */ }
+									const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+									const clean = w.replace(/=+$/, "").toUpperCase();
+									let bits = "";
+									for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0");
+									let dec = "";
+									for (let i = 0; i + 8 <= bits.length; i += 8)
+										dec += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2));
+									if (dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec)) {
+										let rb = "";
+										for (const b of Buffer.from(dec, "utf8")) rb += b.toString(2).padStart(8, "0");
+										let re = "";
+										for (let i = 0; i < rb.length; i += 5)
+											re += alpha[Number.parseInt(rb.slice(i, i + 5).padEnd(5, "0"), 2)];
+										if (re === clean) out.push(dec);
+									}
+								} catch {
+									/* not b32 */
+								}
 							}
 						}
 					}
@@ -817,17 +901,30 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			}
 			return out.join(" ");
 		};
-		const windowParts = [...decodedParts, fragWindowDecoded(allStrings), fragWindowDecoded(decodedParts)];
+		const windowParts = [
+			...decodedParts,
+			fragWindowDecoded(allStrings),
+			fragWindowDecoded(decodedParts),
+		];
 		const encodedLeak = async (s: string): Promise<boolean> => {
 			if (s.length < 2) return false; // F-71: short/independently-encoded fragments are audited too
 			const low = s.toLowerCase();
 			const cands = [...windowParts, decodeOnce(concatenated), decodeOnce(joined)];
 			if (cands.some((c) => c.toLowerCase().includes(low))) return true;
 			// F-70: hex(rot13(reverse(secret))) decodes to rot13(reverse(secret)) pieces; reversing+rot13-ing each decoded part recovers forward fragments.
-			const rot13Of = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode((c <= "Z" ? 65 : 97) + ((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26)));
+			const rot13Of = (x: string): string =>
+				x.replace(/[a-zA-Z]/g, (c) =>
+					String.fromCharCode(
+						(c <= "Z" ? 65 : 97) + ((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26),
+					),
+				);
 			const revRotParts = windowParts.map((p) => rot13Of([...p].reverse().join("")));
 			const revParts = windowParts.map((p) => [...p].reverse().join(""));
-			if (revRotParts.some((c) => c.toLowerCase().includes(low)) || revParts.some((c) => c.toLowerCase().includes(low))) return true;
+			if (
+				revRotParts.some((c) => c.toLowerCase().includes(low)) ||
+				revParts.some((c) => c.toLowerCase().includes(low))
+			)
+				return true;
 			return (
 				(await fragmentCoverLeak(windowParts, s)) ||
 				(await fragmentCoverLeak(
@@ -1032,10 +1129,13 @@ function fetchPrDiff(input: {
 		// A failed fetch surfaces as an empty/failed diff below.
 	}
 	try {
-		const diffRun = input.run(["git", "diff", `origin/${base}...${input.headSha}`], {
-			cwd: input.cwd,
-			timeoutMs: input.timeoutMs,
-		});
+		const diffRun = input.run(
+			["git", "diff", ...SAFE_DIFF_FLAGS, `origin/${base}...${input.headSha}`],
+			{
+				cwd: input.cwd,
+				timeoutMs: input.timeoutMs,
+			},
+		);
 		return { diff: diffRun.exitCode === 0 ? diffRun.stdout : "", base };
 	} catch {
 		return { diff: "", base };
@@ -1112,8 +1212,13 @@ export async function createCiSuitesSession(
 				try {
 					const fst = lstatSync(join(dir, name));
 					if (fst.isSymbolicLink() || !fst.isFile()) return;
-				} catch { /* absent: writeFileNoFollow creates O_EXCL-style nofollow */ }
-				writeFileNoFollow(join(dir, name), Buffer.from(`${JSON.stringify(data, null, 2)}\n`, "utf8"));
+				} catch {
+					/* absent: writeFileNoFollow creates O_EXCL-style nofollow */
+				}
+				writeFileNoFollow(
+					join(dir, name),
+					Buffer.from(`${JSON.stringify(data, null, 2)}\n`, "utf8"),
+				);
 			} catch {
 				// Artifacts are evidence, never a reason to fail the review.
 			}
@@ -1273,9 +1378,16 @@ export async function createCiSuitesSession(
 	// cwd, every later round is quarantined from it -- including rounds of a
 	// fresh session for the same cwd (seeded from the module-level registry).
 	// F-70: a durable marker from an earlier process whose loop later settled clean clears by tree re-check at seed time, unless an abandoned loop is still live in this process.
-	if (!abandonedTrexLoopsByCwd.has(cwd) && (unrestoredTrexCwds.has(cwd) || trexQuarantineMarkerExists(cwd))) {
+	if (
+		!abandonedTrexLoopsByCwd.has(cwd) &&
+		(unrestoredTrexCwds.has(cwd) || trexQuarantineMarkerExists(cwd))
+	) {
 		// F-71: a successful revalidation clears only loop.ts's set/marker; also clear this module's own set or trexLoopQuarantined below stays true for the process lifetime.
-		try { if (await trexRevalidateQuarantine(cwd)) unrestoredTrexCwds.delete(cwd); } catch { /* fail closed: marker still quarantines */ }
+		try {
+			if (await trexRevalidateQuarantine(cwd)) unrestoredTrexCwds.delete(cwd);
+		} catch {
+			/* fail closed: marker still quarantines */
+		}
 	}
 	let trexLoopQuarantined =
 		abandonedTrexLoopsByCwd.has(cwd) ||
@@ -1685,7 +1797,12 @@ export async function createCiSuitesSession(
 								const settleLate = (v?: unknown): void => {
 									if (abandonedTrexLoopsByCwd.get(cwd) === loopPromise)
 										abandonedTrexLoopsByCwd.delete(cwd);
-									if (typeof v === "object" && v !== null && (v as { hasUnrestoredPaths?: unknown }).hasUnrestoredPaths === false && !artefactHasUnrestored(v)) {
+									if (
+										typeof v === "object" &&
+										v !== null &&
+										(v as { hasUnrestoredPaths?: unknown }).hasUnrestoredPaths === false &&
+										!artefactHasUnrestored(v)
+									) {
 										clearQuarantineCwd(cwd);
 									} else if (artefactHasUnrestored(v)) {
 										quarantineCwdForUnrestored(cwd);
@@ -1780,7 +1897,11 @@ export async function createCiSuitesSession(
 							if (artefactHasUnrestored(v)) {
 								quarantineCwdForUnrestored(cwd);
 								trexLoopQuarantined = true;
-							} else if (typeof v === "object" && v !== null && (v as { hasUnrestoredPaths?: unknown }).hasUnrestoredPaths === false) {
+							} else if (
+								typeof v === "object" &&
+								v !== null &&
+								(v as { hasUnrestoredPaths?: unknown }).hasUnrestoredPaths === false
+							) {
 								// F-70: clean late settlement clears the durable marker even when no later round-entry wait observes it.
 								clearQuarantineCwd(cwd);
 								trexLoopQuarantined = false;
@@ -1870,12 +1991,32 @@ export async function createCiSuitesSession(
 						writeTrexQuarantineMarker(cwd);
 					}
 					// F-71: never re-baseline after writeArtifact -- that absorbs helper writes landing during the synchronous write into the baseline and defeats the late audit. Capture the driver's own artefact prior state instead; the late check below restores it around its digest (so only the driver's own write is excluded) and rewrites it afterwards.
-					const trexArtifactPath = join(cwd, ".muse-review-artifacts", `trex-loop-${input.round}.json`);
+					const trexArtifactPath = join(
+						cwd,
+						".muse-review-artifacts",
+						`trex-loop-${input.round}.json`,
+					);
 					let priorTrexArtifact: Buffer | undefined;
 					let trexArtifactUnsafe = false;
-					try { const dst = lstatSync(join(cwd, ".muse-review-artifacts")); if (dst.isSymbolicLink() || !dst.isDirectory()) trexArtifactUnsafe = true; } catch { /* absent dir: default writer creates it; seam writers handle */ }
-					try { const st = lstatSync(trexArtifactPath); if (st.isSymbolicLink() || !st.isFile()) trexArtifactUnsafe = true; else priorTrexArtifact = readFileNoFollow(trexArtifactPath); } catch { priorTrexArtifact = undefined; }
-					if (trexArtifactUnsafe || blockedThisRound) { if (trexArtifactUnsafe) { trexLoopQuarantined = true; blockedThisRound = true; } } // F-71: never write through a planted symlink/dir, and never write at all once this round is blocked
+					try {
+						const dst = lstatSync(join(cwd, ".muse-review-artifacts"));
+						if (dst.isSymbolicLink() || !dst.isDirectory()) trexArtifactUnsafe = true;
+					} catch {
+						/* absent dir: default writer creates it; seam writers handle */
+					}
+					try {
+						const st = lstatSync(trexArtifactPath);
+						if (st.isSymbolicLink() || !st.isFile()) trexArtifactUnsafe = true;
+						else priorTrexArtifact = readFileNoFollow(trexArtifactPath);
+					} catch {
+						priorTrexArtifact = undefined;
+					}
+					if (trexArtifactUnsafe || blockedThisRound) {
+						if (trexArtifactUnsafe) {
+							trexLoopQuarantined = true;
+							blockedThisRound = true;
+						}
+					} // F-71: never write through a planted symlink/dir, and never write at all once this round is blocked
 					else writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact);
 					// F-49 (round 6): writes during writeArtifact/verdict return
 					// are audited too -- final kill sweep + digest vs baseline.
@@ -1891,11 +2032,42 @@ export async function createCiSuitesSession(
 							try {
 								// F-71: digest against the ORIGINAL pre-write baseline with only the driver's own artefact restored to its prior state -- any helper write during writeArtifact (to any other path) still changes the digest and is caught.
 								try {
-									if (priorTrexArtifact !== undefined) { try { const st = lstatSync(trexArtifactPath); if (!st.isSymbolicLink() && st.isFile()) writeFileNoFollow(trexArtifactPath, priorTrexArtifact); } catch { /* symlink/absent: never write through */ } }
-									else { try { const st = lstatSync(trexArtifactPath); if (st.isFile() && !st.isSymbolicLink()) rmSync(trexArtifactPath, { force: true }); else if (st.isSymbolicLink()) rmSync(trexArtifactPath, { force: true }); } catch { /* absent */ } } // F-71: unlink a planted symlink itself (never its target) so the digest reflects removal
-								} catch { /* restore best-effort; digest below still compares */ }
+									if (priorTrexArtifact !== undefined) {
+										try {
+											const st = lstatSync(trexArtifactPath);
+											if (!st.isSymbolicLink() && st.isFile())
+												writeFileNoFollow(trexArtifactPath, priorTrexArtifact);
+										} catch {
+											/* symlink/absent: never write through */
+										}
+									} else {
+										try {
+											const st = lstatSync(trexArtifactPath);
+											if (st.isFile() && !st.isSymbolicLink())
+												rmSync(trexArtifactPath, { force: true });
+											else if (st.isSymbolicLink()) rmSync(trexArtifactPath, { force: true });
+										} catch {
+											/* absent */
+										}
+									} // F-71: unlink a planted symlink itself (never its target) so the digest reflects removal
+								} catch {
+									/* restore best-effort; digest below still compares */
+								}
 								lateChanged = (await trexTreeDigest(cwd)) !== treeDigestBeforeRedact;
-								if (!trexArtifactUnsafe && !blockedThisRound) { try { const dst2 = lstatSync(join(cwd, ".muse-review-artifacts")); const fst2 = lstatSync(trexArtifactPath); if (!dst2.isSymbolicLink() && dst2.isDirectory() && !fst2.isSymbolicLink()) writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact); } catch { try { writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact); } catch { /* absent: seam/default writer guards nofollow */ } } } // F-71: no rewrite when blocked/unsafe; re-check symlink/dir before rewriting
+								if (!trexArtifactUnsafe && !blockedThisRound) {
+									try {
+										const dst2 = lstatSync(join(cwd, ".muse-review-artifacts"));
+										const fst2 = lstatSync(trexArtifactPath);
+										if (!dst2.isSymbolicLink() && dst2.isDirectory() && !fst2.isSymbolicLink())
+											writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact);
+									} catch {
+										try {
+											writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact);
+										} catch {
+											/* absent: seam/default writer guards nofollow */
+										}
+									}
+								} // F-71: no rewrite when blocked/unsafe; re-check symlink/dir before rewriting
 							} catch {
 								lateChanged = true;
 							}

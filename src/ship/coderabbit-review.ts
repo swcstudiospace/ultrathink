@@ -7,7 +7,7 @@
  * synthesized - and `reviewPasses`/`mergeGate` judge `verdict` for such results. The reviewer is chosen only
  * by `ShipConfig.reviewer`; see usesCodeRabbitReviewer.
  */
-import type { ReviewThread, ReviewThreads } from "./github.ts";
+import type { HeadReview, ReviewThread, ReviewThreads } from "./github.ts";
 import { openThreadComments } from "./greptile.ts";
 import type { ReviewComment, ReviewResult, ShipConfig } from "./types.ts";
 
@@ -71,33 +71,38 @@ function openCodeRabbitThreadComments(threads: ReviewThread[]): ReviewComment[] 
 	});
 }
 /**
- * Reviews the PR by its CodeRabbit threads. Status is "completed" with verdict "pass" and no comments when no
- * CodeRabbit finding is open, or "completed" with verdict "fail" and the open findings listed. A failed thread
- * scan is "unverified": no verdict is claimed, and the caller retries the scan without recording a round.
+ * Reviews the PR by its CodeRabbit threads. Status is "completed" with verdict "fail" and the open findings listed
+ * when any is open, or "completed" with verdict "pass" when none is and CodeRabbit finished this head. With no
+ * finding and no such evidence the review is "pending". A failed thread or evidence lookup is "unverified": no
+ * verdict is claimed, and the caller retries without recording a round.
  */
 export async function reviewWithCodeRabbit(input: {
 	headSha: string;
 	/** The PR's CodeRabbit review threads on GitHub (github.reviewThreads with provider "coderabbit"). */
 	reviewThreads: () => ReviewThreads | Promise<ReviewThreads>;
+	/** Whether CodeRabbit finished `headSha` (github.coderabbitReviewed). */
+	reviewedHead: () => HeadReview | Promise<HeadReview>;
 	now?: () => number;
 	threads?: ReviewThread[];
 }): Promise<ReviewResult> {
 	const now = input.now ?? Date.now;
 	const base = { source: "pr" as const, headSha: input.headSha, score: null };
-	if (input.threads !== undefined) {
-		const comments = openCodeRabbitThreadComments(input.threads);
-		return {
-			...base,
-			status: "completed",
-			verdict: comments.length === 0 ? "pass" : "fail",
-			comments,
-			at: now(),
-		};
-	}
-	const threads = await input.reviewThreads();
+	// Read before the threads: a review that finishes in between must not pass on the older, empty thread list.
+	const head = await input.reviewedHead();
+	const threads: ReviewThreads =
+		input.threads !== undefined
+			? { ok: true, threads: input.threads }
+			: await input.reviewThreads();
 	if (!threads.ok)
 		return { ...base, status: "unverified", comments: [], error: threads.error, at: now() };
 	const comments = openCodeRabbitThreadComments(threads.threads);
+	if (comments.length === 0) {
+		if (!head.ok) return { ...base, status: "unverified", comments, error: head.error, at: now() };
+		if (!head.reviewed) {
+			const error = "CodeRabbit has not finished reviewing this head";
+			return { ...base, status: "pending", comments, error, at: now() };
+		}
+	}
 	return {
 		...base,
 		status: "completed",

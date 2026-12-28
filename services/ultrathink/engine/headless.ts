@@ -41,7 +41,7 @@ import type { SpanSink } from "../obs/otel.ts";
 import { childSpan } from "../obs/trace.ts";
 import type { Store } from "../store/store.ts";
 import { writeAtomic } from "../worker/atomic.ts";
-import type { BreakerState, CircuitBreaker, ReleaseOutcome } from "./breaker.ts";
+import type { Acquire, BreakerState, CircuitBreaker, ReleaseOutcome } from "./breaker.ts";
 import type { GraphView } from "./graph-view.ts";
 import {
 	type JournalErrorCode,
@@ -621,30 +621,51 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 
 	/**
 	 * One model call behind the circuit breaker, recorded as one CLIENT span under a sampled request context.
-	 * No traceparent goes anywhere: the model is a CLI child, not an HTTP hop.
+	 * `call` runs `admit` right before the model is reached, so a call that waits for a slot meets the breaker as it is
+	 * then. No traceparent goes anywhere: the model is a CLI child, not an HTTP hop.
 	 */
-	async function guarded(model: string, call: () => Promise<string>): Promise<string> {
-		const slot = opts.breaker?.tryAcquire();
-		if (slot !== undefined && !slot.ok) throw new BreakerRefusal(slot.retryAfterMs);
+	async function guarded(
+		model: string,
+		call: (admit: () => void) => Promise<string>,
+	): Promise<string> {
 		const ctx = currentRequestContext();
 		const spanId =
 			ctx === undefined || ctx.sampled === false || opts.spans === undefined
 				? undefined
 				: childSpan({ traceId: ctx.traceId, spanId: ctx.spanId, sampled: true }).spanId;
-		const startWall = Date.now();
-		const startMono = performance.now();
+		let slot: Acquire | undefined;
+		let started: { wall: number; mono: number } | undefined;
+		let admitted = false;
+		const admit = (): void => {
+			// Once only: a second beforeSend must not overwrite (leaking) the first breaker slot or its start time.
+			if (admitted) return;
+			admitted = true;
+			slot = opts.breaker?.tryAcquire();
+			if (slot !== undefined && !slot.ok) throw new BreakerRefusal(slot.retryAfterMs);
+			started = { wall: Date.now(), mono: performance.now() };
+		};
 		let release: ReleaseOutcome = "ignored";
 		try {
-			const text = await call();
+			const text = await call(admit);
+			// An answer without admission means a model was reached past the breaker: a failed upstream call, so it is
+			// counted and charged like one. Checked here, after the await, so admitted calls gain no extra tick.
+			if (!admitted)
+				throw new PlanCompleterError(
+					"upstream",
+					"other",
+					new Error("plan backend answered without running beforeSend"),
+				);
 			release = "success";
 			return text;
 		} catch (error) {
 			release = releaseFor(failureCode(error));
+			// A backend that skipped admission and then failed still counts against the upstream.
+			if (!admitted && release === "failure") slot = opts.breaker?.tryAcquire();
 			throw error;
 		} finally {
-			slot?.release(release);
-			if (ctx !== undefined && spanId !== undefined) {
-				const startUnixNano = BigInt(startWall) * 1_000_000n;
+			if (slot?.ok) slot.release(release);
+			if (ctx !== undefined && spanId !== undefined && started !== undefined) {
+				const startUnixNano = BigInt(started.wall) * 1_000_000n;
 				try {
 					opts.spans?.record({
 						traceId: ctx.traceId,
@@ -654,7 +675,7 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 						kind: 3,
 						startUnixNano,
 						endUnixNano:
-							startUnixNano + BigInt(Math.round((performance.now() - startMono) * 1_000_000)),
+							startUnixNano + BigInt(Math.round((performance.now() - started.mono) * 1_000_000)),
 						attributes: {
 							"ultrathink.engine": "plan",
 							"ultrathink.model": model,
@@ -737,31 +758,35 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 					// reason: the reservation keeps counting, which only errs on the safe side.
 				}
 			};
-			// False when the breaker refuses the call: nothing reached the backend, so nothing was spent.
+			// False while the call waits for a slot and when the breaker refuses it: nothing was sent, so nothing was spent.
 			let dispatched = false;
 			try {
-				const complete: ClaudeCompleter =
-					opts.completer ??
-					((planSystem, planUser, planSignal) =>
-						planBackend().complete(planSystem, planUser, planSignal, {
-							...(outputCap === undefined ? {} : { maxOutputTokens: outputCap }),
-							// One report per attempt: they add up, so a failed attempt plus an answering one bill both.
-							onUsage: (usage) => {
-								const sum = reported.usage ?? {};
-								const promptTokens = addCount(sum.promptTokens, usage.promptTokens);
-								const completionTokens = addCount(sum.completionTokens, usage.completionTokens);
-								reported.usage = {
-									...(promptTokens === undefined ? {} : { promptTokens }),
-									...(completionTokens === undefined ? {} : { completionTokens }),
-								};
-							},
-							onFailover: (summary) => {
-								job.failover ??= summary;
-							},
-						}));
-				const text = await guarded(model, () => {
-					dispatched = true;
-					return complete(system, user, signal);
+				const text = await guarded(model, (admit) => {
+					const beforeSend = (): void => {
+						admit();
+						dispatched = true;
+					};
+					if (opts.completer) {
+						beforeSend();
+						return opts.completer(system, user, signal);
+					}
+					return planBackend().complete(system, user, signal, {
+						beforeSend,
+						...(outputCap === undefined ? {} : { maxOutputTokens: outputCap }),
+						// One report per attempt: they add up, so a failed attempt plus an answering one bill both.
+						onUsage: (usage) => {
+							const sum = reported.usage ?? {};
+							const promptTokens = addCount(sum.promptTokens, usage.promptTokens);
+							const completionTokens = addCount(sum.completionTokens, usage.completionTokens);
+							reported.usage = {
+								...(promptTokens === undefined ? {} : { promptTokens }),
+								...(completionTokens === undefined ? {} : { completionTokens }),
+							};
+						},
+						onFailover: (summary) => {
+							job.failover ??= summary;
+						},
+					});
 				});
 				const { usage } = reported;
 				job.report = undefined;
@@ -780,7 +805,9 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 				const report = readReport(error);
 				job.report = report;
 				emit(failure, cut, report?.attempts);
-				if (!dispatched) {
+				const aborted = code === undefined ? isAbortError(error) : code === "aborted";
+				// Without admission only a refusal or an abort proves nothing was sent; any other failure stays charged.
+				if (!dispatched && (aborted || error instanceof BreakerRefusal)) {
 					// A refusal spends no tokens: releasing it in full keeps an outage from eating the daily ceiling.
 					try {
 						ledger.settle(reservationId, 0);
@@ -796,7 +823,6 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 						// reason: the reservation keeps counting, which only errs on the safe side.
 					}
 				}
-				const aborted = code === undefined ? isAbortError(error) : code === "aborted";
 				if (error instanceof BreakerRefusal) job.refusal ??= { retryAfterMs: error.retryAfterMs };
 				else if (!aborted) job.firstError ??= code ?? "engine_error";
 				if (!aborted && code === undefined)

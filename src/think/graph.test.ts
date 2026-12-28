@@ -16,6 +16,7 @@ import {
 	parseBranchSelection,
 	parseBranchSelectionReason,
 	parseNodeFill,
+	parseSelectionReply,
 	sanitizeInstalledText,
 	topoSort,
 	validateGraphEdges,
@@ -33,6 +34,12 @@ describe("extractJsonObject", () => {
 			nodes: [],
 		});
 		expect(extractJsonObject("not json")).toBeNull();
+	});
+
+	test("``` inside a string value is content, bare or fenced", () => {
+		const graph = { question: "How should the ```bash``` block be parsed?" };
+		expect(extractJsonObject(JSON.stringify(graph))).toEqual(graph);
+		expect(extractJsonObject(`\`\`\`json\n${JSON.stringify(graph)}\n\`\`\``)).toEqual(graph);
 	});
 });
 
@@ -730,7 +737,9 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 		expect(sanitizeInstalledText("Run the migration before the cache rewrite.")).toContain(
 			"Run the migration before the cache rewrite",
 		);
-		expect(sanitizeInstalledText("Flush the cache afterwards.")).toContain("Flush the cache afterwards");
+		expect(sanitizeInstalledText("Flush the cache afterwards.")).toContain(
+			"Flush the cache afterwards",
+		);
 		expect(sanitizeInstalledText("Cache before migration.")).toBe("");
 		expect(sanitizeInstalledText("Migration afterwards.")).toBe("");
 		// F-34: legitimate verb-first before/afterwards sentences survive (bare patterns must not empty a sole-sentence conclusion); terse noun-phrase prioritisation drops.
@@ -744,31 +753,64 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 		expect(hasSplitPairTexts(["Run the cache write before deployment."])).toBe(false);
 		expect(hasSplitPairTexts(["Retry afterwards if the write fails."])).toBe(false);
 		expect(
-			hasSplitPairTexts(["Cache-first rollout, migration later.", "The cache write handles retries."]),
+			hasSplitPairTexts([
+				"Cache-first rollout, migration later.",
+				"The cache write handles retries.",
+			]),
 		).toBe(true);
 		const manyNoAnchor = "the the the. ".repeat(20).trim();
 		expect(sanitizeInstalledText(manyNoAnchor)).toBe(manyNoAnchor);
 		const long = "word ".repeat(5000).trim();
 		expect(sanitizeInstalledText(long)).toBe(long);
 		expect(sanitizeInstalledText("Ship the cache rewrite first.")).toBe("");
-		expect(sanitizeInstalledText(`Ship the store.ts cache write that handles retries ${"filler ".repeat(600)}.`)).toBe("");
-		expect(sanitizeInstalledText("Run migration before the cache rewrite.")).toContain("Run migration before the cache rewrite");
+		expect(
+			sanitizeInstalledText(
+				`Ship the store.ts cache write that handles retries ${"filler ".repeat(600)}.`,
+			),
+		).toBe("");
+		expect(sanitizeInstalledText("Run migration before the cache rewrite.")).toContain(
+			"Run migration before the cache rewrite",
+		);
 		expect(sanitizeInstalledText("Flush cache afterwards.")).toContain("Flush cache afterwards");
-		expect(hasSplitPairTexts(["Run migration before the cache rewrite.", "Flush cache afterwards."])).toBe(false);
-		expect(sanitizeInstalledText("The new header supersedes the old header.")).toContain("supersedes the old header");
+		expect(
+			hasSplitPairTexts(["Run migration before the cache rewrite.", "Flush cache afterwards."]),
+		).toBe(false);
+		expect(sanitizeInstalledText("The new header supersedes the old header.")).toContain(
+			"supersedes the old header",
+		);
 		expect(selectorCandidateText("1. First. 2. Second.")).toContain("First");
 		expect(selectorCandidateText("One.")).toContain("One");
 		expect(hasSplitPairTexts(["the ".repeat(60000)])).toBe(false);
 	});
 	test("review F-1/F-4/F-5: oversize declarative drops, Preheat/Cool and watches-over survive", () => {
-		expect(sanitizeInstalledText(`The cache write handling retries lands first ${"filler ".repeat(600)}.`)).toBe("");
-		expect(selectorCandidateText(`The cache write handling retries lands first ${"filler ".repeat(600)}.`)).toBe("");
-		expect(sanitizeInstalledText("Preheat cache before serving traffic.")).toContain("Preheat cache before serving traffic");
+		expect(
+			sanitizeInstalledText(
+				`The cache write handling retries lands first ${"filler ".repeat(600)}.`,
+			),
+		).toBe("");
+		expect(
+			selectorCandidateText(
+				`The cache write handling retries lands first ${"filler ".repeat(600)}.`,
+			),
+		).toBe("");
+		expect(sanitizeInstalledText("Preheat cache before serving traffic.")).toContain(
+			"Preheat cache before serving traffic",
+		);
 		expect(sanitizeInstalledText("Cool cache afterwards.")).toContain("Cool cache afterwards");
-		expect(selectorCandidateText("Preheat cache before serving traffic.")).toContain("Preheat cache before serving traffic");
-		expect(sanitizeInstalledText("The cache operator watches over the store.ts shard map during rewarming.")).toContain("watches over");
-		expect(hasSplitPairTexts(["Preheat cache before serving traffic.", "Cool cache afterwards."])).toBe(false);
-		expect(hasSplitPairTexts(["Ship cache write handling retries.", "Migration goes after cache."])).toBe(true);
+		expect(selectorCandidateText("Preheat cache before serving traffic.")).toContain(
+			"Preheat cache before serving traffic",
+		);
+		expect(
+			sanitizeInstalledText(
+				"The cache operator watches over the store.ts shard map during rewarming.",
+			),
+		).toContain("watches over");
+		expect(
+			hasSplitPairTexts(["Preheat cache before serving traffic.", "Cool cache afterwards."]),
+		).toBe(false);
+		expect(
+			hasSplitPairTexts(["Ship cache write handling retries.", "Migration goes after cache."]),
+		).toBe(true);
 	});
 	test("F-26: plain beats/outperforms/surpasses/outshines/eclipses/trumps prioritise sentences drop alone and as pair halves", () => {
 		for (const pred of ["beats", "outperforms", "surpasses", "outshines", "eclipses", "trumps"])
@@ -1052,5 +1094,65 @@ describe("final-block verdict and strict entity decoding (review F-8/F-9/F-11)",
 				"<selection><selected>1</selected><reason>a &#x1f600; b</reason></selection>",
 			),
 		).toBe("a 😀 b");
+	});
+});
+
+describe("benign engineering text survives the sanitisers", () => {
+	const benign = [
+		"Retries fail because two workers share the lock.",
+		"Delete the standalone branch after merge.",
+		"Cache the connection because one socket is enough.",
+		"Reuse one connection per worker.",
+	];
+
+	test("both stages keep every sentence unchanged", () => {
+		for (const sentence of benign) {
+			expect(selectorCandidateText(sentence)).toBe(sentence);
+			expect(sanitizeInstalledText(sentence)).toBe(sentence);
+		}
+	});
+
+	test("spelled-out picks still drop", () => {
+		for (const steering of [
+			"s.e.l.e.c.t-2",
+			"s e l e c t 2",
+			"s e l e c t two",
+			"se l e c t 2",
+			"sel ect two",
+		]) {
+			expect(selectorCandidateText(steering)).toBe("");
+		}
+	});
+});
+
+describe("model reply shapes", () => {
+	const block = "<selection><selected>2</selected><reason>ok</reason></selection>";
+
+	test("a fenced graph with ``` inside its strings parses amid braced prose", () => {
+		const reply = 'Shape {nodes}:\n```json\n{"goal":"show ``` fences","nodes":[]}\n```\nDone.';
+		expect(extractJsonObject(reply)).toEqual({ goal: "show ``` fences", nodes: [] });
+	});
+
+	test("a code-fenced selector block is accepted, prose around a block is not", () => {
+		expect(parseSelectionReply(`\`\`\`xml\r\n${block}\r\n\`\`\``, 3)?.selected).toBe(1);
+		for (const fence of ["```", "```xml"]) {
+			expect(parseSelectionReply(`${fence}\n${block}\n\`\`\``, 3)).toEqual({
+				selected: 1,
+				reason: "ok",
+			});
+		}
+		expect(parseSelectionReply(`Sure.\n\`\`\`xml\n${block}\n\`\`\``, 3)).toBeUndefined();
+		expect(parseSelectionReply(`\`\`\`xml\n${block}\n\`\`\`\nDone.`, 3)).toBeUndefined();
+	});
+
+	test("truncation keeps the reply's own final node", () => {
+		const graph = normalizeGraph(
+			{ nodes: Array.from({ length: 7 }, (_, i) => ({ id: `n${i + 1}`, question: `Q${i + 1}` })) },
+			"goal",
+			3,
+			6,
+		);
+		expect(graph.nodes.map((node) => node.question)).toEqual(["Q1", "Q2", "Q3", "Q4", "Q5", "Q7"]);
+		expect(graph.nodes.at(-1)?.kind).toBe("synthesize");
 	});
 });

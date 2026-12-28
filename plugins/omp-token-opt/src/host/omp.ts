@@ -3,9 +3,10 @@
  * Event payloads are translated in, replacements are translated back to the shapes omp applies
  * (`{ content: [...] }` for a tool result, `{ input }` for a tool call, `{ systemPrompt }` for the prompt).
  */
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
+import { isAbsolute, join } from "node:path";
 import type { CoreDeps } from "../core.ts";
 import { isValidSessionId, type TokenSavingsSnapshot } from "../ledger.ts";
 import {
@@ -82,7 +83,7 @@ export interface PiLike {
 		event: "session_start" | "session_switch",
 		handler: (event: unknown, ctx: unknown) => unknown,
 	): void;
-	on(event: "session_compact", handler: () => unknown): void;
+	on(event: "session_compact" | "session_tree" | "session_branch", handler: () => unknown): void;
 	on(event: "turn_start", handler: (event: unknown, ctx: unknown) => unknown): void;
 	on(event: "tool_call", handler: (event: ToolCallLike, ctx: unknown) => unknown): void;
 	on(event: "tool_result", handler: (event: ToolResultLike) => unknown): void;
@@ -168,9 +169,87 @@ function rtkExtensionPresent(cwd: string): boolean {
 	}
 }
 
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** omp's profile name syntax: no separators, so a profile cannot leave `profiles/`. */
+const PROFILE_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+/**
+ * The environment omp was started with, which a project `.env` merged into `process.env` later never
+ * touches; null when it cannot be read. Without procfs (macOS) it is what `ps e` prints after the
+ * arguments, split before each `NAME=`.
+ */
+export function readLaunchEnv(environPath = "/proc/self/environ"): Env | null {
+	let entries: string[];
+	try {
+		entries = readFileSync(environPath, "utf8").split("\0");
+	} catch {
+		try {
+			const ps = (format: string) =>
+				execFileSync("/bin/ps", [format, "-o", "command=", "-p", String(process.pid)], {
+					encoding: "utf8",
+					stdio: ["ignore", "pipe", "ignore"],
+					timeout: 2000,
+				}).trimEnd();
+			const args = ps("ww");
+			const all = ps("eww");
+			if (!all.startsWith(`${args} `)) return null;
+			entries = all.slice(args.length + 1).split(/ (?=[A-Za-z_][A-Za-z0-9_]*=)/);
+		} catch {
+			return null;
+		}
+	}
+	const env: Record<string, string> = {};
+	for (const entry of entries) {
+		const separator = entry.indexOf("=");
+		if (separator > 0) env[entry.slice(0, separator)] = entry.slice(separator + 1);
+	}
+	return env;
+}
+
+/** The last `--profile` omp was started with, or undefined. */
+function profileFlag(argv: readonly string[]): string | undefined {
+	let profile: string | undefined;
+	for (let i = 0; i < argv.length && argv[i] !== "--"; i++) {
+		const arg = argv[i] ?? "";
+		if (arg === "--profile") profile = argv[++i];
+		else if (arg.startsWith("--profile=")) profile = arg.slice("--profile=".length);
+	}
+	return profile;
+}
+
+/**
+ * True when `rtk.ts` is in the user-level extensions directory omp was started with. HOME, the profile
+ * and the directory overrides come only from the launch arguments and environment, never `process.env`,
+ * so a checkout cannot point detection at its own files. A project's extension never counts.
+ */
+function rtkExtensionInstalled(launch: Env | null, argv: readonly string[]): boolean {
+	if (!launch) return false;
+	try {
+		const requested = (profileFlag(argv) ?? launch.OMP_PROFILE ?? launch.PI_PROFILE)?.trim();
+		const profile = requested === "default" ? undefined : requested;
+		if (profile && !PROFILE_NAME.test(profile)) return false;
+		// A named profile ignores the agent-dir override, as omp does.
+		const override = profile ? undefined : launch.PI_CODING_AGENT_DIR;
+		if (override && !isAbsolute(override)) return false;
+		const configRoot = join(launch.HOME || userInfo().homedir, launch.PI_CONFIG_DIR || ".omp");
+		const agentDir =
+			override || join(configRoot, ...(profile ? ["profiles", profile] : []), "agent");
+		return statSync(join(agentDir, "extensions", "rtk.ts")).isFile();
+	} catch {
+		return false;
+	}
+}
+
 /** Core dependencies that depend on omp's installation layout. */
-export function ompCoreDeps(): CoreDeps {
-	return { rtkExtensionPresent };
+export function ompCoreDeps(
+	launch: Env | null = readLaunchEnv(),
+	argv: readonly string[] = process.argv.slice(2),
+): CoreDeps {
+	return {
+		rtkExtensionPresent,
+		rtkExtensionInstalled: () => rtkExtensionInstalled(launch, argv),
+	};
 }
 
 /**
@@ -192,7 +271,10 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 			pi.on("session_switch", listener);
 		},
 		sessionCompact(handler) {
+			// /tree and /branch also drop earlier results from the model's context.
 			pi.on("session_compact", () => handler());
+			pi.on("session_tree", () => handler());
+			pi.on("session_branch", () => handler());
 		},
 		turnStart(handler) {
 			pi.on("turn_start", () => handler());

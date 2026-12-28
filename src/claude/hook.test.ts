@@ -74,6 +74,7 @@ import { runThink, type RunThinkOptions } from "../think/pipeline.ts";
 import { instantThink } from "../think/test.helpers.ts";
 import type { ThoughtGraph } from "../think/types.ts";
 import { TOT_BRANCH_SYSTEM_PROMPT, TOT_SELECTOR_SYSTEM_PROMPT } from "../think/prompts.ts";
+import { PLANNING_CANCELLED_MESSAGE } from "../shared.ts";
 
 function tempStateDir(): { dir: string; cleanup: () => void } {
 	const dir = mkdtempSync(join(tmpdir(), "ultrathink-hook-"));
@@ -1634,6 +1635,40 @@ describe("substrate plan event", () => {
 			expect(seen?.aborted).toBe(true);
 			expect(result.record?.plan?.graphId).toBeDefined();
 			expect(result.output?.hookSpecificOutput?.additionalContext).toContain("<BUILD_PROMPT>");
+		} finally {
+			cleanup();
+		}
+	});
+
+	test("a budget that cuts the plan short is named as the error, not the cancellation it caused", async () => {
+		const manual = manualTimers();
+		const filling = Promise.withResolvers<void>();
+		const answer = smartComplete();
+		const { deps, cleanup } = baseDeps({
+			// Every node fill hangs until the budget cancels the flight.
+			complete: async (system, user, signal) => {
+				if (!user.includes("current_node id=")) return answer(system, user);
+				const hung = Promise.withResolvers<string>();
+				const stop = () => hung.reject(new DOMException("aborted", "AbortError"));
+				if (signal?.aborted) stop();
+				else signal?.addEventListener("abort", stop, { once: true });
+				filling.resolve();
+				return hung.promise;
+			},
+			clarify: async () => ({ items: [] }),
+			engineError: () => PLANNING_CANCELLED_MESSAGE,
+			timers: manual.timers,
+		});
+		deps.config.claude.budgetMs = 80;
+		try {
+			const running = runPromptSubmit(input, deps);
+			await filling.promise;
+			await manual.fire(80);
+			const result = await running;
+			expect(result.record?.degraded?.some((token) => token.startsWith("fill:"))).toBe(true);
+			expect(result.record?.engineError).toContain("planning budget of 80 ms ran out");
+			expect(result.record?.engineError).not.toContain(PLANNING_CANCELLED_MESSAGE);
+			expect(result.output?.hookSpecificOutput?.additionalContext).toContain("claude.budgetMs");
 		} finally {
 			cleanup();
 		}

@@ -175,7 +175,13 @@ describe("reviewWithClaude", () => {
 			"baseRefName",
 		]);
 		expect(calls[1]?.argv).toEqual(["git", "fetch", "--quiet", "origin", "--", "master"]);
-		expect(calls[2]?.argv).toEqual(["git", "diff", "origin/master...abc123"]);
+		expect(calls[2]?.argv).toEqual([
+			"git",
+			"diff",
+			"--no-ext-diff",
+			"--no-textconv",
+			"origin/master...abc123",
+		]);
 		expect(calls[3]?.argv).toEqual([
 			"env",
 			"-u",

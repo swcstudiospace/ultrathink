@@ -24,6 +24,7 @@ import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
 import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
 import { normaliseFindingPath } from "./findings.ts";
+import { SAFE_DIFF_FLAGS } from "./git-safe-diff.ts";
 import { MUSE_REVIEW_MODEL } from "./muse-review.ts";
 import { defaultRun } from "./run.ts";
 import type { ReviewComment, ReviewResult, Run, ShipAttempt } from "./types.ts";
@@ -220,6 +221,24 @@ export async function fixMuseFindings(input: {
 	// ULTRATHINK_CHILD=1 marks every fixer child so hooks do not recurse.
 	// Git handling below is unchanged whichever fixer applied the edits.
 	const prompt = `${input.promptPrefix ? `${input.promptPrefix}\n\n` : ""}${museFixPrompt(input.findings, input.headSha, input.round)}`;
+	// What is ignored before the fixer runs, checked against what it leaves visible.
+	const ignored = run(
+		[
+			"git",
+			"ls-files",
+			"-z",
+			"--full-name",
+			"--others",
+			"--ignored",
+			"--exclude-standard",
+			"--directory",
+			"--",
+			":/",
+		],
+		{ cwd: input.cwd, timeoutMs },
+	);
+	if (ignored.exitCode !== 0) return failed(`git ls-files failed: ${ignored.stderr}`);
+	const ignoredBefore = ignored.stdout.split("\0").filter(Boolean);
 	const dir = mkdtempSync(join(tmpdir(), "ultrathink-muse-fix-"));
 	const promptFile = join(dir, "prompt.txt");
 	try {
@@ -299,9 +318,23 @@ export async function fixMuseFindings(input: {
 	if (!fixer) {
 		return failed(`fixer failed on all transports: ${failures.join("; ")}`);
 	}
-	const status = run(["git", "status", "--porcelain=v1", "-z"], { cwd: input.cwd, timeoutMs });
+	// Every untracked file is listed, so an exposed one is not hidden behind its directory.
+	const status = run(["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"], {
+		cwd: input.cwd,
+		timeoutMs,
+	});
 	if (status.exitCode !== 0) return failed(`git status failed: ${status.stderr}`);
 	if (!status.stdout.trim()) return { ok: true, headSha: input.headSha, committed: false, fixer };
+	// Ignored files are safe from the clean and add below only while they stay ignored. Whatever the fixer
+	// changed to expose one (an ignore file, git's exclude file or config, an index flag), stop before either.
+	const exposed = porcelainZPaths(status.stdout).filter((path) =>
+		ignoredBefore.some((entry) =>
+			entry.endsWith("/") ? `${path}/`.startsWith(entry) : path === entry,
+		),
+	);
+	if (exposed.length > 0) {
+		return failed(`fixer exposed ignored files, review by hand: ${exposed.join(", ")}`);
+	}
 	// Verified-code freeze (fix-loop-overtake DESIGN §2.2, FM-2): the round's
 	// editable file set is the set of files its findings name. Any other path
 	// the fixer touched is reverted before commit, so code a completed round
@@ -411,10 +444,13 @@ export async function fixMuseFindings(input: {
  * fixer wrote them (CI reports them); only a git failure is returned.
  */
 function formatStagedFiles(run: Run, cwd: string, timeoutMs: number): string | undefined {
-	const staged = run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"], {
-		cwd,
-		timeoutMs,
-	});
+	const staged = run(
+		["git", "diff", ...SAFE_DIFF_FLAGS, "--cached", "--name-only", "--diff-filter=ACMR", "-z"],
+		{
+			cwd,
+			timeoutMs,
+		},
+	);
 	if (staged.exitCode !== 0) return `git diff --cached failed: ${staged.stderr}`;
 	const files = staged.stdout.split("\0").filter(Boolean);
 	if (files.length === 0) return undefined;
@@ -454,6 +490,12 @@ export interface MuseFixLoopInput {
 	passes: (result: ReviewResult) => boolean;
 	/** One-line audit detail per round; defaults to the review's error. */
 	detail?: (result: ReviewResult) => string | undefined;
+	/**
+	 * Asked before each fix: a reason why another automated round would not be a
+	 * meaningful attempt stops the loop (the caller hands the PR to a surface).
+	 * This is a convergence bound like the cycle checks, never a round cap.
+	 */
+	stop?: () => string | undefined;
 }
 
 export interface MuseFixLoopOutcome {
@@ -581,6 +623,10 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 				status: "needs-fixes",
 				reason: "review did not list a finding to fix",
 			};
+		}
+		const stopped = input.stop?.();
+		if (stopped !== undefined) {
+			return { rounds, attempts, headSha: head, status: "needs-fixes", reason: stopped };
 		}
 		const fixed = await fix(current.comments, head, rounds.length);
 		if (!fixed.ok) {

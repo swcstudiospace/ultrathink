@@ -14,14 +14,7 @@
  */
 
 export type ImpactClass =
-	| "data"
-	| "ship"
-	| "spend"
-	| "identity"
-	| "plan"
-	| "knowledge"
-	| "teachable"
-	| "other";
+	"data" | "ship" | "spend" | "identity" | "plan" | "knowledge" | "teachable" | "other";
 
 /** The classes that are re-asked on recovery. Every other class is low-impact and stays taken. */
 const HIGH_IMPACT_CLASSES: readonly ImpactClass[] = ["data", "ship", "spend", "identity"];

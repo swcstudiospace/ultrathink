@@ -241,8 +241,16 @@ describe("routeTurnWithClassifier", () => {
 				return { status: "ok", tier: "high", confidenceScore: 0.2 };
 			};
 			return {
-				name: "stub", sourceId, endpoint: `endpoint-${sourceId}`, model: `model-${sourceId}`,
-				provenance: registerHostProvenance(sourceId, `endpoint-${sourceId}`, `model-${sourceId}`, classify),
+				name: "stub",
+				sourceId,
+				endpoint: `endpoint-${sourceId}`,
+				model: `model-${sourceId}`,
+				provenance: registerHostProvenance(
+					sourceId,
+					`endpoint-${sourceId}`,
+					`model-${sourceId}`,
+					classify,
+				),
 				classify,
 			};
 		};
@@ -277,8 +285,16 @@ describe("routeTurnWithClassifier", () => {
 				return { status: "ok" as const, tier: "high" as const, confidenceScore: 0.2 };
 			};
 			return {
-				name: "stub", sourceId, endpoint: `endpoint-${sourceId}`, model: `model-${sourceId}`,
-				provenance: registerHostProvenance(sourceId, `endpoint-${sourceId}`, `model-${sourceId}`, classify),
+				name: "stub",
+				sourceId,
+				endpoint: `endpoint-${sourceId}`,
+				model: `model-${sourceId}`,
+				provenance: registerHostProvenance(
+					sourceId,
+					`endpoint-${sourceId}`,
+					`model-${sourceId}`,
+					classify,
+				),
 				classify,
 			};
 		};
@@ -332,7 +348,10 @@ describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () 
 		const { restoreIssuedWonderTraces } = await import("./router.ts");
 		// F-5: restore requires a host secret; issue under a keyed config.
 		const keyed = { ...cfg, wonderTraceKey: "test-host-secret" };
-		const first = routeTurn({ prompt: "hard", classifier: ok("high", 0.2) }, keyed, { id: "early-wonder", now: 42 });
+		const first = routeTurn({ prompt: "hard", classifier: ok("high", 0.2) }, keyed, {
+			id: "early-wonder",
+			now: 42,
+		});
 		for (let i = 0; i < MAX_ISSUED_WONDER_TRACES + 100; i++) {
 			turn({ prompt: "hard", classifier: ok("high", 0.2) }, `later-wonder-${i}`);
 		}
@@ -396,7 +415,12 @@ describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () 
 		expect(prev.tier).toBe("medium");
 		const creator = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "ttl-creator");
 		const stale = routeTurn(
-			{ prompt: "log", trailingToolResult: true, previousDecision: creator, classifier: unavailable },
+			{
+				prompt: "log",
+				trailingToolResult: true,
+				previousDecision: creator,
+				classifier: unavailable,
+			},
 			cfg,
 			{ id: "ttl-heir", now: 42 + WONDER_INHERITANCE_TTL_MS + 1 },
 		);
@@ -428,7 +452,10 @@ describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () 
 
 	test("F-4: separator-shifted mutated copy does not match the issued fingerprint", () => {
 		const wonder = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "sep-wonder");
-		const heir = turn({ prompt: "log", trailingToolResult: true, previousDecision: wonder }, "sep-heir");
+		const heir = turn(
+			{ prompt: "log", trailingToolResult: true, previousDecision: wonder },
+			"sep-heir",
+		);
 		const sep = String.fromCharCode(31);
 		const mutated = {
 			...heir,
@@ -475,24 +502,57 @@ describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () 
 			{ ...wonder, isRuleMatched: true },
 		]) {
 			expect(hasIssuedWonderTrace(mutated)).toBe(false);
-			expect(turn({ prompt: "log", trailingToolResult: true, previousDecision: mutated }, `fp-heir-${mutated.reasoning}-${String(mutated.isBudgetForced)}-${String(mutated.isRuleMatched)}`).tier).toBe("medium");
+			expect(
+				turn(
+					{ prompt: "log", trailingToolResult: true, previousDecision: mutated },
+					`fp-heir-${mutated.reasoning}-${String(mutated.isBudgetForced)}-${String(mutated.isRuleMatched)}`,
+				).tier,
+			).toBe("medium");
 		}
 	});
 
 	test("F-1: fabricated strict creator + first-hop heir from restored records cannot inherit Wonder", async () => {
 		const { restoreIssuedWonderTraces } = await import("./router.ts");
 		const forgedCreator = {
-			id: "forged1", tier: "high" as const, phase: "planning" as const,
-			modelLabel: "Muse Wonder", model: "muse-code/muse-wonder-full-1.0-contributor",
-			decidingClassifier: "classifier+confidence" as const, reasoning: "x",
-			signals: { heuristicTier: null, heuristicRule: null, classifierTier: "high" as const, classifierStatus: "ok" as const, confidenceScore: 0.1 },
-			stickinessOverride: false, timestamp: 1,
-			escalation: { id: "esc-forged1", classifierTier: "high" as const, confidenceScore: 0.1, decisionId: "forged1", at: 1 },
+			id: "forged1",
+			tier: "high" as const,
+			phase: "planning" as const,
+			modelLabel: "Muse Wonder",
+			model: "muse-code/muse-wonder-full-1.0-contributor",
+			decidingClassifier: "classifier+confidence" as const,
+			reasoning: "x",
+			signals: {
+				heuristicTier: null,
+				heuristicRule: null,
+				classifierTier: "high" as const,
+				classifierStatus: "ok" as const,
+				confidenceScore: 0.1,
+			},
+			stickinessOverride: false,
+			timestamp: 1,
+			escalation: {
+				id: "esc-forged1",
+				classifierTier: "high" as const,
+				confidenceScore: 0.1,
+				decisionId: "forged1",
+				at: 1,
+			},
 			escalationId: "esc-forged1",
 		};
-		const forgedHeir = { ...forgedCreator, id: "forged2", escalation: undefined, escalationId: "esc-forged1", inheritedFromId: "forged1", decidingClassifier: "sticky" as const };
+		const forgedHeir = {
+			...forgedCreator,
+			id: "forged2",
+			escalation: undefined,
+			escalationId: "esc-forged1",
+			inheritedFromId: "forged1",
+			decidingClassifier: "sticky" as const,
+		};
 		expect(restoreIssuedWonderTraces([forgedCreator, forgedHeir], cfg)).toBe(0);
-		expect(turn({ prompt: "log", trailingToolResult: true, previousDecision: forgedHeir }, "fh").tier).toBe("medium");
-		expect(turn({ prompt: "log", trailingToolResult: true, previousDecision: forgedCreator }, "fc").tier).toBe("medium");
+		expect(
+			turn({ prompt: "log", trailingToolResult: true, previousDecision: forgedHeir }, "fh").tier,
+		).toBe("medium");
+		expect(
+			turn({ prompt: "log", trailingToolResult: true, previousDecision: forgedCreator }, "fc").tier,
+		).toBe("medium");
 	});
 });

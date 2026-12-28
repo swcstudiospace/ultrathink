@@ -37,6 +37,7 @@ import {
 	GenerationError,
 	GenerationLockError,
 	WrongBaseError,
+	WrongRepoError,
 	type ChangedFile,
 } from "./generations.ts";
 
@@ -275,6 +276,38 @@ describe("applyGeneration changed-set derivation", () => {
 		expect(util.chunks.map((c) => c.text).join("\n")).toContain("gamma = 4");
 		expect(metaValue(dbPath, "kb.generation")).toBe("1");
 		expect(metaValue(dbPath, "kb.base_sha")).toBe(base);
+	});
+
+	test("another spelling of the pointer's repo still applies", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change");
+		const repo = `${readGenerationPointer(dir)?.repo.toUpperCase()}.git`;
+		await applyGeneration(
+			dir,
+			{ repo, repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(readGenerationPointer(dir)?.headSha).toBe(head);
+	});
+
+	test("apply for a different repo than the pointer chain is refused (WrongRepoError)", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change");
+		await expect(
+			applyGeneration(
+				dir,
+				{ repo: "other/repo", repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+				{ embed: fakeEmbed(), now: () => NOW },
+			),
+		).rejects.toBeInstanceOf(WrongRepoError);
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(0);
+		expect(readGenerationPointer(dir)?.headSha).toBe(base);
 	});
 
 	test("squash-merge range: two branch commits collapse into one derived set", async () => {
@@ -1347,7 +1380,13 @@ PRAGMA user_version = 1;
 
 	test("round2: credentialed origin never leaks into the recorded repo slug", async () => {
 		const first = makeRepo({ "src/app.ts": APP_V1 });
-		git(first.root, "remote", "add", "origin", "https://user:passw0rd@git.example.com:8443/org/repo.git");
+		git(
+			first.root,
+			"remote",
+			"add",
+			"origin",
+			"https://user:passw0rd@git.example.com:8443/org/repo.git",
+		);
 		const manifest = await bootstrapGenerations(kbDir(), first.root, {
 			embed: fakeEmbed(),
 			now: () => NOW,
@@ -1739,8 +1778,12 @@ PRAGMA user_version = 1;
 		let errOut = "";
 		const deps = {
 			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
-			stdout: (t: string) => { errOut += t; },
-			stderr: (t: string) => { errOut += t; },
+			stdout: (t: string) => {
+				errOut += t;
+			},
+			stderr: (t: string) => {
+				errOut += t;
+			},
 			cwd: "/tmp",
 			env: {},
 			embedClient: fakeEmbed(),
@@ -1749,7 +1792,9 @@ PRAGMA user_version = 1;
 		expect(await runKbCli(["status", "--"], deps)).toBe(2);
 		expect(errOut).toContain("unknown argument --");
 		errOut = "";
-		expect(await runKbCli(["gen", "apply", "--base", "abc1234", "--head", "a".repeat(40)], deps)).toBe(2);
+		expect(
+			await runKbCli(["gen", "apply", "--base", "abc1234", "--head", "a".repeat(40)], deps),
+		).toBe(2);
 		expect(errOut).toContain("--base needs a full commit sha (40 or 64 hex)");
 	});
 
@@ -1816,9 +1861,7 @@ PRAGMA user_version = 1;
 		const db = new Database(dbPath, { readonly: true });
 		try {
 			expect(() => migrateIndexDb(db)).not.toThrow();
-			expect(
-				db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM kb_files").get()?.n,
-			).toBe(0);
+			expect(db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM kb_files").get()?.n).toBe(0);
 		} finally {
 			db.close();
 		}
@@ -2349,7 +2392,7 @@ PRAGMA user_version = 1;
 	});
 
 	test("F-17: errorLine harvests a credential defined only in a blocked oversize config", async () => {
-		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const { root } = makeRepo({ ".gitignore": ".claude/\n", "src/app.ts": APP_V1 });
 		const dir = kbDir();
 		const big = `{"apiKey":"blockedsecretvalue123","pad":"${"x".repeat(17 * 1024 * 1024)}"}`;
 		writeFiles(root, { ".claude/ultrathink.json": big });
@@ -2428,7 +2471,7 @@ PRAGMA user_version = 1;
 	});
 
 	test("F-29: errorLine still harvests blocked config when readable loadConfig throws", async () => {
-		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const { root } = makeRepo({ ".gitignore": ".claude/\n", "src/app.ts": APP_V1 });
 		const dir = kbDir();
 		const home = mkdtempSync(join(tmpdir(), "kb-gen-home-"));
 		writeFiles(home, { ".config/ultrathink/config.json": "{not json" });
@@ -2462,13 +2505,33 @@ PRAGMA user_version = 1;
 	});
 
 	test("F-29: unchanged oversize blocked config harvest is cached across error lines; rotation re-harvests", async () => {
-		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const { root } = makeRepo({ ".gitignore": ".claude/\n", "src/app.ts": APP_V1 });
 		const dir = kbDir();
 		const cfg = (s: string) => `{"apiKey":"${s}","pad":"${"x".repeat(17 * 1024 * 1024)}"}`;
 		writeFiles(root, { ".claude/ultrathink.json": cfg("blockedcachevalue1") });
 		const mkDeps = (msg: string) => {
 			let out = "";
-			return { out: () => out, deps: { run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run, stdout: (t: string) => { out += t; }, stderr: (t: string) => { out += t; }, cwd: root, env: {}, embedClient: { config: { url: "http://mini:8080/embed", model: "mini-1" }, embedBatch: async () => { throw new Error(msg); } } as unknown as EmbedClient, now: () => NOW } };
+			return {
+				out: () => out,
+				deps: {
+					run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+					stdout: (t: string) => {
+						out += t;
+					},
+					stderr: (t: string) => {
+						out += t;
+					},
+					cwd: root,
+					env: {},
+					embedClient: {
+						config: { url: "http://mini:8080/embed", model: "mini-1" },
+						embedBatch: async () => {
+							throw new Error(msg);
+						},
+					} as unknown as EmbedClient,
+					now: () => NOW,
+				},
+			};
 		};
 		const a = mkDeps("failed blockedcachevalue1 bare end");
 		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], a.deps);
@@ -2487,7 +2550,7 @@ PRAGMA user_version = 1;
 	});
 
 	test("F-19/F-21: blocked numeric creds mirror string path; oversize identity is cacheable but rotation re-harvests", async () => {
-		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const { root } = makeRepo({ ".gitignore": ".claude/\n", "src/app.ts": APP_V1 });
 		const dir = kbDir();
 		const cfg = (secret: string) =>
 			`{"tokenCount":987650001,"authorToken":987650002,"authorizationCount":987650004,"authorization":987650003,"apiKey":"${secret}","pad":"${"x".repeat(17 * 1024 * 1024)}"}`;
@@ -2498,19 +2561,27 @@ PRAGMA user_version = 1;
 				out: () => out,
 				deps: {
 					run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
-					stdout: (t: string) => { out += t; },
-					stderr: (t: string) => { out += t; },
+					stdout: (t: string) => {
+						out += t;
+					},
+					stderr: (t: string) => {
+						out += t;
+					},
 					cwd: root,
 					env: {},
 					embedClient: {
 						config: { url: "http://mini:8080/embed", model: "mini-1" },
-						embedBatch: async () => { throw new Error(msg); },
+						embedBatch: async () => {
+							throw new Error(msg);
+						},
 					} as unknown as EmbedClient,
 					now: () => NOW,
 				},
 			};
 		};
-		const first = mkDeps("failed 987650001 987650002 987650004 987650003 blockedsecretvalue123 bare end");
+		const first = mkDeps(
+			"failed 987650001 987650002 987650004 987650003 blockedsecretvalue123 bare end",
+		);
 		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], first.deps);
 		expect(first.out()).toContain("987650001");
 		expect(first.out()).not.toContain("987650002");

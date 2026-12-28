@@ -19,7 +19,12 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { collapseWhitespace, isAbortError, isDirectory } from "../shared.ts";
+import {
+	collapseWhitespace,
+	isAbortError,
+	isDirectory,
+	PLANNING_CANCELLED_MESSAGE,
+} from "../shared.ts";
 import type {
 	Api,
 	AssistantMessage,
@@ -498,7 +503,7 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
 /** A cancellation as every planning boundary classifies it (the hook's convention): name `AbortError`. */
 function cancelled(): Error {
-	const error = new Error("Ultrathink planning was cancelled");
+	const error = new Error(PLANNING_CANCELLED_MESSAGE);
 	error.name = "AbortError";
 	return error;
 }
@@ -1528,9 +1533,7 @@ export function recordEditAttribution(
 					if (
 						(verified || !sealable) &&
 						(!before ||
-							!Array.isArray(
-								(before as { edited?: unknown }).edited,
-							) ||
+							!Array.isArray((before as { edited?: unknown }).edited) ||
 							before.edited.join("\n") !== workRepos.join("\n"))
 					) {
 						warning = `Ultrathink: this session edited ${workRepos.join(", ")}, but its plan is labelled ${labelled ?? "with no repo"}. The tracked task row may name the wrong repository.`;

@@ -21,12 +21,14 @@ export {
 	ClassifierChain,
 	createJevTierClassifier,
 	type ClassifierInput,
-	type JevAdapterEvent,
-	type JevDecide,
-	type JevDecideRequest,
-	type JevDecideResult,
 	type TierClassifier,
 } from "./classifier.ts";
+export type {
+	JevAdapterEvent,
+	JevDecide,
+	JevDecideRequest,
+	JevDecideResult,
+} from "./jev-adapter.ts";
 export { DEFAULT_ROUTER_CONFIG, DEFAULT_TIER_MODELS } from "./config.ts";
 export {
 	containsAny,
@@ -50,7 +52,6 @@ export { validateCorpusCases, type CorpusCase } from "./corpus.ts";
 export {
 	EscalationReceiptLedger,
 	receiptFromDecision,
-	type EscalationOutcome,
 	type EscalationReceipt,
 } from "./escalation-receipts.ts";
 export {

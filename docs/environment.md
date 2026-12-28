@@ -9,7 +9,7 @@ A variable that is empty or only whitespace counts as unset. A bad value is neve
 The order differs by setting family. Each line below is how the code resolves it today.
 
 - **Substrate URL.** `SUBSTRATE_URL` wins over `substrate.url` in the config file. `SUBSTRATE_DISABLED=1` beats both and no request is made.
-- **Substrate bearer.** `SUBSTRATE_TOKEN`, then the first line of the file named by `SUBSTRATE_TOKEN_FILE`, then the first line of `SUBSTRATE_TOKENS_DIR/<surface>`. There is no stored copy.
+- **Substrate bearer.** `SUBSTRATE_TOKEN`, then the first line of the file named by `SUBSTRATE_TOKEN_FILE`, then the first line of `SUBSTRATE_TOKENS_DIR/<surface>`. With `SUBSTRATE_TOKENS_DIR` unset, `/etc/substrate/tokens/<surface>` and then `~/.config/substrate/<surface>.token`. There is no other stored copy.
 - **Hindsight URL.** `hindsight.url` in the config file, then `HINDSIGHT_API_URL`, then `HINDSIGHT_URL`. This is the reverse of the Substrate URL: the config file wins here.
 - **Swarm root.** A non-empty `ULTRATHINK_SWARM_ROOT` wins; `SWARM_ROOT` is read only when it is empty.
 - **Secrets.** A key stored in the credential store (`bin/ultrathink-mcp auth set-key <provider> --stdin`) wins over its environment variable, for Hindsight (then `HINDSIGHT_API_KEY`, then `HINDSIGHT_API_TOKEN`), RAGFlow, the desk gateway and OpenRouter (`ULTRATHINK_OPENROUTER_KEY`).
@@ -33,6 +33,7 @@ Read by the hooks, `bin/ultrathink` and the other plugin commands, on every host
 | `ULTRATHINK_TRACK` | — | no | bool01 (disabled by 0) | — | Set to 0 so the planner creates no tracker rows in this process. |
 | `ULTRATHINK_SHIP` | — | no | bool01 (disabled by 0) | — | Set to 0 for no ship instruction in the plan and no ship nudge, even with ship.enabled. |
 | `ULTRATHINK_RAGFLOW` | — | no | bool01 (disabled by 0) | — | Set to 0 to send no RAGFlow request in this process; whitespace around the 0 is trimmed. |
+| `ULTRATHINK_PLANE` | — | no | bool01 (disabled by 0) | — | Set to 0 to send no Plane request in this process, even with plane.workspace set. |
 | `ULTRATHINK_TEACH` | — | no | bool01 (disabled by 0) | — | Set to 0 to turn Teachable Moments off for this process (no capture, recall or promote). |
 | `ULTRATHINK_GATEWAY` | — | no | bool01 (disabled by 0) | — | Set to 0 to force Hindsight, RAGFlow and the Substrate brief back to their direct backends. |
 | `ULTRATHINK_PSTACK` | — | no | bool01 (disabled by 0) | — | Set to 0 so the Cursor pstack hook injects nothing for this process. |
@@ -44,6 +45,7 @@ Read by the hooks, `bin/ultrathink` and the other plugin commands, on every host
 | `ULTRATHINK_SUBSTRATE_BACKEND` | — | no | enum (one of direct, gateway) | — | Chooses the Substrate brief backend and wins over substrate.backend unless ULTRATHINK_GATEWAY is 0. |
 | `RAGFLOW_URL` | — | no | url | — | RAGFlow base URL, used only when ragflow.url is empty. |
 | `RAGFLOW_API_KEY` | — | yes | string | — | RAGFlow API key, used when no ragflow key is stored. The stored key wins. |
+| `PLANE_API_KEY` | — | yes | string | — | Plane API key, used when no plane key is stored. The stored key wins. |
 | `DESK_GATEWAY_URL` | — | no | url | — | Desk gateway base URL. It wins over gateway.url in the config file. |
 | `DESK_GATEWAY_SEAT` | — | no | string | — | Desk gateway seat name; a name that does not match [a-z][a-z0-9-]{0,31} is ignored. |
 | `DESK_GATEWAY_TOKEN` | — | yes | string | — | Desk gateway token, used when no gateway token is stored. The stored token wins. |
@@ -161,6 +163,7 @@ Read only by the hosted service (`services/ultrathink`) at start. A bad value st
 | `MUSE_KB_FEED` | — | no | string | — | Set to on to feed KB pack chunks to the ember review adapter in CI. |
 | `REALM_SOCKET` | — | no | string | — | Realm daemon socket path enabling live TREX sandbox execution in CI; absent records trex skipped. |
 | `ULTRATHINK_CI_UPLIFT` | — | no | string | — | Set to on to prepend the Ultrathink CI uplift prefix to review/fix prompts (no tracker writes from CI). |
+| `ULTRATHINK_WIKI_CONTEXT` | — | no | string | — | Set to on to give the CI reviewer the openwiki pages covering the pull request's files. |
 
 ## Stack variables
 

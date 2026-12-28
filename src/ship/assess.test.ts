@@ -413,7 +413,7 @@ test("gatherDiff caps output at 8000 chars", () => {
 		cwd: "/",
 		base: "master",
 		run: fakeRun({
-			"git diff --stat origin/master...HEAD": big,
+			"git diff --no-ext-diff --no-textconv --stat origin/master...HEAD": big,
 			"git log --oneline origin/master..HEAD": "abc feat",
 		}),
 	});
@@ -424,7 +424,7 @@ test("gatherDiff caps output at 8000 chars", () => {
 
 test("gatherDiff flags patchTruncated only when it cut the patch at 24,000 chars", () => {
 	const patchCommand =
-		"git diff origin/master...HEAD -- . :(exclude)*.lock :(exclude)*.lockb :(exclude)package-lock.json :(exclude)pnpm-lock.yaml";
+		"git diff --no-ext-diff --no-textconv origin/master...HEAD -- . :(exclude)*.lock :(exclude)*.lockb :(exclude)package-lock.json :(exclude)pnpm-lock.yaml";
 	const exact = gatherDiff({
 		cwd: "/",
 		base: "master",

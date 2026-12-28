@@ -272,7 +272,6 @@ describe("daemon failed run preserves last-known-good", () => {
 					embed: fakeEmbed("mini-1"),
 					gitHead: SHA,
 					now: clock.now,
-					pid: 4242,
 				});
 				return {
 					buildSha: result.state.buildSha,
@@ -306,7 +305,6 @@ describe("daemon failed run preserves last-known-good", () => {
 					},
 					gitHead: SHA,
 					now: clock.now,
-					pid: 4242,
 				});
 				return {
 					buildSha: result.state.buildSha,
@@ -370,7 +368,6 @@ describe("daemon status", () => {
 					embed: fakeEmbed("mini-1"),
 					gitHead: SHA,
 					now: clock.now,
-					pid: 4242,
 				});
 				return {
 					buildSha: result.state.buildSha,
@@ -506,5 +503,88 @@ describe("daemon presync", () => {
 			error: "kb endpoint down",
 		});
 		expect(readDaemonState(dir)?.lastRun?.ok).toBe(true);
+	});
+});
+
+describe("Daemon coalescing", () => {
+	test("a trigger during a build runs one follow-up and keeps the real outcome", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "kb-daemon-coalesce-"));
+		const gate = Promise.withResolvers<void>();
+		let builds = 0;
+		const daemon = new Daemon({
+			dir,
+			build: async () => {
+				builds += 1;
+				if (builds === 1) await gate.promise;
+				return { buildSha: SHA, model: "m", chunkCount: 0, docCount: 0 };
+			},
+			log: () => undefined,
+		});
+		const first = daemon.runOnce();
+		expect(await daemon.runOnce()).toEqual({ outcome: "coalesced" });
+		gate.resolve();
+		expect((await first).outcome).toBe("ok");
+		expect(builds).toBe(2);
+	});
+
+	test("a coalesced call during a run that fails without parking still gets its run", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "kb-daemon-coalesce-fail-"));
+		let builds = 0;
+		const daemon = new Daemon({
+			dir,
+			build: async () => {
+				builds += 1;
+				if (builds === 1) throw new Error("boom");
+				return { buildSha: SHA, model: "m", chunkCount: 0, docCount: 0 };
+			},
+			log: () => undefined,
+		});
+		const first = daemon.runOnce();
+		expect(await daemon.runOnce()).toEqual({ outcome: "coalesced" });
+		expect((await first).outcome).toBe("failed");
+		expect(builds).toBe(2);
+	});
+
+	test("a follow-up that throws leaves the first run's outcome in place", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "kb-daemon-followup-throw-"));
+		let starts = 0;
+		const daemon = new Daemon({
+			dir,
+			build: async () => ({ buildSha: SHA, model: "m", chunkCount: 0, docCount: 0 }),
+			log: (event) => {
+				if (event.event === "run-start" && ++starts === 2) throw new Error("log sink down");
+			},
+		});
+		const first = daemon.runOnce();
+		await daemon.runOnce();
+		expect((await first).outcome).toBe("ok");
+	});
+
+	test("a kick during the build that parks the daemon still gets its run", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "kb-daemon-park-kick-"));
+		const gate = Promise.withResolvers<void>();
+		const followUp = Promise.withResolvers<void>();
+		let builds = 0;
+		const daemon = new Daemon({
+			dir,
+			maxRetries: 1,
+			build: async () => {
+				builds += 1;
+				if (builds === 1) {
+					await gate.promise;
+					throw new Error("boom");
+				}
+				followUp.resolve();
+				return { buildSha: SHA, model: "m", chunkCount: 0, docCount: 0 };
+			},
+			log: () => undefined,
+		});
+		const first = daemon.runOnce();
+		daemon.kick();
+		gate.resolve();
+		expect((await first).outcome).toBe("failed");
+		await followUp.promise;
+		daemon.stop();
+		expect(builds).toBe(2);
 	});
 });

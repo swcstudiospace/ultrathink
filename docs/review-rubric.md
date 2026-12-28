@@ -52,9 +52,31 @@ identity; fixes move lines). A disputed finding is not auto-addressed by
 disappearing from a later round; a dispute is settled by a human
 disposition, not by silence.
 
+Each review is told which notes earlier reviews left, and can name one by id
+instead of raising it again in new words. Two things follow.
+
+A second kind of evidence closes a minor note or nit whose fix is not on the
+cited line: the reviewer names the note and quotes one line that fixes it, and
+the driver checks that the diff since the note was raised added exactly that
+line to the file the note cites. Short and comment-only lines do not count.
+Majors, blockers, security findings and deterministic-stage hits never close
+this way: they keep the cited-line rule or need a maintainer. A reviewer that
+says nothing about a note closes nothing. The check proves the line is new,
+not that it fixes the problem, which is why it stops at minor.
+
+A note a maintainer waived or marked false-positive stays closed when it is
+raised again in identical words while the code it cited is unchanged; once the
+file has changed, only within 20 lines of the note, and never for a blocker or a
+security finding. A reworded repeat that
+names the note is dropped only while the cited file is untouched, and never
+when it is a blocker or a security finding, has another kind or a higher
+severity, or sits more than 20 lines away. Naming an open note follows the same
+20 lines. The verdict lists every dropped repeat.
+
 The ledger of a PR's findings is stored in the PR's living verdict
 comment (base64 JSON in an HTML comment at the foot of the comment), so it
-persists across driver runs with no separate store. Located findings are
+persists across driver runs with no separate store. A large ledger is
+stored gzipped, so the comment stays under GitHub's size limit. Located findings are
 also posted as line-level review comments; the ledger records the comment
 id so a finding is never posted twice.
 

@@ -8,7 +8,6 @@ import {
 	buildWorkflowDispatch,
 	extractReviewTarget,
 	FIX_COMMENT_COMMAND,
-	handleWebhookRequest,
 	routeWebhookEvent,
 	verifyWebhookSignature,
 } from "./webhook.ts";
@@ -141,44 +140,6 @@ describe("routeWebhookEvent", () => {
 	});
 });
 
-describe("handleWebhookRequest", () => {
-	test("good signature routes per event", () => {
-		const opened = handleWebhookRequest({
-			rawBody: BODY,
-			signature: sign(BODY, SECRET),
-			secret: SECRET,
-			event: "pull_request",
-			action: "opened",
-		});
-		expect(opened).toEqual({ authorized: true, triggerReview: true, reason: expect.any(String) });
-
-		const closed = handleWebhookRequest({
-			rawBody: BODY,
-			signature: sign(BODY, SECRET),
-			secret: SECRET,
-			event: "pull_request",
-			action: "closed",
-		});
-		expect(closed.authorized).toBe(true);
-		expect(closed.triggerReview).toBe(false);
-	});
-
-	test("bad signature never triggers, even for trigger events", () => {
-		const decision = handleWebhookRequest({
-			rawBody: BODY,
-			signature: sign(BODY, "wrong-secret"),
-			secret: SECRET,
-			event: "pull_request",
-			action: "opened",
-		});
-		expect(decision).toEqual({
-			authorized: false,
-			triggerReview: false,
-			reason: "invalid signature",
-		});
-	});
-});
-
 describe("review target and dispatch", () => {
 	test("extracts owner/repo/pr/head from a pull_request payload", () => {
 		expect(
@@ -231,7 +192,7 @@ describe("review target and dispatch", () => {
 				headSha: "abc123",
 				headRef: "feat/x",
 			}).inputs,
-		).toEqual({ pr_number: "7", head_ref: "feat/x" });
+		).toEqual({ pr_number: "7", head_ref: "feat/x", head_sha: "abc123" });
 	});
 });
 

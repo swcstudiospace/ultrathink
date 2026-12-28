@@ -24,6 +24,8 @@ export interface SubstrateSegment {
 	usage: "IN_USE" | "NOT_OBSERVED_IN_WINDOW" | "UNKNOWN";
 	coverage: { observed: number; known: number } | null;
 	planesDown: number | null;
+	/** Every plane counted by state, or null from an extension that sends none. */
+	planes: { total: number; up: number; down: number; off: number; unknown: number } | null;
 	/** "HH:MM" local time of the last good probe, or "" when none. */
 	updatedAt: string;
 	reason: string | null;
@@ -351,22 +353,40 @@ function parseCoverage(value: unknown): SubstrateSegment["coverage"] | undefined
 	return { observed, known };
 }
 
+function parsePlanes(value: unknown): SubstrateSegment["planes"] | undefined {
+	if (value === null) return null;
+	if (typeof value !== "object") return undefined;
+	const { total, up, down, off, unknown } = value as Record<string, unknown>;
+	if (!isCount(total) || !isCount(up) || !isCount(down) || !isCount(off) || !isCount(unknown))
+		return undefined;
+	if (up + down + off + unknown !== total) return undefined;
+	return { total, up, down, off, unknown };
+}
+
 /**
  * The `substrate:status` payload as the bar state holds it, or undefined for anything else. Only the fields the bar
- * shows are kept; `omp` is never read.
+ * shows are kept; `omp` is never read. `planes` was added to v1: the extension ships from another repository, so an
+ * older one may send only `planesDown`.
  */
 export function parseSubstrateStatus(data: unknown): SubstrateSegment | undefined {
 	try {
 		if (typeof data !== "object" || data === null || Array.isArray(data)) return undefined;
-		const { v, state, usage, coverage, planesDown, updatedAt, reason } = data as Record<
+		const { v, state, usage, coverage, planesDown, planes, updatedAt, reason } = data as Record<
 			string,
 			unknown
 		>;
 		if (v !== 1 || !oneOf(SUBSTRATE_STATES, state) || !oneOf(SUBSTRATE_USAGES, usage))
 			return undefined;
 		const counts = parseCoverage(coverage);
-		const planes = planesDown === null ? null : isCount(planesDown) ? planesDown : undefined;
-		if (counts === undefined || planes === undefined || typeof updatedAt !== "string")
+		const down = planesDown === null ? null : isCount(planesDown) ? planesDown : undefined;
+		const planeCounts = planes === undefined ? null : parsePlanes(planes);
+		if (
+			counts === undefined ||
+			down === undefined ||
+			planeCounts === undefined ||
+			(down !== null && planeCounts !== null && planeCounts.down !== down) ||
+			typeof updatedAt !== "string"
+		)
 			return undefined;
 		const why =
 			reason === null ? null : typeof reason === "string" ? firstCodePoints(reason, 40) : undefined;
@@ -375,7 +395,8 @@ export function parseSubstrateStatus(data: unknown): SubstrateSegment | undefine
 			state,
 			usage,
 			coverage: counts,
-			planesDown: planes,
+			planesDown: down,
+			planes: planeCounts,
 			updatedAt: firstCodePoints(updatedAt, 8),
 			reason: why,
 		};
@@ -651,8 +672,14 @@ function substrateSegment(p: Paint, substrate: SubstrateSegment): string {
 				: "dim";
 	const details: string[] = [];
 	if (substrate.coverage)
-		details.push(`${substrate.coverage.observed}/${substrate.coverage.known} observed`);
-	if (substrate.planesDown === 0) details.push("planes ok");
+		details.push(`clients ${substrate.coverage.observed}/${substrate.coverage.known}`);
+	if (substrate.planes) {
+		const { total, up, down, off, unknown } = substrate.planes;
+		details.push(`planes ${up}/${total} up`);
+		if (down > 0) details.push(`${down} down`);
+		if (off > 0) details.push(`${off} off`);
+		if (unknown > 0) details.push(`${unknown} unknown`);
+	} else if (substrate.planesDown === 0) details.push("planes ok");
 	else if (substrate.planesDown !== null) details.push(`${substrate.planesDown} planes down`);
 	return [
 		p.fg(color, `substrate ${substrate.usage}`),

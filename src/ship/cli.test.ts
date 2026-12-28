@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import {
+	existsSync,
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
@@ -16,11 +17,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { defaultStateDir, type SessionRecord } from "../claude/state.ts";
-import {
-	anchorKeyPath,
-	computeOriginSeal,
-	sessionsLexical,
-} from "../claude/origin-seal.ts";
+import { anchorKeyPath, computeOriginSeal, sessionsLexical } from "../claude/origin-seal.ts";
 import { createDecisions } from "../decisions/gate.ts";
 import { DEFAULT_DECISIONS_CONFIG } from "../decisions/types.ts";
 import type { DecisionsConfig, DecisionsErrorKind } from "../decisions/types.ts";
@@ -30,7 +27,13 @@ import { fileStore, type PhaseLoopStore } from "../workflow/phase-loop-store.ts"
 import { attemptPhase, open, recordAudit, type PhaseName } from "../workflow/phase-loop.ts";
 import type { Github, LocalBranchDelete, ReviewThreads, ReviewThreadsOptions } from "./github.ts";
 import { assessDone } from "./assess.ts";
-import { establishMarkerForTest, resetEstablishedMarkerPinForTest, judgeSessionModel, runShip, type PrPreflight } from "./cli.ts";
+import {
+	establishMarkerForTest,
+	resetEstablishedMarkerPinForTest,
+	judgeSessionModel,
+	runShip,
+	type PrPreflight,
+} from "./cli.ts";
 import type { ShipDeps } from "./cli.ts";
 import { runReview } from "./greptile.ts";
 import { appendAttempts, archiveShip, readShip, writeShip } from "./state.ts";
@@ -126,6 +129,8 @@ interface FakeOpts {
 	now?: number;
 	/** GitHub review threads; defaults to a failed lookup. */
 	threads?: ReviewThreads;
+	/** What the fake reports about CodeRabbit finishing the head; defaults to reviewed. */
+	coderabbitReviewed?: boolean;
 	/** Latest PR number the fake `latestPrNumber` reports, for the creation-time threads probe; undefined = no latest PR. */
 	latestPrNumber?: { number: number };
 	/** Local branch deletion after a merge that keeps the remote branch; defaults to deleted. */
@@ -180,6 +185,7 @@ function deps(o: FakeOpts = {}): ShipDeps {
 		comment: (n, body) => (calls.push(`comment:${n}`), comments.push(body), { ok: true }),
 		syncBase: (i) => (calls.push(`sync:${i.base}`), { ok: true }),
 		deleteLocalBranch: (i) => (localBranchCalls.push(i), o.localBranch ?? { ok: true }),
+		coderabbitReviewed: () => ({ ok: true, reviewed: o.coderabbitReviewed ?? true }),
 		reviewThreads: (_prNumber: number, opts?: ReviewThreadsOptions) =>
 			opts?.deadlineMs !== undefined && (opts.now ?? Date.now)() >= opts.deadlineMs
 				? { ok: false, error: "review threads scan exceeded its deadline" }
@@ -2280,6 +2286,123 @@ describe("reviewer none waiver and CodeRabbit reviewer", () => {
 	});
 });
 
+describe("ship gate strictness", () => {
+	test("the Muse fix loop never runs over uncommitted or untracked files", async () => {
+		writeShip(statePath, { pr: PR, phase: "pr-open", rounds: [] });
+		const argvs: string[] = [];
+		const base = deps({ config: { reviewer: "muse" } });
+		const out = await ship("review", {
+			...base,
+			run: (argv, opts) => {
+				argvs.push(argv.join(" "));
+				return argv[1] === "status"
+					? { exitCode: 0, stdout: "?? notes.txt\n", stderr: "" }
+					: base.run(argv, opts);
+			},
+			museReview: async (i) => ({
+				source: "cli",
+				status: "completed",
+				score: 3,
+				comments: [{ body: "bug", path: "a.ts", line: 1 }],
+				headSha: i.headSha,
+				at: 1,
+			}),
+		});
+		expect(out.output).toMatchObject({ ok: true, ready: false, passed: false });
+		expect(String((out.output as { next?: unknown }).next)).toContain("needs a clean tree");
+		expect(argvs.filter((a) => /^(muse |git (clean|add|commit|restore|checkout))/.test(a))).toEqual(
+			[],
+		);
+		expect(readShip(statePath)?.phase).toBe("needs-fixes");
+	});
+
+	const merges = () => calls.filter((c) => c.startsWith("merge:"));
+	const waivedShip = async () => {
+		writeShip(statePath, { pr: PR, phase: "pr-open", rounds: [] });
+		await ship("review", deps({ config: { reviewer: "none" } }));
+	};
+
+	test("a head with no CI checks merges only after a minute of none", async () => {
+		await waivedShip();
+		const d = deps({ config: { reviewer: "none" }, status: { checks: "none" } });
+		const first = await ship("merge", d);
+		expect(first.output).toMatchObject({ merged: false, reason: "no CI checks reported yet" });
+		expect(merges()).toEqual([]);
+		clock += 60_000;
+		const later = await ship("merge", d);
+		expect(later.output).toMatchObject({ merged: true });
+	});
+
+	test("CI checks that appear after an empty rollup restart the absence clock", async () => {
+		await waivedShip();
+		const base = { config: { reviewer: "none" as const }, status: { checks: "none" as const } };
+		await ship("merge", deps(base));
+		clock += 30_000;
+		await ship("merge", deps({ ...base, status: { checks: "pending" } }));
+		clock += 40_000;
+		const out = await ship("merge", deps(base));
+		expect(out.output).toMatchObject({ merged: false, reason: "no CI checks reported yet" });
+		expect(merges()).toEqual([]);
+	});
+
+	test("an empty CodeRabbit thread list does not merge a head CodeRabbit has not reviewed", async () => {
+		recordPassingAudit();
+		writeShip(statePath, {
+			pr: PR,
+			phase: "ready",
+			rounds: [{ ...PASSED, source: "pr", score: null, verdict: "pass" }],
+		});
+		const out = await ship(
+			"merge",
+			deps({
+				config: { reviewer: "coderabbit" },
+				threads: { ok: true, threads: [] },
+				coderabbitReviewed: false,
+			}),
+		);
+		expect(out.output).toMatchObject({ merged: false, waiting: true });
+		expect(readShip(statePath)?.attempts?.at(-1)).toMatchObject({ outcome: "waiting" });
+		expect(merges()).toEqual([]);
+	});
+
+	test("a no-CI clock that cannot be written is retried and never ages into a merge", async () => {
+		await waivedShip();
+		const unwritable = join(dir, `${"s".repeat(245)}.json`);
+		writeFileSync(unwritable, readFileSync(statePath));
+		// One call that polls for longer than the absence window.
+		const args = deps({
+			config: { reviewer: "none", waitMs: 180_000, pollMs: 20_000, mergeTimeoutMs: 600_000 },
+			status: { checks: "none" },
+		});
+		await runShip(["merge", "--state", unwritable, "--cwd", dir], args);
+		expect(merges()).toEqual([]);
+	});
+
+	test.each(['{"ship":{"autoMerge":false,}}', "[]", "null"])(
+		"a project config of %s stops the ship CLI and names the file",
+		(content) => {
+			const file = join(dir, ".claude", "ultrathink.json");
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(file, content);
+			const result = Bun.spawnSync(
+				[process.execPath, join(import.meta.dir, "cli.ts"), "merge", "--cwd", dir],
+				{
+					env: {
+						...process.env,
+						XDG_CONFIG_HOME: join(dir, "xdg"),
+						CLAUDE_CONFIG_DIR: join(dir, "claude"),
+					},
+				},
+			);
+			expect(result.exitCode).not.toBe(0);
+			expect(JSON.parse(result.stdout.toString())).toMatchObject({
+				ok: false,
+				error: expect.stringContaining(file),
+			});
+		},
+	);
+});
+
 describe("merge phase gate", () => {
 	const phaseDir = () => join(dir, "phase-loop");
 	/** The phase directories `resolve` names phases from; `resolve` also accepts a bare number such as `110`. */
@@ -2776,6 +2899,13 @@ describe("merge phase gate", () => {
 			},
 		]);
 		expect(phaseRecord()?.closedBy).toBeUndefined();
+		// The next merge finds the entry already open, which adds no refusal to the bounded history.
+		await ship("merge", deps());
+		expect(
+			phaseRecord()?.transitions?.filter(
+				(entry) => entry.traceId?.endsWith(":open(HTIL)") && !entry.accepted,
+			),
+		).toEqual([]);
 	});
 
 	test("a verification that turns human_needed after a confirmed head opens its HTIL entry on the same-head retry and refuses the merge", async () => {
@@ -3615,7 +3745,7 @@ describe("session↔PR binding commands", () => {
 		// so the fake GitHub must name that same merge SHA here.
 		const foundOld = await runShip(
 			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
-			deps({ status: { mergeSha: "d".repeat(40) } }),
+			deps({ status: { state: "MERGED", mergeSha: "d".repeat(40) } }),
 		);
 		expect(foundOld.output).toEqual({
 			ok: true,
@@ -3738,7 +3868,7 @@ describe("session↔PR binding commands", () => {
 		);
 		const found = await runShip(
 			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
-			deps(),
+			deps({ status: { state: "MERGED" } }),
 		);
 		expect(found.output).toEqual({
 			ok: true,
@@ -4493,10 +4623,25 @@ describe("session↔PR binding commands", () => {
 	});
 
 	test("F-59: a fresh process pins the established marker key on first bound read; the genuine anchor key is not rotated", async () => {
-		seedSession();
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			pr: {
+				number: 7,
+				url: "https://github.com/o/r/pull/7",
+				head: "abc1234",
+				base: "main",
+				repo: "o/r",
+			},
+			updatedAt: 1,
+		});
 		const keyBefore = readFileSync(anchorKeyPathForTest(), "utf8");
 		resetEstablishedMarkerPinForTest();
-		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true, done: true, pr: { number: 7 } });
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+			ok: true,
+			done: true,
+			pr: { number: 7 },
+		});
 		expect(readFileSync(anchorKeyPathForTest(), "utf8")).toBe(keyBefore);
 	});
 
@@ -4540,7 +4685,19 @@ describe("session↔PR binding commands", () => {
 				expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({
 					ok: false,
 				});
+				// The refusal above spent the one-shot reset for this process: setting the
+				// bootstrap flag beside it changes nothing until the operator re-arms it by
+				// running once without the reset.
 				process.env.ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP = "1";
+				expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({
+					ok: false,
+				});
+				expect(existsSync(anchorKeyPathForTest())).toBe(false);
+				delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
+				expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({
+					ok: false,
+				});
+				process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
 				// F-1: the reset anchors the dir and creates the key, but this
 				// record was written unsealed - it proves no origins until a host
 				// writer re-stamps it under the new key (V2-2 migration cost).
@@ -4722,14 +4879,13 @@ describe("session↔PR binding commands", () => {
 		});
 		const genuine = readFileSync(bindPath(), "utf8");
 		const oldIno = lstatSync(sessionsDir()).ino;
-		// Recreate until the inode actually differs: an inode-reusing
-		// recreate would make the sidecar name the candidate by accident
-		// and mask the copied-record refusal.
-		for (let attempt = 0; attempt < 20; attempt++) {
-			rmSync(sessionsDir(), { recursive: true, force: true });
-			mkdirSync(sessionsDir(), { recursive: true });
-			if (lstatSync(sessionsDir()).ino !== oldIno) break;
-		}
+		// Create the replacement while the original still exists: a filesystem that reuses the
+		// lowest free inode would otherwise hand the same one back, the sidecar would name the
+		// candidate by accident and the copied-record refusal would be masked.
+		const replacement = `${sessionsDir()}-replacement`;
+		mkdirSync(replacement);
+		rmSync(sessionsDir(), { recursive: true, force: true });
+		renameSync(replacement, sessionsDir());
 		expect(lstatSync(sessionsDir()).ino).not.toBe(oldIno);
 		writeFileSync(bindPath(), genuine);
 		rmSync(join(bindStateDir, ".sessions-anchor.json"));
@@ -4971,8 +5127,10 @@ describe("session↔PR binding commands", () => {
 		const rec = JSON.parse(readFileSync(bindPath(), "utf8")) as {
 			ship: { history: { pr: Record<string, unknown>; mergedAt?: unknown }[] };
 		};
-		delete rec.ship.history[0].pr.author;
-		delete rec.ship.history[0].mergedAt;
+		const [merged] = rec.ship.history;
+		if (!merged) throw new Error("expected the merged ship in history");
+		delete merged.pr.author;
+		delete merged.mergedAt;
 		writeFileSync(bindPath(), JSON.stringify(rec));
 		// Re-stamp origin seal surgery above invalidated it; find must still
 		// refuse the author-less merged history entry.

@@ -22,7 +22,8 @@
  * - Hindsight URL: `hindsight.url` in config, else `HINDSIGHT_API_URL`, else `HINDSIGHT_URL` (src/hindsight/settings.ts).
  * - Swarm root: a non-empty `ULTRATHINK_SWARM_ROOT` wins; `SWARM_ROOT` is read only when it is empty (src/swarm/teams.ts).
  * - Substrate bearer: `SUBSTRATE_TOKEN`, then the first line of `SUBSTRATE_TOKEN_FILE`, then the first line of
- *   `SUBSTRATE_TOKENS_DIR/<surface>` (src/substrate/surface.ts).
+ *   `SUBSTRATE_TOKENS_DIR/<surface>`; with that unset, the default directory and then
+ *   `~/.config/substrate/<surface>.token` (src/substrate/surface.ts).
  */
 import { isAbsolute } from "node:path";
 import { resolveDecisionsUrl } from "./decisions/client.ts";
@@ -138,6 +139,12 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"plugin",
 		"ULTRATHINK_RAGFLOW",
 		"Set to 0 to send no RAGFlow request in this process; whitespace around the 0 is trimmed.",
+		"trims",
+	),
+	killZero(
+		"plugin",
+		"ULTRATHINK_PLANE",
+		"Set to 0 to send no Plane request in this process, even with plane.workspace set.",
 		"trims",
 	),
 	killZero(
@@ -303,6 +310,16 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"string",
 		"RAGFLOW_API_KEY",
 		"RAGFlow API key, used when no ragflow key is stored. The stored key wins.",
+		{ secret: true },
+	),
+
+	// Plane: src/plane/settings.ts.
+	row(
+		"plugin",
+		"plane",
+		"string",
+		"PLANE_API_KEY",
+		"Plane API key, used when no plane key is stored. The stored key wins.",
 		{ secret: true },
 	),
 
@@ -1207,6 +1224,13 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"string",
 		"ULTRATHINK_CI_UPLIFT",
 		"Set to on to prepend the Ultrathink CI uplift prefix to review/fix prompts (no tracker writes from CI).",
+	),
+	row(
+		"service",
+		"review-app",
+		"string",
+		"ULTRATHINK_WIKI_CONTEXT",
+		"Set to on to give the CI reviewer the openwiki pages covering the pull request's files.",
 	),
 ];
 
