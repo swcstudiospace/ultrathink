@@ -200,7 +200,7 @@ export function mergeGate(input: {
 		reason: waived
 			? "ready to merge (review waived: reviewer none)"
 			: input.findingsReturn !== undefined
-				? `ready to merge (final score ${input.findingsReturn.score}/${GREPTILE_MAX_SCORE} recorded after findings return; the score does not gate — owner ruling 2026-12-29)`
+				? `ready to merge (final score ${input.findingsReturn.score}/${GREPTILE_MAX_SCORE} recorded after findings return; the score does not gate - owner ruling 2026-12-29)`
 				: "ready to merge",
 	};
 }

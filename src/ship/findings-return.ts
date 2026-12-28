@@ -71,7 +71,7 @@ function bundleFindingLine(finding: Finding): string {
 		: "";
 	const excerpt = redactSecrets(finding.body).replace(/\s+/g, " ").trim();
 	const bounded = excerpt.length > 400 ? `${excerpt.slice(0, 400)}…` : excerpt;
-	return `- **${finding.id}** — ${finding.severity} · ${finding.kind}${location}\n  ${bounded}`;
+	return `- **${finding.id}** - ${finding.severity} · ${finding.kind}${location}\n  ${bounded}`;
 }
 
 /**
@@ -96,10 +96,10 @@ export function buildFindingsReturnBundle(input: {
 	const addressee =
 		input.addressedVia === "session"
 			? `the originating session (${input.addressedTo})`
-			: `the originating session — addressed to the PR author (@${input.addressedTo})`;
+			: `the originating session - addressed to the PR author (@${input.addressedTo})`;
 	const lines: string[] = [
 		`<!-- ${FINDINGS_RETURN_MARKER} -->`,
-		`## Findings returned for fix-up — for ${addressee}`,
+		`## Findings returned for fix-up - for ${addressee}`,
 		"",
 		`The review fix loop reached its round cap (${input.roundsUsed}/${input.maxRounds} rounds used across all runs of this PR) and stopped, under the owner's review-flow ruling (2026-12-29). The outstanding findings below are returned to you for your own fix-up pass; no Session Lane handoff was opened for this PR.`,
 		"",
@@ -112,7 +112,7 @@ export function buildFindingsReturnBundle(input: {
 	lines.push("", `### Outstanding findings (${input.findings.length})`, "");
 	if (input.findings.length === 0)
 		lines.push(
-			"None open for scoring — the return was driven by the score's caps, not by an open finding.",
+			"None open for scoring - the return was driven by the score's caps, not by an open finding.",
 		);
 	else lines.push(...input.findings.map(bundleFindingLine));
 	lines.push("", "Full finding text lives in the review ledger on the verdict comment.");
