@@ -33,6 +33,8 @@ export interface Ledger {
 	spentForRun(runId: string): number;
 	/** `day` is a UTC "YYYY-MM-DD" string. */
 	spentForDay(day: string): number;
+	/** Raises one run's ceiling by an approved grant. Repeating a `grantKey` adds nothing. */
+	extend(runId: string, grantKey: string, tokens: number): void;
 	/**
 	 * Tokens left before the run or UTC-day ceiling binds, whichever is smaller; `reason` names it.
 	 * undefined when neither ceiling is enabled (a ceiling is enabled when > 0). Tokens may be zero
@@ -67,6 +69,18 @@ const SPENT_FOR_DAY = `
 SELECT COALESCE(SUM(CASE WHEN state = 'settled' THEN actual_tokens ELSE reserved_tokens END), 0) AS total
 FROM token_ledger WHERE day = ?`;
 
+const CREATE_CEILING_GRANTS = `
+CREATE TABLE IF NOT EXISTS token_ceiling_grants(
+	run_id TEXT NOT NULL REFERENCES runs(id),
+	grant_key TEXT NOT NULL,
+	tokens INTEGER NOT NULL,
+	PRIMARY KEY(run_id, grant_key)
+);
+`;
+
+const GRANTED_FOR_RUN = `
+SELECT COALESCE(SUM(tokens), 0) AS total FROM token_ceiling_grants WHERE run_id = ?`;
+
 const INSERT_RESERVATION = `
 INSERT INTO token_ledger (run_id, phase, attempt, day, reserved_tokens, actual_tokens, state, created_at)
 VALUES (?, ?, ?, ?, ?, NULL, 'reserved', ?)`;
@@ -90,6 +104,7 @@ export function createLedger(
 
 	try {
 		db.exec(CREATE_TOKEN_LEDGER);
+		db.exec(CREATE_CEILING_GRANTS);
 	} catch (error) {
 		throw new LedgerWriteError("token ledger schema could not be created", {
 			cause: error,
@@ -116,7 +131,20 @@ export function createLedger(
 		}
 	}
 
+	/** The run ceiling with its grants; 0 stays unlimited. */
+	const runCeiling = (runId: string): number =>
+		limits.runTokenCeiling > 0 ? limits.runTokenCeiling + sumSpent(db, GRANTED_FOR_RUN, runId) : 0;
+
 	return {
+		extend(runId, grantKey, tokens) {
+			if (!Number.isSafeInteger(tokens) || tokens <= 0) throw new Error("tokens must be a positive integer");
+			try {
+				db.query("INSERT OR IGNORE INTO token_ceiling_grants (run_id, grant_key, tokens) VALUES (?, ?, ?)").run(runId, grantKey, tokens);
+			} catch (error) {
+				throw new LedgerWriteError("token ceiling grant could not be recorded", { cause: error });
+			}
+		},
+
 		reserve(input) {
 			if (!Number.isSafeInteger(input.estimatedTokens) || input.estimatedTokens <= 0) {
 				throw new Error("estimatedTokens must be a positive integer");
@@ -129,7 +157,8 @@ export function createLedger(
 						const day = utcDay(at);
 
 						const runSpent = sumSpent(db, SPENT_FOR_RUN, input.runId);
-						if (limits.runTokenCeiling > 0 && runSpent + estimate > limits.runTokenCeiling) {
+						const ceiling = runCeiling(input.runId);
+						if (ceiling > 0 && runSpent + estimate > ceiling) {
 							throw new CeilingError(CEILING_RUN);
 						}
 
@@ -190,7 +219,7 @@ export function createLedger(
 					[];
 				if (limits.runTokenCeiling > 0) {
 					candidates.push({
-						tokens: limits.runTokenCeiling - sumSpent(db, SPENT_FOR_RUN, runId),
+						tokens: runCeiling(runId) - sumSpent(db, SPENT_FOR_RUN, runId),
 						reason: CEILING_RUN,
 					});
 				}

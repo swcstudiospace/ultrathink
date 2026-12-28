@@ -25,6 +25,7 @@ import { installChildReaper } from "../src/resilience/child.ts";
 import { type ShipNudge, shipNudge } from "../src/ship/nudge.ts";
 import { shipApplies } from "../src/ship/policy.ts";
 import { shipPrecheck } from "../src/ship/precheck.ts";
+import { lifecycleContext, reportSpec } from "../src/substrate/dataplane-lifecycle.ts";
 import { writeShip } from "../src/ship/state.ts";
 import { teachContext, teachEnabled } from "../src/teach/context.ts";
 import { digestFromClaudeTranscript } from "../src/teach/digest.ts";
@@ -117,6 +118,27 @@ export function runStop(stdin: string, deps: StopDeps = {}): string | undefined 
 	);
 }
 
+/** Reports which spec revision the finished turn was built against; nothing while the data plane is off. */
+export async function reportStopSpec(stdin: string, deps: StopDeps & { fetch?: typeof fetch } = {}): Promise<void> {
+	const env = deps.env ?? process.env;
+	if (env.ULTRATHINK_DATAPLANE !== "1" || (deps.child ?? isChildInvocation())) return;
+	const input = parseEnvelope(stdin) as { session_id?: unknown; cwd?: unknown };
+	if (typeof input.session_id !== "string" || isSubagentEnvelope(input as Record<string, unknown>)) return;
+	const stateDir = deps.stateDir ?? defaultStateDir(deps.env);
+	const graphId = readSession(stateDir, input.session_id)?.plan?.graphId;
+	if (graphId === undefined) return;
+	const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
+	const context = lifecycleContext({
+		env,
+		url: loadConfig(claudeConfigPaths(cwd)).substrate.url,
+		host: detectHost(env),
+		stateDir,
+		cwd,
+		...(deps.fetch ? { fetch: deps.fetch } : {}),
+	});
+	if (context) await reportSpec(context, graphId);
+}
+
 async function main(): Promise<void> {
 	let stdin: string;
 	try {
@@ -126,6 +148,7 @@ async function main(): Promise<void> {
 	}
 	const out = runStop(stdin);
 	if (out !== undefined) await Bun.write(Bun.stdout, `${out}\n`);
+	await reportStopSpec(stdin);
 }
 
 /** Fail-open: any error means no nudge, and the nudge is recorded before it is printed so it fires once. */

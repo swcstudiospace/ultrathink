@@ -7,8 +7,9 @@
  *
  * The plan never reads the operator's personal config or control state: the plugin config is built here and handed
  * over captured, the env is built from scratch, and tracking, substrate, Hindsight, RAGFlow, shipping, lessons and
- * Jev stay off. The only outbound traffic is the `claude` CLI child (plus the `grok` CLI when the Grok fallback is
- * on), each with an allowlisted env.
+ * Jev stay off in the plan. Outbound traffic is the `claude` CLI child (plus the `grok` CLI when the Grok fallback is
+ * on), each with an allowlisted env, and, with `ULTRATHINK_DATAPLANE=1`, the planner's budget report and ceiling
+ * requests to Agent Substrate.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
@@ -28,7 +29,9 @@ import { redactSecrets } from "../../../src/redact.ts";
 import { isAbortError, type TimerPort } from "../../../src/shared.ts";
 import { type CompletionReport, readReport } from "../../../src/completion-report.ts";
 import { DEFAULT_PLAN_CONCURRENCY, type UltrathinkConfig } from "../config/config.ts";
-import { CeilingError, type Ledger, LedgerWriteError } from "../cost/ledger.ts";
+import { CEILING_RUN, CeilingError, type Ledger, LedgerWriteError } from "../cost/ledger.ts";
+import { reportDailyBudget } from "./budget-report.ts";
+import { requestCeiling } from "./ceiling-request.ts";
 import { currentRequestContext } from "../obs/context.ts";
 import {
 	type Admission,
@@ -209,6 +212,10 @@ interface Job extends JobFile {
 	/** Set when the breaker refused a model call; the retry hint of the first refusal. */
 	refusal?: { retryAfterMs: number | undefined };
 	seq: number;
+	/** Ceiling extensions asked for, the one now being waited on, and the granted one whose usage is not reported. */
+	extensions?: number;
+	extending?: Promise<boolean>;
+	grant?: { key: string; report: (tokens: number) => Promise<boolean> };
 	settled: boolean;
 	done: Promise<void>;
 	finish: () => void;
@@ -247,6 +254,9 @@ const PLANNER_OWNER = "ultrathink-server-planner";
  * cap: a completion call without a cap sends no max_tokens.
  */
 const RESERVATION_ALLOWANCE_TOKENS = 16000;
+/** Ceiling extensions one job may ask for. */
+const MAX_CEILING_EXTENSIONS = 3;
+const CEILING_DECISION_SECONDS = 3600;
 /** Settled jobs whose file could not be written stay readable in memory up to this many; the oldest are dropped. */
 export const UNPERSISTED_JOBS_MAX = 50;
 /** Ids of evicted jobs whose file was never written are answered failed from memory; past this many the oldest go. */
@@ -690,7 +700,56 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 		}
 	}
 
-	/** One model call, reserved before and settled after in the ledger; a ceiling ends the whole job. */
+	/** Asks for more run budget and waits for the decision; concurrent calls of a job share one request. */
+	function extendCeiling(job: Job, tokens: number): Promise<boolean> {
+		if (job.extending) return job.extending;
+		const epoch = job.extensions ?? 0;
+		if (epoch >= MAX_CEILING_EXTENSIONS) return Promise.resolve(false);
+		job.extensions = epoch + 1;
+		job.extending = requestCeiling({
+			env: opts.env ?? process.env,
+			ledger,
+			dailyTokenCeiling: config.dailyTokenCeiling,
+			runId: job.runId,
+			sessionId: job.sessionId,
+			host: GROKBOT_ENGINE_HOST,
+			epoch,
+			tokens,
+			deadlineSeconds:
+				config.planTimeoutMs > 0
+					? Math.max(60, Math.min(CEILING_DECISION_SECONDS, Math.floor(config.planTimeoutMs / 1000)))
+					: CEILING_DECISION_SECONDS,
+			signal: job.controller.signal,
+			now,
+			sleep,
+		})
+			.then((granted) => {
+				if (!granted) return false;
+				job.grant = {
+					key: granted.key,
+					report: (used) =>
+						granted.dataplane.report({
+							action: "ultrathink.stage.usage",
+							graphId: job.sessionId,
+							payload: { request: granted.key, tokens: used },
+						}),
+				};
+				return true;
+			})
+			.catch((error: unknown) => {
+				opts.logger?.error(`extendCeiling: ${failureLabel(error)}`);
+				return false;
+			})
+			.finally(() => {
+				job.extending = undefined;
+			});
+		return job.extending;
+	}
+
+	/**
+	 * One model call, reserved before and settled after in the ledger. A ceiling ends the whole job, unless the data
+	 * plane is on and the run ceiling is extended.
+	 */
 	function meteredCompleter(job: Job, model: string): ClaudeCompleter {
 		return async (system, user, signal) => {
 			if (signal?.aborted || job.controller.signal.aborted)
@@ -698,8 +757,7 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 			const inputEstimate = Math.ceil((system.length + user.length) / CHARS_PER_TOKEN);
 			let outputCap: number | undefined;
 			let estimated = 0;
-			let reservationId: number;
-			try {
+			const reserve = (): number => {
 				const budget = ledger.headroom(job.runId);
 				if (config.modelMaxOutputTokens > 0) {
 					outputCap = config.modelMaxOutputTokens;
@@ -709,17 +767,31 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 					outputCap = derived;
 				}
 				estimated = inputEstimate + (outputCap ?? RESERVATION_ALLOWANCE_TOKENS);
-				reservationId = ledger.reserve({
+				return ledger.reserve({
 					runId: job.runId,
 					phase: `model-${++job.seq}`,
 					attempt: 1,
 					estimatedTokens: estimated,
 				}).reservationId;
-			} catch (error) {
-				job.reason ??= error instanceof CeilingError ? "budget_exceeded" : "ledger_unavailable";
-				job.controller.abort();
-				if (error instanceof CeilingError || error instanceof LedgerWriteError) throw error;
-				throw new Error(`meteredCompleter: ${failureLabel(error)}`, { cause: error });
+			};
+			let reservationId: number;
+			for (;;) {
+				try {
+					reservationId = reserve();
+					break;
+				} catch (error) {
+					if (
+						error instanceof CeilingError &&
+						error.reason === CEILING_RUN &&
+						(opts.env ?? process.env).ULTRATHINK_DATAPLANE === "1" &&
+						(await extendCeiling(job, inputEstimate + RESERVATION_ALLOWANCE_TOKENS))
+					)
+						continue;
+					job.reason ??= error instanceof CeilingError ? "budget_exceeded" : "ledger_unavailable";
+					job.controller.abort();
+					if (error instanceof CeilingError || error instanceof LedgerWriteError) throw error;
+					throw new Error(`meteredCompleter: ${failureLabel(error)}`, { cause: error });
+				}
 			}
 			const reported: { usage?: PlanUsage } = {};
 			const startedAt = now();
@@ -792,6 +864,11 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 				job.report = undefined;
 				emit("ok", usage);
 				bill(usage, reservationId);
+				const { grant } = job;
+				if (grant) {
+					job.grant = undefined;
+					await grant.report((usage?.promptTokens ?? 0) + (usage?.completionTokens ?? 0));
+				}
 				return text;
 			} catch (error) {
 				const code = failureCode(error);
@@ -1030,6 +1107,20 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 			timer.abort();
 		}
 		finalize(job, outcome);
+		await reportBudget(job.sessionId);
+	}
+
+	/** Reports the daily remainder on the job's plan, when it made one. Never changes the job. */
+	async function reportBudget(sessionId: string): Promise<void> {
+		const env = opts.env ?? process.env;
+		if (env.ULTRATHINK_DATAPLANE !== "1" || config.dailyTokenCeiling <= 0) return;
+		try {
+			const graphId = readSession(stateDir, sessionId)?.plan?.graphId;
+			if (graphId === undefined) return;
+			await reportDailyBudget({ env, ledger, dailyTokenCeiling: config.dailyTokenCeiling, graphId, host: GROKBOT_ENGINE_HOST, now: now() });
+		} catch (error) {
+			opts.logger?.error(`reportBudget: ${failureLabel(error)}`);
+		}
 	}
 
 	async function waitFor(job: Job, ms: number): Promise<void> {

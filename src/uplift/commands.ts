@@ -58,6 +58,7 @@ import { SUBSTRATE_BACKEND_ENV } from "../gateway/types.ts";
 import { dispatchStack } from "../stack/cli.ts";
 import { stackSummaryLine } from "../stack/summary.ts";
 import { resolveSubstrate } from "../substrate/brief.ts";
+import { runDataplaneCommand } from "../substrate/dataplane-cli.ts";
 import { runTeachCommand } from "../teach/cli.ts";
 import { teachStatusLine } from "../teach/status.ts";
 import { graphSketch } from "../think/graph.ts";
@@ -106,6 +107,7 @@ const USAGE = [
 	"  teach status|list|show|capture|recall|confirm|forget|sync|observe|promote|export   Teachable Moments",
 	"In an agent: /ultrathink-status, /ultrathink-off, /ultrathink-on, /ultrathink-skip, /ultrathink-track off|on,",
 	"and /ultrathink-quick <message> sends one message as typed (no planning, no Linear/Notion rows).",
+	"  dataplane <verb> --graph <id>   report acknowledgements, verdicts and approvals to Substrate's data plane (ULTRATHINK_DATAPLANE=1)",
 	"  doctor [--json]        check config files, credentials, state and environment",
 	"  stack [--live] [--json] [--strict] [--only <member>] [--timeout <ms>]   five stack links with reason and fix",
 	"  prune [--older-than <days>] [--dry-run]   remove session records older than that many days (nothing is removed by default)",
@@ -897,7 +899,9 @@ if (import.meta.main) {
 	const command =
 		service === "install"
 			? runInstallCommand(argv.slice(1))
-			: service === "decisions"
+			: service === "dataplane"
+				? runDataplaneCommand(argv.slice(1))
+				: service === "decisions"
 				? runDecisionsCommand(argv.slice(1), { cwd: process.cwd(), stateDir: resolveStateDir() })
 				: service === "hindsight"
 					? runHindsightCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })

@@ -510,6 +510,7 @@ function lazyLedger(
 		abandon: (id) => ledger().abandon(id),
 		spentForRun: (runId) => ledger().spentForRun(runId),
 		spentForDay: (day) => ledger().spentForDay(day),
+		extend: (runId, grantKey, tokens) => ledger().extend(runId, grantKey, tokens),
 		headroom: (runId) => ledger().headroom(runId),
 	};
 }

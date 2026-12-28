@@ -29,6 +29,7 @@ import { GRAPH_ID_PATTERN } from "../src/gateway/types.ts";
 import { detectHost } from "../src/host/detect.ts";
 import { isSubagentEnvelope, parseEnvelope, responseText } from "../src/host/envelope.ts";
 import { installChildReaper } from "../src/resilience/child.ts";
+import { lifecycleContext, reportToolEffects } from "../src/substrate/dataplane-lifecycle.ts";
 import { extractPrFromOutput, isPrCreationTool } from "../src/track/pr-detect.ts";
 
 interface HookInput {
@@ -116,6 +117,31 @@ async function recallTodos(
 	}
 }
 
+/** Commit lines and side effects of a successful tool call, for a tracked plan with the data plane on. Fail-open. */
+async function dataplaneEffects(input: HookInput, sessionId: string, stateDir: string): Promise<void> {
+	if (process.env.ULTRATHINK_DATAPLANE !== "1" || isErrorToolResult(input)) return;
+	try {
+		const graphId = readSession(stateDir, sessionId)?.plan?.graphId;
+		if (graphId === undefined) return;
+		const cwd = input.cwd?.trim() || process.cwd();
+		const context = lifecycleContext({
+			env: process.env,
+			url: loadConfig(claudeConfigPaths(cwd)).substrate.url,
+			host: detectHost(),
+			stateDir,
+			cwd,
+		});
+		if (context === undefined) return;
+		const command = input.tool_input?.command ?? input.tool_input?.cmd;
+		await reportToolEffects(context, graphId, {
+			...(command === undefined ? {} : { command }),
+			opensPullRequest: isPrCreationTool(input.tool_name, command),
+		});
+	} catch {
+		// reason: fail-open: a report never costs the tool call
+	}
+}
+
 async function main(): Promise<void> {
 	if (isChildInvocation()) return;
 	let raw: Record<string, unknown>;
@@ -132,6 +158,7 @@ async function main(): Promise<void> {
 	const stateDir = defaultStateDir();
 	const recalled = await recallFailure(input, stateDir);
 	const todos = await recallTodos(input, stateDir);
+	await dataplaneEffects(input, input.session_id, stateDir);
 	const pr = prNotice(input, input.session_id, stateDir);
 	const additionalContext = [
 		pr?.additionalContext,
