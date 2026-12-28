@@ -1040,6 +1040,16 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 			// re-review as it lands: ship.rounds is file-backed (readShip
 			// at stepReview entry), so a crash mid-loop resumes the cap
 			// count from those recorded rounds instead of resetting it.
+			// Cumulative per PR, seeded from this ship session's recorded
+			// rounds before this run (the local lane's ledger, mirroring the
+			// CI lane's startRound - 1), excluding `result` itself: `ship`
+			// is the entry snapshot, and on re-entry after a crash `result`
+			// may already be in it (the reused round - the same object), in
+			// which case counting it here too would cap one round early,
+			// since the loop counts `initial` itself. The pre-loop write
+			// below persists `result` to the file but does not mutate this
+			// snapshot, so this stays the pre-run count on the fresh path.
+			const priorRounds = ship.rounds.filter((round) => round !== result).length;
 			if (!writeReviewRound(statePath, { result }, { pending: undefined }, deps.now()))
 				return { ...stateWriteFailed(), ready: false };
 			persistedRounds.add(result);
@@ -1048,12 +1058,7 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 				// on this lane): env ULTRATHINK_REVIEW_MAX_ROUNDS or the
 				// shared default, fail-loud on a malformed value.
 				maxRounds: resolveFixLoopMaxRounds(),
-				// Cumulative per PR, seeded from this ship session's recorded
-				// rounds before this run (the local lane's ledger, mirroring the
-				// CI lane's startRound - 1): `result` is not yet in ship.rounds
-				// and the loop counts it itself, so re-invoking `review`
-				// resumes the count instead of resetting it.
-				priorRounds: ship.rounds.length,
+				priorRounds,
 				run: deps.run,
 				cwd,
 				initial: result,
@@ -1086,6 +1091,10 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 					}).reason,
 			});
 		}
+		// F-15: a re-review round that could not be persisted surfaces as
+		// the loop's terminal reason; convert it to the same controlled
+		// state-write failure as the direct writes above, never a crash.
+		if (loop?.reason === STATE_WRITE_ERROR) return { ...stateWriteFailed(), ready: false };
 		result = loop?.rounds.at(-1) ?? result;
 	}
 	const now = deps.now();

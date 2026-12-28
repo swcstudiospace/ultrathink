@@ -275,6 +275,26 @@ describe("runMuseFixLoop", () => {
 		expect(outcome.attempts.map((attempt) => attempt.outcome)).toEqual(["needs-fixes", "failed"]);
 	});
 
+	test("a throwing re-review callback is a terminal needs-fixes outcome, not a crash (F-15)", async () => {
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["src/x.ts: unchecked input"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async () => {
+				throw new Error("state write failed: the ship state file could not be written");
+			},
+			fix: async () => ({ ok: true, headSha: "h1", committed: true }),
+			passes,
+		});
+		expect(outcome.status).toBe("needs-fixes");
+		expect(outcome.reason).toBe(
+			"state write failed: the ship state file could not be written",
+		);
+		expect(outcome.rounds).toHaveLength(1);
+		expect(outcome.attempts).toHaveLength(1);
+	});
+
 	test("attempts carry one audit line per round", async () => {
 		const outcome = await runMuseFixLoop({
 			cwd: "/repo",

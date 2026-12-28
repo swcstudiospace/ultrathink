@@ -771,7 +771,21 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 		}
 		seenHeads.add(fixed.headSha);
 		head = fixed.headSha;
-		current = await input.review(head);
+		try {
+			current = await input.review(head);
+		} catch (error) {
+			// A throwing review callback (e.g. the local lane's round
+			// persistence failing, F-15) is a terminal needs-fixes outcome,
+			// not a crash out of the loop: the caller decides the surface
+			// (the local lane maps its state-write error to stateWriteFailed).
+			return {
+				rounds,
+				attempts,
+				headSha: head,
+				status: "needs-fixes",
+				reason: error instanceof Error ? error.message || "review failed" : String(error),
+			};
+		}
 		record(current);
 	}
 }
