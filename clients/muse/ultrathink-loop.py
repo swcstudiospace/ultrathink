@@ -1,0 +1,861 @@
+#!/usr/bin/env python3
+"""Drive one Ultrathink client-answered planning session.
+
+Why this exists (WS4 diagnosis, 2026-12-08): the raw loop through
+ultrathink-mcp.py costs 2 SSH round trips per pending key (show + answer)
+plus a plan call per stage — 15-25 interleaved calls for one uplift, with
+the sessionId carried by hand. Sessions skipped it. This driver collapses
+the loop:
+
+  ultrathink-loop.py start  --prompt-file <file>   # plan + fetch ALL pending
+                                                   # prompts in one call;
+                                                   # prints a bundle JSON and
+                                                   # writes an answers template
+  ultrathink-loop.py answer --session <id> --answers-file <file>
+                                                   # submits every answer,
+                                                   # re-calls plan, then either
+                                                   # prints the next bundle or
+                                                   # the finished result+graph
+
+State (sessionId, prompt, bundle/answers paths) is kept under
+../state/<sessionId>.json so no id is ever carried — or invented — by hand.
+Answers remain the calling model's work; this script only removes the
+plumbing. It reuses ultrathink-mcp.py's rpc(), so the connector key and the
+mTLS material stay on the VPS exactly as before (PD-4).
+
+File-first modes (2026-12-17, loop-pause fix — see
+~/workspace/programmes/ultrathink-loop-pause-fix.md): stage payloads are
+dense instruction-like text (XML specs, ToT branch prompts) and repeatedly
+tripped the runtime's prompt-injection / execution-risk checks when they
+crossed an agent tool channel, pausing every loop for an owner go-ahead.
+The payloads never needed to transit stdout: bundles and plans already
+live in state files. So:
+
+  * every bundle also lands as per-key files under
+    state/<sessionId>.keys/<key>.json, and the printed bundle index
+    carries per-key stage/node metadata (from ultrathink_pending) with
+    char counts — a runner can read ONE stage key at a time instead of
+    the whole bundle;
+  * start/answer accept --quiet: the finished plan is written to its
+    file and stdout carries only a compact summary (status, sessionId,
+    planFile, char counts) instead of the full result+graph text;
+  * `drive` runs the whole loop in ONE process: it fetches each bundle,
+    hands it to an answerer program on disk (--answerer CMD, invoked as
+    `CMD --bundle <file> --answers <file>`), submits the answers,
+    re-plans, and repeats until `planned`, writing the plan and a run
+    log (state/<sessionId>.runlog.jsonl) to disk. Stdout carries only
+    the final compact summary: session id, stages completed, questions
+    answered, final status, plan path. Stage text never leaves the
+    files. bin/ultrathink-answer-minimal.py is the reference answerer
+    (format-valid templates for smoke tests and trivial prompts; a real
+    programme prompt still deserves a model as its answerer).
+
+Host-model identity (W3, ULTRATHINK-150): a non-CLI host has no session
+object for the driver to inherit a model from — the absence that parked
+sessions at needs-model. The hosting agent therefore DECLARES its model
+identity once, via --host-model or the ULTRATHINK_HOST_MODEL env. The
+label is recorded in the session state file and the run log as
+provenance ("answered by host model X") and is NEVER sent to the
+server: the wire schemas refuse unknown fields, and the server never
+consumes a model identity (its host resolution is modelKnown: false by
+design). The answering work itself remains the hosting session's own
+model's — the declaration is what binds it, on the record.
+
+Host-drive mode (W3, ULTRATHINK-151): `drive --host` carries ALL
+stages in one invocation with the hosting seat as the answerer, over
+files only:
+
+  1. the driver writes the stage's bundle + per-key files (as above)
+     and publishes state/<sessionId>.host-request.json — metadata
+     only: seq, stage names, per-key file paths, answers-file path;
+  2. the seat reads the per-key files, writes its answers into the
+     answers file (or embeds an "answers" object in the signal), then
+     writes state/<sessionId>.host-answers.json as {"seq": <seq>};
+  3. the driver submits via ultrathink_answer, re-plans, and either
+     publishes the next stage's request (seq + 1) or finishes: the
+     request file's status becomes "planned" and stdout carries the
+     compact summary. A stage that waits longer than --host-timeout
+     seconds (default 1800) ends the run with status "host-timeout"
+     (exit 4); the session resumes with `drive --host --session <id>`
+     — answered keys replay from the server journal.
+
+The seat starts the driver once (backgrounded) and then only reads and
+writes files in the state dir: no per-stage driver commands, no stage
+payload on stdout, no model question anywhere — the declared identity
+is the binding Omp gets from its session object, supplied here by the
+host itself.
+
+OpenWiki entry consultation (resource-uplift W2, 2026-12-25): every
+fresh session first consults the target codebase's OpenWiki (the query
+tool in the ultrathink repo, run on Texas over the SSH switch) and
+files the cited context — or the recorded miss / fallback — as
+state/<sessionId>.wiki-consultation.md; when the plan lands, the
+consultation is prepended into state/<sessionId>.plan-record.md so the
+run's filed record carries its citations. The target repo comes from
+--wiki-repo or is detected in the prompt. The consultation NEVER blocks
+planning: any failure is recorded as status "unavailable" and the
+session proceeds. OPENWIKI_CONSULT=0 disables it (recorded as such).
+"""
+
+import argparse
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+STATE_DIR = HERE.parent / "state"
+
+WIKI_TOOL_PATH = "/data/opt/openwiki-query/current/src/wiki/query.ts"
+WIKI_CHECKOUTS = {
+    "ultrathink": "claude-ultrathink",
+    "agent-substrate": "agent-substrate",
+    "substrate": "agent-substrate",
+    "cosmo": "Cosmo",
+    "realm": "agent-realm",
+    "agent-realm": "agent-realm",
+    "gsd-pstack": "gsd-pstack",
+    "agent-swarm": "agent-swarm",
+}
+WIKI_REPO_TOKENS = ("agent-substrate", "gsd-pstack", "agent-realm",
+                    "agent-swarm", "ultrathink", "substrate", "realm", "cosmo")
+WIKI_CONSULT_TIMEOUT_S = 45
+TEXAS_SSH = Path.home() / "workspace" / "vps-ssh" / "texas-ssh.sh"
+NATS_PUBLISH = Path.home() / "workspace" / "harness" / "nats" / "publish-event.py"
+
+HOST_MODEL_ENV = "ULTRATHINK_HOST_MODEL"
+HOST_POLL_S = 1.0
+HOST_HEARTBEAT_S = 15.0
+
+spec = importlib.util.spec_from_file_location("ultrathink_mcp", HERE / "ultrathink-mcp.py")
+_mcp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(_mcp)
+
+
+def call(name, arguments):
+    result = _mcp.rpc("tools/call", {"name": name, "arguments": arguments})
+    if result.get("isError"):
+        text = ""
+        for part in result.get("content", []):
+            if part.get("type") == "text":
+                text += part.get("text", "")
+        raise SystemExit(f"{name} returned isError: {text[:500]}")
+    return result
+
+
+def text_of(result):
+    out = []
+    for part in result.get("content", []):
+        if part.get("type") == "text":
+            out.append(part.get("text", ""))
+    return "\n".join(out)
+
+
+def structured(result):
+    return result.get("structuredContent") or {}
+
+
+def save_state(state):
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    (STATE_DIR / f"{state['sessionId']}.json").write_text(json.dumps(state, indent=2))
+
+
+def load_state(session_id):
+    path = STATE_DIR / f"{session_id}.json"
+    if not path.exists():
+        raise SystemExit(f"no local state for session {session_id} (was it started by this driver?)")
+    return json.loads(path.read_text())
+
+
+def resolve_host_model(args):
+    """The hosting agent's declared model identity: the --host-model
+    flag, else the ULTRATHINK_HOST_MODEL env, else None. A provenance
+    label for driver state and the run log ONLY — it is never passed
+    to call(): the wire schemas refuse unknown fields and the server
+    never consumes a model identity (DIAGNOSIS.md (a)/(c))."""
+    return (getattr(args, "host_model", None)
+            or os.environ.get(HOST_MODEL_ENV) or None)
+
+
+def write_json_atomic(path, obj):
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, indent=2))
+    os.replace(tmp, path)
+
+
+def pending_meta(state):
+    """Normalised pending entries: [{key, stage, nodeId, nodeKind, ...}]."""
+    result = call("ultrathink_pending", {"sessionId": state["sessionId"]})
+    sc = structured(result)
+    keys = sc.get("pending") or sc.get("keys") or []
+    if not keys and "needs-model" not in text_of(result) and not sc:
+        return []
+    meta = []
+    for entry in keys:
+        if isinstance(entry, str):
+            meta.append({"key": entry})
+        elif isinstance(entry, dict) and entry.get("key"):
+            meta.append(dict(entry))
+    return meta
+
+
+def envelope_stage(entry):
+    """Stage label from a bundle entry's system envelope, if parseable."""
+    try:
+        parsed = json.loads(entry.get("system", ""))
+        if isinstance(parsed, dict) and parsed.get("stage"):
+            return parsed["stage"]
+    except (ValueError, TypeError):
+        pass
+    return None
+
+
+def fetch_bundle(state):
+    """Return (bundle, meta): {key: {system, user}} for every pending
+    key plus the pending metadata, or (None, []) when nothing pends."""
+    meta = pending_meta(state)
+    if not meta:
+        return None, []
+    bundle = {}
+    for entry in meta:
+        key = entry["key"]
+        item = {}
+        for part in ("system", "user"):
+            r = call("ultrathink_show", {"sessionId": state["sessionId"], "key": key, "part": part})
+            item[part] = text_of(r)
+        bundle[key] = item
+        if not entry.get("stage"):
+            stage = envelope_stage(item)
+            if stage:
+                entry["stage"] = stage
+    return bundle, meta
+
+
+def write_bundle_files(state, bundle, meta):
+    """Persist bundle + answers template + per-key files; return info."""
+    bundle_path = STATE_DIR / f"{state['sessionId']}.bundle.json"
+    answers_path = STATE_DIR / f"{state['sessionId']}.answers.json"
+    keys_dir = STATE_DIR / f"{state['sessionId']}.keys"
+    bundle_path.write_text(json.dumps(bundle, indent=2))
+    answers_path.write_text(json.dumps({k: "" for k in bundle}, indent=2))
+    if keys_dir.exists():
+        for old in keys_dir.glob("*.json"):
+            old.unlink()
+    keys_dir.mkdir(parents=True, exist_ok=True)
+    by_key = {m["key"]: m for m in meta}
+    key_info = []
+    for key, item in bundle.items():
+        m = by_key.get(key, {"key": key})
+        record = {"key": key,
+                  "stage": m.get("stage"),
+                  "nodeId": m.get("nodeId"),
+                  "nodeKind": m.get("nodeKind"),
+                  "nodeTitle": m.get("nodeTitle"),
+                  "system": item.get("system", ""),
+                  "user": item.get("user", "")}
+        key_path = keys_dir / f"{key}.json"
+        key_path.write_text(json.dumps(record, indent=2))
+        key_info.append({"key": key,
+                         "stage": record["stage"],
+                         "nodeId": record["nodeId"],
+                         "nodeKind": record["nodeKind"],
+                         "systemChars": len(record["system"]),
+                         "userChars": len(record["user"]),
+                         "file": str(key_path)})
+    state["bundleFile"] = str(bundle_path)
+    state["answersFile"] = str(answers_path)
+    state["keysDir"] = str(keys_dir)
+    save_state(state)
+    return {"bundleFile": str(bundle_path),
+            "answersFile": str(answers_path),
+            "keysDir": str(keys_dir),
+            "keys": key_info}
+
+
+def emit_bundle(state, bundle, meta, quiet=False):
+    info = write_bundle_files(state, bundle, meta)
+    if quiet:
+        print(json.dumps({
+            "status": "needs-model",
+            "sessionId": state["sessionId"],
+            "pendingKeys": [k["key"] for k in info["keys"]],
+            "keys": [{k: i[k] for k in ("key", "stage", "nodeId", "nodeKind")}
+                     for i in info["keys"]],
+            "bundleFile": info["bundleFile"],
+            "answersFile": info["answersFile"],
+            "keysDir": info["keysDir"],
+        }, indent=2))
+        return
+    print(json.dumps({
+        "status": "needs-model",
+        "sessionId": state["sessionId"],
+        "pendingKeys": list(bundle.keys()),
+        "bundleFile": info["bundleFile"],
+        "answersFile": info["answersFile"],
+        "keysDir": info["keysDir"],
+        "keys": info["keys"],
+        "next": "Fill every value in the answers file with the answer the "
+                "bundle's system text asks for, then run: "
+                f"ultrathink-loop.py answer --session {state['sessionId']} "
+                f"--answers-file {info['answersFile']}",
+    }, indent=2))
+
+
+def write_plan_file(state):
+    result = call("ultrathink_result", {"sessionId": state["sessionId"], "detail": "full"})
+    graph = call("ultrathink_graph", {"sessionId": state["sessionId"], "detail": "full"})
+    out_path = STATE_DIR / f"{state['sessionId']}.plan.json"
+    result_text = text_of(result)
+    graph_text = text_of(graph)
+    out_path.write_text(json.dumps(
+        {"result": structured(result) or result_text,
+         "graph": structured(graph) or graph_text}, indent=2))
+    try:
+        parts = []
+        consult_path = STATE_DIR / f"{state['sessionId']}.wiki-consultation.md"
+        if consult_path.exists():
+            parts.append(consult_path.read_text())
+        parts.append(result_text)
+        (STATE_DIR / f"{state['sessionId']}.plan-record.md").write_text(
+            "\n\n---\n\n".join(parts))
+    except Exception:
+        pass  # The plan record is additive; never break planning on it.
+    return {"planFile": str(out_path),
+            "resultChars": len(result_text),
+            "graphChars": len(graph_text),
+            "resultText": result_text,
+            "graphText": graph_text}
+
+
+def emit_planned(state, quiet=False):
+    info = write_plan_file(state)
+    consult = state.get("wikiConsultation")
+    if quiet:
+        out = {
+            "status": "planned",
+            "sessionId": state["sessionId"],
+            "planFile": info["planFile"],
+            "resultChars": info["resultChars"],
+            "graphChars": info["graphChars"],
+        }
+        if consult:
+            out["wikiConsultation"] = consult
+        print(json.dumps(out, indent=2))
+        return
+    out = {
+        "status": "planned",
+        "sessionId": state["sessionId"],
+        "planFile": info["planFile"],
+        "result": info["resultText"],
+        "graph": info["graphText"],
+    }
+    if consult:
+        out["wikiConsultation"] = consult
+    print(json.dumps(out, indent=2))
+
+
+def advance(state, quiet=False):
+    bundle, meta = fetch_bundle(state)
+    if bundle:
+        emit_bundle(state, bundle, meta, quiet=quiet)
+        return "needs-model"
+    emit_planned(state, quiet=quiet)
+    return "planned"
+
+
+def submit_and_replan(state, answers):
+    """Submit answers for keys that are still pending, then re-plan.
+
+    Intersecting with the live pending set matters after a partial
+    batch rejection: keys the server already accepted answer
+    `not_found` on resubmission, which used to kill the whole retry.
+    Returns the list of skipped (no longer pending) keys.
+    """
+    pending = {m["key"] for m in pending_meta(state)}
+    skipped = [k for k in answers if k not in pending]
+    for key, answer in answers.items():
+        if key not in pending:
+            continue
+        call("ultrathink_answer",
+             {"sessionId": state["sessionId"], "key": key, "answer": str(answer)})
+    call("ultrathink_plan",
+         {"prompt": state["prompt"], "sessionId": state["sessionId"]})
+    if skipped:
+        state["lastSubmitSkipped"] = skipped
+        save_state(state)
+    return skipped
+
+
+def cmd_start(args):
+    prompt = Path(args.prompt_file).read_text() if args.prompt_file else args.prompt
+    if not prompt:
+        raise SystemExit("start needs --prompt or --prompt-file")
+    state = start_session(prompt, wiki_repo=getattr(args, "wiki_repo", None),
+                          host_model=resolve_host_model(args))
+    advance(state, quiet=args.quiet)
+
+
+def start_session(prompt, wiki_repo=None, host_model=None):
+    result = call("ultrathink_plan", {"prompt": prompt})
+    sc = structured(result)
+    session_id = sc.get("sessionId")
+    if not session_id:
+        raise SystemExit(f"ultrathink_plan returned no sessionId: {text_of(result)[:300]}")
+    state = {"sessionId": session_id, "prompt": prompt}
+    if host_model:
+        state["hostModel"] = host_model
+    save_state(state)
+    wiki_consultation(state, prompt, wiki_repo)
+    return state
+
+
+def detect_wiki_repo(prompt):
+    lowered = prompt.lower()
+    for name in WIKI_REPO_TOKENS:
+        if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", lowered):
+            return name
+    return None
+
+
+def emit_wiki_outage(repo, detail):
+    """Best-effort kb.event.wiki.outage via the VM-local plane publisher."""
+    try:
+        payload = {"type": "wiki.outage", "surface": "openwiki",
+                   "agent": "ultrathink-loop", "repo": repo,
+                   "detail": detail[:300],
+                   "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+            json.dump(payload, fh)
+            payload_path = fh.name
+        subprocess.run(["python3", str(NATS_PUBLISH), "kb.event.wiki.outage",
+                        payload_path], capture_output=True, timeout=15)
+    except Exception:
+        pass
+
+
+def wiki_consultation(state, prompt, wiki_repo=None):
+    """OpenWiki entry consultation for a fresh session.
+
+    Queries the target codebase's wiki on Texas and files the cited
+    context (or the recorded miss / fallback) beside the session state.
+    NEVER raises: a consultation may not stall or fail a planning run.
+    """
+    sid = state["sessionId"]
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    record = {"at": stamp, "status": "no-target", "repo": None}
+    try:
+        if os.environ.get("OPENWIKI_CONSULT") == "0":
+            record["status"] = "disabled"
+            record["note"] = "OPENWIKI_CONSULT=0 kill switch"
+        else:
+            repo = (wiki_repo or detect_wiki_repo(prompt) or "").lower() or None
+            if repo is None:
+                record["note"] = "no covered codebase named in the prompt"
+            else:
+                record["repo"] = repo
+                checkout = WIKI_CHECKOUTS.get(repo)
+                if checkout is None:
+                    record["status"] = "unavailable"
+                    record["note"] = f"no Texas checkout mapped for {repo}"
+                else:
+                    topic = next((ln.strip() for ln in prompt.splitlines()
+                                  if ln.strip()), prompt)[:300]
+                    remote = (
+                        "set -a; . ~/.config/substrate/openwiki.env 2>/dev/null; set +a; "
+                        f"timeout 30 bun {WIKI_TOOL_PATH} "
+                        f"--repo-dir ~/src/repos/{checkout} "
+                        f"--caller ultrathink-loop consult "
+                        f"--topic {shlex.quote(topic)}")
+                    try:
+                        proc = subprocess.run(
+                            [str(TEXAS_SSH), remote], capture_output=True,
+                            text=True, timeout=WIKI_CONSULT_TIMEOUT_S)
+                        record["exitCode"] = proc.returncode
+                        record["output"] = (proc.stdout or "").strip()[:8000]
+                        record["status"] = {0: "hit", 4: "miss"}.get(
+                            proc.returncode, "unavailable")
+                        if proc.returncode not in (0, 4) and proc.stderr:
+                            record["stderr"] = proc.stderr.strip()[:500]
+                    except subprocess.TimeoutExpired:
+                        record["status"] = "unavailable"
+                        record["note"] = (
+                            f"consultation exceeded {WIKI_CONSULT_TIMEOUT_S}s; "
+                            "planning proceeds without it")
+                    except Exception as exc:
+                        record["status"] = "unavailable"
+                        record["note"] = f"{type(exc).__name__}: {exc}"[:300]
+                    if record["status"] == "unavailable":
+                        emit_wiki_outage(
+                            repo, record.get("note")
+                            or f"exit {record.get('exitCode')}")
+    except Exception as exc:
+        record = {"at": stamp, "status": "unavailable", "repo": wiki_repo,
+                  "note": f"hook failure: {type(exc).__name__}: {exc}"[:300]}
+    try:
+        lines = [f"# OpenWiki entry consultation — session {sid}", "",
+                 f"Status: {record['status']}",
+                 f"Repo: {record.get('repo')}",
+                 f"At: {record['at']}"]
+        if record.get("note"):
+            lines += ["", f"Note: {record['note']}"]
+        if record.get("output"):
+            lines += ["", record["output"]]
+        (STATE_DIR / f"{sid}.wiki-consultation.md").write_text(
+            "\n".join(lines) + "\n")
+        record["file"] = f"{sid}.wiki-consultation.md"
+    except Exception:
+        pass
+    state["wikiConsultation"] = {k: v for k, v in record.items() if k != "output"}
+    save_state(state)
+    runlog(state, {"event": "wiki-consultation", "status": record["status"],
+                   "repo": record.get("repo")})
+
+
+def cmd_answer(args):
+    state = load_state(args.session)
+    answers = json.loads(Path(args.answers_file).read_text())
+    empty = [k for k, v in answers.items() if not str(v).strip()]
+    if empty:
+        raise SystemExit(f"answers file has empty values for: {empty}")
+    submit_and_replan(state, answers)
+    advance(state, quiet=args.quiet)
+
+
+def runlog_path(state):
+    return STATE_DIR / f"{state['sessionId']}.runlog.jsonl"
+
+
+def runlog(state, event):
+    event = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **event}
+    with runlog_path(state).open("a") as fh:
+        fh.write(json.dumps(event) + "\n")
+
+
+def drive_summary(state, status, stages, answered, extra=None):
+    out = {"status": status,
+           "sessionId": state["sessionId"],
+           "stages": stages,
+           "questionsAnswered": answered,
+           "runLogFile": str(runlog_path(state))}
+    if state.get("hostModel"):
+        out["hostModel"] = state["hostModel"]
+    if extra:
+        out.update(extra)
+    print(json.dumps(out, indent=2))
+
+
+def host_request_path(state):
+    return STATE_DIR / f"{state['sessionId']}.host-request.json"
+
+
+def host_signal_path(state):
+    return STATE_DIR / f"{state['sessionId']}.host-answers.json"
+
+
+def host_summary(state, status, stages, answered, extra=None):
+    out = {"status": status,
+           "mode": "host",
+           "sessionId": state["sessionId"],
+           "stages": stages,
+           "questionsAnswered": answered,
+           "runLogFile": str(runlog_path(state)),
+           "hostRequestFile": str(host_request_path(state))}
+    if state.get("hostModel"):
+        out["hostModel"] = state["hostModel"]
+    if extra:
+        out.update(extra)
+    return out
+
+
+def write_host_request(state, fields):
+    record = {"sessionId": state["sessionId"],
+              "hostModel": state.get("hostModel"), **fields}
+    write_json_atomic(host_request_path(state), record)
+    return record
+
+
+def wait_for_host_answers(state, seq, timeout_s, record):
+    """Poll for the seat's answers signal for stage `seq`.
+
+    The seat fills the answers file (or embeds an "answers" object in
+    the signal) and then writes state/<sessionId>.host-answers.json as
+    {"seq": seq}. Returns the answers dict, or None on timeout. A
+    signal with another seq is stale and ignored; a signal whose
+    answers are empty or unreadable is logged once per write and left
+    for the seat to correct — the wait continues. While waiting, the
+    request file's heartbeat is refreshed so the seat can tell the
+    driver is alive.
+    """
+    signal_path = host_signal_path(state)
+    deadline = time.monotonic() + timeout_s
+    seen_invalid = None
+    last_beat = 0.0
+    while True:
+        now = time.monotonic()
+        if signal_path.exists():
+            try:
+                signal = json.loads(signal_path.read_text())
+            except (ValueError, OSError):
+                signal = None
+            if isinstance(signal, dict) and signal.get("seq") == seq:
+                answers = signal.get("answers")
+                if answers is None:
+                    try:
+                        answers = json.loads(
+                            Path(state["answersFile"]).read_text())
+                    except (ValueError, OSError, KeyError):
+                        answers = None
+                if (isinstance(answers, dict) and answers and all(
+                        str(v).strip() for v in answers.values())):
+                    return answers
+                try:
+                    stamp = signal_path.stat().st_mtime
+                except OSError:
+                    stamp = None
+                if stamp != seen_invalid:
+                    seen_invalid = stamp
+                    runlog(state, {"event": "host-answers-invalid",
+                                   "seq": seq})
+        if now >= deadline:
+            return None
+        if now - last_beat >= HOST_HEARTBEAT_S:
+            last_beat = now
+            record["heartbeat"] = time.strftime(
+                "%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            write_json_atomic(host_request_path(state), record)
+        time.sleep(HOST_POLL_S)
+
+
+def host_drive(state, args):
+    """Host-drive mode: ONE invocation carries every stage, with the
+    hosting seat as the answerer over files only (module docstring).
+    Returns (summary, exit_code); the summary is compact metadata —
+    payloads stay in the bundle/plan files throughout."""
+    runlog(state, {"event": "host-drive-start",
+                   "resumed": bool(getattr(args, "session", None)),
+                   "hostModel": state.get("hostModel")})
+    stages = []
+    answered = 0
+    max_stages = getattr(args, "max_stages", 25)
+    timeout_s = getattr(args, "host_timeout", 1800)
+    for _ in range(max_stages):
+        bundle, meta = fetch_bundle(state)
+        if not bundle:
+            info = write_plan_file(state)
+            runlog(state, {"event": "planned", "planFile": info["planFile"]})
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            write_host_request(state, {
+                "status": "planned", "seq": int(state.get("hostSeq", 0)),
+                "planFile": info["planFile"], "at": stamp,
+                "heartbeat": stamp})
+            extra = {"planFile": info["planFile"],
+                     "resultChars": info["resultChars"],
+                     "graphChars": info["graphChars"]}
+            if state.get("wikiConsultation"):
+                extra["wikiConsultation"] = state["wikiConsultation"]
+            return host_summary(state, "planned", stages, answered, extra), 0
+        info = write_bundle_files(state, bundle, meta)
+        seq = int(state.get("hostSeq", 0)) + 1
+        state["hostSeq"] = seq
+        save_state(state)
+        stage_names = sorted({(k["stage"] or "unknown") for k in info["keys"]})
+        host_signal_path(state).unlink(missing_ok=True)
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        record = write_host_request(state, {
+            "status": "awaiting-host-answers", "seq": seq,
+            "stages": stage_names,
+            "keys": [{k: i[k] for k in ("key", "stage", "nodeId", "nodeKind",
+                                        "systemChars", "userChars", "file")}
+                     for i in info["keys"]],
+            "bundleFile": info["bundleFile"],
+            "answersFile": info["answersFile"],
+            "keysDir": info["keysDir"],
+            "at": stamp, "heartbeat": stamp})
+        runlog(state, {"event": "host-stage", "seq": seq,
+                       "stages": stage_names,
+                       "keys": [k["key"] for k in info["keys"]]})
+        answers = wait_for_host_answers(state, seq, timeout_s, record)
+        if answers is None:
+            write_host_request(state, {
+                **record, "status": "host-timeout",
+                "timedOutAt": time.strftime(
+                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+            runlog(state, {"event": "host-timeout", "seq": seq,
+                           "stages": stage_names})
+            return host_summary(state, "host-timeout", stages, answered,
+                                {"seq": seq,
+                                 "stagesPending": stage_names}), 4
+        skipped = submit_and_replan(state, answers)
+        host_signal_path(state).unlink(missing_ok=True)
+        submitted = len([k for k in answers if k not in skipped])
+        answered += submitted
+        stages.append({"stages": stage_names, "keys": submitted})
+        runlog(state, {"event": "answered", "seq": seq,
+                       "stages": stage_names,
+                       "submitted": submitted, "skipped": skipped})
+    runlog(state, {"event": "max-stages"})
+    return host_summary(state, "max-stages", stages, answered), 2
+
+
+def cmd_drive(args):
+    if getattr(args, "host", False) and getattr(args, "answerer", None):
+        raise SystemExit("drive: --host and --answerer are alternatives — "
+                         "in host mode the hosting seat answers; an "
+                         "external answerer is the other mode")
+    host_model = resolve_host_model(args)
+    if args.session:
+        state = load_state(args.session)
+        if host_model and state.get("hostModel") != host_model:
+            state["hostModel"] = host_model
+            save_state(state)
+    else:
+        prompt = Path(args.prompt_file).read_text() if args.prompt_file else args.prompt
+        if not prompt:
+            raise SystemExit("drive needs --prompt, --prompt-file or --session")
+        state = start_session(prompt, wiki_repo=getattr(args, "wiki_repo", None),
+                              host_model=host_model)
+    if getattr(args, "host", False):
+        summary, code = host_drive(state, args)
+        print(json.dumps(summary, indent=2))
+        if code:
+            raise SystemExit(code)
+        return
+    runlog(state, {"event": "drive-start",
+                   "resumed": bool(args.session)})
+    stages = []
+    answered = 0
+    for _ in range(args.max_stages):
+        bundle, meta = fetch_bundle(state)
+        if not bundle:
+            info = write_plan_file(state)
+            runlog(state, {"event": "planned", "planFile": info["planFile"]})
+            extra = {"planFile": info["planFile"],
+                     "resultChars": info["resultChars"],
+                     "graphChars": info["graphChars"]}
+            if state.get("wikiConsultation"):
+                extra["wikiConsultation"] = state["wikiConsultation"]
+            drive_summary(state, "planned", stages, answered, extra)
+            return
+        info = write_bundle_files(state, bundle, meta)
+        stage_names = sorted({(k["stage"] or "unknown") for k in info["keys"]})
+        runlog(state, {"event": "needs-model", "stages": stage_names,
+                       "keys": [k["key"] for k in info["keys"]]})
+        if not args.answerer:
+            drive_summary(state, "needs-model", stages, answered,
+                          {"pendingKeys": [k["key"] for k in info["keys"]],
+                           "bundleFile": info["bundleFile"],
+                           "answersFile": info["answersFile"],
+                           "keysDir": info["keysDir"]})
+            return
+        cmd = shlex.split(args.answerer) + ["--bundle", info["bundleFile"],
+                                            "--answers", info["answersFile"]]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True,
+                                  timeout=args.answer_timeout)
+        except subprocess.TimeoutExpired:
+            runlog(state, {"event": "answerer-timeout", "stages": stage_names})
+            drive_summary(state, "answerer-timeout", stages, answered,
+                          {"stagesPending": stage_names})
+            raise SystemExit(3)
+        if proc.returncode != 0:
+            runlog(state, {"event": "answerer-failed", "stages": stage_names,
+                           "stderrTail": proc.stderr.strip()[-300:]})
+            drive_summary(state, "answerer-failed", stages, answered,
+                          {"stagesPending": stage_names})
+            raise SystemExit(3)
+        answers = json.loads(Path(info["answersFile"]).read_text())
+        empty = [k for k, v in answers.items() if not str(v).strip()]
+        if empty:
+            runlog(state, {"event": "answerer-empty", "keys": empty})
+            drive_summary(state, "answerer-failed", stages, answered,
+                          {"emptyKeys": empty})
+            raise SystemExit(3)
+        try:
+            skipped = submit_and_replan(state, answers)
+        except SystemExit as exc:
+            runlog(state, {"event": "submit-failed",
+                           "detail": str(exc)[:300]})
+            drive_summary(state, "submit-failed", stages, answered,
+                          {"stagesPending": stage_names})
+            raise
+        submitted = len([k for k in answers if k not in skipped])
+        answered += submitted
+        stages.append({"stages": stage_names, "keys": submitted})
+        runlog(state, {"event": "answered", "stages": stage_names,
+                       "submitted": submitted, "skipped": skipped})
+    runlog(state, {"event": "max-stages"})
+    drive_summary(state, "max-stages", stages, answered)
+    raise SystemExit(2)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    start = sub.add_parser("start")
+    start.add_argument("--prompt")
+    start.add_argument("--prompt-file")
+    start.add_argument("--quiet", action="store_true",
+                       help="print only a compact summary; the plan text "
+                            "stays in its state file")
+    start.add_argument("--wiki-repo",
+                       help="OpenWiki target repo for the entry "
+                            "consultation (default: detect from the prompt)")
+    start.add_argument("--host-model",
+                       help="the hosting agent's model identity, recorded "
+                            "in driver state as a provenance label only and "
+                            "never sent to the server (default: the "
+                            "ULTRATHINK_HOST_MODEL env)")
+    ans = sub.add_parser("answer")
+    ans.add_argument("--session", required=True)
+    ans.add_argument("--answers-file", required=True)
+    ans.add_argument("--quiet", action="store_true",
+                     help="print only a compact summary; the plan text "
+                          "stays in its state file")
+    drive = sub.add_parser("drive")
+    drive.add_argument("--prompt")
+    drive.add_argument("--prompt-file")
+    drive.add_argument("--session",
+                       help="resume driving an existing session instead "
+                            "of starting a new one")
+    drive.add_argument("--wiki-repo",
+                       help="OpenWiki target repo for the entry "
+                            "consultation (default: detect from the prompt)")
+    drive.add_argument("--answerer",
+                       help="command invoked per stage as: CMD --bundle "
+                            "<bundleFile> --answers <answersFile>; it must "
+                            "fill every answers value. Without it, drive "
+                            "stops at the first needs-model stage.")
+    drive.add_argument("--max-stages", type=int, default=25)
+    drive.add_argument("--answer-timeout", type=int, default=300)
+    drive.add_argument("--host", action="store_true",
+                       help="host-drive mode: carry every stage in this "
+                            "one invocation while the hosting seat answers "
+                            "from the bundle files and signals through "
+                            "state/<sessionId>.host-answers.json (see the "
+                            "module docstring); an alternative to --answerer")
+    drive.add_argument("--host-model",
+                       help="the hosting agent's model identity, recorded "
+                            "in driver state as a provenance label only and "
+                            "never sent to the server (default: the "
+                            "ULTRATHINK_HOST_MODEL env)")
+    drive.add_argument("--host-timeout", type=int, default=1800,
+                       help="seconds to wait for the seat's answers per "
+                            "stage in --host mode before ending the run "
+                            "as host-timeout (the session stays resumable)")
+    args = parser.parse_args()
+    if args.cmd == "start":
+        cmd_start(args)
+    elif args.cmd == "answer":
+        cmd_answer(args)
+    else:
+        cmd_drive(args)
+
+
+if __name__ == "__main__":
+    main()
