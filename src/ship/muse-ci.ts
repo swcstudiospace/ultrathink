@@ -1746,6 +1746,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// driver score is logged (gateScoreLogLine), never judged.
 			gateScore: checkScore(config, latest, env),
 			gateScoreSource: gatingScoreSource(config, latest, env),
+			requireNoComments: config.requireNoComments,
 			...(workOrder ? { workOrderText: buildWorkOrderCheckText(workOrder) } : {}),
 			...(kbRequest ? { kbRequestText: buildKbRequestMarker(kbRequest) } : {}),
 		});

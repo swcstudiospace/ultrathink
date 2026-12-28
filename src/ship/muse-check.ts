@@ -127,7 +127,7 @@ export function postMuseCheck(input: {
 	/** owner/repo */
 	repo: string;
 	headSha: string;
-	review: Pick<ReviewResult, "score" | "comments" | "error" | "driverScore">;
+	review: Pick<ReviewResult, "score" | "comments" | "error" | "driverScore" | "verdict">;
 	/**
 	 * The judged score for this review (`checkScore` in merge.ts: the
 	 * driver-computed score in gate mode, the reviewer's self-assessed
@@ -152,6 +152,16 @@ export function postMuseCheck(input: {
 	 */
 	gateScoreSource?: "driver" | "reviewer" | null;
 	/**
+	 * The gate's open-comments condition (`ShipConfig.requireNoComments`),
+	 * forwarded by the caller so the check mirrors the gate exactly
+	 * (F-18): with it set, a review carrying open comments fails this
+	 * check even at a judged 5/5, exactly as `reviewPasses` fails it -
+	 * a success conclusion the gate contradicts would be a second truth
+	 * on the surface branch protection acts on. Absent for callers that
+	 * judge no gate (the score-only behaviour).
+	 */
+	requireNoComments?: boolean;
+	/**
 	 * Session Lane escalation text (DESIGN §7): when the driver marks a work
 	 * order on this verdict, the text rides in the check output - the surface
 	 * the review host receives as check_run webhooks and turns into the
@@ -174,7 +184,28 @@ export function postMuseCheck(input: {
 	// untyped caller that omits it passes undefined at runtime: normalise
 	// to the fail-closed null, never to the reviewer's self-assessed score.
 	const judgedScore = input.gateScore ?? null;
-	const conclusion = museCheckConclusion(judgedScore);
+	// F-20: a genuinely score-less verdict review (a native verdict with
+	// no score of either kind) is judged by its verdict at the gate -
+	// the same shape `isScoreLessVerdictReview` confines the verdict
+	// branch to in merge.ts. Judging it here by the absent score would
+	// fail a review the gate passes: the same divergence, in the fail
+	// direction.
+	const verdictJudged =
+		input.review.score === null &&
+		input.review.driverScore === undefined &&
+		input.review.verdict !== undefined
+			? input.review.verdict
+			: undefined;
+	// F-18: the gate's open-comments condition, mirrored.
+	const commentsBlock = input.requireNoComments === true && input.review.comments.length > 0;
+	const conclusion =
+		verdictJudged !== undefined
+			? verdictJudged === "pass" && !commentsBlock
+				? "success"
+				: "failure"
+			: commentsBlock
+				? "failure"
+				: museCheckConclusion(judgedScore);
 	// A failed review says why on the check: the leg errors, redacted.
 	const failure =
 		judgedScore === null && input.review.error
@@ -208,11 +239,17 @@ export function postMuseCheck(input: {
 		comments: input.review.comments,
 		...(driverOpen !== undefined ? { findingCount: driverOpen } : {}),
 	};
-	const summary = `${museCheckSummary(summaryInput)}${divergence}${failure}`;
+	const summary =
+		(verdictJudged !== undefined
+			? `Muse review: verdict ${verdictJudged} (no score), ${input.review.comments.length} finding${input.review.comments.length === 1 ? "" : "s"}${failure}`
+			: `${museCheckSummary(summaryInput)}${divergence}${failure}`) +
+		(commentsBlock ? " - open comments block the gate (requireNoComments)" : "");
 	const title =
-		judgedScore === null
-			? "Muse review failed"
-			: `Muse review ${judgedScore}/${GREPTILE_MAX_SCORE}`;
+		verdictJudged !== undefined
+			? `Muse review verdict: ${verdictJudged}`
+			: judgedScore === null
+				? "Muse review failed"
+				: `Muse review ${judgedScore}/${GREPTILE_MAX_SCORE}`;
 	const checkText = [input.workOrderText, input.kbRequestText]
 		.filter((text) => text !== undefined && text.length > 0)
 		.join("\n");

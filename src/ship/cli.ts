@@ -1214,6 +1214,7 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 			// if one ever reaches this flow.
 			gateScore: checkScore(deps.config, result, process.env),
 			gateScoreSource: gatingScoreSource(deps.config, result, process.env),
+			requireNoComments: deps.config.requireNoComments,
 		});
 		checkPost = posted.ok ? { ok: true } : { ok: false, error: posted.error };
 	}

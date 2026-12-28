@@ -151,6 +151,66 @@ describe("postMuseCheck", () => {
 		expect(JSON.parse(calls[0]?.stdin ?? "{}").conclusion).toBe("failure");
 	});
 
+	test("open comments fail the check at 5/5 when the gate requires none (F-18)", () => {
+		const blocked = fakeRun();
+		postMuseCheck({
+			run: blocked.run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [{ body: "nit" }] },
+			gateScore: 5,
+			requireNoComments: true,
+		});
+		const blockedPayload = JSON.parse(blocked.calls[0]?.stdin ?? "{}");
+		expect(blockedPayload.conclusion).toBe("failure");
+		expect(blockedPayload.output.summary).toContain("open comments block the gate");
+		const allowed = fakeRun();
+		postMuseCheck({
+			run: allowed.run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [{ body: "nit" }] },
+			gateScore: 5,
+		});
+		expect(JSON.parse(allowed.calls[0]?.stdin ?? "{}").conclusion).toBe("success");
+	});
+
+	test("a score-less verdict review is judged by its verdict (F-20)", () => {
+		const pass = fakeRun();
+		postMuseCheck({
+			run: pass.run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: null, comments: [], verdict: "pass" },
+			gateScore: null,
+		});
+		expect(JSON.parse(pass.calls[0]?.stdin ?? "{}").conclusion).toBe("success");
+		const fail = fakeRun();
+		postMuseCheck({
+			run: fail.run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: null, comments: [], verdict: "fail" },
+			gateScore: null,
+		});
+		expect(JSON.parse(fail.calls[0]?.stdin ?? "{}").conclusion).toBe("failure");
+		const blocked = fakeRun();
+		postMuseCheck({
+			run: blocked.run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: null, comments: [{ body: "finding" }], verdict: "pass" },
+			gateScore: null,
+			requireNoComments: true,
+		});
+		expect(JSON.parse(blocked.calls[0]?.stdin ?? "{}").conclusion).toBe("failure");
+	});
+
 	test("a gh api failure returns ok:false", () => {
 		const { run } = fakeRun(1, "Validation Failed");
 		const result = postMuseCheck({
