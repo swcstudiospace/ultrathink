@@ -2064,7 +2064,7 @@ describe("engine fix: certified rationale steps survive install", () => {
 			expect(nodeStepTitles(node)).toHaveLength(5);
 			expect(node.thinking).toContain("price it");
 			expect(node.thinking).toContain("evidence class");
-			expect(node.question).toBe(W4_QUESTIONS[i]);
+			expect(node.question).toBe(W4_QUESTIONS[i]!);
 		}
 	});
 });

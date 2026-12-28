@@ -40,7 +40,6 @@ import {
 	parseBranchSelectionReason,
 	parseSelectionReply,
 	sanitizeInstalledPair,
-	sanitizeInstalledText,
 	topoSort,
 } from "./graph.ts";
 import {
