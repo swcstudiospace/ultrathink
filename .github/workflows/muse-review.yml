@@ -367,11 +367,16 @@ jobs:
           # copies, those anchor sections' verified key lines (any other
           # line - a section header included, however indented - ends the
           # exemption and is compared), extraheader lines and blank
-          # lines; and it separately refuses when the current extraheader
-          # lines are anything but the snapshot's own or none at all, so
-          # only the driver's removal is tolerated, never an addition or
-          # a value change. Every other added, changed or removed config
-          # line still refuses the call.
+          # lines. Two further guards keep the exemptions narrow: the
+          # current extraheader lines must be the snapshot's own or none
+          # at all, so only the driver's removal is tolerated, never an
+          # addition or a value change; and the anchor sections' exact
+          # bytes are pinned in the guard dir at first sight, so a later
+          # rewrite, partial edit or added section refuses the call -
+          # only their wholesale disappearance, the driver's own cleanup
+          # shape, clears the pin (the anchors' MAC and the corroborating
+          # journal/keyring anchors stay the driver's to verify). Every
+          # other added, changed or removed config line still refuses.
           cat > "$guard/git" <<SHIM
           #!/usr/bin/env bash
           strip_driver_surface() {
@@ -384,6 +389,13 @@ jobs:
               { print }
             ' "\$1"
           }
+          anchor_sections() {
+            awk '
+              /^\[ultrathink "trex-quarantine-[^"]*"\][[:space:]]*$/ { inanchor = 1; print; next }
+              inanchor && /^\t(at|mac|genesis) = / { print; next }
+              { inanchor = 0 }
+            ' "\$1"
+          }
           extraheaders() {
             grep -E '^[[:space:]]*(http\.)?extraheader[[:space:]]*=' "\$1" || true
           }
@@ -392,6 +404,18 @@ jobs:
           if [ -n "\$cur_extra" ] && [ "\$cur_extra" != "\$snap_extra" ]; then
             echo "git: the config of the pull request tree changed during the review" >&2
             exit 1
+          fi
+          cur_anchors="\$(anchor_sections "$GITHUB_WORKSPACE/.git/config")"
+          recorded=""
+          if [ -f "$guard/anchors" ]; then
+            recorded="\$(cat "$guard/anchors")"
+          fi
+          if [ -n "\$recorded" ] && [ -n "\$cur_anchors" ] && [ "\$cur_anchors" != "\$recorded" ]; then
+            echo "git: the config of the pull request tree changed during the review" >&2
+            exit 1
+          fi
+          if [ "\$cur_anchors" != "\$recorded" ]; then
+            printf '%s' "\$cur_anchors" > "$guard/anchors"
           fi
           if ! cmp -s <(strip_driver_surface "$guard/gitconfig") <(strip_driver_surface "$GITHUB_WORKSPACE/.git/config"); then
             echo "git: the config of the pull request tree changed during the review" >&2
