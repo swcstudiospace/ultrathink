@@ -482,6 +482,32 @@ function formatStagedFiles(run: Run, cwd: string, timeoutMs: number): string | u
 export const FIX_LOOP_MAX_ROUNDS_ENV = "ULTRATHINK_REVIEW_MAX_ROUNDS";
 /** The cap's default: the manual fix lane's bound (SERVER_BUDGET_DEFAULTS.maxRounds). */
 export const FIX_LOOP_MAX_ROUNDS_DEFAULT = 10;
+/** Hard ceiling for any resolved cap: a huge env/injected value is fail-closed, never a de-facto uncapped loop. */
+export const FIX_LOOP_MAX_ROUNDS_CEILING = 100;
+/** Sentinel message marking a review-callback state-persistence failure (F-15/F-17); shared with the local lane. */
+export const FIX_LOOP_STATE_WRITE_ERROR =
+	"state write failed: the ship state file could not be written";
+
+/** Typed state-write failure for review callbacks; detection walks causes, so wraps still match. */
+export class FixLoopStateWriteError extends Error {
+	constructor() {
+		super(FIX_LOOP_STATE_WRITE_ERROR);
+		this.name = "FixLoopStateWriteError";
+	}
+}
+
+/** True when `error` (or any cause in its chain, or a non-Error throw) is the state-write sentinel. */
+export function isFixLoopStateWriteError(error: unknown): boolean {
+	let current: unknown = error;
+	for (let depth = 0; depth < 8 && current !== undefined && current !== null; depth++) {
+		if (current instanceof FixLoopStateWriteError) return true;
+		const message =
+			current instanceof Error ? current.message : typeof current === "string" ? current : "";
+		if (message.includes(FIX_LOOP_STATE_WRITE_ERROR)) return true;
+		current = current instanceof Error ? current.cause : undefined;
+	}
+	return false;
+}
 
 /**
  * Resolves the hard round cap: ULTRATHINK_REVIEW_MAX_ROUNDS when it names
@@ -503,8 +529,10 @@ export function resolveFixLoopMaxRounds(
 		throw new Error(`${FIX_LOOP_MAX_ROUNDS_ENV} must be a positive integer`);
 	}
 	const raw = Number(rawText);
-	if (!Number.isSafeInteger(raw) || raw < 1) {
-		throw new Error(`${FIX_LOOP_MAX_ROUNDS_ENV} must be a positive integer`);
+	if (!Number.isSafeInteger(raw) || raw < 1 || raw > FIX_LOOP_MAX_ROUNDS_CEILING) {
+		throw new Error(
+			`${FIX_LOOP_MAX_ROUNDS_ENV} must be a positive integer no greater than ${FIX_LOOP_MAX_ROUNDS_CEILING}`,
+		);
 	}
 	return raw;
 }
@@ -517,8 +545,10 @@ export function resolveFixLoopMaxRounds(
  */
 export function resolveFixLoopMaxRoundsInput(maxRounds: number | undefined): number {
 	if (maxRounds === undefined) return resolveFixLoopMaxRounds();
-	if (!Number.isSafeInteger(maxRounds) || maxRounds < 1) {
-		throw new Error("maxRounds must be a positive integer");
+	if (!Number.isSafeInteger(maxRounds) || maxRounds < 1 || maxRounds > FIX_LOOP_MAX_ROUNDS_CEILING) {
+		throw new Error(
+			`maxRounds must be a positive integer no greater than ${FIX_LOOP_MAX_ROUNDS_CEILING}`,
+		);
 	}
 	return maxRounds;
 }
@@ -583,6 +613,10 @@ export interface MuseFixLoopOutcome {
 	reason?: string;
 	/** True when the loop stopped at the hard round cap - a terminal handoff, not convergence. */
 	capped?: boolean;
+	/** True when a review callback threw and no result was recorded for that round. */
+	reviewFailed?: boolean;
+	/** True when the review failure was the state-write sentinel (F-15), as opposed to a failed review (F-17). */
+	stateWriteFailed?: boolean;
 }
 
 /** Deadline for the two cheap git reads that fingerprint a head. */
@@ -706,27 +740,26 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 				reason: "review did not list a finding to fix",
 			};
 		}
-		const stopped = input.stop?.();
-		if (stopped !== undefined) {
-			return { rounds, attempts, headSha: head, status: "needs-fixes", reason: stopped };
-		}
 		const roundsUsed = priorRounds + rounds.length;
-		// Checked after the passes() return above, so a passing round at (or
-		// over) the cap still passes; only the fix is refused. The reason
-		// clamps the count to the cap: when priorRounds alone exceeds a
-		// lowered cap, "21/10" would misname a bound already spent.
+		// Cap before stop() (F-3) but after the passes() return above (F-6):
+		// a passing round at/over the cap still passes; a non-passing round
+		// at the cap is a capped handoff, never masked by a stop reason.
 		if (roundsUsed >= maxRounds) {
-			// The hard cap (owner directive, 2026-12-28): a terminal
-			// handoff in the manual lane's shape - the rounds used and
-			// the bound are both named, and no further model call is made.
+			const exhaustedBeforeRun = priorRounds >= maxRounds;
 			return {
 				rounds,
 				attempts,
 				headSha: head,
 				status: "needs-fixes",
 				capped: true,
-				reason: `round cap reached: ${Math.min(roundsUsed, maxRounds)}/${maxRounds} rounds used across all runs of this PR (${FIX_LOOP_MAX_ROUNDS_ENV}); the review hands off instead of iterating further`,
+				reason: exhaustedBeforeRun
+					? `round cap reached: prior rounds (${priorRounds}) already exhausted the lowered cap of ${maxRounds} before this run (${FIX_LOOP_MAX_ROUNDS_ENV}); no fix was attempted in this run`
+					: `round cap reached: ${Math.min(roundsUsed, maxRounds)}/${maxRounds} rounds used across all runs of this PR (${FIX_LOOP_MAX_ROUNDS_ENV}); the review hands off instead of iterating further`,
 			};
+		}
+		const stopped = input.stop?.();
+		if (stopped !== undefined) {
+			return { rounds, attempts, headSha: head, status: "needs-fixes", reason: stopped };
 		}
 		const fixed = await fix(current.comments, head, rounds.length);
 		if (!fixed.ok) {
@@ -774,16 +807,29 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 		try {
 			current = await input.review(head);
 		} catch (error) {
-			// A throwing review callback (e.g. the local lane's round
-			// persistence failing, F-15) is a terminal needs-fixes outcome,
-			// not a crash out of the loop: the caller decides the surface
-			// (the local lane maps its state-write error to stateWriteFailed).
+			// Only the state-persistence sentinel (F-15, incl. wrapped/non-Error
+			// throws) stays needs-fixes/stateWriteFailed. Any other review throw
+			// (F-17: reconcile/verdict reads on CI) is a failed review: blocked +
+			// reviewFailed, never scored from the stale prior round.
+			if (isFixLoopStateWriteError(error)) {
+				return {
+					rounds,
+					attempts,
+					headSha: head,
+					status: "needs-fixes",
+					reviewFailed: true,
+					stateWriteFailed: true,
+					reason: FIX_LOOP_STATE_WRITE_ERROR,
+				};
+			}
+			const message = error instanceof Error ? error.message : String(error);
 			return {
 				rounds,
 				attempts,
 				headSha: head,
-				status: "needs-fixes",
-				reason: error instanceof Error ? error.message || "review failed" : String(error),
+				status: "blocked",
+				reviewFailed: true,
+				reason: `review failed: ${shortError(message || "review failed")}`,
 			};
 		}
 		record(current);

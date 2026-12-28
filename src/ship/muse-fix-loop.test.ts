@@ -1189,8 +1189,91 @@ describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
 		});
 		expect(outcome.capped).toBe(true);
 		expect(fixes).toBe(0);
-		expect(outcome.reason).toContain("round cap reached: 10/10");
+		expect(outcome.reason).toContain("already exhausted the lowered cap of 10");
+		expect(outcome.reason).toContain("prior rounds (20)");
 		expect(outcome.reason).not.toContain("21/10");
+	});
+
+	test("a passing round over a lowered cap still passes (F-6 precedence)", async () => {
+		let fixes = 0;
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(5, [], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			maxRounds: 10,
+			priorRounds: 20,
+			review: async (headSha) => completed(5, [], headSha),
+			fix: async () => {
+				fixes++;
+				return { ok: true, headSha: "h1", committed: true };
+			},
+			passes,
+		});
+		expect(outcome.status).toBe("passed");
+		expect(outcome.capped).toBeUndefined();
+		expect(fixes).toBe(0);
+	});
+
+	test("cap is checked before stop() (F-3)", async () => {
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["finding"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			maxRounds: 1,
+			review: async (headSha) => completed(4, ["finding"], headSha),
+			fix: async () => ({ ok: true, headSha: "h1", committed: true }),
+			passes,
+			stop: () => "convergence stop",
+		});
+		expect(outcome.capped).toBe(true);
+		expect(outcome.reason).toContain("round cap reached");
+	});
+
+	test("a generic review-callback throw is blocked/reviewFailed, not needs-fixes (F-17)", async () => {
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["finding"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			maxRounds: 10,
+			review: async () => {
+				throw new Error("reconcile verdict read failed");
+			},
+			fix: async () => ({ ok: true, headSha: "h1", committed: true }),
+			passes,
+		});
+		expect(outcome.status).toBe("blocked");
+		expect(outcome.reviewFailed).toBe(true);
+		expect(outcome.stateWriteFailed).toBeUndefined();
+		expect(outcome.rounds).toHaveLength(1);
+		expect(outcome.reason).toContain("review failed: reconcile verdict read failed");
+	});
+
+	test("a wrapped/non-Error state-write throw stays stateWriteFailed (F-17)", async () => {
+		for (const thrown of [
+			new Error("persist round", {
+				cause: new Error("state write failed: the ship state file could not be written"),
+			}),
+			"state write failed: the ship state file could not be written",
+		]) {
+			const outcome = await runMuseFixLoop({
+				cwd: "/repo",
+				initial: completed(4, ["finding"], "h0"),
+				headSha: "h0",
+				now: () => 7,
+				maxRounds: 10,
+				review: async () => {
+					throw thrown;
+				},
+				fix: async () => ({ ok: true, headSha: "h1", committed: true }),
+				passes,
+			});
+			expect(outcome.status).toBe("needs-fixes");
+			expect(outcome.reviewFailed).toBe(true);
+			expect(outcome.stateWriteFailed).toBe(true);
+		}
 	});
 
 	test("resolveFixLoopMaxRounds mirrors the manual lane: env wins, default 10, malformed throws", () => {
@@ -1203,7 +1286,7 @@ describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "010" })).toBe(10);
 		// Present-but-malformed fails loud like the manual lane (no silent
 		// fallback to 10, no partial parseInt reads).
-		for (const bad of ["0", "-2", "abc", "4abc", "10abc", "2.9", "10.5", " 2x", "9999999999999999999"]) {
+		for (const bad of ["0", "-2", "abc", "4abc", "10abc", "2.9", "10.5", " 2x", "999999", "9999999999999999999"]) {
 			expect(() => resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: bad })).toThrow(
 				"ULTRATHINK_REVIEW_MAX_ROUNDS must be a positive integer",
 			);
@@ -1211,7 +1294,7 @@ describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
 	});
 
 	test("an injected maxRounds must be a positive safe integer (F-13)", async () => {
-		for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+		for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 999999]) {
 			await expect(
 				runMuseFixLoop({
 					cwd: "/repo",

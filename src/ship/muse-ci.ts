@@ -97,6 +97,7 @@ import { postMuseCheck, postMuseSkippedCheck } from "./muse-check.ts";
 import {
 	fixMuseFindings,
 	isReviewArtifactPath,
+	resolveFixLoopMaxRounds,
 	resolveFixLoopMaxRoundsInput,
 	runMuseFixLoop,
 	type MuseFixAuthor,
@@ -701,7 +702,7 @@ function syncWaveLabelsWithGh(input: {
 export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome> {
 	// Fail loud on an injected cap the env path would reject, even when
 	// this run never reaches the fix loop (a passing first review).
-	resolveFixLoopMaxRoundsInput(input.maxRounds);
+	const resolvedMaxRounds = resolveFixLoopMaxRoundsInput(input.maxRounds);
 	// F-69 (round 3): capture the driver thread baseline at entry, BEFORE any review/TREX round can create a dormant same-pid native thread via captured FFI -- a baseline first taken at a later pre-fix check would adopt that thread as trusted.
 	const driverThreadBaselineEarly = trexNativeTaskCount();
 	const baseRun = input.run ?? defaultRun;
@@ -2490,7 +2491,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 	};
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
-		...(input.maxRounds !== undefined ? { maxRounds: input.maxRounds } : {}),
+		maxRounds: resolvedMaxRounds,
 		// startRound is this run's initial review (1-based, ledger lastRound + 1);
 		// priorRounds excludes it, since the loop counts `initial` itself.
 		priorRounds: startRound - 1,
@@ -3642,6 +3643,7 @@ export async function main(
 		console.error("muse-ci: ignoring malformed MUSE_REVIEW_CONFIG_DRIFT");
 	const reviewerSha = readReviewerSha();
 	const outcome = await runMuseCiReview({
+		maxRounds: resolveFixLoopMaxRounds(),
 		cwd: process.cwd(),
 		repo,
 		prNumber,

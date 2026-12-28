@@ -75,7 +75,11 @@ import {
 } from "./muse-review.ts";
 import { reviewWithHierarchy, usesHierarchyReviewer } from "./review-hierarchy.ts";
 import { postMuseCheck } from "./muse-check.ts";
-import { resolveFixLoopMaxRounds, runMuseFixLoop } from "./muse-fix-loop.ts";
+import {
+	FixLoopStateWriteError,
+	resolveFixLoopMaxRounds,
+	runMuseFixLoop,
+} from "./muse-fix-loop.ts";
 import type { MuseFixLoopOutcome } from "./muse-fix-loop.ts";
 import {
 	reviewWithCodeRabbit,
@@ -1077,7 +1081,7 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 					if (
 						!writeReviewRound(statePath, { result: round }, { pending: undefined }, deps.now())
 					)
-						throw new Error(STATE_WRITE_ERROR);
+						throw new FixLoopStateWriteError();
 					persistedRounds.add(round);
 					return round;
 				},
@@ -1094,7 +1098,8 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 		// F-15: a re-review round that could not be persisted surfaces as
 		// the loop's terminal reason; convert it to the same controlled
 		// state-write failure as the direct writes above, never a crash.
-		if (loop?.reason === STATE_WRITE_ERROR) return { ...stateWriteFailed(), ready: false };
+		if (loop?.stateWriteFailed || loop?.reason?.includes(STATE_WRITE_ERROR))
+			return { ...stateWriteFailed(), ready: false };
 		result = loop?.rounds.at(-1) ?? result;
 	}
 	const now = deps.now();
