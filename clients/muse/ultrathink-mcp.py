@@ -35,7 +35,7 @@ ENV_FILE = "/etc/ultrathink/ultrathink.env"
 # Since the 2026-12-07 redeploy the server requires mutual TLS. The client
 # identity it authorizes for /mcp is "edge" (ops/app identities answer
 # forbidden_identity). Cert, key and CA all stay on the VPS and are read by
-# the remote curl there — same trust pattern as the connector key below.
+# the remote curl there - same trust pattern as the connector key below.
 TLS_FLAGS = (
     "--cacert /etc/ultrathink/tls/ca.pem"
     " --cert /etc/ultrathink/tls/edge/cert.pem"

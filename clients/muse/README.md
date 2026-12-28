@@ -18,7 +18,7 @@ whose server contract it implements
 ## Deployment
 
 The deployed copy is `~/workspace/custom-connectors/custom.ultrathink/bin/`
-on the Muse VM — that is the copy Muse sessions execute. Keep the two
+on the Muse VM - that is the copy Muse sessions execute. Keep the two
 copies byte-identical: land changes here by PR, then copy the merged
 files into the connector folder and re-run the tests there.
 
@@ -26,7 +26,7 @@ files into the connector folder and re-run the tests there.
 
 The hosted planner has no model of its own: it journals completion
 requests and waits (`needs-model`) for the host's model to answer them.
-Omp never sees that state — its host adapter binds the completer to the
+Omp never sees that state - its host adapter binds the completer to the
 live session model in-process. A non-CLI host like Muse has no session
 object to inherit from, which parked Muse sessions at `needs-model`.
 
@@ -48,9 +48,9 @@ The binding supplied here is the host's own declaration, in two parts:
   Payloads transit only through files; stdout carries only the final
   compact summary. A stage unanswered past `--host-timeout` (default
   1800s) ends the run as `host-timeout` (exit 4) and the session resumes
-  with `drive --host --session <id>` — answered keys replay from the
+  with `drive --host --session <id>` - answered keys replay from the
   server journal.
 
-The answering work is still the hosting session's own model's — that is
+The answering work is still the hosting session's own model's - that is
 the point of the binding. What the fix removes is the stall and the
 per-stage manual relay, not the model's work.

@@ -3,7 +3,7 @@
 
 Why this exists (WS4 diagnosis, 2026-12-08): the raw loop through
 ultrathink-mcp.py costs 2 SSH round trips per pending key (show + answer)
-plus a plan call per stage — 15-25 interleaved calls for one uplift, with
+plus a plan call per stage - 15-25 interleaved calls for one uplift, with
 the sessionId carried by hand. Sessions skipped it. This driver collapses
 the loop:
 
@@ -18,12 +18,12 @@ the loop:
                                                    # the finished result+graph
 
 State (sessionId, prompt, bundle/answers paths) is kept under
-../state/<sessionId>.json so no id is ever carried — or invented — by hand.
+../state/<sessionId>.json so no id is ever carried - or invented - by hand.
 Answers remain the calling model's work; this script only removes the
 plumbing. It reuses ultrathink-mcp.py's rpc(), so the connector key and the
 mTLS material stay on the VPS exactly as before (PD-4).
 
-File-first modes (2026-12-17, loop-pause fix — see
+File-first modes (2026-12-17, loop-pause fix - see
 ~/workspace/programmes/ultrathink-loop-pause-fix.md): stage payloads are
 dense instruction-like text (XML specs, ToT branch prompts) and repeatedly
 tripped the runtime's prompt-injection / execution-risk checks when they
@@ -34,7 +34,7 @@ live in state files. So:
   * every bundle also lands as per-key files under
     state/<sessionId>.keys/<key>.json, and the printed bundle index
     carries per-key stage/node metadata (from ultrathink_pending) with
-    char counts — a runner can read ONE stage key at a time instead of
+    char counts - a runner can read ONE stage key at a time instead of
     the whole bundle;
   * start/answer accept --quiet: the finished plan is written to its
     file and stdout carries only a compact summary (status, sessionId,
@@ -51,7 +51,7 @@ live in state files. So:
     programme prompt still deserves a model as its answerer).
 
 Host-model identity (W3, ULTRATHINK-150): a non-CLI host has no session
-object for the driver to inherit a model from — the absence that parked
+object for the driver to inherit a model from - the absence that parked
 sessions at needs-model. The hosting agent therefore DECLARES its model
 identity once, via --host-model or the ULTRATHINK_HOST_MODEL env. The
 label is recorded in the session state file and the run log as
@@ -59,14 +59,14 @@ provenance ("answered by host model X") and is NEVER sent to the
 server: the wire schemas refuse unknown fields, and the server never
 consumes a model identity (its host resolution is modelKnown: false by
 design). The answering work itself remains the hosting session's own
-model's — the declaration is what binds it, on the record.
+model's - the declaration is what binds it, on the record.
 
 Host-drive mode (W3, ULTRATHINK-151): `drive --host` carries ALL
 stages in one invocation with the hosting seat as the answerer, over
 files only:
 
   1. the driver writes the stage's bundle + per-key files (as above)
-     and publishes state/<sessionId>.host-request.json — metadata
+     and publishes state/<sessionId>.host-request.json - metadata
      only: seq, stage names, per-key file paths, answers-file path;
   2. the seat reads the per-key files, writes its answers into the
      answers file (or embeds an "answers" object in the signal), then
@@ -77,18 +77,18 @@ files only:
      compact summary. A stage that waits longer than --host-timeout
      seconds (default 1800) ends the run with status "host-timeout"
      (exit 4); the session resumes with `drive --host --session <id>`
-     — answered keys replay from the server journal.
+     - answered keys replay from the server journal.
 
 The seat starts the driver once (backgrounded) and then only reads and
 writes files in the state dir: no per-stage driver commands, no stage
-payload on stdout, no model question anywhere — the declared identity
+payload on stdout, no model question anywhere - the declared identity
 is the binding Omp gets from its session object, supplied here by the
 host itself.
 
 OpenWiki entry consultation (resource-uplift W2, 2026-12-25): every
 fresh session first consults the target codebase's OpenWiki (the query
 tool in the ultrathink repo, run on Texas over the SSH switch) and
-files the cited context — or the recorded miss / fallback — as
+files the cited context - or the recorded miss / fallback - as
 state/<sessionId>.wiki-consultation.md; when the plan lands, the
 consultation is prepended into state/<sessionId>.plan-record.md so the
 run's filed record carries its citations. The target repo comes from
@@ -176,7 +176,7 @@ def load_state(session_id):
 def resolve_host_model(args):
     """The hosting agent's declared model identity: the --host-model
     flag, else the ULTRATHINK_HOST_MODEL env, else None. A provenance
-    label for driver state and the run log ONLY — it is never passed
+    label for driver state and the run log ONLY - it is never passed
     to call(): the wire schemas refuse unknown fields and the server
     never consumes a model identity (DIAGNOSIS.md (a)/(c))."""
     return (getattr(args, "host_model", None)
@@ -498,7 +498,7 @@ def wiki_consultation(state, prompt, wiki_repo=None):
         record = {"at": stamp, "status": "unavailable", "repo": wiki_repo,
                   "note": f"hook failure: {type(exc).__name__}: {exc}"[:300]}
     try:
-        lines = [f"# OpenWiki entry consultation — session {sid}", "",
+        lines = [f"# OpenWiki entry consultation - session {sid}", "",
                  f"Status: {record['status']}",
                  f"Repo: {record.get('repo')}",
                  f"At: {record['at']}"]
@@ -588,7 +588,7 @@ def wait_for_host_answers(state, seq, timeout_s, record):
     {"seq": seq}. Returns the answers dict, or None on timeout. A
     signal with another seq is stale and ignored; a signal whose
     answers are empty or unreadable is logged once per write and left
-    for the seat to correct — the wait continues. While waiting, the
+    for the seat to correct - the wait continues. While waiting, the
     request file's heartbeat is refreshed so the seat can tell the
     driver is alive.
     """
@@ -635,7 +635,7 @@ def wait_for_host_answers(state, seq, timeout_s, record):
 def host_drive(state, args):
     """Host-drive mode: ONE invocation carries every stage, with the
     hosting seat as the answerer over files only (module docstring).
-    Returns (summary, exit_code); the summary is compact metadata —
+    Returns (summary, exit_code); the summary is compact metadata -
     payloads stay in the bundle/plan files throughout."""
     runlog(state, {"event": "host-drive-start",
                    "resumed": bool(getattr(args, "session", None)),
@@ -705,7 +705,7 @@ def host_drive(state, args):
 
 def cmd_drive(args):
     if getattr(args, "host", False) and getattr(args, "answerer", None):
-        raise SystemExit("drive: --host and --answerer are alternatives — "
+        raise SystemExit("drive: --host and --answerer are alternatives - "
                          "in host mode the hosting seat answers; an "
                          "external answerer is the other mode")
     host_model = resolve_host_model(args)

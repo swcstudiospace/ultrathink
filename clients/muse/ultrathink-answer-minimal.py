@@ -4,8 +4,8 @@
 Answers every pending key in a bundle file with short, format-valid,
 template answers derived from the stage payloads themselves (original
 request, node question, branch lens). It exists so the loop plumbing can
-be driven end to end in ONE process — smoke tests, connector proofs and
-trivial prompts — without any stage payload crossing an agent tool
+be driven end to end in ONE process - smoke tests, connector proofs and
+trivial prompts - without any stage payload crossing an agent tool
 channel. It is NOT a substitute for a model answering a real programme
 prompt: its specs and branch answers are deliberately thin. The drive
 mode's --answerer slot is where a sanctioned model answerer plugs in
@@ -175,18 +175,18 @@ def answer_tot(user):
     if kind == "synthesize":
         # Server validation (observed live, format quoted from the stage
         # system text): the conclusion MUST contain a WORKFLOW section
-        # written as plain lines — a bare "WORKFLOW" header line, one
-        # unit per line as "Wave N: <unit> — files: <paths> — done
+        # written as plain lines - a bare "WORKFLOW" header line, one
+        # unit per line as "Wave N: <unit> - files: <paths> - done
         # when: <check>" ("(parallel)" only on multi-unit waves), and
         # exactly one final "Verify:" line.
         conclusion += (
             "\nWORKFLOW\n"
-            "Wave 1: Produce the deliverable exactly as scoped — files: "
-            "the deliverable named in the specification — done when: the "
+            "Wave 1: Produce the deliverable exactly as scoped - files: "
+            "the deliverable named in the specification - done when: the "
             "deliverable exists with the scoped content\n"
             "Wave 2: Check the deliverable against the acceptance "
-            "criteria and correct any mismatch — files: the deliverable "
-            "named in the specification — done when: a re-read confirms "
+            "criteria and correct any mismatch - files: the deliverable "
+            "named in the specification - done when: a re-read confirms "
             "the stated shape and limits\n"
             "Verify: re-read the finished deliverable and confirm it "
             "matches the specification's acceptance criteria"

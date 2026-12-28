@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline tests for ultrathink-loop.py's file-first modes.
 
-Stubs the driver's `call()` with a fake planning server — no SSH, no
+Stubs the driver's `call()` with a fake planning server - no SSH, no
 VPS. Run: python3 bin/test_ultrathink_loop.py (exit 0 = all pass).
 """
 
