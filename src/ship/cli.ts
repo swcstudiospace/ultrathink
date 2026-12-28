@@ -1032,7 +1032,11 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 		if (tree.exitCode !== 0 || tree.stdout.trim() !== "") fixerSkipped = true;
 		else
 			loop = await runMuseFixLoop({
-				priorRounds: 1,
+				// Cumulative per PR, seeded from this ship session's recorded
+				// rounds (the local lane's ledger): re-invoking `review`
+				// resumes the count instead of resetting it to this run's
+				// initial round, mirroring the CI lane's ledger startRound.
+				priorRounds: ship.rounds.length,
 				run: deps.run,
 				cwd,
 				initial: result,

@@ -584,23 +584,15 @@ describe("runMuseCiReview", () => {
 		const fail = (headSha: string) => result({ score: 2, comments: [FIXABLE], headSha });
 		const h = harness({ reviews: [fail], statuses: [status(), status({ headSha: SHA_B })] });
 		// Waves off: with no surface to hand to, the loop only stops when it converges.
-		// The fix loop resolves its cap from the process env (the driver's
-		// env option is its gh/abstraction env, not process.env): raise the
-		// cap for this test so the 12 rounds run under the new law.
-		const savedCap = process.env.ULTRATHINK_REVIEW_MAX_ROUNDS;
-		process.env.ULTRATHINK_REVIEW_MAX_ROUNDS = "25";
-		let out: Awaited<ReturnType<typeof runMuseCiReview>>;
-		try {
-			out = await runMuseCiReview({
-				...base,
-				run,
-				...h,
-				env: { ULTRATHINK_WAVE_SURFACES: "off" },
-			});
-		} finally {
-			if (savedCap === undefined) delete process.env.ULTRATHINK_REVIEW_MAX_ROUNDS;
-			else process.env.ULTRATHINK_REVIEW_MAX_ROUNDS = savedCap;
-		}
+		// The cap is injected explicitly (never via process.env, which a
+		// parallel suite sharing the worker could observe mid-window).
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			...h,
+			maxRounds: 25,
+			env: { ULTRATHINK_WAVE_SURFACES: "off" },
+		});
 		expect(out.status).toBe("blocked");
 		// Raised cap (25): 12 productive fix rounds ran; the loop stopped when the
 		// fixer had nothing left to commit (initial review + 12 re-reviews).

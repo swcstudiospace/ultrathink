@@ -1151,11 +1151,45 @@ describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
 		expect(outcome.reason).toContain("across all runs of this PR");
 	});
 
+	test("a cap lowered below prior rounds names the cap, not an over-cap count", async () => {
+		let fixes = 0;
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["finding"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			maxRounds: 10,
+			priorRounds: 20,
+			review: async (headSha) => completed(4, ["finding"], headSha),
+			fix: async () => {
+				fixes++;
+				return { ok: true, headSha: "h1", committed: true };
+			},
+			passes,
+		});
+		expect(outcome.capped).toBe(true);
+		expect(fixes).toBe(0);
+		expect(outcome.reason).toContain("round cap reached: 10/10");
+		expect(outcome.reason).not.toContain("21/10");
+	});
+
 	test("resolveFixLoopMaxRounds mirrors the manual lane: env wins, default 10", () => {
 		expect(resolveFixLoopMaxRounds({})).toBe(10);
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "4" })).toBe(4);
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "0" })).toBe(10);
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "-2" })).toBe(10);
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "abc" })).toBe(10);
+		// Malformed values the manual lane rejects must not parse partially
+		// (parseInt read "4abc" as 4 and "2.9" as 2, diverging from it).
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "4abc" })).toBe(10);
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "2.9" })).toBe(10);
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "10.5" })).toBe(10);
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: " 2x" })).toBe(10);
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "9999999999999999999" })).toBe(
+			10,
+		);
+		// Well-formed spellings the manual lane accepts keep working.
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: " 4 " })).toBe(4);
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "010" })).toBe(10);
 	});
 });

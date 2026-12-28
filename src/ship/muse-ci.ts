@@ -172,6 +172,12 @@ export interface MuseCiInput {
 	/** PR head branch; fix commits are pushed here. Required for the fix loop. */
 	headRef?: string;
 	config?: ShipConfig;
+	/**
+	 * Hard round cap for the fix loop (default: resolveFixLoopMaxRounds(),
+	 * i.e. ULTRATHINK_REVIEW_MAX_ROUNDS or 10). Injected explicitly so
+	 * callers/tests never mutate process.env to raise it.
+	 */
+	maxRounds?: number;
 	timeoutMs?: number;
 	now?: () => number;
 	/**
@@ -2480,6 +2486,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 	};
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
+		...(input.maxRounds !== undefined ? { maxRounds: input.maxRounds } : {}),
 		priorRounds: startRound,
 		run,
 		cwd: input.cwd,

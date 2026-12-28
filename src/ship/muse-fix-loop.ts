@@ -491,8 +491,16 @@ export const FIX_LOOP_MAX_ROUNDS_DEFAULT = 10;
 export function resolveFixLoopMaxRounds(
 	env: Record<string, string | undefined> = process.env,
 ): number {
-	const raw = Number.parseInt(env[FIX_LOOP_MAX_ROUNDS_ENV] ?? "", 10);
-	return Number.isFinite(raw) && raw > 0 ? raw : FIX_LOOP_MAX_ROUNDS_DEFAULT;
+	// Mirror the manual lane's parseBudgetEnv/parseBudget exactly (trim,
+	// decimal digits only, Number, safe integer) so a value means the same
+	// cap in both lanes: parseInt would silently read "4abc" as 4 and
+	// "2.9" as 2 where the manual lane rejects both. The one deliberate
+	// difference is the failure mode: the manual lane throws naming the
+	// variable, this resolver keeps its fallback to the default.
+	const rawText = env[FIX_LOOP_MAX_ROUNDS_ENV]?.trim() ?? "";
+	if (!/^\d+$/.test(rawText)) return FIX_LOOP_MAX_ROUNDS_DEFAULT;
+	const raw = Number(rawText);
+	return Number.isSafeInteger(raw) && raw > 0 ? raw : FIX_LOOP_MAX_ROUNDS_DEFAULT;
 }
 
 export interface MuseFixLoopInput {
@@ -675,6 +683,10 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 			return { rounds, attempts, headSha: head, status: "needs-fixes", reason: stopped };
 		}
 		const roundsUsed = priorRounds + rounds.length;
+		// Checked after the passes() return above, so a passing round at (or
+		// over) the cap still passes; only the fix is refused. The reason
+		// clamps the count to the cap: when priorRounds alone exceeds a
+		// lowered cap, "21/10" would misname a bound already spent.
 		if (roundsUsed >= maxRounds) {
 			// The hard cap (owner directive, 2026-12-28): a terminal
 			// handoff in the manual lane's shape - the rounds used and
@@ -685,7 +697,7 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 				headSha: head,
 				status: "needs-fixes",
 				capped: true,
-				reason: `round cap reached: ${roundsUsed}/${maxRounds} rounds used across all runs of this PR (${FIX_LOOP_MAX_ROUNDS_ENV}); the review hands off instead of iterating further`,
+				reason: `round cap reached: ${Math.min(roundsUsed, maxRounds)}/${maxRounds} rounds used across all runs of this PR (${FIX_LOOP_MAX_ROUNDS_ENV}); the review hands off instead of iterating further`,
 			};
 		}
 		const fixed = await fix(current.comments, head, rounds.length);
