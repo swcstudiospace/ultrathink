@@ -21,6 +21,7 @@ import argparse
 import json
 import re
 from pathlib import Path
+from xml.sax.saxutils import escape as xml_escape
 
 
 def envelope(text):
@@ -63,11 +64,11 @@ def answer_uplift(user):
     orig = original_of(user)
     return (
         "<UPLIFTED_PROMPT>\n"
-        f"  <ORIGINAL>{orig}</ORIGINAL>\n"
+        f"  <ORIGINAL>{xml_escape(orig)}</ORIGINAL>\n"
         "  <SYSTEM_ROLE>You are a careful senior agent making the smallest "
         "change that fully satisfies the request, with evidence for every "
         "claim of completion.</SYSTEM_ROLE>\n"
-        f"  <CONTEXT>The request as given: {short(orig, 300)}</CONTEXT>\n"
+        f"  <CONTEXT>The request as given: {xml_escape(short(orig, 300))}</CONTEXT>\n"
         "  <SCOPE>Deliver exactly what the original request asks for, no "
         "more and no less, in one pass.</SCOPE>\n"
         "  <CONSTRAINTS>Smallest change that meets the goal. Do not invent "
@@ -165,7 +166,7 @@ def answer_tot(user):
     rationale = "\n".join(
         f"    {i}. {s}" for i, s in enumerate(steps, start=1))
     conclusion = (
-        f"On \"{title}\": {short(question, 160)} "
+        f"On \"{xml_escape(title)}\": {xml_escape(short(question, 160))} "
         f"Answered through the {lens} lens: the deliverable is produced "
         "exactly as the specification scopes it, within its stated limits, "
         "and verified against the real artifact before completion is "

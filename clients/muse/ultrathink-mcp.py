@@ -71,20 +71,35 @@ def rpc(method, params):
     )
     if proc.returncode != 0:
         raise SystemExit(f"ssh/curl failed: {proc.stderr.strip()[:300]}")
+    # SSE framing: a "data:" line may carry one optional space; a plain
+    # JSON body (no framing) parses the same way. A result seen anywhere
+    # in the stream wins; an error frame is reported only when no
+    # result arrived (a stray/keepalive error must not abort a call
+    # that already produced its result - review F-13).
     result = None
+    error = None
     for line in proc.stdout.splitlines():
-        text = line[6:] if line.startswith("data: ") else line
+        if line.startswith("data:"):
+            text = line[5:]
+            if text.startswith(" "):
+                text = text[1:]
+        else:
+            text = line
         try:
             msg = json.loads(text)
         except (ValueError, TypeError):
             continue
-        if isinstance(msg, dict) and "error" in msg:
-            raise SystemExit(f"MCP error: {json.dumps(msg['error'])[:500]}")
-        if isinstance(msg, dict) and "result" in msg:
+        if not isinstance(msg, dict):
+            continue
+        if "result" in msg:
             result = msg["result"]
-    if result is None:
-        raise SystemExit(f"no MCP result in response: {proc.stdout[:300]}")
-    return result
+        elif "error" in msg and error is None:
+            error = msg["error"]
+    if result is not None:
+        return result
+    if error is not None:
+        raise SystemExit(f"MCP error: {json.dumps(error)[:500]}")
+    raise SystemExit(f"no MCP result in response: {proc.stdout[:300]}")
 
 
 def main():

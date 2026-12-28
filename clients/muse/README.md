@@ -37,7 +37,9 @@ The binding supplied here is the host's own declaration, in two parts:
   file and run log as a provenance label only. It is never sent to the
   server: the wire schemas refuse unknown fields, and the server never
   consumes a model identity (`hostResolution` is `modelKnown: false`
-  by design). Wire traffic stays byte-identical in shape.
+  by design). Wire traffic stays byte-identical in shape. The label is
+  self-asserted by the seat: a claim recorded for provenance, not an
+  attestation the driver or the server verifies.
 - **Host-drive mode.** `ultrathink-loop.py drive --host` carries every
   planning stage in one invocation. Per stage the driver writes the
   bundle and per-key files and publishes
@@ -45,11 +47,18 @@ The binding supplied here is the host's own declaration, in two parts:
   seat reads the per-key files, writes its answers into the answers
   file, and signals with `state/<sessionId>.host-answers.json`
   (`{"seq": <seq>}`); the driver submits and re-plans until `planned`.
-  Payloads transit only through files; stdout carries only the final
-  compact summary. A stage unanswered past `--host-timeout` (default
-  1800s) ends the run as `host-timeout` (exit 4) and the session resumes
-  with `drive --host --session <id>` - answered keys replay from the
-  server journal.
+  Answers are accepted only when their keys exactly cover the stage's
+  pending keys; a partial or foreign set is logged and the wait
+  continues. Payloads transit only through files; stdout carries only
+  the final compact summary. A stage unanswered past `--host-timeout`
+  (default 1800s) ends the run as `host-timeout` (exit 4) and the
+  session resumes with `drive --host --session <id>` - answered keys
+  replay from the server journal, and the answers file persists for
+  the keys still pending. The channel's trust model is the state dir
+  itself: it is the hosting user's own session scratch (driver-written
+  files are 0600), and any process running as that user already holds
+  the seat's authority, so the seq is a freshness guard against stale
+  signals, not a credential.
 
 The answering work is still the hosting session's own model's - that is
 the point of the binding. What the fix removes is the stall and the

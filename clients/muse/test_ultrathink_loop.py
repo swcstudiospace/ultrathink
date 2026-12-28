@@ -83,6 +83,13 @@ class LoopTestCase(unittest.TestCase):
             fn(*a, **kw)
         return buf.getvalue()
 
+    def runlog_events(self, state):
+        path = loop.runlog_path(state)
+        if not path.exists():
+            return []
+        return [json.loads(line)
+                for line in path.read_text().splitlines() if line.strip()]
+
 
 class TestDrive(LoopTestCase):
     def _answerer(self):
@@ -451,6 +458,178 @@ class TestHostDrive(HostEnvCase):
         with self.assertRaises(SystemExit):
             loop.cmd_drive(args)
         self.assertEqual(self.recorder.calls, [])
+
+
+class TraversalSessionServer(FakeServer):
+    """Plan returns a sessionId carrying a path traversal."""
+
+    def __call__(self, name, args):
+        if name == "ultrathink_plan" and "sessionId" not in args:
+            return result_of(sc={"sessionId": "../evil-session"})
+        return super().__call__(name, args)
+
+
+class TraversalKeyServer(FakeServer):
+    """Pending returns a key carrying a path traversal."""
+
+    def __call__(self, name, args):
+        if name == "ultrathink_pending":
+            return result_of(sc={"pending": [{
+                "key": "../evil-key", "stage": "uplift", "nodeId": "n1",
+                "nodeKind": "understand", "nodeTitle": "Evil"}]})
+        if name == "ultrathink_show":
+            env = {"key": "../evil-key", "stage": "uplift",
+                   args["part"]: MARKER}
+            return result_of(text=json.dumps(env))
+        return super().__call__(name, args)
+
+
+class TestPathTraversal(HostEnvCase):
+    """Review F-4/F-7/F-15: server-controlled ids/keys never escape
+    the state dir; the driver refuses them loudly."""
+
+    def test_traversal_session_id_refused(self):
+        loop.call = TraversalSessionServer()
+        with self.assertRaises(SystemExit):
+            loop.start_session("a prompt")
+        # Pre-fix, "../evil-session" resolved to STATE_DIR's parent.
+        escaped = (self.state_dir / ".." / "evil-session.json").resolve()
+        self.assertFalse(escaped.exists())
+
+    def test_traversal_pending_key_refused(self):
+        loop.call = TraversalKeyServer()
+        with self.assertRaises(SystemExit):
+            state = loop.start_session("a prompt")
+            loop.advance(state)
+        # Pre-fix, "../evil-key" resolved to STATE_DIR itself.
+        escaped = self.state_dir / "evil-key.json"
+        self.assertFalse(escaped.exists())
+
+
+class TestHostDriveReviewFixes(HostEnvCase):
+    """Regression tests for the PR #697 review findings on host mode."""
+
+    def setUp(self):
+        super().setUp()
+        self.server = TwoStageServer()
+        self.recorder = Recorder(self.server)
+        loop.call = self.recorder
+        loop.HOST_POLL_S = 0.05
+
+    def test_wrong_keys_rejected_then_exact_coverage_accepted(self):
+        # F-2: a signal whose answers do not exactly cover the pending
+        # keys is rejected (logged) and the wait continues; the seat
+        # corrects and re-signals, and the run completes.
+        state = loop.start_session("Plan the thing",
+                                   host_model="test-host-model")
+        request_path = loop.host_request_path(state)
+        signal_path = loop.host_signal_path(state)
+
+        def seat():
+            deadline = time.monotonic() + 10
+            sent_bad = False
+            while time.monotonic() < deadline:
+                if request_path.exists():
+                    record = json.loads(request_path.read_text())
+                    if record.get("status") == "planned":
+                        return
+                    if record.get("status") == "awaiting-host-answers":
+                        seq = record["seq"]
+                        if seq == 1 and not sent_bad:
+                            sent_bad = True
+                            tmp = signal_path.with_name(
+                                signal_path.name + ".tmp")
+                            tmp.write_text(json.dumps(
+                                {"seq": 1, "answers": {"bogus": "x"}}))
+                            os.replace(tmp, signal_path)
+                            time.sleep(0.4)  # let the driver reject it
+                        answers_path = Path(record["answersFile"])
+                        answers = json.loads(answers_path.read_text())
+                        for key in answers:
+                            answers[key] = f"answer for {key} {MARKER}"
+                        answers_path.write_text(json.dumps(answers))
+                        tmp = signal_path.with_name(
+                            signal_path.name + ".tmp")
+                        tmp.write_text(json.dumps({"seq": seq}))
+                        os.replace(tmp, signal_path)
+                time.sleep(0.02)
+
+        t = threading.Thread(target=seat, daemon=True)
+        t.start()
+        args = argparse.Namespace(session="test-session-2", host=True,
+                                  host_timeout=10, max_stages=10)
+        summary, code = loop.host_drive(state, args)
+        t.join(timeout=12)
+        self.assertEqual(code, 0)
+        self.assertEqual(summary["questionsAnswered"], 2)
+        events = self.runlog_events(state)
+        invalid = [e for e in events
+                   if e.get("event") == "host-answers-invalid"]
+        self.assertEqual(len(invalid), 1)
+        self.assertIn("key mismatch", invalid[0]["problem"])
+        # F-1: accepted signals are consumed by the waiter; none lingers.
+        self.assertFalse(signal_path.exists())
+        assert_wire_clean(self, self.recorder.calls)
+
+    def test_max_stages_marks_request_terminal(self):
+        # F-3: exhausting max_stages leaves a terminal request record,
+        # not a stale awaiting-host-answers.
+        state = loop.start_session("Plan the thing",
+                                   host_model="test-host-model")
+        request_path = loop.host_request_path(state)
+        signal_path = loop.host_signal_path(state)
+
+        def seat():
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                if request_path.exists():
+                    record = json.loads(request_path.read_text())
+                    if record.get("status") != "awaiting-host-answers":
+                        return
+                    answers_path = Path(record["answersFile"])
+                    answers = json.loads(answers_path.read_text())
+                    for key in answers:
+                        answers[key] = f"answer for {key}"
+                    answers_path.write_text(json.dumps(answers))
+                    tmp = signal_path.with_name(signal_path.name + ".tmp")
+                    tmp.write_text(json.dumps({"seq": record["seq"]}))
+                    os.replace(tmp, signal_path)
+                    return
+                time.sleep(0.02)
+
+        t = threading.Thread(target=seat, daemon=True)
+        t.start()
+        args = argparse.Namespace(session="test-session-2", host=True,
+                                  host_timeout=10, max_stages=1)
+        summary, code = loop.host_drive(state, args)
+        t.join(timeout=12)
+        self.assertEqual(code, 2)
+        self.assertEqual(summary["status"], "max-stages")
+        record = json.loads(request_path.read_text())
+        self.assertEqual(record["status"], "max-stages")
+
+
+class TestAnswererBadJson(HostEnvCase):
+    """Review F-11: an answerer that writes invalid JSON gets the
+    handled answerer-failed summary (exit 3), not a traceback."""
+
+    def test_invalid_answers_json_is_answerer_failed(self):
+        script = Path(self.tmp.name) / "bad_answerer.py"
+        script.write_text(
+            "import sys\n"
+            "answers = sys.argv[sys.argv.index('--answers') + 1]\n"
+            "open(answers, 'w').write('not json{')\n")
+        args = argparse.Namespace(
+            session=None, prompt="Plan the thing", prompt_file=None,
+            wiki_repo=None, quiet=True, host=False, host_model=None,
+            answerer=f"{sys.executable} {script}",
+            answer_timeout=30, max_stages=5)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            with self.assertRaises(SystemExit) as ctx:
+                loop.cmd_drive(args)
+        self.assertEqual(ctx.exception.code, 3)
+        self.assertIn('"answerer-failed"', buf.getvalue())
 
 
 if __name__ == "__main__":
