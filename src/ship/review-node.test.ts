@@ -31,6 +31,7 @@ import {
 	serialiseReviewNodeLog,
 	type ReviewNode,
 	type ReviewNodeLog,
+	type ReviewNodeTransition,
 } from "./review-node.ts";
 
 const T0 = "2026-12-28T00:00:00.000Z";
@@ -322,6 +323,65 @@ describe("review node supersession (F-5)", () => {
 	});
 });
 
+describe("review node decode binding (F-16/F-18)", () => {
+	const asCheckText = (value: unknown) =>
+		`${REVIEW_NODE_CHECK_PREFIX}${Buffer.from(JSON.stringify(value)).toString("base64")}`;
+	const nodeFor = (headSha: string, transitions: ReviewNodeTransition[], tier = 0): ReviewNode => ({
+		key: `o/r#7@${headSha}`,
+		repo: "o/r",
+		pr: 7,
+		headSha,
+		tier,
+		transitions,
+	});
+	const opened: ReviewNodeTransition[] = [
+		{ at: T0, actor: "driver", event: "proposed", to: "proposed", evidence: "seen" },
+		{ at: T1, actor: "driver", event: "ACTIVATE", from: "proposed", to: "active" },
+	];
+
+	test("the tier must equal the recorded escalation count", () => {
+		const log = { repo: "o/r", pr: 7, nodes: [nodeFor("aaaa1111", opened)] };
+		expect(parseReviewNodeCheckText(asCheckText(log))).toEqual(log);
+		// Tier asserted without the escalation history that raises it.
+		const inflated = { repo: "o/r", pr: 7, nodes: [nodeFor("aaaa1111", opened, 2)] };
+		expect(parseReviewNodeCheckText(asCheckText(inflated))).toBeUndefined();
+		// One recorded escalation carries tier 1.
+		const escalated = {
+			repo: "o/r",
+			pr: 7,
+			nodes: [
+				nodeFor(
+					"aaaa1111",
+					[...opened, { at: T2, actor: "driver", event: "escalate", evidence: "tier 0 -> 1: x" }],
+					1,
+				),
+			],
+		};
+		expect(parseReviewNodeCheckText(asCheckText(escalated))).toEqual(escalated);
+	});
+
+	test("only the latest node may be mid-flight", () => {
+		const latest = nodeFor("bbbb2222", opened);
+		// An earlier node still active, never superseded: not a history
+		// the driver produces once a newer head has opened.
+		const smuggled = { repo: "o/r", pr: 7, nodes: [nodeFor("aaaa1111", opened), latest] };
+		expect(parseReviewNodeCheckText(asCheckText(smuggled))).toBeUndefined();
+		// The same earlier node carrying its supersession parses.
+		const superseded = {
+			repo: "o/r",
+			pr: 7,
+			nodes: [
+				nodeFor("aaaa1111", [
+					...opened,
+					{ at: T2, actor: "driver", event: "superseded", evidence: "head bbbb2222 opened" },
+				]),
+				latest,
+			],
+		};
+		expect(parseReviewNodeCheckText(asCheckText(superseded))).toEqual(superseded);
+	});
+});
+
 describe("review node rendering (F-14)", () => {
 	test("record text is one line and markdown-inert", () => {
 		const { log, node } = freshLog();
@@ -340,5 +400,20 @@ describe("review node rendering (F-14)", () => {
 		// The forged second line never materialised as its own history line:
 		// the evidence lives inside exactly one transition line.
 		expect(lines.filter((line) => line.includes("fake LAND"))).toHaveLength(1);
+	});
+
+	test("timestamps, event names and head SHAs render inertly too (F-15/F-17)", () => {
+		const { log, node } = freshLog();
+		appendNodeEvent(node, {
+			event: "*boom*_now",
+			actor: "driver",
+			at: "2026-12-28 `x`",
+			evidence: "plain",
+		});
+		const lines = renderReviewNodeLog(log);
+		const joined = lines.join("\n");
+		expect(joined).not.toContain("*boom*");
+		expect(joined).not.toContain("`x`");
+		expect(joined).toContain("\\*boom\\*\\_now");
 	});
 });

@@ -445,7 +445,13 @@ function isPositiveInteger(value: unknown): value is number {
  *     flows onward to the store or the renderer;
  *   - every node's phase history folds through the kernel machine exactly
  *     as recorded (foldsAsRecorded) - a tampered or illegal history is
- *     rejected whole, never folded into a phase it did not earn.
+ *     rejected whole, never folded into a phase it did not earn;
+ *   - a node's tier is exactly its recorded escalation count, so the
+ *     tier cannot be asserted apart from the history that raised it;
+ *   - only the latest node may be mid-flight: every earlier node is
+ *     landed or carries the supersession the driver records when a new
+ *     head opens, so a log cannot smuggle a live node for another head
+ *     in under the latest node's binding.
  */
 function decodeLog(b64: string): ReviewNodeLog | undefined {
 	try {
@@ -456,6 +462,7 @@ function decodeLog(b64: string): ReviewNodeLog | undefined {
 		if (!isPositiveInteger(log.pr)) return undefined;
 		if (!Array.isArray(log.nodes) || log.nodes.length > MAX_LOG_NODES) return undefined;
 		const seenKeys = new Set<string>();
+		let index = 0;
 		for (const node of log.nodes as Partial<ReviewNode>[]) {
 			if (!isBoundedText(node.key, MAX_NODE_KEY_TEXT)) return undefined;
 			if (node.repo !== log.repo || node.pr !== log.pr) return undefined;
@@ -483,6 +490,25 @@ function decodeLog(b64: string): ReviewNodeLog | undefined {
 					return undefined;
 			}
 			if (!foldsAsRecorded(node as ReviewNode)) return undefined;
+			// The tier is the escalation history's count, never a free
+			// assertion: escalateReviewNode raises it one recorded
+			// "escalate" event at a time.
+			const escalations = (node.transitions as ReviewNodeTransition[]).filter(
+				(t) => t.event === "escalate",
+			).length;
+			if (node.tier !== escalations) return undefined;
+			// Only the latest node may be mid-flight. When a new head
+			// opens, the driver lands or supersedes every earlier node;
+			// an earlier node that is neither is not a history this log
+			// could have produced.
+			if (index < log.nodes.length - 1) {
+				const phase = reviewNodePhase(node as ReviewNode);
+				const superseded = (node.transitions as ReviewNodeTransition[]).some(
+					(t) => t.event === "superseded",
+				);
+				if (phase !== "landed" && !superseded) return undefined;
+			}
+			index += 1;
 		}
 		return log as ReviewNodeLog;
 	} catch {
@@ -503,6 +529,8 @@ function renderRecordText(value: string): string {
 		.replace(/`/g, "'")
 		.replace(/\[/g, "(")
 		.replace(/\]/g, ")")
+		.replace(/\*/g, "\\*")
+		.replace(/_/g, "\\_")
 		.replace(/@/g, "@\u200B")
 		.trim();
 }
@@ -520,7 +548,9 @@ export function renderReviewNodeLog(log: ReviewNodeLog): string[] {
 		if (node !== latest) {
 			const held =
 				phase === "held" ? ` (${renderRecordText(reviewNodeHoldReason(node) ?? "held")})` : "";
-			lines.push(`- review node \`${node.headSha.slice(0, 12)}\` - ${phase}${held}`);
+			lines.push(
+				`- review node \`${renderRecordText(node.headSha.slice(0, 12))}\` - ${phase}${held}`,
+			);
 			continue;
 		}
 		const held =
@@ -530,12 +560,12 @@ export function renderReviewNodeLog(log: ReviewNodeLog): string[] {
 				? ` - gated on: ${renderRecordText(reviewNodeGateQuestion(node) ?? "")}`
 				: "";
 		lines.push(
-			`- review node \`${node.headSha.slice(0, 12)}\` - **${phase}** (tier ${node.tier})${held}${gated}`,
+			`- review node \`${renderRecordText(node.headSha.slice(0, 12))}\` - **${phase}** (tier ${node.tier})${held}${gated}`,
 		);
 		for (const t of node.transitions) {
 			const move = t.to ? ` -> ${t.to}` : "";
 			const evidence = t.evidence ? ` - ${renderRecordText(t.evidence)}` : "";
-			lines.push(`  - ${t.at} ${t.event}${move}${evidence}`);
+			lines.push(`  - ${renderRecordText(t.at)} ${renderRecordText(t.event)}${move}${evidence}`);
 		}
 	}
 	return lines;
