@@ -359,28 +359,40 @@ jobs:
           # git-surface digest normalises away (trex/loop/loop.ts): its
           # TREX layer anchors itself with [ultrathink
           # "trex-quarantine-<hash>"] and [ultrathink
-          # "trex-quarantine-genesis-<hash>"] sections
-          # (trexEnsurePersistentLayerFor; F-67/F-72), it unsets the
-          # checkout's http extraheader before pushing as the Bot
-          # (F-57), and its section cleanup can leave a blank line
-          # behind. Strip those - whole quarantine sections, extraheader
-          # lines, blank lines - from both copies before comparing.
-          # Every other added, changed or removed config line still
-          # refuses the call; keys stashed under a quarantine header stay
-          # namespaced ultrathink.trex-quarantine-*, which names no
-          # executable git setting.
+          # "trex-quarantine-genesis-<hash>"] sections whose only keys
+          # are at/mac/genesis (trexEnsurePersistentLayerFor; F-67/F-72),
+          # it unsets the checkout's http extraheader before pushing as
+          # the Bot (F-57), and its section cleanup can leave a blank
+          # line behind. The comparison therefore strips, from both
+          # copies, those anchor sections' verified key lines (any other
+          # line - a section header included, however indented - ends the
+          # exemption and is compared), extraheader lines and blank
+          # lines; and it separately refuses when the current extraheader
+          # lines are anything but the snapshot's own or none at all, so
+          # only the driver's removal is tolerated, never an addition or
+          # a value change. Every other added, changed or removed config
+          # line still refuses the call.
           cat > "$guard/git" <<SHIM
           #!/usr/bin/env bash
           strip_driver_surface() {
             awk '
               /^\[ultrathink "trex-quarantine-[^"]*"\][[:space:]]*$/ { inanchor = 1; next }
-              inanchor && /^\t/ { next }
+              inanchor && /^\t(at|mac|genesis) = / { next }
               { inanchor = 0 }
               /^[[:space:]]*(http\.)?extraheader[[:space:]]*=/ { next }
               /^[[:space:]]*$/ { next }
               { print }
             ' "\$1"
           }
+          extraheaders() {
+            grep -E '^[[:space:]]*(http\.)?extraheader[[:space:]]*=' "\$1" || true
+          }
+          snap_extra="\$(extraheaders "$guard/gitconfig")"
+          cur_extra="\$(extraheaders "$GITHUB_WORKSPACE/.git/config")"
+          if [ -n "\$cur_extra" ] && [ "\$cur_extra" != "\$snap_extra" ]; then
+            echo "git: the config of the pull request tree changed during the review" >&2
+            exit 1
+          fi
           if ! cmp -s <(strip_driver_surface "$guard/gitconfig") <(strip_driver_surface "$GITHUB_WORKSPACE/.git/config"); then
             echo "git: the config of the pull request tree changed during the review" >&2
             exit 1

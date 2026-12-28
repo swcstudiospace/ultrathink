@@ -1069,9 +1069,7 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 						timeoutMs: MUSE_REVIEW_TIMEOUT_MS,
 						now: deps.now,
 					});
-					if (
-						!writeReviewRound(statePath, { result: round }, { pending: undefined }, deps.now())
-					)
+					if (!writeReviewRound(statePath, { result: round }, { pending: undefined }, deps.now()))
 						throw new Error(STATE_WRITE_ERROR);
 					persistedRounds.add(round);
 					return round;
