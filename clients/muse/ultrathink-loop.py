@@ -42,8 +42,8 @@ live in state files. So:
   * `drive` runs the whole loop in ONE process: it fetches each bundle,
     hands it to an answerer program on disk (--answerer CMD, invoked as
     `CMD --bundle <file> --answers <file>`), submits the answers,
-    re-plans, and repeats until `planned`, writing the plan and a run
-    log (state/<sessionId>.runlog.jsonl) to disk. Stdout carries only
+    re-plans, and repeats until no stage pends, writing the plan and
+    a run log (state/<sessionId>.runlog.jsonl) to disk. Stdout carries only
     the final compact summary: session id, stages completed, questions
     answered, final status, plan path. Stage text never leaves the
     files. bin/ultrathink-answer-minimal.py is the reference answerer
@@ -75,8 +75,12 @@ files only:
      writes state/<sessionId>.host-answers.json as {"seq": <seq>};
   3. the driver submits via ultrathink_answer, re-plans, and either
      publishes the next stage's request (seq + 1) or finishes: the
-     request file's status becomes "planned" and stdout carries the
-     compact summary. A stage that waits longer than --host-timeout
+     request file and the stdout summary close with the server's
+     final plan verdict as their status, with protocol completion
+     recorded separately as protocolStatus "complete" (the verdict
+     and the protocol are different facts - W4 found the summary
+     reporting "planned" for sessions the server judged invalid).
+     A stage that waits longer than --host-timeout
      seconds (default 1800) ends the run with status "host-timeout"
      (exit 4); the session resumes with `drive --host --session <id>`
      - answered keys replay from the server journal.
@@ -86,6 +90,17 @@ writes files in the state dir: no per-stage driver commands, no stage
 payload on stdout, no model question anywhere - the declared identity
 is the binding Omp gets from its session object, supplied here by the
 host itself.
+
+Verdict vs protocol (W5): the completion summary's headline status
+is the server's plan verdict; protocol completion is the separate
+protocolStatus fact, and advance() keeps its protocol return domain
+("needs-model" / "planned") - the verdict never enters either. The
+exit code is the one success signal that DOES follow the verdict:
+a protocol-complete run exits 5 when the server's verdict is not
+"planned" (0 when it is; a needs-model stop also exits 0), so a
+script keying only on $? cannot mistake a rejected plan for
+success. The remaining codes report protocol failures: 2
+max-stages, 3 answerer/submit failure, 4 host-timeout.
 
 OpenWiki entry consultation (resource-uplift W2, 2026-12-25): every
 fresh session first consults the target codebase's OpenWiki (the query
@@ -332,6 +347,45 @@ def emit_bundle(state, bundle, meta, quiet=False):
     }, indent=2))
 
 
+def server_plan_verdict(result, session_id=None):
+    """The server's final plan verdict in an ultrathink_result payload:
+    the structured content's `status` ("planned", "invalid", whatever
+    the server records), falling back to a text body that is a bare
+    JSON object (the result contract shape) whose sessionId, when it
+    carries one, matches this session - a foreign object's "status"
+    is never taken as this session's verdict (review F-4 on PR
+    #700). Prefixed or mixed text is NOT mined for a verdict: a
+    verdict the server did not record in the result object is
+    reported as none ("unknown" downstream), never guessed. None
+    when the server recorded no readable verdict - callers must say
+    so, never substitute protocol completion (W4 finding: the
+    driver's summary reported "planned" for sessions the server's
+    plan check had judged invalid)."""
+    status = structured(result).get("status")
+    if isinstance(status, str) and status:
+        return status
+    try:
+        parsed = json.loads(text_of(result))
+    except ValueError:
+        return None
+    if isinstance(parsed, dict):
+        if session_id is not None and "sessionId" in parsed \
+                and parsed.get("sessionId") != session_id:
+            return None
+        status = parsed.get("status")
+        if isinstance(status, str) and status:
+            return status
+    return None
+
+
+def completion_status(info):
+    """Headline status for a protocol-complete run: the server's plan
+    verdict, or "unknown" when the server recorded none. Protocol
+    completion itself is reported separately (protocolStatus), never
+    as the headline."""
+    return info.get("serverStatus") or "unknown"
+
+
 def write_plan_file(state):
     result = call("ultrathink_result", {"sessionId": state["sessionId"], "detail": "full"})
     graph = call("ultrathink_graph", {"sessionId": state["sessionId"], "detail": "full"})
@@ -356,15 +410,24 @@ def write_plan_file(state):
             "resultChars": len(result_text),
             "graphChars": len(graph_text),
             "resultText": result_text,
-            "graphText": graph_text}
+            "graphText": graph_text,
+            "serverStatus": server_plan_verdict(
+                result, session_id=state["sessionId"])}
 
 
 def emit_planned(state, quiet=False):
     info = write_plan_file(state)
+    headline = completion_status(info)
+    # In-memory only (never saved): the CLI layer reads this after
+    # advance() to set the exit code - 5 when the protocol completed
+    # but the server's verdict is not "planned" (review F-3/F-7/F-8
+    # on PR #700). advance()'s own return stays the protocol token.
+    state["lastServerStatus"] = headline
     consult = state.get("wikiConsultation")
     if quiet:
         out = {
-            "status": "planned",
+            "status": headline,
+            "protocolStatus": "complete",
             "sessionId": state["sessionId"],
             "planFile": info["planFile"],
             "resultChars": info["resultChars"],
@@ -375,7 +438,8 @@ def emit_planned(state, quiet=False):
         print(json.dumps(out, indent=2))
         return
     out = {
-        "status": "planned",
+        "status": headline,
+        "protocolStatus": "complete",
         "sessionId": state["sessionId"],
         "planFile": info["planFile"],
         "result": info["resultText"],
@@ -387,6 +451,12 @@ def emit_planned(state, quiet=False):
 
 
 def advance(state, quiet=False):
+    """Advance one step; returns the PROTOCOL token only -
+    "needs-model" while keys pend, "planned" once the protocol
+    completes. The server's plan verdict is confined to the emitted
+    summary (emit_planned): it never enters this return domain, so
+    callers dispatching on the token see no new values (review
+    F-1/F-2 on PR #700)."""
     bundle, meta = fetch_bundle(state)
     if bundle:
         emit_bundle(state, bundle, meta, quiet=quiet)
@@ -418,13 +488,26 @@ def submit_and_replan(state, answers):
     return skipped
 
 
+def exit_for_verdict(state):
+    """Exit code for a protocol-complete run: 5 when the server's
+    plan verdict is not "planned", else 0. The verdict itself stays
+    data in the summary; the code exists so a script keying only on
+    $? cannot mistake a rejected plan for success (review F-3/F-7/
+    F-8 on PR #700)."""
+    verdict = state.get("lastServerStatus")
+    return 5 if verdict is not None and verdict != "planned" else 0
+
+
 def cmd_start(args):
     prompt = Path(args.prompt_file).read_text() if args.prompt_file else args.prompt
     if not prompt:
         raise SystemExit("start needs --prompt or --prompt-file")
     state = start_session(prompt, wiki_repo=getattr(args, "wiki_repo", None),
                           host_model=resolve_host_model(args))
-    advance(state, quiet=args.quiet)
+    if advance(state, quiet=args.quiet) == "planned":
+        code = exit_for_verdict(state)
+        if code:
+            raise SystemExit(code)
 
 
 def start_session(prompt, wiki_repo=None, host_model=None):
@@ -558,7 +641,10 @@ def cmd_answer(args):
     if empty:
         raise SystemExit(f"answers file has empty values for: {empty}")
     submit_and_replan(state, answers)
-    advance(state, quiet=args.quiet)
+    if advance(state, quiet=args.quiet) == "planned":
+        code = exit_for_verdict(state)
+        if code:
+            raise SystemExit(code)
 
 
 def runlog_path(state):
@@ -710,18 +796,25 @@ def host_drive(state, args):
         bundle, meta = fetch_bundle(state)
         if not bundle:
             info = write_plan_file(state)
-            runlog(state, {"event": "planned", "planFile": info["planFile"]})
+            headline = completion_status(info)
+            state["lastServerStatus"] = headline
+            runlog(state, {"event": "planned",
+                           "serverStatus": info.get("serverStatus"),
+                           "planFile": info["planFile"]})
             stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             write_host_request(state, {
-                "status": "planned", "seq": int(state.get("hostSeq", 0)),
+                "status": headline, "protocolStatus": "complete",
+                "seq": int(state.get("hostSeq", 0)),
                 "planFile": info["planFile"], "at": stamp,
                 "heartbeat": stamp})
             extra = {"planFile": info["planFile"],
+                     "protocolStatus": "complete",
                      "resultChars": info["resultChars"],
                      "graphChars": info["graphChars"]}
             if state.get("wikiConsultation"):
                 extra["wikiConsultation"] = state["wikiConsultation"]
-            return host_summary(state, "planned", stages, answered, extra), 0
+            return host_summary(state, headline, stages, answered,
+                                extra), exit_for_verdict(state)
         info = write_bundle_files(state, bundle, meta)
         seq = int(state.get("hostSeq", 0)) + 1
         state["hostSeq"] = seq
@@ -816,13 +909,21 @@ def cmd_drive(args):
         bundle, meta = fetch_bundle(state)
         if not bundle:
             info = write_plan_file(state)
-            runlog(state, {"event": "planned", "planFile": info["planFile"]})
+            state["lastServerStatus"] = completion_status(info)
+            runlog(state, {"event": "planned",
+                           "serverStatus": info.get("serverStatus"),
+                           "planFile": info["planFile"]})
             extra = {"planFile": info["planFile"],
+                     "protocolStatus": "complete",
                      "resultChars": info["resultChars"],
                      "graphChars": info["graphChars"]}
             if state.get("wikiConsultation"):
                 extra["wikiConsultation"] = state["wikiConsultation"]
-            drive_summary(state, "planned", stages, answered, extra)
+            drive_summary(state, completion_status(info), stages,
+                          answered, extra)
+            code = exit_for_verdict(state)
+            if code:
+                raise SystemExit(code)
             return
         info = write_bundle_files(state, bundle, meta)
         stage_names = sorted({(k["stage"] or "unknown") for k in info["keys"]})
