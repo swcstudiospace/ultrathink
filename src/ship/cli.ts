@@ -1178,8 +1178,8 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 			// judges by the caller's judged score at every call site
 			// (ULTRATHINK-56, F-2), and by the driver score automatically
 			// if one ever reaches this flow.
-			gateScore: checkScore(deps.config, result),
-			gateScoreSource: gatingScoreSource(deps.config, result),
+			gateScore: checkScore(deps.config, result, process.env),
+			gateScoreSource: gatingScoreSource(deps.config, result, process.env),
 		});
 		checkPost = posted.ok ? { ok: true } : { ok: false, error: posted.error };
 	}

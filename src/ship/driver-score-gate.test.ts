@@ -179,6 +179,17 @@ describe("checkScore (ULTRATHINK-56, F-3: check == gate in both modes)", () => {
 		expect(checkScore(gateConfig, result, shadowEnv)).toBe(5);
 	});
 
+	test("checkScore/gatingScoreSource require the run env explicitly (F-6: no process.env default)", () => {
+		const result = review({ score: 5, driverScore: driverScore(3) });
+		// @ts-expect-error env is required: a default would let this caller judge the check by process.env while the gate in the same run judges by its injected env
+		checkScore(gateConfig, result);
+		// @ts-expect-error env is required, for the same reason as checkScore above
+		gatingScoreSource(gateConfig, result);
+		const shadowEnv = { [DRIVER_SCORE_SHADOW_ENV]: "on" };
+		expect(checkScore(gateConfig, result, shadowEnv)).toBe(5);
+		expect(gatingScoreSource(gateConfig, result, shadowEnv)).toBe("reviewer");
+	});
+
 	test("fails closed: no self-assessed score, no judged score", () => {
 		expect(checkScore(gateConfig, review({ score: null, driverScore: driverScore(5) }), NO_ENV)).toBeNull();
 		expect(checkScore(gateConfig, review({ score: null }), NO_ENV)).toBeNull();

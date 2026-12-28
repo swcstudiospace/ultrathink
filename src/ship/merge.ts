@@ -61,7 +61,11 @@ export function driverScoreGateMode(
 export function checkScore(
 	config: Pick<ShipConfig, "driverScoreGate">,
 	review: Pick<ReviewResult, "score" | "driverScore">,
-	env: Record<string, string | undefined> = process.env,
+	// Required, deliberately no `process.env` default (F-6): the score this
+	// returns must be judged by the SAME env the merge gate in the same run
+	// was given. A default here let a caller pass an injected env to the
+	// gate and silently judge the check by `process.env` instead.
+	env: Record<string, string | undefined>,
 ): number | null {
 	return gatingScore(config, review, env);
 }
@@ -76,7 +80,9 @@ export type GatingScoreSource = "driver" | "reviewer";
 export function gatingScoreSource(
 	config: Pick<ShipConfig, "driverScoreGate">,
 	review: Pick<ReviewResult, "score" | "driverScore">,
-	env: Record<string, string | undefined> = process.env,
+	// Required for the same F-6 reason as `checkScore`: the source must be
+	// named under the same env that produced the judged score.
+	env: Record<string, string | undefined>,
 ): GatingScoreSource | null {
 	if (review.score === null) return null;
 	if (driverScoreGateMode(config, env) === "gate" && review.driverScore !== undefined) {
