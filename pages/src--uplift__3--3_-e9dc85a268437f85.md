@@ -1,38 +1,37 @@
-<!-- openwiki:v1 {"module":"src/uplift (3/3)","sourcesHash":"ea794377a898fe66e4f2b4ec6381fd66cb3e28b485a691c97c60ececdc6988e9","sourceSha":"ad47b597b9dd2a40b7fc07c65765f0d1fb082162","sources":["src/uplift/skill.ts","src/uplift/skip.ts","src/uplift/tag-registry.ts","src/uplift/xml.ts"]} -->
+<!-- openwiki:v1 {"module":"src/uplift (3/3)","sourcesHash":"48e49472b0e8b0078e372c478dfb9544ae76089e88ac52abeff85a0387f883a3","sourceSha":"b05526da9d13d1c1341b368f9a6b502589c71192","sources":["src/uplift/skill.ts","src/uplift/skip.ts","src/uplift/tag-registry.ts","src/uplift/xml.ts"]} -->
 # src/uplift (3/3)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase classifies incoming prompts as skill invocations or plain planning text, records why prompts were skipped, defines the uplift XML tag vocabulary, and validates and sanitises uplift XML replies.
+This module decides what text gets planned from skill and slash-command prompts, records why planning was skipped, registers uplift XML tags, and validates and rewrites uplift XML.
 
 ## Interface
 
-- `src/uplift/skill.ts` exports `SkillInvocation`, `SkillLookup`, `CHILD_PROMPT_SENTINEL`, `isNestedChildPrompt`, `parseSkillScaffold`, `parseSlashCommand`, `grokUserQuery`, `resolveSkillFile`, and `planningTarget`. Within the given source, `planningTarget` calls `parseSkillScaffold`, `parseSlashCommand`, `grokUserQuery`, and `resolveSkillFile`.
-- `src/uplift/skip.ts` exports `recordLastSkip`, `lastSkipLine`, and `skipNotice`. No caller is shown in the given source.
-- `src/uplift/tag-registry.ts` exports `TagContentType`, `RegistryEntry`, `TAG_REGISTRY`, `GENERIC_CONTAINER_TAGS`, `SINGULAR_DOUBLET_OF`, `registryEntry`, and `isRegisteredTag`. No caller is shown in the given source.
-- `src/uplift/xml.ts` exports `MAX_UPLIFT_INPUT_LENGTH`, `escapeXml`, `escapeXmlText`, `stripFences`, `looksLikeUpliftXml`, `trailingStagedSiblingTags`, `isValidXmlCode`, `normalizeAttrValue`, `CheckUpliftXmlOptions`, `ensureOriginal`, `UpliftCheck`, `checkUpliftXml`, and `sanitizeUpliftXml`. Within the given source, `sanitizeUpliftXml` calls `checkUpliftXml`, which calls `ensureOriginal`.
+- `src/uplift/skill.ts` exports `SkillInvocation`, `SkillLookup`, `CHILD_PROMPT_SENTINEL`, `isNestedChildPrompt`, `parseSkillScaffold`, `parseSlashCommand`, `grokUserQuery`, `resolveSkillFile`, and `planningTarget`; `planningTarget` calls `parseSkillScaffold`, `parseSlashCommand`, `grokUserQuery`, `resolveSkillFile`, and its internal stacked-command walker.
+- `src/uplift/skip.ts` exports `recordLastSkip`, `lastSkipLine`, and `skipNotice`; the last two read the record written by the first.
+- `src/uplift/tag-registry.ts` exports `TagContentType`, `RegistryEntry`, `TAG_REGISTRY`, `GENERIC_CONTAINER_TAGS`, `registryEntry`, `isRegisteredTag`, and `SINGULAR_DOUBLET_OF`; lookups use an internal `Map` built from `TAG_REGISTRY`.
+- `src/uplift/xml.ts` exports `MAX_UPLIFT_INPUT_LENGTH`, `escapeXml`, `escapeXmlText`, `stripFences`, `looksLikeUpliftXml`, `trailingStagedSiblingTags`, `isValidXmlCode`, `normalizeAttrValue`, `CheckUpliftXmlOptions`, `ensureOriginal`, `UpliftCheck`, `checkUpliftXml`, and `sanitizeUpliftXml`; `sanitizeUpliftXml` delegates to `checkUpliftXml`, which calls `ensureOriginal`.
 
 ## Contracts
 
-- `src/uplift/skill.ts`: `planningTarget` returns `{skip:"nested-child"}` when `isNestedChildPrompt` matches, skips ultrathink skills and `/ultrathink`-namespace commands, skips host commands when no skill file is found, returns plain prompt text when no command is parsed, and otherwise returns planning text derived from the invocation instruction or from `Run the "<​name>" skill.` plus the summary. `resolveSkillFile` returns `undefined` for names failing `NAME_RE` or containing `..`, and for names with more than one `:` segment that do not form a two-part plugin name. Skill-file reads use only the first 64KiB, and summaries are whitespace-collapsed and truncated at 600 characters.
-- `src/uplift/skip.ts`: `recordLastSkip` strips characters outside `[A-Za-z0-9:._ ()-]` from the reason, truncates it to 64 characters, returns without writing when the result is empty, overwrites `last-skip.json` in the given state directory, and suppresses errors from the write. `lastSkipLine` returns `undefined` when the stored record is missing, malformed, or has an empty reason or non-finite timestamp. `skipNotice` returns a string only for the two keys present in `NOTICES`.
-- `src/uplift/tag-registry.ts`: `registryEntry` and `isRegisteredTag` are exact-key lookups in a `Map` built from `TAG_REGISTRY`; lookup is case-sensitive as written.
-- `src/uplift/xml.ts`: `ensureOriginal` returns `""` when input exceeds 1,000,000 characters. `checkUpliftXml` returns `{ok:false,reason:"oversize"}` over the same limit, `"no_root"` when no root in `ROOT_TAGS` is found or the root is self-closing, `"unclosed_root"` when the root open or matching close is not found, `"missing_child"` with the missing required names, `"root_spawn"` for direct root children named `MERGE_GATE`, `SECRETS`, or `SECURITY_REVIEW`, and `"second_root"` for an element after the first matching root close; the `second_root` check runs after the `missing_child` and `root_spawn` checks. `sanitizeUpliftXml` ignores its `opts` argument and calls `checkUpliftXml` with `presence:"strict"` and `allowRootSpawn:false`, returning `null` on any refusal.
+- In `src/uplift/skill.ts`, `planningTarget` returns `{skip: "nested-child"}` when the prompt starts with `CHILD_PROMPT_SENTINEL` (after an optional Grok `<​user_query>` unwrapping), `{skip: "ultrathink-skill"}` or `{skip: "ultrathink-command"}` for listed ultrathink names and the `ultrathink` command namespace, and `{skip: "slash-command"}` for host commands; `walkStacked` checks at most `MAX_STACKED_SKILLS` (5) stacked commands. A `/gsd-*` name with no installed file still produces planning text, and an unknown slash name becomes `Unrecognised command "/<​name>"` text unless `/${name}` exists on disk, in which case the prompt is returned unchanged. `resolveSkillFile` rejects names failing `/^[A-Za-z0-9._:-]+$/` or containing `..`, glob-matches `plugin:skill` names under `~/.claude/plugins/cache`, and otherwise tries candidate paths in listed order, with Cursor candidates first only when `host === "cursor"`.
+- In `src/uplift/skip.ts`, `recordLastSkip` strips characters outside `[A-Za-z0-9:._ ()-]` from the reason, truncates to 64 chars, writes nothing when the result is empty, and swallows write errors. `readLastSkip` (internal) accepts only a string reason and a finite numeric `at`; `skipNotice` returns a notice only for `graph-reference` and `already-uplifted`.
+- In `src/uplift/tag-registry.ts`, each entry carries `root: boolean`; `GENERIC_CONTAINER_TAGS` contains `ITEM`, `CONTENT`, `SECTION`, `SURFACE`, `SUBSECTION`; `SINGULAR_DOUBLET_OF` maps three singular tags to plural forms.
+- In `src/uplift/xml.ts`, input longer than `MAX_UPLIFT_INPUT_LENGTH` (1,000,000) makes `ensureOriginal` return `""` and `checkUpliftXml` return `{ok: false, reason: "oversize"}` before scanning. `checkUpliftXml` requires direct root children (in strict mode) for `SYSTEM_ROLE`, `CONTEXT` or `APP_CONTEXT`, `SCOPE`, `CONSTRAINTS`, and `ACCEPTANCE_CRITERIA`, and returns reasons `no_root`, `unclosed_root`, `missing_child`, `root_spawn`, or `second_root`; `root_spawn` covers direct root children named `MERGE_GATE`, `SECRETS`, or `SECURITY_REVIEW`. `sanitizeUpliftXml` ignores caller options and always calls `checkUpliftXml` with `presence: "strict"` and `allowRootSpawn: false`, returning `null` on any refusal. `ensureOriginal` removes model-written `ORIGINAL` elements, inserts `<​ORIGINAL>` with the escaped caller text as the first root child, strips unprefixed `corr` attributes from the root tag, and mints `corr` only when `isCorrelationId(correlationId)` holds. `escapeXml` also escapes `"`; `escapeXmlText` does not.
 
 ## Connections
 
-- `src/uplift/skill.ts` imports `node:fs`, `node:os`, and `node:path` functions, `resolvePstack` from `src/cursor/pstack.ts`, and `isTrivial` from `src/uplift/detect.ts`; it also uses `Bun.Glob` in `globFirst`.
-- `src/uplift/skip.ts` imports `join` from `node:path`, `updateJsonAtomic` from `src/claude/atomic.ts`, and `readJson` from `src/shared.ts`.
-- `src/uplift/tag-registry.ts` has no imports in the given source.
-- `src/uplift/xml.ts` imports `isCorrelationId` from `src/workflow/correlation.ts`, `stripXmlInvalid` from `src/resilience/limits.ts`, and `ROOT_TAGS` from `src/types.ts`.
+- `src/uplift/skill.ts` depends on `node:fs`, `node:os`, `node:path`, `resolvePstack` from `src/cursor/pstack.ts`, `isTrivial` from `src/uplift/detect.ts`, and `Bun.Glob`; it reads at most 64 KiB from a skill file via `readPrefix`.
+- `src/uplift/skip.ts` depends on `node:path`, `updateJsonAtomic` from `src/claude/atomic.ts`, and `readJson` from `src/shared.ts`, using the file name `last-skip.json`.
+- `src/uplift/tag-registry.ts` has no imports in the shown source.
+- `src/uplift/xml.ts` depends on `isCorrelationId` from `src/workflow/correlation.ts`, `stripXmlInvalid` from `src/resilience/limits.ts`, and `ROOT_TAGS` from `src/types.ts`; its scanners skip comments, CDATA, processing instructions, and declarations as units and jump quoted attribute values when tokenising tags.
 
 ## Review notes
 
-- In `src/uplift/skill.ts`, check any change to `normalizeName`, `ULTRATHINK_COMMAND_RE`, `GSD_COMMAND_RE`, `HOST_COMMANDS`, `MAX_STACKED_SKILLS`, and the candidate path order in `resolveSkillFile`, including the Cursor branch that prepends Cursor paths and then falls back to `resolvePstack`.
-- In `src/uplift/xml.ts`, check the hand-written scanners (`findMatchingClose`, `hasElement`, `hasRootSpawnChild`, `trailingStagedSiblingTags`, `removeOriginal`, `tagEndAt`, `tagEndAtLenient`, `selfClosingSlashAt`, `declarationEndAt`) together: they share assumptions about quoted attribute values, comments, CDATA, processing instructions, declarations, namespace bindings, and malformed tags.
-- In `src/uplift/xml.ts`, check `REQUIRED_CHILDREN`, `ROOT_SPAWN_TAGS`, the namespace handling in `hasElement`, `stripCorrAttributes`, and the root-tag rewriting in `ensureOriginal` whenever any one of them changes, and re-check both the pre-sanitise and post-sanitise presence and root-spawn passes in `checkUpliftXml`.
-- In `src/uplift/tag-registry.ts`, check additions or changes to `TAG_REGISTRY`, `GENERIC_CONTAINER_TAGS`, and `SINGULAR_DOUBLET_OF` for duplicate tags and for `root` flags that match the intended placement of each entry.
-- In `src/uplift/skip.ts`, check `cleanReason` against any new skip reason string, since characters outside its allowed set are removed before storage and before display.
+- When changing `src/uplift/skill.ts`, check candidate-path order in `resolveSkillFile`, the Cursor-only prepend and pstack fallback, stacked-command walk bounds, and the order of skip checks in `planningTarget` relative to the GSD and unknown-command fallbacks.
+- When changing `src/uplift/skip.ts`, check the reason character filter and 64-char bound, the finite-timestamp check, and the `NOTICES` key set.
+- When changing `src/uplift/tag-registry.ts`, check every new entry's `type` and `root` value against existing entries, and whether a new singular/plural pair needs a `SINGULAR_DOUBLET_OF` entry.
+- When changing `src/uplift/xml.ts`, check strict versus legacy presence behaviour, namespace and case matching in `hasElement`, inert-region skipping in each scanner, the post-sanitise re-checks in `checkUpliftXml`, and that malformed or unclosed tags fail closed rather than crediting presence.
 
 <!-- openwiki:generated -->
 
@@ -43,6 +42,7 @@ This part of the codebase classifies incoming prompts as skill invocations or pl
 - `src/claude/hook.ts`
 - `src/claude/plan-gate.ts`
 - `src/claude/state.ts`
+- `src/grok/complete.ts`
 - `src/hitl/format.ts`
 - `src/host/completion-gate.ts`
 - `src/host/grokbot-cli.ts`
@@ -57,7 +57,6 @@ This part of the codebase classifies incoming prompts as skill invocations or pl
 - `src/think/double-uplift.ts`
 - `src/think/graph.ts`
 - `src/think/pipeline.ts`
-- `src/track/render.ts`
 
 ## Files
 

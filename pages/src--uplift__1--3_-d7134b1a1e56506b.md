@@ -1,41 +1,41 @@
-<!-- openwiki:v1 {"module":"src/uplift (1/3)","sourcesHash":"55bb926f1b291281fc3f9e0b8df745dd309a4f9ec9bbd412c3c2d9ccddc5575c","sourceSha":"ad47b597b9dd2a40b7fc07c65765f0d1fb082162","sources":["src/uplift/commands.ts","src/uplift/detect.ts","src/uplift/fallback.ts"]} -->
+<!-- openwiki:v1 {"module":"src/uplift (1/3)","sourcesHash":"6d20f2cc40cfcb11fa770c7e929f1c9bb6c886ea08b39c3691a41b3ff8abe3fa","sourceSha":"b05526da9d13d1c1341b368f9a6b502589c71192","sources":["src/uplift/commands.ts","src/uplift/detect.ts","src/uplift/fallback.ts"]} -->
 # src/uplift (1/3)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module implements the `/ultrathink-*` command surface, decides whether a prompt should be uplifted, and provides a static uplifted-prompt fallback.
+This part of the codebase provides the `/ultrathink` command surface, decides whether an incoming prompt should be uplifted, and builds a static fallback uplift when no planner output is available.
 
 ## Interface
 
-- `src/uplift/commands.ts` exports `UltrathinkVerb`, `ULTRATHINK_VERBS`, and `UltrathinkCommand`, plus `parseUltrathinkCommand(text)` which extracts a known verb and trimmed args from slash-command text, including plugin-qualified and space-separated forms, after unwrapping via `grokUserQuery` and `parseSlashCommand` from `src/uplift/skill.ts`; unknown verbs yield `undefined`.
-- `src/uplift/commands.ts` exports `trackingEnabled(config, control, env?)` and `trackingOff(config, control)`, `fsmStatusLine(status)`, `fsmStatusJson(status)`, `PHASE_LIFECYCLES`, `FsmTableRow`, `fsmTableRows()`, `fsmDetailText(status?)`, and `fsmDetailJson(status?)`. Its main entry points are `runControl(args, input)`, `runControlResult(args, input)`, `takeSessionFlag(args)`, `runGrokCommand(args, input)`, and `runInstallCommand(args, input?)`; the `import.meta.main` block in the same file dispatches CLI verbs, routing `install`, `decisions`, `hindsight`, `ragflow`, `teach`, `doctor`, `stack`, `prune`, `review`, and `grok login|check` outside `runControl`.
-- `src/uplift/detect.ts` exports `isCommandPrompt(text, opts?)`, `stripPrefix(text)`, `isTrivial(text)`, `isAlreadyUplifted(text)`, `decideUplift(event, state)`, and `overMaxCharsNotice(limit)`.
-- `src/uplift/fallback.ts` exports `fallbackUplift(original)`, returning an `<​UPLIFTED_PROMPT>` document with the XML-escaped original and fixed role, context, scope, constraints, acceptance, out-of-scope, and assumptions sections.
+- `src/uplift/commands.ts` exports `UltrathinkVerb`, `ULTRATHINK_VERBS`, `UltrathinkCommand`, `parseUltrathinkCommand`, `trackingEnabled`, `trackingOff`, `fsmStatusLine`, `fsmStatusJson`, `PHASE_LIFECYCLES`, `FsmTableRow`, `fsmTableRows`, `fsmDetailText`, `fsmDetailJson`, `runControlResult`, `runControl`, `takeSessionFlag`, `runGrokCommand`, and `runInstallCommand`. Its `import.meta.main` block dispatches `install`, `decisions`, `hindsight`, `ragflow`, `teach`, `doctor`, `stack`, `prune`, `review`, and `grok login|check` to separate runners; other input goes through `takeSessionFlag` and `runControlResult` using `resolveStateDir()` and `process.cwd()`, exiting `1` when `failed` is true.
+- `src/uplift/detect.ts` exports `isCommandPrompt`, `stripPrefix`, `isTrivial`, `isAlreadyUplifted`, `decideUplift`, and `overMaxCharsNotice`.
+- `src/uplift/fallback.ts` exports `fallbackUplift(original)`, which returns fixed XML sections with the original prompt escaped through `escapeXml`.
 
 ## Contracts
 
-- In `decideUplift`, precedence is fixed: `extension` source, then non-idle/`steer`, then empty text, then `raw:` passthrough, then (unless `uplift:` forces) command prompts, already-uplifted text, and planned-graph references, then one-shot skip (which sets `state.skipOnce = false`), then disabled state, then `maxChars`, then trivial acknowledgements unless forced or `skipTrivial === false`; otherwise it returns `uplift`. `uplift:` does not bypass the `maxChars` check as written.
-- `isCommandPrompt` treats `<​command-name|command-message|local-command` prefixes and bare `/word` tokens as commands, but not tokens containing a second `/` or naming an existing path; a throwing existence check returns `true`.
-- `isAlreadyUplifted` matches a leading XML-style tag or whole text against `ROOT_TAGS` plus `uplifted` and `ultrathink`, case-insensitively. `isTrivial` matches only prompts composed entirely of listed acknowledgement words or exact acknowledgement phrases after normalisation.
-- `trackingEnabled` is `(control.trackEnabled ?? config.track.enabled) && env.ULTRATHINK_TRACK !== "0"`. `trackingOff` is true when the control toggle is `false` or both Notion and Linear are unconfigured.
-- `runControlResult` catches errors and returns `{ text, failed: true }` instead of throwing; `LockTimeoutError` gets a dedicated message and other messages are first-line only and passed through `redactSecrets`. `runControl` discards the `failed` flag and returns only text.
-- `runGrokCommand` and `runInstallCommand` return exit code `2` for usage errors, `1` for caught errors, and otherwise propagate or derive codes from their callees; `runInstallCommand` uses `result.green` for `0` versus `1`. `parseGrokLoginArgs` and `parseGrokCheckArgs` reject unknown flags, repeats, missing values, and transports other than `http|cli`.
-- `takeSessionFlag` extracts `--session <​id>` before `runControl` lower-cases args, preserving the id's case; a missing value yields no session id, and `skip` without one arms nothing.
-- The internal `writeUserOpenRouterModel` in `src/uplift/commands.ts` throws without writing if the user config is invalid JSON, is not an object, or has a non-object `ship`; on success it writes only `ship.openrouterModel` via `writeFileAtomic`, preserving other keys, file mode, and trailing-newline presence.
-- FSM helpers return `undefined` when the `fsm` section is absent or all counts are zero with no refusals; `fsmDetailText` and `fsmDetailJson` substitute zero counts in that case.
+- `parseUltrathinkCommand` in `src/uplift/commands.ts` unwraps Grok `<​user_query>` text, accepts `ultrathink-<​verb>`, `ultrathink:<​verb>`, plugin-qualified, and spaced forms case-insensitively, trims args, and returns `undefined` for unknown verbs or non-commands.
+- `trackingEnabled` gives the control value precedence over `config.track.enabled`, with `ULTRATHINK_TRACK=0` forcing false. `trackingOff` is true only for explicit control `false` or when both `notion.dataSourceUrl` and `linear.team` are blank.
+- `controlText` lower-cases and trims args before dispatch, so lane-specific entry points that need original case bypass it: `takeSessionFlag` extracts `--session` before lower-casing, `runGrokCommand` and `runInstallCommand` receive raw args, and `review model` re-reads raw tokens for the model id. `skip` arms nothing and returns an explanatory line when no session id is present.
+- `runControlResult` catches all errors from `controlText`; `LockTimeoutError` gets dedicated wording, other errors are redacted and truncated to the first line, with `failed: true`. `runControl` returns only the text. `runGrokCommand` and `runInstallCommand` return `{code, text}` pairs, use code `2` for usage errors, and convert thrown errors to code `1` with redacted messages.
+- `review model` with a valid id writes only `ship.openrouterModel` in the user config via `writeUserOpenRouterModel`: it preserves other keys, the existing file mode (`0o600` for a new file), and the trailing-newline state, writes through `writeFileAtomic`, and throws before writing when the file is not valid JSON, not a JSON object, or `ship` is not an object. An invalid model id changes nothing. `ULTRATHINK_REVIEW_MODEL` is reported as still overriding after a save.
+- `decideUplift` in `src/uplift/detect.ts` checks in a fixed order: `extension` source, then steer/idle, then empty, then `raw:` passthrough, then — unless `uplift:` forced — command, already-uplifted, and planned-graph-reference skips. It then consumes `state.skipOnce` by setting it false, checks disabled, then `maxChars` (which force does not lift), then trivial (which force or `skipTrivial === false` bypasses), otherwise returning `uplift`.
+- `isCommandPrompt` treats Claude command tags and bare `/word` tokens as commands, but not tokens with a second `/` or naming an existing path; an exception from the existence check returns `true`.
+- The FSM helpers in `src/uplift/commands.ts` share one emptiness rule: the section is shown only when `fsm` exists and attempts, accepted, refused, or recent refusals are non-empty. `fsmDetailJson` substitutes zero counts when no status is given.
 
 ## Connections
 
-- `src/uplift/commands.ts` depends on config loading, onboarding, Claude output/atomic/hook/state helpers, decisions, review, doctor, Grok auth/check/login, host detection and engine labelling, think, knowledge-base, MCP store, ragflow, retention, gateway, stack, substrate, teach, hindsight, redaction, and workflow phase-loop modules, plus `node:fs` and `node:path`.
-- `src/uplift/detect.ts` depends on `ROOT_TAGS`, `UpliftDecision`, and `UpliftState` from `src/types.ts` and `existsSync` from `node:fs`.
+- `src/uplift/commands.ts` depends on `src/config.ts`, `src/claude/state.ts`, `src/claude/atomic.ts`, `src/claude/hook.ts`, `src/host/detect.ts`, `src/host/paths.ts`, and many feature modules including `src/decisions/cli.ts`, `src/review/artifact-cli.ts`, `src/doctor/cli.ts`, `src/grok/check.ts`, `src/grok/login.ts`, `src/hindsight/cli.ts`, `src/ragflow/cli.ts`, `src/teach/cli.ts`, `src/stack/cli.ts`, `src/retention/cli.ts`, and `scripts/onboard.ts`, plus `node:fs` and `node:path`.
+- `src/uplift/detect.ts` depends on `src/types.ts` (`ROOT_TAGS`, `UpliftDecision`, `UpliftState`), `grokUserQuery` from `src/uplift/skill.ts`, and `existsSync` from `node:fs`.
 - `src/uplift/fallback.ts` depends only on `escapeXml` from `src/uplift/xml.ts`.
 
 ## Review notes
 
-- Check any change to `decideUplift` guard ordering, `force`/`raw` handling, and the `skipOnce` mutation, since reordering changes which skip reason wins.
-- Check that new verbs are added consistently to `UltrathinkVerb`, `ULTRATHINK_VERBS`, the dispatch in `controlText`, and the usage text, and that raw-case-sensitive paths (Grok login/check, review model, install, decisions probe) still bypass the lower-casing control path.
-- Check status rendering for divergence between text and `--json` paths, especially the FSM empty rule and the separation of live engine label from `Last planned resolution`.
-- Check writes to `control.json` and the user config for lock options, atomicity, and preservation of unrelated keys.
+- Check any change to `decideUplift` ordering: moving the `skipOnce` consumption, the `maxChars` check, or the `force` guards changes which prompts consume a one-time skip and which limits a forced prompt can bypass.
+- Check case handling when adding control verbs: `controlText` lower-cases everything, so paths, model ids, and session ids must enter through the raw-args lanes (`takeSessionFlag`, `runGrokCommand`, `runInstallCommand`, `review model`) or they will be mangled.
+- Check `runInstallCommand` flag handling: it strips every `--json` token before parsing, including one that was a preceding flag's value.
+- Check `writeUserOpenRouterModel` against project config: it must keep writing only the user config path, atomically, preserving mode and trailing newline. Note the `review label` path in the same file writes the ledger with `writeFileSync` directly.
+- Check FSM display changes in both text and JSON paths together, since `fsmStatusLine`, `fsmStatusJson`, `fsmDetailText`, and `fsmDetailJson` must keep agreeing on the empty-section rule.
+- Check `referencesPlannedGraph` changes against quoted ids, mid-sentence mentions, and hand-off sentences, since its sentence-boundary and filler-word rules decide between re-planning and skipping.
 
 <!-- openwiki:generated -->
 
@@ -46,6 +46,7 @@ This module implements the `/ultrathink-*` command surface, decides whether a pr
 - `src/claude/hook.ts`
 - `src/claude/plan-gate.ts`
 - `src/claude/state.ts`
+- `src/grok/complete.ts`
 - `src/hitl/format.ts`
 - `src/host/completion-gate.ts`
 - `src/host/grokbot-cli.ts`
@@ -60,7 +61,6 @@ This module implements the `/ultrathink-*` command surface, decides whether a pr
 - `src/think/double-uplift.ts`
 - `src/think/graph.ts`
 - `src/think/pipeline.ts`
-- `src/track/render.ts`
 
 ## Files
 

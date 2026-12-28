@@ -1,50 +1,43 @@
-<!-- openwiki:v1 {"module":"src/pstack (2/2)","sourcesHash":"153af0adb5a3a0b0117737d55eed93a031dfeb8ab7cb6dbe59ff325d00b29bf8","sourceSha":"221ecd476277ed281415fec046f714415b8c187b","sources":["src/pstack/workbook.ts"]} -->
+<!-- openwiki:v1 {"module":"src/pstack (2/2)","sourcesHash":"d862676a1756e2ac534deae2d0ddde61d830f6c181bb7216e98ca5118cb89a1d","sourceSha":"b05526da9d13d1c1341b368f9a6b502589c71192","sources":["src/pstack/workbook.ts"]} -->
 # src/pstack (2/2)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module in `src/pstack/workbook.ts` compiles, validates, and stores content-addressed executable workbooks for one graph node.
+This module in `src/pstack/workbook.ts` compiles, validates, and stores content-addressed executable workbooks bound to one graph node and playbook version.
 
-## Interface
+Interface (exported names and what calls them)
 
-- `WORKBOOK_SCHEMA_VERSION` — constant `1`, emitted by `compileWorkbook` and required by `validateWorkbook`.
-- `Workbook` — schema-v1 document with `schemaVersion`, `id`, `digest`, `playbook`, `node`, `steps`, `context`, and optional `predecessor`.
-- `CompileWorkbookInput` — input to `compileWorkbook`, including optional `predecessor` and optional `knownSkills`, `knownTools`, and `knownGuards` allowlists.
-- `BoundWorkbookRef` and alias `WorkbookRef` — citation shape `{handle, digest, predecessor?}`; no function in this file constructs it beyond `WorkbookRegistry.put` returning `{handle}`.
-- `workbookHandle(digest)` — returns `` `wb:${digest}` `` without validating `digest`; called by `InMemoryWorkbookRegistry.put`.
-- `WorkbookValidationResult` — discriminated result `{ok: true, workbook}` or `{ok: false, errors}` returned by `validateWorkbook`.
-- `validateWorkbook(value, options?)` — validates an unknown value and optionally checks skill, tool, and guard allowlists; called by `compileWorkbook` and `InMemoryWorkbookRegistry.put`.
-- `compileWorkbook(input)` — computes the digest, assembles a `Workbook` with `id` as `` `${graphId}/${nodeId}` ``, validates it, and returns it.
-- `WorkbookRegistry` — interface with `put(workbook)`, `get(handle)`, and `listVersions(playbook)`.
-- `InMemoryWorkbookRegistry` — `Map`-backed implementation of `WorkbookRegistry`.
+- `WORKBOOK_SCHEMA_VERSION` is the constant `1` assigned to every compiled workbook and required by validation.
+- `Workbook`, `CompileWorkbookInput`, `BoundWorkbookRef`, `WorkbookRef`, `WorkbookValidationResult`, and `WorkbookRegistry` are exported types; `WorkbookRef` is an alias of `BoundWorkbookRef`, whose `handle` is `wb:<​digest>`.
+- `workbookHandle(digest)` returns `` `wb:${digest}` ``; it is called by `InMemoryWorkbookRegistry.put`.
+- `compileWorkbook(input)` builds a `Workbook`, computes its digest, then calls `validateWorkbook` with any supplied `knownSkills`, `knownTools`, and `knownGuards` allowlists.
+- `validateWorkbook(value, options?)` returns `{ ok: true, workbook }` or `{ ok: false, errors }`; it is called by `compileWorkbook` and by `InMemoryWorkbookRegistry.put` without allowlists.
+- `WorkbookRegistry` declares `put(workbook)`, `get(handle)`, and `listVersions(playbook)`. `InMemoryWorkbookRegistry` implements it with a private `Map` keyed by handle.
+- No external callers are shown in the given source; internal helpers `canonicalJson`, `computeWorkbookDigest`, `isRecord`, `isNonEmptyString`, and `isStringArray` are not exported.
 
-External callers are not shown in the given source.
+Contracts (invariants and failure behaviour the code enforces)
 
-## Contracts
+- `compileWorkbook` sets `id` to `<​graphId>/<​nodeId>`, `schemaVersion` to `1`, and `digest` to the sha256 hex of the canonical JSON of `{playbook, node, steps, context}`, plus `predecessor` only when truthy. Canonical JSON sorts object keys lexicographically recursively, omits `undefined` members, and preserves array order.
+- `compileWorkbook` shallow-copies `playbook`, `node`, and `graphPosition`, and copies each step plus its `requiredTools`, `requiredSkills`, optional `guards`, and the context arrays. It throws `Error("invalid workbook: ...")` joining all validation errors with `; ` when validation fails.
+- `validateWorkbook` collects errors rather than throwing for the checks shown, returning `["workbook must be a JSON object"]` immediately for non-object input. It requires `schemaVersion === 1`, non-empty `id`, and `digest` and optional `predecessor` matching `/^[0-9a-f]{64}$/`.
+- Playbook `name`, `version`, and hex `digest`, and node `graphId`, `nodeId`, and `phase` must be non-empty strings; `node.correlationId`, when present, must be a string.
+- `steps` must be a non-empty array with unique non-empty `id`s, non-empty `instructionRef` and `exitCriteria`, and `requiredTools`/`requiredSkills` arrays of non-empty strings. Optional `guards` must likewise be an array of non-empty strings when present. When allowlists are supplied, every tool, skill, and guard entry must be included in the corresponding list.
+- Each step `check.kind` must be `"command"` or `"manual"`; a `command` check requires a non-empty `command`. Each step requires an `evidenceSlot` object with non-empty `artifact` and `digestField`.
+- `context.graphPosition.phase` and `nodeId` must be non-empty strings, and `context.dependencies` and `context.acceptanceCriteria` must be arrays of non-empty strings; `wave` and `index` are not validated in the shown code.
+- Only when no other errors exist does `validateWorkbook` recompute the digest over `{playbook, node, steps, context}` plus `predecessor` when it is a string, adding `"digest does not match the workbook content"` on mismatch.
+- `InMemoryWorkbookRegistry.put` validates, throws on failure, returns `{ handle }`, and stores nothing new if the handle already exists. `get` returns a `structuredClone` of the stored workbook or `undefined`; `put` also stores a `structuredClone`. `listVersions` returns distinct `playbook.version` values for an exact `playbook.name` match in insertion order.
 
-- `validateWorkbook` does not throw in the shown code; for a non-object it returns one error, otherwise it accumulates errors across fields before returning.
-- `schemaVersion` must equal `1`; `id`, `playbook.name`, `playbook.version`, `node.graphId`, `node.nodeId`, and `node.phase` must be strings that are non-empty after trimming.
-- `digest`, `playbook.digest`, and `predecessor` when present must match `/^[0-9a-f]{64}$/`. `node.correlationId`, when present, must be a string.
-- `steps` must be a non-empty array with unique, non-empty `id` values. Each step requires non-empty `instructionRef` and `exitCriteria`; `requiredTools` and `requiredSkills` must be arrays of non-empty-after-trim strings; `guards`, when present, must satisfy the same array check.
-- A step `check` must have `kind` `"command"` or `"manual"`; `"command"` also requires a non-empty `command`. Each step requires `evidenceSlot.artifact` and `evidenceSlot.digestField` as non-empty strings.
-- `context.graphPosition.phase` and `context.graphPosition.nodeId` must be non-empty strings; `context.dependencies` and `context.acceptanceCriteria` must be arrays of non-empty strings, with empty arrays passing the shown check.
-- Allowlist failures are reported only when the corresponding `knownSkills`, `knownTools`, or `knownGuards` option is provided.
-- The digest is the SHA-256 hex of canonical JSON over `{playbook, node, steps, context}` plus `predecessor` when included. Canonical JSON recursively sorts object keys, preserves array order, and omits `undefined` members. `validateWorkbook` checks digest equality only when no earlier errors were collected.
-- `compileWorkbook` validates after assembling the workbook and throws `Error` with `invalid workbook: ` followed by errors joined with `; ` when validation fails.
-- `InMemoryWorkbookRegistry.put` validates without allowlists and throws the same error form on failure; an existing handle is left unchanged. `get` returns `undefined` for a missing handle. `listVersions` returns distinct `playbook.version` values in insertion order for entries whose `playbook.name` matches.
+Connections (what it depends on)
 
-## Connections
+- `src/pstack/workbook.ts` imports only `createHash` from `node:crypto` and uses the global `structuredClone` in the registry.
+- Its exported `WorkbookRef`/`BoundWorkbookRef` type names a compiled-artifact citation by digest; the source distinguishes this in type comments from a file-workbook reference in `./outcome.ts`, whose contents were not shown.
 
-- The only import shown is `createHash` from `node:crypto`, used to compute SHA-256 digests.
-- Internally, `compileWorkbook` calls the unexported digest helper and `validateWorkbook`; `validateWorkbook` calls the same digest helper; `InMemoryWorkbookRegistry` uses `structuredClone` for stored and returned workbooks.
+Review notes (what to check when it changes)
 
-## Review notes
-
-- Check any change to canonical JSON ordering, `undefined` handling, or the digest payload fields, since `id`, `schemaVersion`, and `digest` itself are excluded from the digest payload.
-- Check conditional inclusion of `predecessor` in both `compileWorkbook` and digest recomputation, and of `guards` when copying steps.
-- Check that `compileWorkbook` copies `requiredTools`, `requiredSkills`, `guards`, `dependencies`, and `acceptanceCriteria`, while nested step objects such as `check` and `evidenceSlot` are shared through the step spread.
-- Check allowlist behaviour when an allowlist is absent versus present, and when arrays are empty.
-- Check registry changes for validation on `put`, no replacement of an existing digest entry, cloning on both `put` and `get`, and version de-duplication order.
+- Check any change to `canonicalJson`, digest payload fields, or `predecessor` inclusion for digest compatibility, since omitted `undefined` fields and absent `guards` do not enter the digest payload as explicit fields.
+- Check that `schemaVersion`, the lowercase-only `HEX64` pattern, duplicate step-id detection, and allowlist gating (`options` supplied versus omitted) remain consistent between `compileWorkbook` and `validateWorkbook`.
+- Check registry changes for validation on `put`, no-overwrite behaviour on duplicate handles, clone isolation on both store and retrieval, and insertion-ordered distinct versions in `listVersions`.
+- Check that new step or context fields are validated and copied in `compileWorkbook`; fields added to input types without validation or copying would not be enforced by the shown code.
 
 <!-- openwiki:generated -->
 

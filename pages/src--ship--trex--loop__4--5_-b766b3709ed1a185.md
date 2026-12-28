@@ -1,25 +1,44 @@
-<!-- openwiki:v1 {"module":"src/ship/trex/loop (4/5)","sourcesHash":"0695efc21056ceb7bbd171dddbab827db80dab5bc638751f797db6d1e3d44609","sourceSha":"c3e94e43ec126b96d2ea2c513404b1e86756d933","sources":["src/ship/trex/loop/loop.ts"]} -->
+<!-- openwiki:v1 {"module":"src/ship/trex/loop (4/5)","sourcesHash":"60d93b0ace2f749bd938193a6e73bafa77853c0a574d624bb315694e7749188f","sourceSha":"b05526da9d13d1c1341b368f9a6b502589c71192","sources":["src/ship/trex/loop/loop.ts"]} -->
 # src/ship/trex/loop (4/5)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of `src/ship/trex/loop/loop.ts` contains the in-process fixer session mediation, post-session audits, and recheck decision logic that determines whether fixer edits can be trusted.
+This part of `src/ship/trex/loop/loop.ts` contains the in-process fixer session, its mediation and audit logic, and the post-fix recheck flow.
 
 ## Interface
 
-No exported names are visible in this slice; all names are local closures and state inside the enclosing function. `patchMod(obj, key, fn)` installs a wrapper, marks it with `__trexMediation`, verifies assignment, and appends a restore callback to `mediationRestore`. Path helpers `resolveGuardPath`, `credPath`, `outsideCwdPath`, `homeOutsideCwd`, `writeOutsideCwd`, `fdOutsideGuard`, `handlePaths`, `handleLike`, `handleFd`, `handleOutsideRead` and `handleOutsideWrite` classify string paths, URLs, file descriptors, streams, and handle-like objects. Guards `guardFs`, `guardWrite`, `guardNet`, `guardFd` and `streamGuard` wrap filesystem, network, process, socket and stream operations. The slice invokes `input.fixer(fixerInput, { signal, runSandboxed })` and later invokes `runner(check.command, ...)` for the recheck.
+No exported name is defined in the part shown; all names below are local closures and helpers inside the surrounding function, not seen in full here.
+
+- `input.fixer(fixerInput, { signal, runSandboxed })` is awaited to obtain `fixerResult`; the wrapped `runSandboxed` increments `sandboxDepth`/`sanctionedSandboxDepth`, calls `runner(command, ...)`, and registers spawned pids via `onSpawn`.
+- `patchMod(obj, key, fn)` replaces a function property, marks the replacement with `__trexMediation`, verifies `obj[key] === fn`, and pushes a restorer onto `mediationRestore`.
+- Guard factories `guardFs`, `guardWrite`, `guardNet`, `guardFd`, `streamGuard`, and `wrapTimer` wrap filesystem, network, process, timer, and Bun entry points.
+- Path helpers `resolveGuardPath`, `inFixerCwd`, `credPath`, `outsideCwdPath`, `homeOutsideCwd`, `writeOutsideCwd`, `fdOutsideGuard`, `handlePaths`, `handleLike`, `handleFd`, `handleOutsideRead`, and `handleOutsideWrite` classify string, URL, fd, and handle arguments.
+- Audit helpers include `prototypePolluted`, `globalsPolluted`, `restoreGlobals`, `applyGlobalLockdown`, `ensurePrototypesIntact`, `restoreMediation`, `sweepUntrackedTimers`, `sweepUntrackedProcessListeners`, `auditFingerprint`, `collectOutsideAuditPaths`, `snapshotText`, `containsSecret`, `tilesAcrossFiles`, and `decodeAuditText`.
 
 ## Contracts
 
-Before the fixer runs, the code scrubs `process.env` with `buildSandboxEnv`, replaces `globalThis.fetch` with a rejecting stub, snapshots prototype/global/module descriptors, applies lockdowns where `canLock` permits, and records baselines for `/proc` network, I/O, timer, thread, maps and child-usage counters. Guarded reads and writes call `ensurePrototypesIntact()` first; detected prototype or global-binding changes set `mediationViolated` and trigger restore plus relock. Any set `mediationViolated`, attempted fetch, unattributed host pid, or deferred timer/process-listener registration after the session causes an error refusing trust in the fixer edits. `restoreMediation` runs at most once and restores mediated properties, prototypes, globals, `fetch`, and `process.env` in that order. After the fixer, forbidden files, symlink writes, transient directory tampering, secret-bearing edits, fragmented or aggregate secret matches, uncaptured non-directory files, deadline-exceeded fragmentation audits, or truncated snapshots lead to `restorePaths` and `UNRESOLVED`. A clean recheck reaches `RESOLVED` only after a further stability snapshot shows no disallowed writes.
+- `mediationViolated` is set and an `Error` is thrown on guarded credential reads, writes outside cwd, network/process egress, `Function` construction, worker creation, prototype or global-binding changes, process-listener registration, and deferred timer/microtask scheduling.
+- `restoreMediation()` is guarded by `mediationRestored`, restores prototypes and globals before running `mediationRestore` callbacks, restores `globalThis.fetch` from `origFetch`, and restores `process.env` from `savedEnv`.
+- `process.env` is replaced with `buildSandboxEnv(sessionEnv, config.sandbox.envAllowlist).env` for the session, and `globalThis.fetch` is replaced with a rejecting stub that sets `fixerFetchAttempted`.
+- Any `mediationViolated`, `fixerFetchAttempted`, or detected host-spawned pid after the fixer call throws and routes to the `catch` path, which calls `auditFixerThrow()`, records errors, transitions to `UNRESOLVED`, and returns `finish("UNRESOLVED", ...)`.
+- If `fixerResult.patched` is false, or `input.signal?.aborted` is set, the same audit path returns `UNRESOLVED`.
+- Forbidden, symlink-mediated, transient, or secret-bearing edits detected by `isForbiddenFixerFile`, `touchesSymlinkPath`, `transientDirTamperPaths`, `secretEdit`, or snapshot truncation cause `restorePaths(...)` from `preFixerSnapshot` and an `UNRESOLVED` finish; a re-audit repeats restoration if changed paths reappear.
+- Fixer-written allowed artifacts are restored before re-baselining; unrestorable artifact writes produce a synthetic error and `UNRESOLVED`.
+- The recheck runs `runner(check.command, ...)`; recheck writes, truncation, or abort produce `UNRESOLVED`, a clean recheck produces `RESOLVED` only after a stability audit, `env-gap` produces `ENV_GAP`, fully recurring errors produce `RECURRED`, and exhausted `roundBudget` produces `UNRESOLVED`.
 
 ## Connections
 
-This slice depends on injected `input`, `runner`, `config.sandbox.envAllowlist`, snapshot/restore helpers (`snap`, `changedSince`, `restorePaths`, `releaseAndForget`), classification helpers (`classify`, `isForbiddenFixerFile`, `isAllowedRunWrite`, `isKeptArtifactPath`, `touchesSymlinkPath`, `transientDirTamperPaths`), secret helpers (`redactSecrets`, `trexHostSecretValues`, `hasSecretShape`), quarantine path helpers, and Node/Bun surfaces including `nodeFs`, `nodeHttp`, `nodeHttps`, `nodeNet`, `nodeDns`, `nodeDgram`, `nodeCp`, `nodeWorker`, `nodeModule`, `nodeTimers`, `node:async_hooks`, `process`, and `globalThis.Bun`.
+- Referenced from elsewhere in the file or imports, not defined in the part shown: `nodeFs`, `nodeHttp`, `nodeHttps`, `nodeNet`, `nodeDns`, `nodeDgram`, `nodeCp`, `nodeWorker`, `nodeModule`, `nodeTimers`, `realpathSync`, `readlinkSync`, `homedir`, `tmpdir`, `dirname`, `join`, and `process`.
+- Snapshot and tree helpers used: `snap`, `changedSince`, `restorePaths`, `restoreSet`, `releaseAndForget`, `transientDirTamperPaths`, and fingerprint maps on `TreeSnapshot`.
+- Quarantine and secret helpers used: `trexQuarantineCwdHash` and the `trexQuarantine*Path` functions, `trexHostSecretValues`, `redactSecrets`, and `hasSecretShape`.
+- Outcome helpers used: `transition`, `finish`, `classify`, `buildTrexCommentBody`, `buildTracesFor`, `syntheticError`, `isForbiddenFixerFile`, `isAllowedRunWrite`, and `isKeptArtifactPath`.
 
 ## Review notes
 
-Check that any new filesystem export is guarded on the main module, `fs.promises`, freshly required modules, prototypes, handles, and fd-based calls, for both source and destination arguments. Check that path classification still resolves symlinks through the nearest existing ancestor and preserves the shown exemptions for cwd, `/dev/null`, `/dev/std*`, `/usr/`, the executable directory, and write-side tmpdir use. Check that timer and `childprocess` exemptions still require both sandbox depth and a `sandbox.ts` stack frame. Check that new secret encodings are added to both whole-text and fragmented/decode-then-tile audits, with before-text suppression and deadline fail-closed behaviour intact.
+- Check that every newly added filesystem, network, timer, worker, or Bun surface is patched in all forms present here: direct module, `fs.promises`, freshly required modules via the wrapped `createRequire`, prototypes, fds, and handles.
+- Check restore ordering in `restoreMediation` and the nested `finally` blocks, especially prototype/global restoration relative to `mediationRestore` callbacks and the `fetch`/env restoration.
+- Check numeric thresholds and fail-closed branches: the `fragDeadline` of 10 seconds, the `rchar`/`read_bytes` slack of 16384, the `syscr` slack of 512, and the audit cap of 4000 paths in `collectOutsideAuditPaths`.
+- Check that snapshot text is only trusted after hash verification in `snapshotText`, and that null text for a non-directory changed file is treated as a secret edit.
 
 <!-- openwiki:generated -->
 
