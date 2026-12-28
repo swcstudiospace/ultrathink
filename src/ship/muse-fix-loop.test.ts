@@ -1173,23 +1173,50 @@ describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
 		expect(outcome.reason).not.toContain("21/10");
 	});
 
-	test("resolveFixLoopMaxRounds mirrors the manual lane: env wins, default 10", () => {
+	test("resolveFixLoopMaxRounds mirrors the manual lane: env wins, default 10, malformed throws", () => {
 		expect(resolveFixLoopMaxRounds({})).toBe(10);
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "" })).toBe(10);
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "  " })).toBe(10);
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "4" })).toBe(4);
-		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "0" })).toBe(10);
-		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "-2" })).toBe(10);
-		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "abc" })).toBe(10);
-		// Malformed values the manual lane rejects must not parse partially
-		// (parseInt read "4abc" as 4 and "2.9" as 2, diverging from it).
-		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "4abc" })).toBe(10);
-		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "2.9" })).toBe(10);
-		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "10.5" })).toBe(10);
-		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: " 2x" })).toBe(10);
-		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "9999999999999999999" })).toBe(
-			10,
-		);
 		// Well-formed spellings the manual lane accepts keep working.
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: " 4 " })).toBe(4);
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "010" })).toBe(10);
+		// Present-but-malformed fails loud like the manual lane (no silent
+		// fallback to 10, no partial parseInt reads).
+		for (const bad of ["0", "-2", "abc", "4abc", "10abc", "2.9", "10.5", " 2x", "9999999999999999999"]) {
+			expect(() => resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: bad })).toThrow(
+				"ULTRATHINK_REVIEW_MAX_ROUNDS must be a positive integer",
+			);
+		}
+	});
+
+	test("an injected maxRounds must be a positive safe integer (F-13)", async () => {
+		for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+			await expect(
+				runMuseFixLoop({
+					cwd: "/repo",
+					initial: completed(4, ["finding"], "h0"),
+					headSha: "h0",
+					now: () => 7,
+					maxRounds: bad,
+					review: async (headSha) => completed(4, ["finding"], headSha),
+					fix: async () => ({ ok: true, headSha: "h1", committed: true }),
+					passes,
+				}),
+			).rejects.toThrow("maxRounds must be a positive integer");
+		}
+		await expect(
+			runMuseFixLoop({
+				cwd: "/repo",
+				initial: completed(4, ["finding"], "h0"),
+				headSha: "h0",
+				now: () => 7,
+				maxRounds: 10,
+				priorRounds: -1,
+				review: async (headSha) => completed(4, ["finding"], headSha),
+				fix: async () => ({ ok: true, headSha: "h1", committed: true }),
+				passes,
+			}),
+		).rejects.toThrow("priorRounds must be a non-negative integer");
 	});
 });

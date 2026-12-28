@@ -485,22 +485,42 @@ export const FIX_LOOP_MAX_ROUNDS_DEFAULT = 10;
 
 /**
  * Resolves the hard round cap: ULTRATHINK_REVIEW_MAX_ROUNDS when it names
- * a positive integer, the manual lane's default of 10 otherwise - the
- * same parse-and-fallback the manual lane's budget env gets.
+ * a positive integer, the manual lane's default of 10 when unset or
+ * blank. A present-but-malformed value throws, fail-closed, matching
+ * the manual lane (parseBudgetEnv/parseBudget): a typo such as
+ * "10abc" must fail loud instead of silently tightening the cap to 10.
  */
 export function resolveFixLoopMaxRounds(
 	env: Record<string, string | undefined> = process.env,
 ): number {
-	// Mirror the manual lane's parseBudgetEnv/parseBudget exactly (trim,
-	// decimal digits only, Number, safe integer) so a value means the same
-	// cap in both lanes: parseInt would silently read "4abc" as 4 and
-	// "2.9" as 2 where the manual lane rejects both. The one deliberate
-	// difference is the failure mode: the manual lane throws naming the
-	// variable, this resolver keeps its fallback to the default.
+	// Mirror the manual lane's parseBudgetEnv exactly (trim, blank means
+	// the fallback, decimal digits only, Number, safe integer, throw
+	// naming the variable - never its value) so a value means the same
+	// cap in both lanes and fails the same way in both.
 	const rawText = env[FIX_LOOP_MAX_ROUNDS_ENV]?.trim() ?? "";
-	if (!/^\d+$/.test(rawText)) return FIX_LOOP_MAX_ROUNDS_DEFAULT;
+	if (rawText === "") return FIX_LOOP_MAX_ROUNDS_DEFAULT;
+	if (!/^\d+$/.test(rawText)) {
+		throw new Error(`${FIX_LOOP_MAX_ROUNDS_ENV} must be a positive integer`);
+	}
 	const raw = Number(rawText);
-	return Number.isSafeInteger(raw) && raw > 0 ? raw : FIX_LOOP_MAX_ROUNDS_DEFAULT;
+	if (!Number.isSafeInteger(raw) || raw < 1) {
+		throw new Error(`${FIX_LOOP_MAX_ROUNDS_ENV} must be a positive integer`);
+	}
+	return raw;
+}
+
+/**
+ * Validates an injected round cap with the same positive-safe-integer
+ * rule the env path gets; `undefined` means "resolve from the env".
+ * Without this, maxRounds=0/negative/fractional would cap the loop
+ * immediately (or never) instead of failing loud at the boundary.
+ */
+export function resolveFixLoopMaxRoundsInput(maxRounds: number | undefined): number {
+	if (maxRounds === undefined) return resolveFixLoopMaxRounds();
+	if (!Number.isSafeInteger(maxRounds) || maxRounds < 1) {
+		throw new Error("maxRounds must be a positive integer");
+	}
+	return maxRounds;
 }
 
 export interface MuseFixLoopInput {
@@ -619,8 +639,14 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 	const rounds: ReviewResult[] = [];
 	const attempts: ShipAttempt[] = [];
 	let head = input.headSha;
-	const maxRounds = input.maxRounds ?? resolveFixLoopMaxRounds();
-	const priorRounds = Math.max(0, Math.floor(input.priorRounds ?? 0));
+	const maxRounds = resolveFixLoopMaxRoundsInput(input.maxRounds);
+	if (
+		input.priorRounds !== undefined &&
+		(!Number.isSafeInteger(input.priorRounds) || input.priorRounds < 0)
+	) {
+		throw new Error("priorRounds must be a non-negative integer");
+	}
+	const priorRounds = input.priorRounds ?? 0;
 	const record = (result: ReviewResult): void => {
 		rounds.push(result);
 		const detail = input.detail === undefined ? result.error : input.detail(result);
