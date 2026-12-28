@@ -52,6 +52,7 @@ import {
 	createLedger,
 	findingMatchKey,
 	INCUMBENT_PROVENANCE,
+	isOpenForScoring,
 	normaliseFindingPath,
 	normaliseKind,
 	normaliseSeverity,
@@ -67,6 +68,11 @@ import {
 	type ReAdjudicationSnapshot,
 	type StageRun,
 } from "./findings.ts";
+import {
+	buildFindingsReturnBundle,
+	postFindingsReturnComment,
+	resolveReturnAddressee,
+} from "./findings-return.ts";
 import {
 	addedLinesFromDiff,
 	type ChangedRanges,
@@ -97,6 +103,7 @@ import { postMuseCheck, postMuseSkippedCheck } from "./muse-check.ts";
 import {
 	fixMuseFindings,
 	isReviewArtifactPath,
+	MUSE_FIX_BOT_AUTHOR,
 	resolveFixLoopMaxRoundsInput,
 	runMuseFixLoop,
 	type MuseFixAuthor,
@@ -206,6 +213,11 @@ export interface MuseCiInput {
 	review?: (headSha: string) => Promise<ReviewResult>;
 	postCheck?: typeof postMuseCheck;
 	postVerdict?: typeof upsertVerdictComment;
+	/**
+	 * Posts a standalone PR comment (the findings-return bundle of the
+	 * review-flow ruling, 2026-12-29); the default shells out to `gh`.
+	 */
+	postComment?: (body: string) => { ok: true } | { ok: false; error: string };
 	/**
 	 * Reads the existing verdict comment body, to recover the findings
 	 * ledger a previous run embedded there; the default shells out to `gh`.
@@ -976,6 +988,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			ledger.nextId = prior.nextId;
 			ledger.lastRound = prior.lastRound ?? 0;
 			ledger.appliedDispositionCommentIds = [...(prior.appliedDispositionCommentIds ?? [])];
+			// The findings-return record imports with the findings (already
+			// shape-validated and bound to them by parseLedgerFromComment);
+			// it takes effect only when this run re-earns it - see the
+			// final scoring pass in reconcile() and the gate exemption in
+			// finishOutcome.
+			if (prior.findingsReturn) ledger.findingsReturn = prior.findingsReturn;
 		}
 	}
 	// Round persistence (DESIGN §5): this run continues the ledger's global sequence.
@@ -1638,6 +1656,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			...security.stageRuns,
 		]);
 		const scored = result.driverScore;
+		// Final scoring pass (owner review-flow ruling, 2026-12-29): when a
+		// findings return is outstanding and this round scored a head the
+		// return does not name, that head is the originating session's
+		// fix-up push - this round's driver score is its final score,
+		// recorded in the ledger exactly as achieved. finishOutcome's gate
+		// reads the record; the score itself never gates there.
+		const findingsReturn = ledger.findingsReturn;
+		if (findingsReturn && reviewedHead !== findingsReturn.headSha) {
+			findingsReturn.finalScore = {
+				score: scored.score,
+				headSha: reviewedHead,
+				round,
+			};
+		}
 		// A review that never completed is no evidence that the loop is stalling.
 		if (result.status === "completed") {
 			advisory((session) =>
@@ -1769,7 +1801,29 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					"trex quarantine: abandoned-live loop or unrestored paths in shared cwd; refusing patch collection/merge",
 			};
 		}
-		const gate = mergeGate({ config, status: fresh, latest });
+		// The findings-return exemption (owner review-flow ruling,
+		// 2026-12-29): when the ledger's recorded final score covers the
+		// head being gated and this run's completed review is of that
+		// head, the record satisfies the gate's score side - the merge
+		// still waits for green CI below, verified by the driver in-run.
+		const finalScore = ledger.findingsReturn?.finalScore;
+		const returnFor = (headSha: string): { score: number } | undefined =>
+			finalScore !== undefined &&
+			finalScore.headSha === headSha &&
+			latest.status === "completed" &&
+			(latest.headSha ?? finalHead) === headSha
+				? { score: finalScore.score }
+				: undefined;
+		const gateFor = (status: PrStatus) => {
+			const exemption = returnFor(status.headSha);
+			return mergeGate({
+				config,
+				status,
+				latest,
+				...(exemption ? { findingsReturn: exemption } : {}),
+			});
+		};
+		const gate = gateFor(fresh);
 		const pushedThisRun = finalHead !== startHead;
 		// A conflict is a surface's to resolve. The gate below still refuses the merge.
 		// No wave opens on a review that never completed.
@@ -1787,7 +1841,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			return { status: "armed", headSha: finalHead, rounds, reason };
 		};
 		if (gate.ok && fresh.checks === "passing" && !pushedThisRun)
-			return armAndReport("gate passed; GitHub auto-merge armed");
+			return armAndReport(
+				returnFor(fresh.headSha)
+					? `final score ${finalScore?.score}/5 recorded after findings return; GitHub auto-merge armed (the score does not gate - owner ruling 2026-12-29)`
+					: "gate passed; GitHub auto-merge armed",
+			);
 		// Owner ruling (2026-12-08): the driver itself verifies CI before any
 		// merge. No repo has required checks configured, so GitHub auto-merge
 		// does NOT hold a merge for pending or failing checks — swarm PR #117
@@ -1795,7 +1853,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// the review side has passed, wait for the checks to conclude and arm
 		// only on green; on red, hold the merge and name the failed checks.
 		const reviewOk =
-			reviewPasses(config, latest) &&
+			(reviewPasses(config, latest) || returnFor(fresh.headSha) !== undefined) &&
 			(latest.headSha ?? finalHead) === fresh.headSha &&
 			fresh.state === "OPEN" &&
 			fresh.mergeable !== "CONFLICTING";
@@ -1839,7 +1897,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						reason: `could not re-read PR #${input.prNumber} status before merge`,
 					};
 				}
-				const recheck = mergeGate({ config, status: current, latest });
+				const recheck = gateFor(current);
 				if (!recheck.ok) {
 					return {
 						status: "blocked",
@@ -1848,10 +1906,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						reason: `review passed; merge held: ${recheck.reason}`,
 					};
 				}
+				const returned = returnFor(current.headSha);
 				return armAndReport(
-					wait.noChecks
-						? "review passed; no CI checks reported for this PR; GitHub auto-merge armed"
-						: "review passed; CI checks green (verified by the driver); GitHub auto-merge armed",
+					returned
+						? `final score ${returned.score}/5 recorded after findings return; CI checks green (verified by the driver); GitHub auto-merge armed (the score does not gate - owner ruling 2026-12-29)`
+						: wait.noChecks
+							? "review passed; no CI checks reported for this PR; GitHub auto-merge armed"
+							: "review passed; CI checks green (verified by the driver); GitHub auto-merge armed",
 				);
 			}
 			if (wait.state === "failing") return heldOnCi("CI checks failing");
@@ -2047,6 +2108,24 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const held = advisory((session) => session.wave());
 	if (held?.assignee) {
 		stopNote = `${assigneeName(held.assignee)} holds this PR (${held.id}): the CI fixer stands down while the wave is open.`;
+		return finish(initial);
+	}
+	// Findings-return final pass (owner review-flow ruling, 2026-12-29):
+	// the initial round just scored a head past an outstanding return, so
+	// reconcile() has recorded it as the return's final score. The fix
+	// loop does not run - the originating session already made its fix-up
+	// pass - and finish() merges on green CI with the recorded score
+	// exempt from the gate.
+	const finalReturn = ledger.findingsReturn;
+	if (
+		initial.status === "completed" &&
+		finalReturn?.finalScore &&
+		finalReturn.finalScore.headSha === (initial.headSha ?? head)
+	) {
+		stopNote =
+			`Final scoring pass after the findings return of round ${finalReturn.round}: ` +
+			`the originating session's fix-up push was scored ${finalReturn.finalScore.score}/5, recorded in the review ledger exactly as achieved. ` +
+			`The score does not gate the merge (owner ruling, 2026-12-29); green CI does.`;
 		return finish(initial);
 	}
 	if (initial.comments.length === 0) {
@@ -3482,7 +3561,80 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					: undefined;
 			}),
 	});
-	if (loop.status !== "passed") {
+	if (loop.status !== "passed" && loop.capped) {
+		// The round-cap end-state (owner review-flow ruling, 2026-12-29,
+		// replacing the held + Session Lane handoff): the outstanding
+		// findings are returned to the session that authored the PR - the
+		// bundle comment below is its fix-up order, and the ledger record
+		// is the return's durable half. No work order is marked. The PR
+		// then waits for that session's push, which the final scoring
+		// pass (reconcile/finishOutcome) scores and merges on green CI.
+		const lastRound = loop.rounds.at(-1) ?? initial;
+		const returnHead = lastRound.headSha ?? head;
+		const maxRounds = resolveFixLoopMaxRoundsInput(input.maxRounds);
+		const roundsUsed = startRound - 1 + loop.rounds.length;
+		const existing = ledger.findingsReturn;
+		if (existing && existing.headSha === returnHead && existing.finalScore === undefined) {
+			// A re-run on the returned head re-hits the cap by construction
+			// (the count is cumulative): the return already stands, so
+			// neither re-post the bundle nor re-record it.
+			stopNote =
+				`Round cap reached (${Math.min(roundsUsed, maxRounds)}/${maxRounds}) on the head whose findings were ` +
+				`already returned in round ${existing.round}: the PR still waits for the originating session's fix-up push. ` +
+				`The next push gets the final scoring pass and merges on green CI regardless of the recorded score (owner ruling, 2026-12-29). Nothing was merged or armed.`;
+		} else {
+			const open = ledger.findings.filter(isOpenForScoring);
+			const authorShown = run(["git", "show", "-s", "--format=%an", startHead], {
+				cwd: input.cwd,
+				timeoutMs,
+			});
+			const addressee = resolveReturnAddressee({
+				commitAuthor: authorShown.exitCode === 0 ? authorShown.stdout.split("\n")[0] : undefined,
+				prAuthor: status.author,
+				botNames: [
+					...(input.bot ? [input.bot.author.name] : []),
+					MUSE_FIX_BOT_AUTHOR.name,
+					"github-actions[bot]",
+					MUSE_BOT_SLUG,
+					`${MUSE_BOT_SLUG}[bot]`,
+				],
+			});
+			ledger.findingsReturn = {
+				round: ledger.lastRound,
+				headSha: returnHead,
+				findingIds: open.map((finding) => finding.id),
+				addressedTo: addressee.addressedTo,
+				addressedVia: addressee.addressedVia,
+			};
+			const bundle = buildFindingsReturnBundle({
+				repo: input.repo,
+				prNumber: input.prNumber,
+				addressedTo: addressee.addressedTo,
+				addressedVia: addressee.addressedVia,
+				roundsUsed: Math.min(roundsUsed, maxRounds),
+				maxRounds,
+				headSha: returnHead,
+				score: lastRound.driverScore?.score ?? null,
+				caps: lastRound.driverScore?.caps ?? [],
+				findings: open,
+			});
+			const posted = (
+				input.postComment ??
+				((body: string) =>
+					postFindingsReturnComment({
+						run,
+						cwd: input.cwd,
+						repo: input.repo,
+						prNumber: input.prNumber,
+						body,
+						timeoutMs,
+					}))
+			)(bundle);
+			stopNote = posted.ok
+				? `Round cap reached (${Math.min(roundsUsed, maxRounds)}/${maxRounds}): the ${open.length} outstanding finding(s) were returned to the originating session (${addressee.addressedTo}) in a PR comment for its own fix-up pass, and recorded in the review ledger as findings-returned; no Session Lane handoff was opened. The PR merges after that session's push is scored once more and CI is green - the recorded score does not gate (owner ruling, 2026-12-29). Nothing was merged or armed.`
+				: `Round cap reached (${Math.min(roundsUsed, maxRounds)}/${maxRounds}): the ${open.length} outstanding finding(s) are recorded in the review ledger as findings-returned to the originating session (${addressee.addressedTo}), but the bundle comment could not be posted (${posted.error}); no Session Lane handoff was opened. The PR merges after that session's push is scored once more and CI is green - the recorded score does not gate (owner ruling, 2026-12-29). Nothing was merged or armed.`;
+		}
+	} else if (loop.status !== "passed") {
 		// Never a silent stop: the convergence exit is stated plainly in the
 		// verdict comment finish() is about to post, next to the verdict check.
 		const lastRound = loop.rounds.at(-1) ?? initial;

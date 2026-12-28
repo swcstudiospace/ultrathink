@@ -134,6 +134,16 @@ export function mergeGate(input: {
 	status: PrStatus;
 	latest?: ReviewResult;
 	waiver?: ReviewWaiver;
+	/**
+	 * The findings-return exemption (owner review-flow ruling, 2026-12-29):
+	 * the ledger's recorded final score of a completed final scoring pass,
+	 * for the head being gated. When present, the score and open-comments
+	 * checks do not gate - the recorded score is reported in the reason,
+	 * exactly as achieved - while every other condition (a completed
+	 * review of this head, PR open, mergeable, CI checks) still applies
+	 * in full. Callers pass it only for the head the final pass scored.
+	 */
+	findingsReturn?: { score: number };
 }): {
 	ok: boolean;
 	reason: string;
@@ -159,16 +169,24 @@ export function mergeGate(input: {
 		} else {
 			const score = gatingScore(config, latest);
 			if (score === null) return fail("review has no score");
-			if (score < config.minScore) {
-				const onDriver = driverScoreGateMode(config) === "gate" && latest.driverScore !== undefined;
-				return fail(
-					onDriver
-						? `driver score ${score}/${GREPTILE_MAX_SCORE} is below ${config.minScore}/${GREPTILE_MAX_SCORE} (reviewer self-assessed ${latest.score}/${GREPTILE_MAX_SCORE})`
-						: `review score ${score}/${GREPTILE_MAX_SCORE} is below ${config.minScore}/${GREPTILE_MAX_SCORE}`,
-				);
-			}
-			if (config.requireNoComments && latest.comments.length > 0) {
-				return fail(`${latest.comments.length} open review comment(s)`);
+			// The findings-return exemption: the final pass's score is the
+			// record, not a bar - neither it nor the comments it left open
+			// hold the merge. The exemption is scoped to this branch (the
+			// muse driver's own scored reviews); a native verdict above is
+			// judged exactly as before.
+			if (input.findingsReturn === undefined) {
+				if (score < config.minScore) {
+					const onDriver =
+						driverScoreGateMode(config) === "gate" && latest.driverScore !== undefined;
+					return fail(
+						onDriver
+							? `driver score ${score}/${GREPTILE_MAX_SCORE} is below ${config.minScore}/${GREPTILE_MAX_SCORE} (reviewer self-assessed ${latest.score}/${GREPTILE_MAX_SCORE})`
+							: `review score ${score}/${GREPTILE_MAX_SCORE} is below ${config.minScore}/${GREPTILE_MAX_SCORE}`,
+					);
+				}
+				if (config.requireNoComments && latest.comments.length > 0) {
+					return fail(`${latest.comments.length} open review comment(s)`);
+				}
 			}
 		}
 	}
@@ -179,6 +197,10 @@ export function mergeGate(input: {
 	if (status.checks === "pending") return fail("CI checks pending");
 	return {
 		ok: true,
-		reason: waived ? "ready to merge (review waived: reviewer none)" : "ready to merge",
+		reason: waived
+			? "ready to merge (review waived: reviewer none)"
+			: input.findingsReturn !== undefined
+				? `ready to merge (final score ${input.findingsReturn.score}/${GREPTILE_MAX_SCORE} recorded after findings return; the score does not gate — owner ruling 2026-12-29)`
+				: "ready to merge",
 	};
 }

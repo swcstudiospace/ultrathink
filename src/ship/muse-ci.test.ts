@@ -2807,3 +2807,148 @@ describe("main env wiring: drift note + reviewer SHA", () => {
 		if (own !== undefined) expect(own).toMatch(/^[0-9a-f]{40}$/);
 	});
 });
+
+describe("findings return (owner review-flow ruling, 2026-12-29)", () => {
+	interface ReturnCheck {
+		headSha: string;
+		review: ReviewResult;
+		workOrderText?: string;
+	}
+
+	function returnHarness(over: {
+		reviews: ((headSha: string) => ReviewResult)[];
+		statuses?: PrStatus[];
+		priorVerdict?: string;
+		run: Run;
+	}) {
+		const statuses = over.statuses ?? [status({ author: "ove-author" })];
+		let statusCalls = 0;
+		const github = {
+			prStatus: () => statuses[Math.min(statusCalls++, statuses.length - 1)],
+		} as unknown as Github;
+		let reviewCalls = 0;
+		const review = async (headSha: string) =>
+			over.reviews[Math.min(reviewCalls++, over.reviews.length - 1)]?.(headSha) as ReviewResult;
+		const checks: ReturnCheck[] = [];
+		const postCheck = ((input: ReturnCheck) => {
+			checks.push(input);
+			return { ok: true as const };
+		}) as unknown as typeof postMuseCheck;
+		const verdicts: { prNumber: number; body: string }[] = [];
+		const postVerdict = ((input: { prNumber: number; body: string }) => {
+			verdicts.push({ prNumber: input.prNumber, body: input.body });
+			return { ok: true as const, action: "created" as const, id: 1 };
+		}) as unknown as typeof upsertVerdictComment;
+		const armed: number[] = [];
+		const armAutoMerge = (input: { prNumber: number }) => {
+			armed.push(input.prNumber);
+			return { ok: true as const, merged: false };
+		};
+		const bundles: string[] = [];
+		const postComment = (body: string) => {
+			bundles.push(body);
+			return { ok: true as const };
+		};
+		return {
+			github,
+			review,
+			postCheck,
+			postVerdict,
+			armAutoMerge,
+			checks,
+			verdicts,
+			armed,
+			bundles,
+			postComment,
+			sleepMs: () => Promise.resolve(),
+			failedChecks: () => [],
+			readVerdict: () => over.priorVerdict,
+			run: over.run,
+		};
+	}
+
+	const stillFailing = (headSha: string) => result({ score: 3, comments: [FIXABLE], headSha });
+
+	/** fixRun's scripted git, with HEAD read as the fix-up push's head. */
+	function runAtB(): Run {
+		const inner = fixRun().run;
+		return (argv, opts) => {
+			if (argv[0] === "git" && argv.includes("rev-parse"))
+				return { exitCode: 0, stdout: `${SHA_B}\n`, stderr: "" };
+			return inner(argv, opts);
+		};
+	}
+
+	/** Runs a PR into the round cap and returns the verdict body whose ledger carries the return. */
+	async function capReturnVerdict(): Promise<string> {
+		const { run } = fixRun(FIX_TOUCHES_F3, 12);
+		const h = returnHarness({ reviews: [stillFailing], run });
+		await runMuseCiReview({ ...base, ...h, maxRounds: 2 });
+		return h.verdicts.at(-1)?.body ?? "";
+	}
+
+	test("cap-hit returns the findings to the originating session instead of escalating", async () => {
+		const { run } = fixRun(FIX_TOUCHES_F3, 12);
+		const h = returnHarness({ reviews: [stillFailing], run });
+		const outcome = await runMuseCiReview({ ...base, ...h, maxRounds: 2 });
+		expect(outcome.status).not.toBe("armed");
+		expect(h.armed).toEqual([]);
+		// The bundle posted once, addressed to the PR author: the scripted
+		// git author is fixture filler, so the session identity falls back.
+		expect(h.bundles).toHaveLength(1);
+		expect(h.bundles[0]).toContain("muse:findings-returned:v1");
+		expect(h.bundles[0]).toContain("ove-author");
+		expect(h.bundles[0]).toContain("**F-1**");
+		expect(h.bundles[0]).toContain("fix this");
+		// No Session Lane work order was marked on any posted check.
+		expect(h.checks.length).toBeGreaterThan(0);
+		expect(h.checks.every((check) => check.workOrderText === undefined)).toBe(true);
+		// The verdict comment's ledger carries the findings-returned record.
+		const body = h.verdicts.at(-1)?.body ?? "";
+		expect(body).toContain("findings-returned");
+		const ledger = parseLedgerFromComment(body);
+		expect(ledger?.findingsReturn).toMatchObject({
+			round: 2,
+			findingIds: ["F-1"],
+			addressedTo: "ove-author",
+			addressedVia: "pr-author",
+		});
+		expect(ledger?.findingsReturn?.finalScore).toBeUndefined();
+	});
+
+	test("a fix-up push after the return is scored once, recorded exactly, and armed on green CI below 5/5", async () => {
+		const priorVerdict = await capReturnVerdict();
+		const h = returnHarness({
+			reviews: [(headSha) => result({ score: 4, comments: [FIXABLE], headSha })],
+			statuses: [status({ headSha: SHA_B, checks: "passing" })],
+			priorVerdict,
+			run: runAtB(),
+		});
+		const outcome = await runMuseCiReview({ ...base, ...h });
+		expect(outcome.status).toBe("armed");
+		expect(h.armed).toEqual([7]);
+		if (outcome.status === "armed")
+			expect(outcome.reason).toContain("final score 4/5 recorded after findings return");
+		const body = h.verdicts.at(-1)?.body ?? "";
+		expect(body).toContain("Final scoring pass");
+		const ledger = parseLedgerFromComment(body);
+		// One open major under rubric v2 is a 4/5, recorded exactly as achieved.
+		expect(ledger?.findingsReturn?.finalScore).toMatchObject({ score: 4, headSha: SHA_B });
+	});
+
+	test("a fix-up push with red CI stays blocked even with the final score recorded", async () => {
+		const priorVerdict = await capReturnVerdict();
+		const h = returnHarness({
+			reviews: [(headSha) => result({ score: 4, comments: [FIXABLE], headSha })],
+			statuses: [status({ headSha: SHA_B, checks: "failing" })],
+			priorVerdict,
+			run: runAtB(),
+		});
+		const outcome = await runMuseCiReview({ ...base, ...h });
+		expect(outcome.status).toBe("blocked");
+		expect(h.armed).toEqual([]);
+		if (outcome.status === "blocked") expect(outcome.reason).toContain("CI checks failing");
+		const ledger = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		expect(ledger?.findingsReturn?.finalScore).toMatchObject({ score: 4, headSha: SHA_B });
+	});
+});
