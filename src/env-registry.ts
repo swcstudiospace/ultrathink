@@ -22,7 +22,8 @@
  * - Hindsight URL: `hindsight.url` in config, else `HINDSIGHT_API_URL`, else `HINDSIGHT_URL` (src/hindsight/settings.ts).
  * - Swarm root: a non-empty `ULTRATHINK_SWARM_ROOT` wins; `SWARM_ROOT` is read only when it is empty (src/swarm/teams.ts).
  * - Substrate bearer: `SUBSTRATE_TOKEN`, then the first line of `SUBSTRATE_TOKEN_FILE`, then the first line of
- *   `SUBSTRATE_TOKENS_DIR/<surface>` (src/substrate/surface.ts).
+ *   `SUBSTRATE_TOKENS_DIR/<surface>`; with that unset, the default directory and then
+ *   `~/.config/substrate/<surface>.token` (src/substrate/surface.ts).
  */
 import { isAbsolute } from "node:path";
 import { resolveDecisionsUrl } from "./decisions/client.ts";
