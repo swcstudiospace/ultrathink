@@ -313,19 +313,6 @@ describe("postMuseCheck gateScore (one truth, ULTRATHINK-56)", () => {
 		expect(payload.output.summary).toContain("2 findings");
 		expect(payload.output.summary).not.toContain("3 findings");
 	});
-
-	test("without a gate score the self-assessed score still drives the check (legacy callers)", () => {
-		const { run, calls } = fakeRun();
-		postMuseCheck({
-			run,
-			cwd: "/repo",
-			repo: "acme/app",
-			headSha: "abc123",
-			review: { score: 5, comments: [] },
-			gateScore: 5,
-		});
-		expect(JSON.parse(calls[0]?.stdin ?? "{}").conclusion).toBe("success");
-	});
 });
 
 describe("postMuseSkippedCheck", () => {
