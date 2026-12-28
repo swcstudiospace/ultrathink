@@ -354,25 +354,34 @@ jobs:
           fi
           cp "$GITHUB_WORKSPACE/.git/config" "$guard/gitconfig"
           # The git shim refuses any change to the reviewed tree's
-          # .git/config while the review runs. One change is the pinned
-          # driver's own: its TREX layer anchors itself in that config
-          # with a single [ultrathink "trex-quarantine-<hash>"] section
-          # holding only at/mac keys (trexEnsurePersistentLayerFor), and
-          # the driver's own surface digest normalises that driver-owned
-          # section the same way (F-79). Strip exactly that section -
-          # header plus its at/mac lines - from both copies before
-          # comparing; every other added, changed or removed config line
-          # still refuses the call.
+          # .git/config while the review runs. The changes the pinned
+          # driver itself makes to that file are exactly the ones its own
+          # git-surface digest normalises away (trex/loop/loop.ts): its
+          # TREX layer anchors itself with [ultrathink
+          # "trex-quarantine-<hash>"] and [ultrathink
+          # "trex-quarantine-genesis-<hash>"] sections
+          # (trexEnsurePersistentLayerFor; F-67/F-72), it unsets the
+          # checkout's http extraheader before pushing as the Bot
+          # (F-57), and its section cleanup can leave a blank line
+          # behind. Strip those - whole quarantine sections, extraheader
+          # lines, blank lines - from both copies before comparing.
+          # Every other added, changed or removed config line still
+          # refuses the call; keys stashed under a quarantine header stay
+          # namespaced ultrathink.trex-quarantine-*, which names no
+          # executable git setting.
           cat > "$guard/git" <<SHIM
           #!/usr/bin/env bash
-          strip_anchor() {
+          strip_driver_surface() {
             awk '
               /^\[ultrathink "trex-quarantine-[^"]*"\][[:space:]]*$/ { inanchor = 1; next }
-              inanchor && /^\t(at|mac) = / { next }
-              { inanchor = 0; print }
+              inanchor && /^\t/ { next }
+              { inanchor = 0 }
+              /^[[:space:]]*(http\.)?extraheader[[:space:]]*=/ { next }
+              /^[[:space:]]*$/ { next }
+              { print }
             ' "\$1"
           }
-          if ! cmp -s <(strip_anchor "$guard/gitconfig") <(strip_anchor "$GITHUB_WORKSPACE/.git/config"); then
+          if ! cmp -s <(strip_driver_surface "$guard/gitconfig") <(strip_driver_surface "$GITHUB_WORKSPACE/.git/config"); then
             echo "git: the config of the pull request tree changed during the review" >&2
             exit 1
           fi
