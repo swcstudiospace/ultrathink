@@ -1297,6 +1297,66 @@ describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
 		}
 	});
 
+	test("a normally-returned blocked re-review is a blocked loop outcome (F-26)", async () => {
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["finding"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			maxRounds: 10,
+			review: async (headSha) => ({
+				source: "cli" as const,
+				status: "blocked" as const,
+				score: null,
+				comments: [],
+				headSha,
+				error: "reviewer blocked",
+				at: 7,
+			}),
+			fix: async () => ({ ok: true, headSha: "h1", committed: true }),
+			passes,
+		});
+		expect(outcome.status).toBe("blocked");
+		expect(outcome.rounds.at(-1)?.status).toBe("blocked");
+	});
+
+	test("state-write detection walks non-Error cause, AggregateError errors, and deep chains (F-28)", async () => {
+		let deep: unknown = new FixLoopStateWriteError();
+		for (let i = 0; i < 20; i++) deep = { cause: deep };
+		for (const thrown of [
+			{ cause: new FixLoopStateWriteError() },
+			new AggregateError([new Error("x"), new FixLoopStateWriteError()]),
+			deep,
+			new Error("wrap", { cause: { errors: [new FixLoopStateWriteError()] } }),
+		]) {
+			const outcome = await runMuseFixLoop({
+				cwd: "/repo",
+				initial: completed(4, ["finding"], "h0"),
+				headSha: "h0",
+				now: () => 7,
+				maxRounds: 10,
+				review: async () => {
+					throw thrown;
+				},
+				fix: async () => ({ ok: true, headSha: "h1", committed: true }),
+				passes,
+			});
+			expect(outcome.stateWriteFailed).toBe(true);
+		}
+	});
+
+	test("clamping an oversized cap warns observably (F-29)", () => {
+		const warnings: string[] = [];
+		const realWarn = console.warn;
+		console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+		try {
+			expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "1000" })).toBe(100);
+		} finally {
+			console.warn = realWarn;
+		}
+		expect(warnings.some((line) => line.includes("1000") && line.includes("100"))).toBe(true);
+	});
+
 	test("resolveFixLoopMaxRounds mirrors the manual lane: env wins, default 10, malformed throws", () => {
 		expect(resolveFixLoopMaxRounds({})).toBe(10);
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "" })).toBe(10);

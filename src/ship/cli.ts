@@ -1045,28 +1045,17 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 			// at stepReview entry), so a crash mid-loop resumes the cap
 			// count from those recorded rounds instead of resetting it.
 			// Cumulative per PR, seeded from this ship session's recorded
-			// rounds before this run (the local lane's ledger, mirroring the
-			// CI lane's startRound - 1), excluding `result` itself: `ship`
-			// is the entry snapshot, and on re-entry after a crash `result`
-			// may already be in it (the reused round - the same object), in
-			// which case counting it here too would cap one round early,
-			// since the loop counts `initial` itself. The pre-loop write
-			// below persists `result` to the file but does not mutate this
-			// snapshot, so this stays the pre-run count on the fresh path.
-			// Explicit persisted flag by identity only (F-25): this path is
-			// `!reusedRound`, so `result` is a fresh review object created
-			// after the `ship` snapshot was read and cannot be a re-parsed
-			// copy of a persisted round. Matching on at/headSha/status
-			// falsely excluded a prior DISTINCT round for the same head at
-			// the same ms, undercounting priorRounds by one past the cap.
-			// Only an identical object is already persisted; the pre-loop
-			// write then replaces that entry in place instead of appending.
-			const alreadyPersisted = ship.rounds.some((round) => round === result);
-			const priorRounds = alreadyPersisted ? ship.rounds.length - 1 : ship.rounds.length;
+			// rounds before this run (mirroring CI's startRound - 1). This
+			// block is gated on !reusedRound, so `ship` is the entry snapshot
+			// and fresh `result` (created after it) is never in it: priorRounds
+			// is exactly ship.rounds.length, with no identity/length-1 case.
+			// The reused-round path never enters the loop (same gate), so no
+			// length-1 exclusion is needed or verified here (F-27).
+			const priorRounds = ship.rounds.length;
 			if (
 				!writeReviewRound(
 					statePath,
-					{ result, replaces: alreadyPersisted ? result : undefined },
+					{ result, replaces: undefined },
 					{ pending: undefined },
 					deps.now(),
 				)
@@ -1114,13 +1103,21 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 		// F-15: a re-review round that could not be persisted surfaces as
 		// the loop's terminal reason; convert it to the same controlled
 		// state-write failure as the direct writes above, never a crash.
-		if (loop?.stateWriteFailed) return { ...stateWriteFailed(), ready: false };
-		if (loop?.reviewFailed) {
-			// Generic re-review failure (F-18): propagate unscored. The stale
-			// pre-fix round in loop.rounds must never be written or scored as
-			// the current result; the initial round was already persisted
-			// pre-loop, so only its attempts and the blocked phase are recorded.
-			const reason = loop.reason ?? "review failed";
+		const loopLast = loop?.rounds.at(-1);
+		const loopUnscored =
+			loop !== undefined &&
+			loop.status !== "passed" &&
+			(loop.reviewFailed === true ||
+				loop.stateWriteFailed === true ||
+				loopLast?.status !== "completed");
+		if (loopUnscored) {
+			// F-18/F-26 terminal-unscored (matches CI lane): a throwing
+			// re-review, a state-write failure, or a normally-returned
+			// blocked/failed re-review produced no fresh completed round, so
+			// never score/write/post it as current. Record attempts + blocked
+			// phase for every such outcome, stateWriteFailed included, then
+			// return unscored (state-write shape when that was the failure).
+			const reason = loop.reason ?? loopLast?.error ?? "review failed";
 			if (!appendAttempts(statePath, loop.attempts, deps.now()))
 				return { ...stateWriteFailed(), ready: false };
 			if (
@@ -1131,6 +1128,7 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 				)
 			)
 				return { ...stateWriteFailed(), ready: false };
+			if (loop.stateWriteFailed) return { ...stateWriteFailed(), ready: false };
 			return {
 				ok: false,
 				ready: false,

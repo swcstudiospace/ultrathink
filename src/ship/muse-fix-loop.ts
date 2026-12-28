@@ -503,12 +503,31 @@ export class FixLoopStateWriteError extends Error {
  * state-write failure and mask the real review failure (F-21).
  */
 export function isFixLoopStateWriteError(error: unknown): boolean {
-	let current: unknown = error;
-	for (let depth = 0; depth < 8 && current !== undefined && current !== null; depth++) {
+	// Walk generic `cause`/`errors` properties (F-28): a typed error may be
+	// wrapped in a non-Error object or an AggregateError's `errors` array
+	// (persist -> writeReviewRound -> filesystem layers). The node bound is
+	// documented at 32 visited nodes - far deeper than a real wrap chain -
+	// and a visited set makes cyclic cause graphs terminate.
+	const seen = new Set<unknown>();
+	const stack: unknown[] = [error];
+	for (let visited = 0; visited < 32 && stack.length > 0; visited++) {
+		const current = stack.pop();
+		if (current === undefined || current === null || seen.has(current)) continue;
+		seen.add(current);
 		if (current instanceof FixLoopStateWriteError) return true;
-		current = current instanceof Error ? current.cause : undefined;
+		if (typeof current !== "object" && typeof current !== "function") continue;
+		const record = current as { cause?: unknown; errors?: unknown };
+		if ("cause" in record) stack.push(record.cause);
+		if (Array.isArray(record.errors)) stack.push(...record.errors);
 	}
 	return false;
+}
+
+/** Observable clamp (F-29): an oversized cap is honoured at the ceiling, never silently. */
+function warnClampedMaxRounds(requested: number): void {
+	console.warn(
+		`ultrathink: ${FIX_LOOP_MAX_ROUNDS_ENV}=${requested} exceeds the ${FIX_LOOP_MAX_ROUNDS_CEILING}-round ceiling; clamping the fix-loop round cap to ${FIX_LOOP_MAX_ROUNDS_CEILING}`,
+	);
 }
 
 /**
@@ -537,6 +556,7 @@ export function resolveFixLoopMaxRounds(
 	// Values above the ceiling were valid before the ceiling existed
 	// (e.g. ULTRATHINK_REVIEW_MAX_ROUNDS=1000): clamp instead of adding
 	// a new hard failure at the CI entrypoint (F-20).
+	if (raw > FIX_LOOP_MAX_ROUNDS_CEILING) warnClampedMaxRounds(raw);
 	return Math.min(raw, FIX_LOOP_MAX_ROUNDS_CEILING);
 }
 
@@ -553,6 +573,7 @@ export function resolveFixLoopMaxRoundsInput(maxRounds: number | undefined): num
 	}
 	// Clamp oversized injected caps to the ceiling (F-20), never throw
 	// for a value that was previously a safe positive integer.
+	if (maxRounds > FIX_LOOP_MAX_ROUNDS_CEILING) warnClampedMaxRounds(maxRounds);
 	return Math.min(maxRounds, FIX_LOOP_MAX_ROUNDS_CEILING);
 }
 

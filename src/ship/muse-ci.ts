@@ -701,7 +701,9 @@ function syncWaveLabelsWithGh(input: {
  */
 export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome> {
 	// Fail loud on an injected cap the env path would reject, even when
-	// this run never reaches the fix loop (a passing first review).
+	// this run never reaches the fix loop (a passing first review). Guards
+	// direct callers; main() may pass an already-resolved cap, for which
+	// this is idempotent (no env re-read, ceiling value passes unchanged).
 	const resolvedMaxRounds = resolveFixLoopMaxRoundsInput(input.maxRounds);
 	// F-69 (round 3): capture the driver thread baseline at entry, BEFORE any review/TREX round can create a dormant same-pid native thread via captured FFI -- a baseline first taken at a later pre-fix check would adopt that thread as trusted.
 	const driverThreadBaselineEarly = trexNativeTaskCount();
@@ -3657,12 +3659,18 @@ export async function main(
 	try {
 		maxRounds = resolveFixLoopMaxRounds(env);
 	} catch (error) {
-		// F-20: a malformed cap env must fail closed here as a clean exit 2,
-		// not crash the entrypoint with an uncaught throw before any review.
-		console.error(
-			`muse-ci: ${short(error instanceof Error ? error.message : String(error))}; refusing to review`,
-		);
-		return 2;
+		// F-20/F-30: a malformed cap env must fail closed here as a clean exit 2,
+		// not crash the entrypoint, and must stay visible on the PR like
+		// exitDegradedUncredentialed: resolve the head SHA and post the
+		// action_required degraded verdict instead of a bare invisible exit 2.
+		return exitDegradedUncredentialed({
+			env,
+			repo,
+			prNumber,
+			reason: `${short(error instanceof Error ? error.message : String(error))}; manual review required`,
+			...(seams?.run ? { run: seams.run } : {}),
+			...(seams?.postSkipped ? { postSkipped: seams.postSkipped } : {}),
+		});
 	}
 	const outcome = await runMuseCiReview({
 		maxRounds,

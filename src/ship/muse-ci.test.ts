@@ -1561,6 +1561,23 @@ describe("runMuseCiReview default review closure (hierarchy)", () => {
 		expect(posts.length).toBe(0);
 	});
 
+	test("a malformed round-cap env posts the degraded verdict on the head and exits 2 (F-30)", async () => {
+		const env: Record<string, string | undefined> = {
+			REPO: "acme/app",
+			PR_NUMBER: "7",
+			HEAD_REF: "feat/x",
+			HOME: "/nonexistent-ci-home",
+			MUSE_OAUTH_TOKEN: "test-token",
+			ULTRATHINK_REVIEW_MAX_ROUNDS: "10abc",
+		};
+		const { run } = degradedSeams();
+		const posts: SkippedPost[] = [];
+		expect(await main(env, { run, postSkipped: captureSkipped(posts) })).toBe(2);
+		expect(posts.length).toBe(1);
+		expect(posts[0]?.headSha).toBe(DEGRADED_HEAD);
+		expect(posts[0]?.reason).toContain("ULTRATHINK_REVIEW_MAX_ROUNDS");
+	});
+
 	test("a failed degraded check post keeps exit 2 (read-only token case)", async () => {
 		const env: Record<string, string | undefined> = {
 			REPO: "acme/app",
