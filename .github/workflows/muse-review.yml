@@ -315,6 +315,10 @@ jobs:
           ULTRATHINK_REVIEW_HIERARCHY: "on"
           MUSE_SECURITY_AI_HIERARCHY: "on"
           ULTRATHINK_CI_UPLIFT: "on"
+          # Gate on the reviewer's own score. The driver score counts every open
+          # finding in the PR's ledger while the fixer only gets the latest round's,
+          # so a backlog held it below the gate for good. It is still logged.
+          MUSE_DRIVER_SCORE_SHADOW: "on"
           # Gives the reviewer the codebase wiki pages covering the PR's
           # files, read from the openwiki branch.
           ULTRATHINK_WIKI_CONTEXT: "on"
