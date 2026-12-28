@@ -35,6 +35,17 @@ function sampleLog(): ReviewNodeLog {
 	return log;
 }
 
+/** The check_run webhook payload shape checkDelivery builds and detectNodeLog reads. */
+interface CheckPayload {
+	repository: { full_name: string };
+	check_run: {
+		name: string;
+		head_sha: string;
+		app: { slug: string };
+		output: { title: string; summary: string; text: string };
+	};
+}
+
 function checkDelivery(log: ReviewNodeLog, overrides: Record<string, unknown> = {}) {
 	const payload = {
 		repository: { full_name: log.repo },
@@ -64,22 +75,16 @@ describe("detectNodeLog", () => {
 	test("refuses other checks, other apps, foreign repos and marker-less output", () => {
 		const log = sampleLog();
 		const base = checkDelivery(log);
-		const payload = JSON.parse(base.payload) as Record<string, any>;
-		const variant = (mutate: (p: Record<string, any>) => void) => {
-			const copy = JSON.parse(JSON.stringify(payload)) as Record<string, any>;
+		const payload = JSON.parse(base.payload) as CheckPayload;
+		const variant = (mutate: (p: CheckPayload) => void) => {
+			const copy = JSON.parse(JSON.stringify(payload)) as CheckPayload;
 			mutate(copy);
 			return { ...base, payload: JSON.stringify(copy) };
 		};
-		expect(
-			detectNodeLog(variant((p) => (p.check_run.name = "Some Other Check"))),
-		).toBeUndefined();
+		expect(detectNodeLog(variant((p) => (p.check_run.name = "Some Other Check")))).toBeUndefined();
 		expect(detectNodeLog(variant((p) => (p.check_run.app.slug = "other-app")))).toBeUndefined();
-		expect(
-			detectNodeLog(variant((p) => (p.repository.full_name = "other/repo"))),
-		).toBeUndefined();
-		expect(
-			detectNodeLog(variant((p) => (p.check_run.output.text = "no marker"))),
-		).toBeUndefined();
+		expect(detectNodeLog(variant((p) => (p.repository.full_name = "other/repo")))).toBeUndefined();
+		expect(detectNodeLog(variant((p) => (p.check_run.output.text = "no marker")))).toBeUndefined();
 		expect(detectNodeLog({ ...base, event: "pull_request" })).toBeUndefined();
 	});
 });

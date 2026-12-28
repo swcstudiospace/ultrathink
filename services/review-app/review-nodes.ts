@@ -100,7 +100,7 @@ export function createReviewNodeService(deps: {
 	log?: (message: string) => void;
 }): ReviewNodeService {
 	const now = deps.now ?? (() => Date.now());
-	const log = deps.log ?? (() => {});
+	const log = deps.log ?? (() => undefined);
 	return {
 		runOnce(limit = 25): ReviewNodeSummary {
 			const summary: ReviewNodeSummary = { scanned: 0, recorded: 0 };

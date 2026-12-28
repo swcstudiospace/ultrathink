@@ -55,9 +55,9 @@ describe("review node lifecycle (ULTRATHINK-51/52)", () => {
 		landReviewNode(node, { at: T3, evidence: "driver score 5/5; merge armed at aaaa1111" });
 		expect(reviewNodePhase(node)).toBe("landed");
 		// landed is final: the kernel refuses to reopen it.
-		expect(() =>
-			applyPhaseEvent(node, { type: "ACTIVATE", at: T4 }, { actor: "driver" }),
-		).toThrow(/refused/);
+		expect(() => applyPhaseEvent(node, { type: "ACTIVATE", at: T4 }, { actor: "driver" })).toThrow(
+			/refused/,
+		);
 	});
 
 	test("LAND without an evidence reference is refused and changes nothing", () => {
