@@ -168,8 +168,10 @@ export function postMuseCheck(input: {
 }): { ok: true } | { ok: false; error: string } {
 	const run = input.run ?? defaultRun;
 	// One truth: the judged score drives the conclusion, the title and
-	// the summary - never a second number, and never a fallback.
-	const judgedScore = input.gateScore;
+	// the summary - never a second number, and never a fallback. An
+	// untyped caller that omits it passes undefined at runtime: normalise
+	// to the fail-closed null, never to the reviewer's self-assessed score.
+	const judgedScore = input.gateScore ?? null;
 	const conclusion = museCheckConclusion(judgedScore);
 	// A failed review says why on the check: the leg errors, redacted.
 	const failure =
@@ -188,7 +190,7 @@ export function postMuseCheck(input: {
 	// with the ledger count would misstate the judged score's findings.
 	const driverOpen =
 		input.gateScoreSource === "driver" &&
-		input.gateScore !== null &&
+		judgedScore !== null &&
 		input.review.driverScore !== undefined
 			? input.review.driverScore.openBlockers +
 				input.review.driverScore.openMajors +

@@ -229,6 +229,24 @@ describe("postMuseCheck gateScore (one truth, ULTRATHINK-56)", () => {
 		expect(JSON.parse(calls[0]?.stdin ?? "{}").conclusion).toBe("failure");
 	});
 
+	test("a gate score omitted at runtime (undefined) fails closed as null, never as the self-assessed score", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [] },
+			gateScore: undefined as unknown as number,
+		});
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
+		expect(payload.conclusion).toBe("failure");
+		expect(payload.output.title).toBe("Muse review failed");
+		expect(payload.output.summary).toContain("no score");
+		expect(payload.output.summary).not.toContain("undefined");
+		expect(payload.output.title).not.toContain("undefined");
+	});
+
 	test("a null gate score with a non-null self-assessed score still appends the failure reason", () => {
 		const { run, calls } = fakeRun();
 		postMuseCheck({
