@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import { type GateState, planGateAllowed } from "../../host/completion-gate.ts";
+import { createPlanningSession, type PlanningSession } from "./planning-driver.ts";
+import {
+	GATE_PROJECTION,
+	type PlanningCommand,
+	type PlanningState,
+} from "./planning-session.machine.ts";
+
+function fakeClock() {
+	let now = 0;
+	let next = 0;
+	const timers = new Map<number, { at: number; run: () => void }>();
+	return {
+		setTimeout(run: (...args: unknown[]) => void, ms: number): number {
+			timers.set(++next, { at: now + ms, run });
+			return next;
+		},
+		clearTimeout(id: number): void {
+			timers.delete(id);
+		},
+		advance(ms: number): void {
+			now += ms;
+			for (const [id, timer] of [...timers]) {
+				if (timer.at <= now && timers.delete(id)) timer.run();
+			}
+		},
+	};
+}
+
+let eventId = 0;
+const send = (session: PlanningSession, event: PlanningCommand) =>
+	session.send(`e${++eventId}`, event);
+
+function apply(session: PlanningSession, ...events: PlanningCommand[]): void {
+	for (const event of events) expect(send(session, event)).toBe("applied");
+}
+
+const GRAPH: PlanningCommand = {
+	type: "GRAPHED",
+	nodes: [{ id: "a" }, { id: "b", dependsOn: ["a"] }],
+};
+
+/** Every command, with each node command for each node of GRAPH. */
+const ALPHABET: PlanningCommand[] = [
+	{ type: "NEEDS_MODEL" },
+	{ type: "MODEL_ANSWERED" },
+	{ type: "UPLIFTED" },
+	GRAPH,
+	{ type: "CLARIFIED" },
+	{ type: "DISTILLED" },
+	{ type: "EXECUTE" },
+	{ type: "VALIDATE" },
+	{ type: "PASS", evidence: "suite green" },
+	{ type: "INCOMPLETE" },
+	{ type: "REPLAN" },
+	{ type: "CANCEL" },
+	...["a", "b"].flatMap((nodeId): PlanningCommand[] => [
+		{ type: "NODE_START", nodeId },
+		{ type: "NODE_NEEDS_MODEL", nodeId },
+		{ type: "NODE_MODEL_ANSWERED", nodeId },
+		{ type: "NODE_DONE", nodeId },
+	]),
+];
+
+/** The one gate state a single chart step passes through without stopping (what `submitPlan` does). */
+const TRANSIT: Partial<Record<string, GateState>> = { "waiting_for_plan>ready": "plan_validated" };
+
+function gatePath(from: GateState, to: GateState): GateState[] {
+	if (from === to) return [from];
+	const via = TRANSIT[`${from}>${to}`];
+	return via ? [from, via, to] : [from, to];
+}
+
+describe("planning session chart", () => {
+	test("every reachable step follows the CompletionGate transition table", () => {
+		const clock = fakeClock();
+		const first = createPlanningSession({ clock });
+		const queue = [first.persist()];
+		first.stop();
+		const seen = new Set([JSON.stringify(queue[0]?.snapshot)]);
+		const reached = new Set<PlanningState>(["uplift"]);
+		const illegal: string[] = [];
+		for (const from of queue) {
+			for (const event of ALPHABET) {
+				const session = createPlanningSession({ clock, restore: from });
+				const before = session.state();
+				if (send(session, event) === "applied") {
+					const after = session.state();
+					reached.add(after);
+					const path = gatePath(GATE_PROJECTION[before], GATE_PROJECTION[after]);
+					for (let i = 1; i < path.length; i++) {
+						if (!planGateAllowed(path[i - 1] as GateState).has(path[i] as GateState))
+							illegal.push(`${before} -${event.type}-> ${after}`);
+					}
+					if (before === "complete" || before === "failed") illegal.push(`left ${before}`);
+					const { applied: _applied, ...persisted } = session.persist();
+					const key = JSON.stringify(persisted.snapshot);
+					if (!seen.has(key)) {
+						seen.add(key);
+						queue.push({ ...persisted, applied: [] });
+					}
+				}
+				session.stop();
+			}
+		}
+		expect(illegal).toEqual([]);
+		expect([...reached].sort()).toEqual((Object.keys(GATE_PROJECTION) as PlanningState[]).sort());
+	});
+
+	test("a stage waiting on a model does not advance until it is answered", () => {
+		const session = createPlanningSession({ inactivityMs: 0 });
+		apply(session, { type: "NEEDS_MODEL" });
+		expect(session.needsModel()).toBe(true);
+		expect(send(session, { type: "UPLIFTED" })).toBe("refused");
+		apply(session, { type: "MODEL_ANSWERED" }, { type: "UPLIFTED" });
+		expect(session.state()).toBe("graph");
+		session.stop();
+	});
+
+	test("nodes respect dependencies and the stage advances once all have settled", () => {
+		const session = createPlanningSession({ inactivityMs: 0 });
+		apply(session, { type: "UPLIFTED" }, GRAPH);
+		expect(send(session, { type: "NODE_START", nodeId: "b" })).toBe("refused");
+		apply(session, { type: "NODE_DONE", nodeId: "a", fallback: true });
+		expect(session.state()).toBe("tot");
+		expect(send(session, { type: "NODE_DONE", nodeId: "a" })).toBe("refused");
+		apply(session, { type: "NODE_START", nodeId: "b" }, { type: "NODE_DONE", nodeId: "b" });
+		expect(session.state()).toBe("clarify");
+		expect(session.degradedNodes()).toEqual(["a"]);
+		session.stop();
+	});
+
+	test("restores mid-flight from JSON, keeping node actors and applied event ids", () => {
+		const before = createPlanningSession({ inactivityMs: 0 });
+		apply(before, { type: "UPLIFTED" }, GRAPH, { type: "NODE_START", nodeId: "a" });
+		expect(before.send("ask-a", { type: "NODE_NEEDS_MODEL", nodeId: "a" })).toBe("applied");
+		const stored = JSON.stringify(before.persist());
+		before.stop();
+
+		const session = createPlanningSession({ inactivityMs: 0, restore: JSON.parse(stored) });
+		expect(session.state()).toBe("tot");
+		expect(session.nodeState("a")).toBe("needsModel");
+		expect(session.nodeState("b")).toBe("waiting");
+		expect(session.send("ask-a", { type: "NODE_NEEDS_MODEL", nodeId: "a" })).toBe("duplicate");
+		apply(
+			session,
+			{ type: "NODE_MODEL_ANSWERED", nodeId: "a" },
+			{ type: "NODE_DONE", nodeId: "a" },
+			{ type: "NODE_START", nodeId: "b" },
+			{ type: "NODE_DONE", nodeId: "b" },
+		);
+		expect(session.state()).toBe("clarify");
+		session.stop();
+	});
+
+	test("the watchdog fails a stalled plan, and any applied event restarts its window", () => {
+		const clock = fakeClock();
+		const session = createPlanningSession({ inactivityMs: 100, clock });
+		clock.advance(99);
+		apply(session, { type: "UPLIFTED" });
+		clock.advance(99);
+		expect(session.state()).toBe("graph");
+		clock.advance(1);
+		expect(session.state()).toBe("failed");
+		session.stop();
+	});
+
+	test("the watchdog is re-armed after a restore and is off once the plan is ready", () => {
+		const clock = fakeClock();
+		const first = createPlanningSession({ inactivityMs: 100, clock });
+		apply(first, { type: "UPLIFTED" });
+		const stored = first.persist();
+		first.stop();
+
+		const stalled = createPlanningSession({ clock, restore: stored });
+		clock.advance(100);
+		expect(stalled.state()).toBe("failed");
+		stalled.stop();
+
+		const planned = createPlanningSession({ clock, restore: stored });
+		apply(planned, { type: "GRAPHED", nodes: [] }, { type: "CLARIFIED" }, { type: "DISTILLED" });
+		clock.advance(1_000);
+		expect(planned.state()).toBe("ready");
+		planned.stop();
+	});
+});
