@@ -360,6 +360,11 @@ jobs:
             printf '#!/usr/bin/env bash\nif [ "$#" = 13 ] && [ "$7" = --no-tools ]; then cd %q && exec %q "$@"; fi\necho "omp: only the tool-free review call runs in this job" >&2\nexit 1\n' \
               "$guard/empty" "$omp" > "$guard/omp"
           fi
+          # The driver adds its own section to the PR tree's git config when it starts. Add it
+          # now, so the copy the git guard compares against already has it.
+          bun --no-install -e 'import { trexEnsurePersistentLayerFor } from "./src/ship/trex/loop/loop.ts";
+          process.chdir(process.env.GITHUB_WORKSPACE);
+          trexEnsurePersistentLayerFor(process.cwd());'
           cp "$GITHUB_WORKSPACE/.git/config" "$guard/gitconfig"
           printf '#!/usr/bin/env bash\nif ! cmp -s %q %q; then echo "git: the config of the pull request tree changed during the review" >&2; exit 1; fi\nexec %q "$@"\n' \
             "$guard/gitconfig" "$GITHUB_WORKSPACE/.git/config" "$(command -v git)" > "$guard/git"
