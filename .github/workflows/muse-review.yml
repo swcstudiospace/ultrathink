@@ -295,7 +295,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
-          HEAD_REF: ${{ steps.pr.outputs.ref }}
+          # A run started by the reviewer's own fix push only grades that head: the
+          # run that pushed it owns the fix loop, and each extra loop pushes again.
+          # With no head branch the driver cannot fix or push.
+          HEAD_REF: ${{ github.actor != 'muse-code-review[bot]' && steps.pr.outputs.ref || '' }}
           PR_AUTHOR_LOGIN: ${{ steps.pr.outputs.author }}
           # Muse Code Review App identity (identity cutover): when the org
           # secrets exist, the driver posts the verdict check run, the verdict
@@ -333,6 +336,7 @@ jobs:
         # .git/config key can name a command, so git refuses a config that has changed.
         run: |
           set -euo pipefail
+          [ -n "${HEAD_REF:-}" ] || echo "Grading only: the reviewer's own fix push started this run." >&2
           # Nothing is run from the PR tree, and no git config kept in a reused runner's home applies.
           PATH="$(printf %s "$PATH" | awk -v RS=: -v ORS=: -v tree="$GITHUB_WORKSPACE/" 'index($0, "/") == 1 && index($0 "/", tree) != 1')"
           export PATH="${PATH%:}" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
