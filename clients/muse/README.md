@@ -56,12 +56,14 @@ The binding supplied here is the host's own declaration, in two parts:
   completion carried separately as `protocolStatus` - the driver
   never reports its own protocol completion as the plan's verdict.
   Consumer note: detect completion via `protocolStatus`, not via
-  `status == "planned"`; exit codes are unchanged and report the
-  protocol outcome only (0 = completed, verdict is summary data).
-  `advance()`'s return domain is likewise unchanged ("needs-model" /
-  "planned" protocol tokens). The plan file's shape does not change:
-  its `result` is the `ultrathink_result` payload as returned (the
-  structured result object on the real server, as before). A stage unanswered past `--host-timeout`
+  `status == "planned"`. A protocol-complete run exits 5 when the
+  server's verdict is not `planned` (0 when it is; a needs-model
+  stop also exits 0), so an exit-code-only consumer cannot mistake
+  a rejected plan for success. `advance()`'s return domain is
+  unchanged ("needs-model" / "planned" protocol tokens). The plan
+  file's shape does not change: its `result` is the
+  `ultrathink_result` payload as returned (the structured result
+  object on the real server, as before). A stage unanswered past `--host-timeout`
   (default 1800s) ends the run as `host-timeout` (exit 4) and the
   session resumes with `drive --host --session <id>` - answered keys
   replay from the server journal, and the answers file persists for

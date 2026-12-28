@@ -131,7 +131,8 @@ class TestDrive(LoopTestCase):
         self.assertIn(MARKER, plan["result"]["text"])
         self.assertEqual(plan["result"]["status"], "planned")
         runlog = Path(summary["runLogFile"]).read_text()
-        self.assertIn('"event": "protocol-complete"', runlog)
+        self.assertIn('"event": "planned"', runlog)
+        self.assertIn('"serverStatus": "planned"', runlog)
 
     def test_drive_without_answerer_stops_at_needs_model(self):
         args = argparse.Namespace(
@@ -448,7 +449,7 @@ class TestHostDrive(HostEnvCase):
         self.assertEqual(events.count("host-stage"), 2)
         self.assertEqual(events.count("answered"), 2)
         self.assertIn("host-drive-start", events)
-        self.assertIn("protocol-complete", events)
+        self.assertIn("planned", events)
         # The wire saw only the contract's shapes, label nowhere.
         assert_wire_clean(self, self.recorder.calls)
 
@@ -508,13 +509,35 @@ class TestServerVerdict(LoopTestCase):
         args = argparse.Namespace(
             session=None, prompt="tidy a note", prompt_file=None,
             answerer=self._answerer(), max_stages=5, answer_timeout=30)
-        out = self.capture(loop.cmd_drive, args)
-        summary = json.loads(out)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            with self.assertRaises(SystemExit) as cm:
+                loop.cmd_drive(args)
+        # Exit 5: protocol completed, server verdict not "planned"
+        # (review F-3/F-7/F-8, PR #700 round 2) - an exit-code-only
+        # consumer cannot mistake the rejected plan for success.
+        self.assertEqual(cm.exception.code, 5)
+        summary = json.loads(buf.getvalue())
         self.assertEqual(summary["status"], "invalid")
         self.assertEqual(summary["protocolStatus"], "complete")
         self.assertEqual(summary["questionsAnswered"], 1)
         plan = json.loads(Path(summary["planFile"]).read_text())
         self.assertEqual(plan["result"]["status"], "invalid")
+
+    def test_cmd_answer_exits_5_on_invalid_verdict(self):
+        self.server.verdict = "invalid"
+        loop.save_state({"sessionId": "test-session-1", "prompt": "x"})
+        answers = self.state_dir / "answers.json"
+        answers.write_text(json.dumps({"key-1": "the answer"}))
+        args = argparse.Namespace(session="test-session-1",
+                                  answers_file=str(answers), quiet=True)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            with self.assertRaises(SystemExit) as cm:
+                loop.cmd_answer(args)
+        self.assertEqual(cm.exception.code, 5)
+        self.assertEqual(json.loads(buf.getvalue())["status"],
+                         "invalid")
 
     def test_emit_summary_reports_invalid_verdict(self):
         self.server.verdict = "invalid"
@@ -574,6 +597,19 @@ class TestServerVerdict(LoopTestCase):
         out = self.capture(loop.emit_planned, state, quiet=True)
         self.assertEqual(json.loads(out)["status"], "unknown")
 
+    def test_foreign_session_json_text_is_not_a_verdict(self):
+        # Review F-4 (PR #700): a bare-JSON text body whose sessionId
+        # names another session is not this session's verdict.
+        def call(name, arguments):
+            if name == "ultrathink_result":
+                return result_of(text=json.dumps(
+                    {"sessionId": "someone-else", "status": "planned"}))
+            return self.server(name, arguments)
+        loop.call = call
+        state = {"sessionId": "s1", "prompt": "x"}
+        out = self.capture(loop.emit_planned, state, quiet=True)
+        self.assertEqual(json.loads(out)["status"], "unknown")
+
     def test_no_verdict_recorded_reports_unknown_not_planned(self):
         def call(name, arguments):
             if name in ("ultrathink_result", "ultrathink_graph"):
@@ -595,11 +631,12 @@ class TestServerVerdictHostDrive(TestHostDrive):
         self.server.verdict = "invalid"
         state = loop.start_session("tidy a note", host_model=HOST_LABEL)
         summary, code = self.run_host_drive(state, self.host_args())
-        # Exit 0 is deliberate (review F-3, PR #700): the exit code
-        # reports the protocol outcome - the run completed - while
-        # the server's verdict is data in the summary, never an exit
-        # code. Documented in the driver docstring and README.
-        self.assertEqual(code, 0)
+        # Exit 5 (review F-3/F-7/F-8, PR #700 round 2): a protocol-
+        # complete run whose server verdict is not "planned" exits
+        # non-zero, so an exit-code-only consumer cannot mistake the
+        # rejected plan for success. The verdict itself stays data
+        # in the summary; advance()'s token stays "planned" (F-1).
+        self.assertEqual(code, 5)
         self.assertEqual(summary["status"], "invalid")
         self.assertEqual(summary["protocolStatus"], "complete")
         self.assertEqual(summary["questionsAnswered"], 2)
