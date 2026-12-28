@@ -2011,3 +2011,60 @@ describe("runThink branch provenance (feature 7)", () => {
 		}
 	});
 });
+
+describe("engine fix: certified rationale steps survive install", () => {
+	// The W4 corpus shapes: ordinary analytical steps the selector/installed
+	// gauntlets dropped at ~50%+ rates (imperative steps, a coordinated
+	// imperative, evidence-class phrasing, an ordering step), which shrank
+	// stored nodes to 2-4 steps and failed checkRecord's 5-8 rule on
+	// well-formed host-driven sessions (server verdict invalid).
+	const W4_RATIONALE = [
+		"1. Argue for the wide perimeter: a verifier that proves only the envelope proves the wrapping, not the contents.",
+		"2. Concede the communication risk and price it: receipts will be read as proof the work was right, so the not-proven list must travel with every receipt.",
+		"3. Grade the components by evidence class: the pinned commit is a repository fact, the served pack is an observed response, and everything else is a claim until measured.",
+		"4. Pin the ordering before any property: each item must land before the proofs that depend on it, so the first receipt is the load-bearing one.",
+		"5. Close by naming the failure mode: any step whose input form is still moving invalidates the proofs downstream of it.",
+	].join("\n");
+	const W4_GOAL =
+		"Determine, in dependency order, what the verifier must prove first and next, with an evidence artefact and pass condition per item, a named first receipt, and an explicit not-proven list.";
+	const W4_QUESTIONS = [
+		"What already verifies today, under which toolchain, and what is the first receipt that proves the ground has not shifted?",
+		"Exactly which program and which properties are inside the proof perimeter, and what stays visibly outside it?",
+		"For each proof item, what artefact evidences it and what observable condition counts as passing?",
+	];
+	const w4Graph = JSON.stringify({
+		goal: W4_GOAL,
+		nodes: W4_QUESTIONS.map((question, i) => ({
+			id: `n${i + 1}`,
+			title: `T${i + 1}`,
+			kind: i === 0 ? "understand" : i === 2 ? "synthesize" : "generate",
+			question,
+			depends_on: i === 0 ? [] : [`n${i}`],
+		})),
+	});
+	const w4Fill = (conclusion: string) =>
+		`<node><rationale>\n${W4_RATIONALE}\n</rationale><conclusion>${conclusion}</conclusion></node>`;
+
+	test("a submitted 5-step branch yields a stored node with 5 steps; questions and goal survive", async () => {
+		const result = await runThink({
+			uplift,
+			minNodes: 3,
+			...seams,
+			complete: async (system) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return w4Graph;
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
+				return w4Fill(
+					"The perimeter stays wide, the not-proven list is published with the first receipt, and each proof item names its artefact and pass condition.",
+				);
+			},
+		});
+		expect(result.graph.goal).toBe(W4_GOAL);
+		for (const [i, node] of result.graph.nodes.entries()) {
+			expect(node.degraded).toBeUndefined();
+			expect(nodeStepTitles(node)).toHaveLength(5);
+			expect(node.thinking).toContain("price it");
+			expect(node.thinking).toContain("evidence class");
+			expect(node.question).toBe(W4_QUESTIONS[i]);
+		}
+	});
+});

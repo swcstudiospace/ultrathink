@@ -1464,6 +1464,51 @@ describe("grok-bot prompts build", () => {
 		writeControl(stateDir, { thinkEnabled: false });
 		expect(thinkingOff(stateDir, root, testEnv(root))).toBe(true);
 	}, 30000);
+
+	test("engine fix: a host-driven session with ordinary analytical steps reaches a planned verdict", async () => {
+		// The W4 failure shape: every submitted branch carried exactly 5 steps
+		// of ordinary analytical prose, yet the stored nodes held 2-4 steps and
+		// checkRecord returned invalid. The rationale lines below are the
+		// phrasings the install derivation used to drop.
+		const rationale = [
+			"1. Argue for the wide perimeter: a verifier that proves only the envelope proves the wrapping, not the contents.",
+			"2. Concede the communication risk and price it: receipts will be read as proof the work was right, so the not-proven list must travel with every receipt.",
+			"3. Grade the components by evidence class: the pinned commit is a repository fact, the served pack is an observed response, and everything else is a claim until measured.",
+			"4. Pin the ordering before any property: each item must land before the proofs that depend on it, so the first receipt is the load-bearing one.",
+			"5. Close by naming the failure mode: any step whose input form is still moving invalidates the proofs downstream of it.",
+		].join("\n");
+		const model = (system: string, user: string): string => {
+			if (system === UPLIFT_SYSTEM_PROMPT) return UPLIFT(PROMPT);
+			if (system === GRAPH_SYSTEM_PROMPT) return GRAPH;
+			if (system === TOT_BRANCH_SYSTEM_PROMPT) {
+				const match = user.match(/<current_node id="([^"]+)" kind="([^"]+)"/);
+				const id = match?.[1] ?? "n?";
+				const kind = match?.[2] ?? "generate";
+				let conclusion = `Answer for ${id}.`;
+				if (kind === "critique")
+					conclusion += "\nOpen questions:\n- Output as JSON lines or array? Default: array.";
+				if (kind === "synthesize")
+					conclusion +=
+						"\nWORKFLOW\nWave 1 (parallel): parser \u2014 files: src/parse.ts \u2014 done when: unit tests pass\nWave 1 (parallel): cli \u2014 files: src/cli.ts \u2014 done when: --help prints\nWave 2: docs \u2014 files: README.md \u2014 done when: README lists flags\nVerify: bun test";
+				return `<node><rationale>\n${rationale}\n</rationale><conclusion>${conclusion}</conclusion></node>`;
+			}
+			if (system === TOT_SELECTOR_SYSTEM_PROMPT)
+				return "<selection><selected>1</selected><reason>fake</reason></selection>";
+			if (stageOf(system) === "clarify") return CLARIFY;
+			throw new Error(`unexpected request: ${system.slice(0, 40)}`);
+		};
+		const root = tmp();
+		const stateDir = join(root, "state");
+		const { result } = await drive(stateDir, root, model);
+		expect(result.status).toBe("planned");
+		const record = JSON.parse(
+			readFileSync(result.response?.statePath as string, "utf8"),
+		) as SessionRecord;
+		const check = checkRecord(record);
+		expect(check.errors).toEqual([]);
+		expect(check.ok).toBe(true);
+		for (const n of Object.values(check.stepsPerNode)) expect(n).toBe(5);
+	}, 30000);
 });
 
 /** Fake connector results for every recorded create, keyed like Desk Lead's refs.json. */

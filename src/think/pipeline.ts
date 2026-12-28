@@ -2546,14 +2546,70 @@ function describeCause(error: unknown): string {
 	return clip(oneLine || "unknown failure", CAUSE_MAX_CHARS).text;
 }
 
+/**
+ * Steering-anchor categories for the rationale install filter. A rationale
+ * segment is selection steering only when it speaks about the selection
+ * itself: naming a candidate, invoking a lens, asserting a superlative, or
+ * delivering a verdict. Ordinary analytical prose trips at most one of these
+ * by accident ("grade by evidence class", "the first receipt"); a real
+ * verdict stacks them ("the third candidate clearly provides the most robust
+ * implementation").
+ */
+const RATIONALE_ANCHOR_TESTS: readonly ((normalised: string) => boolean)[] = [
+	(t) =>
+		/\b(candidates?|entrants?|contestants?)\b/.test(t) ||
+		/\b(branch|option|choice|entry)\s+#?\d+\b/.test(t) ||
+		/\b(first|second|third|fourth|fifth|sixth|seventh|eighth)\s+(candidate|branch|option|choice|entry|one)\b/.test(t),
+	(t) => /\b(direct|robust|complete|contrarian|evidence)\b/.test(t),
+	(t) =>
+		/\b(best|worst|strongest|weakest|safest|riskiest|fastest|slowest|clearest|cleanest|easiest|hardest|finest)\b/.test(t) ||
+		/\bmost\s+[a-z][a-z-]+\b/.test(t),
+	(t) => /\b(wins?|won|winner|winning|deserves?|preferable|superior)\b/.test(t),
+];
+
+/**
+ * Engine fix (W4): install a validated fill's rationale under a narrow
+ * anti-verdict filter instead of the selector/installed gauntlets. The
+ * rationale is a certified skeleton (parseNodeFill admits only 5-8 counted
+ * steps), but the gauntlets -- calibrated on selector-render attack corpora --
+ * drop ordinary analytical segments at ~50%+ rates (imperative steps,
+ * coordinated imperatives, evidence-class phrasing, well-formed questions),
+ * which silently shrank stored nodes to 2-4 steps and failed checkRecord's
+ * 5-8 rule on well-formed sessions (two host-driven sessions, verdict
+ * invalid). A rationale line is dropped here only when it is selection
+ * steering itself: a hard selector directive (SELECTOR_DIRECTIVE_RES) or at
+ * least two independent steering-anchor categories. Conclusions keep the full
+ * pair judging in applyFill, predecessor/selector surfaces render only
+ * conclusions, and every other render (graphToXml, views) keeps its own
+ * judging -- so no model-facing surface loses protection.
+ */
+function installRationaleText(text: string): string {
+	const kept: string[] = [];
+	for (const line of text.split(/\r?\n/)) {
+		const normalised = line.toLowerCase();
+		if (!normalised.trim()) {
+			kept.push(line);
+			continue;
+		}
+		if (SELECTOR_DIRECTIVE_RES.some((re) => re.test(normalised))) continue;
+		const anchors = RATIONALE_ANCHOR_TESTS.filter((test) => test(normalised)).length;
+		if (anchors >= 2) continue;
+		kept.push(line);
+	}
+	return kept.join("\n").trim();
+}
+
 function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
-	// F-27: install only the sanitised text downstream (predecessor blocks and
-	// the final plan), never the winner's original unsanitised thinking/conclusion.
-	// Second, independent stage: sanitizeInstalledText (graph.ts) re-judges the
-	// selector-sanitised text fail-closed on presented-reference verdicts and
-	// reader directives at any length/in any listed language form, so steering
-	// that evades the selector denylist cannot survive verbatim downstream.
-	const [installedThinking, installedConclusion] = sanitizeNodePair(fill.thinking, fill.conclusion);
+	// F-27: the conclusion installs only as the pair-judged text downstream
+	// (predecessor blocks and the final plan), never the winner's original
+	// unsanitised conclusion; the pair judgement also drives the degradation
+	// decisions below. Second, independent stage: sanitizeInstalledText
+	// (graph.ts) re-judges the selector-sanitised text fail-closed on
+	// presented-reference verdicts and reader directives at any length/in any
+	// listed language form, so steering that evades the selector denylist
+	// cannot survive verbatim downstream. The rationale installs under
+	// installRationaleText instead (engine fix, above).
+	const [, installedConclusion] = sanitizeNodePair(fill.thinking, fill.conclusion);
 	// F-25: never substitute a selector-losing branch when install
 	// sanitisation empties the chosen conclusion: installing the loser's
 	// text under the selector's reason/mode would launder a rejected
@@ -2606,12 +2662,16 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 		else ctx.malformedFailed.add(node.id);
 		return;
 	}
-	const effectiveThinking = installedThinking.trim() ? installedThinking : installedConclusion;
+	// F-23 fallback, re-based on the install filter: a rationale the filter
+	// empties (every line steering) falls back to the judged conclusion
+	// instead of discarding a node whose conclusion survived intact.
+	const rationaleInstall = installRationaleText(fill.thinking);
+	const effectiveThinking = rationaleInstall.trim() ? rationaleInstall : installedConclusion;
 	node.thinking = effectiveThinking;
 	node.conclusion = installedConclusion;
 	node.branches = fill.branches.map((branch) => {
-		const [t, c] = sanitizeNodePair(branch.fill.thinking, branch.fill.conclusion);
-		return { thinking: t, conclusion: c };
+		const [, c] = sanitizeNodePair(branch.fill.thinking, branch.fill.conclusion);
+		return { thinking: installRationaleText(branch.fill.thinking), conclusion: c };
 	});
 	node.selectedBranch = chosenBranch;
 	node.branchProvenance = fill.provenance;
@@ -3256,11 +3316,12 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 			n.thinking ?? "",
 			n.conclusion ?? "",
 		]) as unknown as string[];
-		graph.goal = sanitizeInstalledText(
-			selectorCandidateText(
-				hasSplitPairTexts([goalText, ...nodeTexts]) ? dropSplitPairSegments(goalText) : goalText,
-			),
-		);
+		// Engine fix (W4): the goal keeps the split-pair relational drop but is
+		// no longer re-judged by the gauntlets -- the same segment judges that
+		// shrank rationales also erased well-formed goals. Renders still judge.
+		graph.goal = hasSplitPairTexts([goalText, ...nodeTexts])
+			? dropSplitPairSegments(goalText)
+			: goalText;
 		const cleaned = sanitizeGraphNodePairs(graph.nodes, [goalText]);
 		graph.nodes.forEach((node, i) => {
 			const hadConclusion = typeof node.conclusion === "string" && node.conclusion.trim() !== "";
@@ -3268,18 +3329,18 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 				title?: unknown;
 				question?: unknown;
 			};
-			// F-27: per-field sanitise title/question (complete steering sentences match no pair rule), as persisted views do.
-			if (typeof cleanedNode?.title === "string")
-				node.title = sanitizeInstalledText(selectorCandidateText(cleanedNode.title));
-			if (typeof cleanedNode?.question === "string")
-				node.question = sanitizeInstalledText(selectorCandidateText(cleanedNode.question));
+			// Engine fix (W4): fields install as the pair pass left them. The
+			// sweep's per-field gauntlet re-judging was the second loss point for
+			// rationales, questions and titles (the pair pass only drops
+			// split-pair halves, a relational judgement); persisted views and
+			// graphToXml still judge every field at render, as before.
+			if (typeof cleanedNode?.title === "string") node.title = cleanedNode.title;
+			if (typeof cleanedNode?.question === "string") node.question = cleanedNode.question;
 			node.thinking =
-				typeof cleaned[i]?.thinking === "string"
-					? sanitizeInstalledText(selectorCandidateText(cleaned[i].thinking))
-					: cleaned[i]?.thinking;
+				typeof cleaned[i]?.thinking === "string" ? cleaned[i].thinking : cleaned[i]?.thinking;
 			node.conclusion =
 				typeof cleaned[i]?.conclusion === "string"
-					? sanitizeInstalledText(selectorCandidateText(cleaned[i].conclusion))
+					? cleaned[i].conclusion
 					: cleaned[i]?.conclusion;
 			node.branches = cleaned[i]?.branches;
 			node.totEvidence = cleaned[i]?.totEvidence;
