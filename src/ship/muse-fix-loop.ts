@@ -478,6 +478,10 @@ function formatStagedFiles(run: Run, cwd: string, timeoutMs: number): string | u
 	return add.exitCode === 0 ? undefined : `git add failed: ${add.stderr}`;
 }
 
+/** One observable step of the fix loop, for the review continuum node's transition log (ULTRATHINK-53). */
+type MuseFixLoopEvent =
+	| { kind: "round"; round: number; headSha: string; score: number | null }
+	| { kind: "fix"; round: number; headSha: string };
 /** The fix loop's hard round-cap env - the same variable the manual fix lane budgets by. */
 export const FIX_LOOP_MAX_ROUNDS_ENV = "ULTRATHINK_REVIEW_MAX_ROUNDS";
 /** The cap's default: the manual fix lane's bound (SERVER_BUDGET_DEFAULTS.maxRounds). */
@@ -544,6 +548,20 @@ export interface MuseFixLoopInput {
 	/** One-line audit detail per round; defaults to the review's error. */
 	detail?: (result: ReviewResult) => string | undefined;
 	/**
+	 * Heads a PRIOR run already reviewed for this PR (ULTRATHINK-53): the
+	 * seen-heads and seen-trees sets start from the record, so a fresh run
+	 * resuming after a kill recognises a fix that cycles back to an
+	 * already-reviewed head or tree instead of re-reviewing it as new.
+	 */
+	priorReviewedHeads?: Iterable<string>;
+	/**
+	 * Observer for the loop's rounds and fixes (ULTRATHINK-53): the driver
+	 * appends each event to the review node's transition log as it happens;
+	 * the stop itself is recorded by the caller from the returned outcome.
+	 * Advisory - a throwing observer never breaks the loop.
+	 */
+	onEvent?: (event: MuseFixLoopEvent) => void;
+	/**
 	 * Hard round cap for this run (default: resolveFixLoopMaxRounds()).
 	 * When the rounds on record reach it, the loop stops as a terminal
 	 * handoff (capped) instead of fixing again; a passing round is never
@@ -587,6 +605,9 @@ export interface MuseFixLoopOutcome {
 
 /** Deadline for the two cheap git reads that fingerprint a head. */
 const FINGERPRINT_TIMEOUT_MS = 30_000;
+
+/** Prior-head fingerprints seeded per run: ample for any real lineage (the round cap is 10 a run), never unbounded. */
+const MAX_PRIOR_HEAD_FINGERPRINTS = 64;
 
 /**
  * A reviewed head's content fingerprint: its tree (what the files hold, whatever commit carries them)
@@ -639,6 +660,14 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 	const rounds: ReviewResult[] = [];
 	const attempts: ShipAttempt[] = [];
 	let head = input.headSha;
+	const emit = (event: MuseFixLoopEvent) => {
+		try {
+			input.onEvent?.(event);
+		} catch {
+			// The node record is advisory; the loop's own outcome never
+			// depends on its observer.
+		}
+	};
 	const maxRounds = resolveFixLoopMaxRoundsInput(input.maxRounds);
 	if (
 		input.priorRounds !== undefined &&
@@ -663,6 +692,7 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 			score: result.score,
 			...(detail === undefined ? {} : { detail }),
 		});
+		emit({ kind: "round", round: rounds.length, headSha: head, score: result.score });
 	};
 	record(input.initial);
 	const seenHeads = new Set<string>([head]);
@@ -673,6 +703,26 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 	if (first) {
 		seenTrees.set(first.tree, { head, author: first.author });
 		lineage.push({ head, author: first.author });
+	}
+	// Prior runs' reviewed heads seed the same sets (ULTRATHINK-53): the
+	// record, not this process, is the convergence memory. The list is
+	// restored from a comment-borne record, so it is untrusted: entries
+	// that do not parse as hex object names never reach git, and the
+	// fingerprinting itself is bounded - seeding must not make unbounded
+	// git calls before the loop starts. Entries past the bound still join
+	// seenHeads, so head-level cycle detection keeps their names.
+	let fingerprintedPriors = 0;
+	for (const priorHead of input.priorReviewedHeads ?? []) {
+		if (seenHeads.has(priorHead)) continue;
+		seenHeads.add(priorHead);
+		if (!/^[0-9a-f]{7,64}$/i.test(priorHead)) continue;
+		if (fingerprintedPriors >= MAX_PRIOR_HEAD_FINGERPRINTS) continue;
+		fingerprintedPriors += 1;
+		const prior = headFingerprint(run, input.cwd, priorHead);
+		if (prior && !seenTrees.has(prior.tree)) {
+			seenTrees.set(prior.tree, { head: priorHead, author: prior.author });
+			lineage.push({ head: priorHead, author: prior.author });
+		}
 	}
 	let current = input.initial;
 	for (;;) {
@@ -771,6 +821,7 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 		}
 		seenHeads.add(fixed.headSha);
 		head = fixed.headSha;
+		emit({ kind: "fix", round: rounds.length, headSha: head });
 		current = await input.review(head);
 		record(current);
 	}
