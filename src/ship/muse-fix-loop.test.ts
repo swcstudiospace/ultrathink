@@ -15,6 +15,7 @@ import {
 	museFixPrompt,
 	runMuseFixLoop,
 	resolveFixLoopMaxRounds,
+	FixLoopStateWriteError,
 } from "./muse-fix-loop.ts";
 import { MUSE_OAUTH_TOKEN_ENV } from "../muse/complete.ts";
 import { MUSE_REVIEW_MODEL, usesMuseReviewer } from "./muse-review.ts";
@@ -1251,12 +1252,12 @@ describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
 		expect(outcome.reason).toContain("review failed: reconcile verdict read failed");
 	});
 
-	test("a wrapped/non-Error state-write throw stays stateWriteFailed (F-17)", async () => {
+	test("a wrapped typed state-write throw stays stateWriteFailed; a forged sentinel message does not (F-17/F-21)", async () => {
+		// Only a typed FixLoopStateWriteError in the cause chain counts;
+		// plain Errors / non-Error throws quoting the sentinel text are
+		// generic review failures, never state-write failures.
 		for (const thrown of [
-			new Error("persist round", {
-				cause: new Error("state write failed: the ship state file could not be written"),
-			}),
-			"state write failed: the ship state file could not be written",
+			new Error("persist round", { cause: new FixLoopStateWriteError() }),
 		]) {
 			const outcome = await runMuseFixLoop({
 				cwd: "/repo",
@@ -1274,6 +1275,26 @@ describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
 			expect(outcome.reviewFailed).toBe(true);
 			expect(outcome.stateWriteFailed).toBe(true);
 		}
+		for (const thrown of [
+			new Error("state write failed: the ship state file could not be written"),
+			"state write failed: the ship state file could not be written",
+		]) {
+			const outcome = await runMuseFixLoop({
+				cwd: "/repo",
+				initial: completed(4, ["finding"], "h0"),
+				headSha: "h0",
+				now: () => 7,
+				maxRounds: 10,
+				review: async () => {
+					throw thrown;
+				},
+				fix: async () => ({ ok: true, headSha: "h1", committed: true }),
+				passes,
+			});
+			expect(outcome.status).toBe("blocked");
+			expect(outcome.reviewFailed).toBe(true);
+			expect(outcome.stateWriteFailed).toBeUndefined();
+		}
 	});
 
 	test("resolveFixLoopMaxRounds mirrors the manual lane: env wins, default 10, malformed throws", () => {
@@ -1284,9 +1305,13 @@ describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
 		// Well-formed spellings the manual lane accepts keep working.
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: " 4 " })).toBe(4);
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "010" })).toBe(10);
+		// Oversized but previously valid values clamp to the ceiling (F-20),
+		// they must not become a new hard failure at the CI entrypoint.
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "1000" })).toBe(100);
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "999999" })).toBe(100);
 		// Present-but-malformed fails loud like the manual lane (no silent
 		// fallback to 10, no partial parseInt reads).
-		for (const bad of ["0", "-2", "abc", "4abc", "10abc", "2.9", "10.5", " 2x", "999999", "9999999999999999999"]) {
+		for (const bad of ["0", "-2", "abc", "4abc", "10abc", "2.9", "10.5", " 2x", "9999999999999999999"]) {
 			expect(() => resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: bad })).toThrow(
 				"ULTRATHINK_REVIEW_MAX_ROUNDS must be a positive integer",
 			);
@@ -1294,7 +1319,7 @@ describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
 	});
 
 	test("an injected maxRounds must be a positive safe integer (F-13)", async () => {
-		for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 999999]) {
+		for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
 			await expect(
 				runMuseFixLoop({
 					cwd: "/repo",

@@ -496,14 +496,16 @@ export class FixLoopStateWriteError extends Error {
 	}
 }
 
-/** True when `error` (or any cause in its chain, or a non-Error throw) is the state-write sentinel. */
+/**
+ * True only when `error` (or a cause in its chain) is a typed
+ * FixLoopStateWriteError. Message text is never trusted: an unrelated
+ * error quoting the sentinel would otherwise be misclassified as a
+ * state-write failure and mask the real review failure (F-21).
+ */
 export function isFixLoopStateWriteError(error: unknown): boolean {
 	let current: unknown = error;
 	for (let depth = 0; depth < 8 && current !== undefined && current !== null; depth++) {
 		if (current instanceof FixLoopStateWriteError) return true;
-		const message =
-			current instanceof Error ? current.message : typeof current === "string" ? current : "";
-		if (message.includes(FIX_LOOP_STATE_WRITE_ERROR)) return true;
 		current = current instanceof Error ? current.cause : undefined;
 	}
 	return false;
@@ -529,12 +531,13 @@ export function resolveFixLoopMaxRounds(
 		throw new Error(`${FIX_LOOP_MAX_ROUNDS_ENV} must be a positive integer`);
 	}
 	const raw = Number(rawText);
-	if (!Number.isSafeInteger(raw) || raw < 1 || raw > FIX_LOOP_MAX_ROUNDS_CEILING) {
-		throw new Error(
-			`${FIX_LOOP_MAX_ROUNDS_ENV} must be a positive integer no greater than ${FIX_LOOP_MAX_ROUNDS_CEILING}`,
-		);
+	if (!Number.isSafeInteger(raw) || raw < 1) {
+		throw new Error(`${FIX_LOOP_MAX_ROUNDS_ENV} must be a positive integer`);
 	}
-	return raw;
+	// Values above the ceiling were valid before the ceiling existed
+	// (e.g. ULTRATHINK_REVIEW_MAX_ROUNDS=1000): clamp instead of adding
+	// a new hard failure at the CI entrypoint (F-20).
+	return Math.min(raw, FIX_LOOP_MAX_ROUNDS_CEILING);
 }
 
 /**
@@ -545,12 +548,12 @@ export function resolveFixLoopMaxRounds(
  */
 export function resolveFixLoopMaxRoundsInput(maxRounds: number | undefined): number {
 	if (maxRounds === undefined) return resolveFixLoopMaxRounds();
-	if (!Number.isSafeInteger(maxRounds) || maxRounds < 1 || maxRounds > FIX_LOOP_MAX_ROUNDS_CEILING) {
-		throw new Error(
-			`maxRounds must be a positive integer no greater than ${FIX_LOOP_MAX_ROUNDS_CEILING}`,
-		);
+	if (!Number.isSafeInteger(maxRounds) || maxRounds < 1) {
+		throw new Error("maxRounds must be a positive integer");
 	}
-	return maxRounds;
+	// Clamp oversized injected caps to the ceiling (F-20), never throw
+	// for a value that was previously a safe positive integer.
+	return Math.min(maxRounds, FIX_LOOP_MAX_ROUNDS_CEILING);
 }
 
 export interface MuseFixLoopInput {

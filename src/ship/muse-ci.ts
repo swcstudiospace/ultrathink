@@ -3483,6 +3483,17 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					: undefined;
 			}),
 	});
+	if (loop.reviewFailed) {
+		// F-18: a re-review threw (reconcile/verdict read after a fix), so no
+		// round exists for the new head. Return a clean failed terminal
+		// without scoring or posting a verdict from the stale pre-fix round.
+		return {
+			status: "failed",
+			headSha: loop.headSha,
+			rounds,
+			reason: loop.reason ?? "review failed",
+		};
+	}
 	if (loop.status !== "passed") {
 		// Never a silent stop: the convergence exit is stated plainly in the
 		// verdict comment finish() is about to post, next to the verdict check.
@@ -3642,8 +3653,19 @@ export async function main(
 	if (rawDrift && !configDriftNote)
 		console.error("muse-ci: ignoring malformed MUSE_REVIEW_CONFIG_DRIFT");
 	const reviewerSha = readReviewerSha();
+	let maxRounds: number;
+	try {
+		maxRounds = resolveFixLoopMaxRounds(env);
+	} catch (error) {
+		// F-20: a malformed cap env must fail closed here as a clean exit 2,
+		// not crash the entrypoint with an uncaught throw before any review.
+		console.error(
+			`muse-ci: ${short(error instanceof Error ? error.message : String(error))}; refusing to review`,
+		);
+		return 2;
+	}
 	const outcome = await runMuseCiReview({
-		maxRounds: resolveFixLoopMaxRounds(),
+		maxRounds,
 		cwd: process.cwd(),
 		repo,
 		prNumber,

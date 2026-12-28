@@ -1053,7 +1053,18 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 			// since the loop counts `initial` itself. The pre-loop write
 			// below persists `result` to the file but does not mutate this
 			// snapshot, so this stays the pre-run count on the fresh path.
-			const priorRounds = ship.rounds.filter((round) => round !== result).length;
+			// Identity by round fields (at/headSha/status, as writeReviewRound
+			// matches `replaces`), excluding at most one entry: `result` may be
+			// a re-parsed copy of a persisted round, and a duplicated persisted
+			// round must not be excluded twice (F-19).
+			const initialInShip = ship.rounds.findLastIndex(
+				(round) =>
+					round === result ||
+					(round.at === result.at &&
+						round.headSha === result.headSha &&
+						round.status === result.status),
+			);
+			const priorRounds = initialInShip >= 0 ? ship.rounds.length - 1 : ship.rounds.length;
 			if (!writeReviewRound(statePath, { result }, { pending: undefined }, deps.now()))
 				return { ...stateWriteFailed(), ready: false };
 			persistedRounds.add(result);
@@ -1098,8 +1109,36 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 		// F-15: a re-review round that could not be persisted surfaces as
 		// the loop's terminal reason; convert it to the same controlled
 		// state-write failure as the direct writes above, never a crash.
-		if (loop?.stateWriteFailed || loop?.reason?.includes(STATE_WRITE_ERROR))
-			return { ...stateWriteFailed(), ready: false };
+		if (loop?.stateWriteFailed) return { ...stateWriteFailed(), ready: false };
+		if (loop?.reviewFailed) {
+			// Generic re-review failure (F-18): propagate unscored. The stale
+			// pre-fix round in loop.rounds must never be written or scored as
+			// the current result; the initial round was already persisted
+			// pre-loop, so only its attempts and the blocked phase are recorded.
+			const reason = loop.reason ?? "review failed";
+			if (!appendAttempts(statePath, loop.attempts, deps.now()))
+				return { ...stateWriteFailed(), ready: false };
+			if (
+				!writeShip(
+					statePath,
+					{ phase: "blocked", blockedReason: reason, pending: undefined, reviewWaiver: undefined },
+					deps.now(),
+				)
+			)
+				return { ...stateWriteFailed(), ready: false };
+			return {
+				ok: false,
+				ready: false,
+				passed: false,
+				blocked: true,
+				status: "blocked",
+				score: null,
+				comments: [],
+				reason,
+				error: reason,
+				next: `stop: ${reason}`,
+			};
+		}
 		result = loop?.rounds.at(-1) ?? result;
 	}
 	const now = deps.now();
