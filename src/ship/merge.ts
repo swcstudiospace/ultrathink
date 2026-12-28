@@ -151,15 +151,6 @@ export function isReviewWaiver(
 }
 
 /**
- * The review side of the gate: a completed review whose GATING score (see
- * `gatingScore`: the driver-computed score by default, the reviewer's
- * self-assessed score in shadow mode or when no driver score was recorded)
- * is at or above minScore, with no open comments (when required).
- * A score-less native verdict (CodeRabbit) is judged by its verdict, never by a synthesized score. An explicit
- * reviewer-"none" waiver for the review's head (or, with no review, for the gated head) also passes this side;
- * without a review or a waiver it fails.
- */
-/**
  * True only for a genuinely score-less native-verdict review (CodeRabbit):
  * a verdict is present AND no score of either kind was produced. A review
  * carrying a verdict alongside a score is judged by its gating score -
@@ -169,11 +160,21 @@ export function isReviewWaiver(
  * never set verdict); this predicate makes the gate enforce the shape
  * rather than trust it.
  */
-export function isScoreLessVerdictReview(
+function isScoreLessVerdictReview(
 	review: Pick<ReviewResult, "score" | "driverScore" | "verdict">,
 ): boolean {
 	return review.verdict !== undefined && review.score === null && review.driverScore === undefined;
 }
+
+/**
+ * The review side of the gate: a completed review whose GATING score (see
+ * `gatingScore`: the driver-computed score by default, the reviewer's
+ * self-assessed score in shadow mode or when no driver score was recorded)
+ * is at or above minScore, with no open comments (when required).
+ * A score-less native verdict (CodeRabbit) is judged by its verdict, never by a synthesized score. An explicit
+ * reviewer-"none" waiver for the review's head (or, with no review, for the gated head) also passes this side;
+ * without a review or a waiver it fails.
+ */
 
 export function reviewPasses(
 	config: ShipConfig,
