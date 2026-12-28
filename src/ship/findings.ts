@@ -520,17 +520,26 @@ export function reconcileRound(
 	const seen = new Set<string>();
 	for (const raw of raws) {
 		const key = findingMatchKey(raw);
-		const ownerDecided =
-			decidedByKey.get(key) ?? decidedByOwner.find((record) => namesRecord(raw, record));
-		if (ownerDecided) {
-			repeats.push({ raw, finding: ownerDecided });
-			continue;
-		}
+		// An open record that binds this raw wins over decided suppression
+		// (F-99/F-103): a match via a decided record's priorPaths alias or
+		// the namesRecord fallback must not consume a raw that a distinct
+		// open finding (which reused the old path/body) would bind.
 		const existing =
 			openByKey.get(key) ??
 			aliasByKey.get(key) ??
 			[...openByKey.values()].find((record) => namesRecord(raw, record));
 		if (!existing) {
+			const ownerDecided =
+				decidedByKey.get(key) ?? decidedByOwner.find((record) => namesRecord(raw, record));
+			if (ownerDecided) {
+				// Dedupe within the round (F-103): a second identical decided
+				// re-raise pushes no duplicate repeat entry.
+				if (!seen.has(ownerDecided.id)) {
+					seen.add(ownerDecided.id);
+					repeats.push({ raw, finding: ownerDecided });
+				}
+				continue;
+			}
 			// Identical wording needs the cited line unchanged, and in a changed
 			// file the re-raise must still point near it, or it may be a copy of
 			// the problem. A reworded repeat needs the whole file unchanged.
@@ -1223,9 +1232,10 @@ export function applyDispositionMarkers(
 				continue;
 			}
 			// A dispute leaves the finding open, so only closures can be refused.
-			// A reopen leaves it open too, so it takes the same exemption.
-			const blocked =
-				status === "disputed" || status === "reopen" ? undefined : input.blocked?.(comment.id);
+			// A reopen is NOT exempt (F-100): a comment the caller blocked or
+			// burned for a closure must not replay to flip decided->open, or
+			// the blocked-comment guard against indefinite replay is defeated.
+			const blocked = status === "disputed" ? undefined : input.blocked?.(comment.id);
 			if (blocked) {
 				ignored.push({ findingId, reason: blocked, commentId: comment.id, author: comment.author });
 				continue;
@@ -1299,9 +1309,14 @@ export function applyDispositionMarkers(
 			// comment, same status - is satisfied, not re-applied, so the
 			// disposition keeps its original round/head provenance instead
 			// of being re-stamped by every replay of an un-burned comment.
+			// A reopen on an already-open finding is never satisfied here
+			// (F-101): it was reported ignored by the reopen-only guard
+			// above, so a forged/coincidental open record whose evidence
+			// happens to equal the marker string, and a replay of a genuine
+			// reopen, both surface as ignored rather than silently dropped
+			// (and burning the comment id as satisfied).
 			if (
-				(finding.disposition.status === status ||
-					(status === "reopen" && finding.disposition.status === "open")) &&
+				finding.disposition.status === status &&
 				finding.disposition.evidence ===
 					`disposition marker in comment ${comment.id} by ${comment.author}`
 			) {
@@ -1324,6 +1339,7 @@ export function applyDispositionMarkers(
 				evidence: `disposition marker in comment ${comment.id} by ${comment.author}`,
 			};
 			if (status === "disputed" || status === "reopen") delete finding.roundResolved;
+			if (status === "reopen") delete finding.resolution;
 			else finding.roundResolved = input.round;
 			appliedFromComment = true;
 			if (!applied.includes(finding)) applied.push(finding);
@@ -1378,8 +1394,14 @@ export function rederiveImportedDispositions(
 	// record.
 	const reopen = (finding: Finding, dropCommentId?: number) => {
 		const round = finding.disposition.round;
+		// Replacement disposition drops headSha/reason/by/evidence (F-102);
+		// also clear the top-level closure provenance a decided closure
+		// carries (roundResolved set when decided was applied, and any
+		// stored fix resolution), so a reopened decided finding retains
+		// no stale decided provenance.
 		finding.disposition = { status: "open", ...(round !== undefined ? { round } : {}) };
 		delete finding.roundResolved;
+		delete finding.resolution;
 		if (dropCommentId !== undefined) appliedIds.delete(dropCommentId);
 		reopened.push(finding);
 	};

@@ -1811,4 +1811,125 @@ describe("owner-decided findings are terminal (ULTRATHINK-57)", () => {
 		expect(reopened.map((f) => f.id)).toEqual(["F-1"]);
 		expect(forged.findings[0]?.disposition.status).toBe("open");
 	});
+
+	test("F-99/F-103: an open record binding via a decided alias or priorId wins over decided suppression", () => {
+		const ledger = seededDecided();
+		const decided = ledger.findings[0] as Finding;
+		decided.priorPaths = ["src/old.ts"];
+		ledger.findings.push(
+			finding({
+				id: "F-2",
+				body: decided.body,
+				location: { path: "src/old.ts", lineStart: 12, side: "RIGHT" },
+			}),
+		);
+		ledger.nextId = 3;
+		const alias = reconcileRound(ledger, [raw({ path: "src/old.ts" })], {
+			round: 2,
+			headSha: HEAD_B,
+		});
+		expect(alias.raised.map((f) => f.id)).toEqual(["F-2"]);
+		expect(alias.repeats).toEqual([]);
+		// namesRecord fallback to the decided record must not steal a raw
+		// that binds the distinct open record at the decided path/body.
+		const named = reconcileRound(ledger, [raw({ priorId: "F-1" })], {
+			round: 3,
+			headSha: HEAD_C,
+		});
+		expect(named.raised.map((f) => f.id)).toEqual(["F-2"]);
+		expect(named.repeats).toEqual([]);
+		expect(ledger.findings).toHaveLength(2);
+	});
+
+	test("F-103: identical decided re-raises in one round push one repeat", () => {
+		const ledger = seededDecided();
+		const result = reconcileRound(ledger, [raw({}), raw({})], { round: 2, headSha: HEAD_B });
+		expect(result.repeats.map((r) => r.finding.id)).toEqual(["F-1"]);
+	});
+
+	test("F-100: a blocked comment cannot replay a reopen", () => {
+		const ledger = seededDecided();
+		const r = applyDispositionMarkers(
+			ledger,
+			[
+				{
+					id: 506,
+					author: "acme",
+					body: "muse-disposition: F-1 reopen the ruling no longer holds",
+				},
+			],
+			{
+				round: 2,
+				headSha: HEAD_B,
+				allowedAuthors: ["acme"],
+				blocked: () => "comment blocked by caller",
+			},
+		);
+		expect(r.applied).toEqual([]);
+		expect(r.ignored[0]?.reason).toBe("comment blocked by caller");
+		expect(ledger.findings[0]?.disposition.status).toBe("decided");
+	});
+
+	test("F-101: reopen on an already-open finding is ignored, never silently satisfied", () => {
+		// Forged/coincidental open record whose evidence equals the marker string.
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
+		const f = ledger.findings[0] as Finding;
+		f.disposition = {
+			status: "open",
+			evidence: "disposition marker in comment 600 by acme",
+		};
+		const forged = applyDispositionMarkers(
+			ledger,
+			[
+				{
+					id: 600,
+					author: "acme",
+					body: "muse-disposition: F-1 reopen the ruling no longer holds",
+				},
+			],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(forged.applied).toEqual([]);
+		expect(forged.ignored[0]?.reason).toContain("only to a decided finding");
+		expect(ledger.appliedDispositionCommentIds).not.toContain(600);
+		// Replay of a genuine reopen (mixed comment, id not burned) on the
+		// now-open finding is reported ignored, not satisfied.
+		const decided = seededDecided();
+		const mixed = {
+			id: 601,
+			author: "acme",
+			body: "muse-disposition: F-1 reopen the ruling no longer holds\nmuse-disposition: F-99 waived accepted risk here",
+		};
+		const first = applyDispositionMarkers(decided, [mixed], {
+			round: 2,
+			headSha: HEAD_B,
+			allowedAuthors: ["acme"],
+		});
+		expect(first.applied).toHaveLength(1);
+		expect(decided.appliedDispositionCommentIds).not.toContain(601);
+		const replay = applyDispositionMarkers(decided, [mixed], {
+			round: 3,
+			headSha: HEAD_C,
+			allowedAuthors: ["acme"],
+		});
+		expect(replay.applied).toEqual([]);
+		expect(replay.ignored.some((i) => i.reason.includes("only to a decided finding"))).toBe(true);
+	});
+
+	test("F-102: rederive reopening a decided finding clears roundResolved/resolution/headSha", () => {
+		const ledger = seededDecided();
+		const f = ledger.findings[0] as Finding;
+		expect(f.roundResolved).toBe(1);
+		f.resolution = { path: "src/a.ts", line: "+the fix" };
+		const reopened = rederiveImportedDispositions(ledger, {
+			comments: [],
+			allowedAuthors: ["acme"],
+		});
+		expect(reopened.map((x) => x.id)).toEqual(["F-1"]);
+		expect(f.disposition.status).toBe("open");
+		expect(f.roundResolved).toBeUndefined();
+		expect(f.resolution).toBeUndefined();
+		expect(f.disposition.headSha).toBeUndefined();
+	});
 });
