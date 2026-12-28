@@ -122,12 +122,13 @@ export function postMuseCheck(input: {
 	headSha: string;
 	review: Pick<ReviewResult, "score" | "comments" | "error">;
 	/**
-	 * The score the merge gate judges for this review (`gatingScore` in
-	 * merge.ts: the driver-computed score in gate mode, the self-assessed
-	 * score in shadow mode). When supplied, the check's conclusion, title
-	 * and summary are computed from it instead of the reviewer's
-	 * self-assessed score, so the check run and the gate state one truth
-	 * (ULTRATHINK-56). Absent, the self-assessed score is used, as before.
+	 * The driver-computed score for this review (`checkScore` in merge.ts:
+	 * computed from the findings ledger, in gate and shadow modes alike). When supplied, the check's conclusion, title and
+	 * summary are computed from it instead of the reviewer's self-assessed
+	 * score, so the check run and the gate state one truth (ULTRATHINK-56).
+	 * Every driver call site supplies it; absent only where no driver
+	 * score exists (a caller whose review never built a findings ledger),
+	 * where the self-assessed score is used, as before.
 	 */
 	gateScore?: number | null;
 	/**

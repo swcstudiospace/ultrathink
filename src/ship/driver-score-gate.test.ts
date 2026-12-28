@@ -8,6 +8,7 @@ import {
 	driverScoreGateMode,
 	gateScoreLogLine,
 	gatingScore,
+	checkScore,
 	mergeGate,
 	reviewPasses,
 } from "./merge.ts";
@@ -130,5 +131,22 @@ describe("driver-score gate (Wave 2 flip, SPE-47511)", () => {
 			comments: [{ body: "fix" }],
 		});
 		expect(reviewPasses(gateConfig, result)).toBe(false);
+	});
+});
+
+describe("checkScore (ULTRATHINK-56, F-2)", () => {
+	test("judges by the driver score whenever one was computed", () => {
+		expect(checkScore(review({ score: 5, driverScore: driverScore(4.5) }))).toBe(4.5);
+		expect(checkScore(review({ score: 4, driverScore: driverScore(5) }))).toBe(5);
+	});
+
+	test("falls back to the self-assessed score only when no driver score exists", () => {
+		expect(checkScore(review({ score: 4 }))).toBe(4);
+		expect(checkScore(review({ score: 5 }))).toBe(5);
+	});
+
+	test("fails closed: no self-assessed score, no judged score", () => {
+		expect(checkScore(review({ score: null, driverScore: driverScore(5) }))).toBeNull();
+		expect(checkScore(review({ score: null }))).toBeNull();
 	});
 });

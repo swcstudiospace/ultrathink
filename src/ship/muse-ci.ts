@@ -85,9 +85,9 @@ import {
 	type KbPackHeader,
 } from "./kb-context.ts";
 import {
+	checkScore,
 	driverScoreGateMode,
 	gateScoreLogLine,
-	gatingScore,
 	mergeGate,
 	reviewPasses,
 } from "./merge.ts";
@@ -1730,7 +1730,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			review: latest,
 			// One truth (ULTRATHINK-56): the verdict check concludes on the
 			// same score this gate judges, never the self-assessed number.
-			gateScore: gatingScore(config, latest),
+			// The check judges by the driver-computed score in every
+			// mode (ULTRATHINK-56, F-2): gatingScore's shadow-mode
+			// self-assessed value steers the MERGE decision, never the
+			// check's conclusion - a green check must never rest on the
+			// reviewer's own number.
+			gateScore: checkScore(latest),
 			...(workOrder ? { workOrderText: buildWorkOrderCheckText(workOrder) } : {}),
 			...(kbRequest ? { kbRequestText: buildKbRequestMarker(kbRequest) } : {}),
 		});

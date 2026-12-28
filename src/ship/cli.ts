@@ -85,7 +85,7 @@ import {
 import { createGithub } from "./github.ts";
 import type { Github, HeadReview, ReviewThreadsOptions } from "./github.ts";
 import { GREPTILE_SETUP, openThreadComments, runReview } from "./greptile.ts";
-import { isReviewWaiver, mergeGate, reviewPasses } from "./merge.ts";
+import { checkScore, isReviewWaiver, mergeGate, reviewPasses } from "./merge.ts";
 import { buildPr } from "./pr-body.ts";
 import { defaultRun } from "./run.ts";
 import { collectSignals, gatherDiff } from "./signals.ts";
@@ -1173,6 +1173,12 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 			repo,
 			headSha: result.headSha ?? status.headSha,
 			review: result,
+			// The local flow computes no driver score, so this is the
+			// review's own score today - forwarded explicitly so the check
+			// judges by the caller's judged score at every call site
+			// (ULTRATHINK-56, F-2), and by the driver score automatically
+			// if one ever reaches this flow.
+			gateScore: checkScore(result),
 		});
 		checkPost = posted.ok ? { ok: true } : { ok: false, error: posted.error };
 	}
