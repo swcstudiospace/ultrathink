@@ -36,7 +36,7 @@ export interface ReviewTier {
 /** Tier 1's model env: the variable the claude leg's model resolves from. */
 export const TIER1_CLAUDE_MODEL_ENV = "ULTRATHINK_CLAUDE_REVIEW_MODEL";
 /** Operator override for tier 1's model pin. */
-export const TIER1_MODEL_OVERRIDE_ENV = "ULTRATHINK_REVIEW_TIER1_CLAUDE_MODEL";
+const TIER1_MODEL_OVERRIDE_ENV = "ULTRATHINK_REVIEW_TIER1_CLAUDE_MODEL";
 /** Tier 1's ruled default: a Sonnet-class model (OD-1 Option A). */
 export const TIER1_DEFAULT_MODEL = "claude-sonnet-5-5";
 /**
@@ -49,7 +49,7 @@ export const TIER1_DEFAULT_MODEL = "claude-sonnet-5-5";
  */
 export const TIER2_OPENROUTER_MODEL_ENV = "ULTRATHINK_OPENROUTER_MODEL";
 /** Operator override for tier 2's model pin. */
-export const TIER2_MODEL_OVERRIDE_ENV = "ULTRATHINK_REVIEW_TIER2_OPENROUTER_MODEL";
+const TIER2_MODEL_OVERRIDE_ENV = "ULTRATHINK_REVIEW_TIER2_OPENROUTER_MODEL";
 /** Tier 2's ruled default: a stronger `:free` model than the muse ember (OD-1 Option A). */
 export const TIER2_DEFAULT_MODEL = "z-ai/glm-5.3:free";
 
