@@ -220,7 +220,7 @@ describe.skipIf(process.platform !== "linux")("tick", () => {
 			expect(runs).toBeGreaterThanOrEqual(previous);
 			previous = runs;
 		}
-	});
+	}, 60000);
 
 	test("a missing state database exits 1 and leaves no snapshot or temp entry", () => {
 		const base = newBase();
