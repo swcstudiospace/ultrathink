@@ -43,8 +43,17 @@ const MAX_IDLE_STARTS = 2;
 const BUSY_TRIES = 10;
 const BUSY_WAIT_MS = 50;
 
+/** A place of its own for one plan's answers. Its owner removes it; nothing in it expires. */
+export interface AnswerStore {
+	dir: string;
+	/** Whether an answer may be written down. One that may not is asked for again by a resumed plan. */
+	storable: (answer: string) => boolean;
+}
+
 interface ResumablePlanning<T> {
 	stateDir: string;
+	/** Absent, the answers go to {@link planningRunsDir} and are removed after {@link MAX_AGE_MS}. */
+	answers?: AnswerStore;
 	sessionId: string;
 	prompt: string;
 	/** The recent turns of the session, as `transcript.ts` renders them. */
@@ -66,7 +75,7 @@ interface ResumablePlanning<T> {
 /** Runs `plan`, reusing the answers of an earlier attempt that did not finish. Settles exactly as `plan` does. */
 export async function runResumablePlanning<T>(options: ResumablePlanning<T>): Promise<T> {
 	const { complete, signal, log, plan, finished } = options;
-	const dir = planningRunsDir(options.stateDir);
+	const dir = options.answers?.dir ?? planningRunsDir(options.stateDir);
 	const runId = planningRunId(options);
 	let work: Promise<T> | undefined;
 	let done = false;
@@ -83,7 +92,7 @@ export async function runResumablePlanning<T>(options: ResumablePlanning<T>): Pr
 	};
 	for (let tries = 1; work === undefined && tries <= BUSY_TRIES; tries++) {
 		try {
-			pruneRuns(dir, log);
+			if (!options.answers) pruneRuns(dir, log);
 			discardSpent(dir, runId);
 			await runGraph({ dir, runId, nodes: [node], signal, release: [NODE] });
 			break;
@@ -141,7 +150,12 @@ function conversationEnd(history: string, prompt: string): string {
 
 function savedAnswers(
 	effect: NodeContext["effect"],
-	{ complete, context, log }: Pick<ResumablePlanning<unknown>, "complete" | "context" | "log">,
+	{
+		complete,
+		context,
+		log,
+		answers,
+	}: Pick<ResumablePlanning<unknown>, "complete" | "context" | "log" | "answers">,
 ): Completer {
 	/** Answers given so far by question: a retry of the same question must not get the answer that was no use. */
 	const given = new Map<string, number>();
@@ -163,17 +177,26 @@ function savedAnswers(
 						asked = { error };
 						throw error;
 					}
-					return { answer: asked.answer, attempts: reportedSuccessAttempts() ?? null };
+					const { answer } = asked;
+					const storable = answers?.storable(answer) ?? true;
+					return {
+						answer: storable ? answer : null,
+						attempts: reportedSuccessAttempts() ?? null,
+					};
 				},
 				{ repeatable: true },
 			);
-			if (asked === undefined && saved.attempts !== null) reportSuccessAttempts(saved.attempts);
-			return settle(asked && "answer" in asked ? asked.answer : saved.answer);
+			if (asked && "answer" in asked) return settle(asked.answer);
+			if (saved.answer !== null) {
+				if (saved.attempts !== null) reportSuccessAttempts(saved.attempts);
+				return settle(saved.answer);
+			}
 		} catch (error) {
 			if (asked && "error" in asked) throw asked.error;
 			log(`model answer not saved: ${messageOf(error)}`);
-			return settle(asked ? asked.answer : await complete(system, user, signal));
+			if (asked) return settle(asked.answer);
 		}
+		return settle(await complete(system, user, signal));
 	};
 }
 

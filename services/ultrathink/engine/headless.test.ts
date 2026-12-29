@@ -712,7 +712,7 @@ describe("headless planner: limits and lifecycle", () => {
 		});
 	});
 
-	test("shutdown aborts running jobs and marks them failed interrupted, even when the model ignores the abort", async () => {
+	test("shutdown aborts running jobs and holds them as interrupted, even when the model ignores the abort", async () => {
 		const gate = Promise.withResolvers<void>();
 		const model = fakeModel(gate.promise, false);
 		const h = setup({}, { completer: model.complete });
@@ -723,18 +723,18 @@ describe("headless planner: limits and lifecycle", () => {
 		h.clock.fire(5_000);
 		await closing;
 		expect(jobFile(h.stateDir, sessionId)).toMatchObject({
-			status: "failed",
+			status: "held",
 			error: "interrupted",
 		});
 		expect(await h.planner.result({ sessionId, waitSeconds: 0 })).toMatchObject({
 			ok: true,
-			data: { status: "failed", error: "interrupted" },
+			data: { status: "held", error: "interrupted" },
 		});
 		expect(await h.planner.start({ prompt: PROMPT })).toEqual({ ok: false, code: "not_ready" });
 		gate.resolve();
 		await flush();
 		expect(jobFile(h.stateDir, sessionId)).toMatchObject({
-			status: "failed",
+			status: "held",
 			error: "interrupted",
 		});
 	});
@@ -746,12 +746,12 @@ describe("headless planner: limits and lifecycle", () => {
 		await startRunning(h, sessionId);
 		await h.planner.shutdown();
 		expect(jobFile(h.stateDir, sessionId)).toMatchObject({
-			status: "failed",
+			status: "held",
 			error: "interrupted",
 		});
 	});
 
-	test("a job left running by a previous process becomes failed interrupted on startup", async () => {
+	test("a job left running by a previous process is held as interrupted on startup", async () => {
 		const h = setup();
 		const sessionId = randomUUID();
 		const run = h.store.createRun({ ownerId: "x", request: "x", route: "x" });
@@ -776,22 +776,22 @@ describe("headless planner: limits and lifecycle", () => {
 			completer: fakeModel().complete,
 		});
 		expect(jobFile(h.stateDir, sessionId)).toMatchObject({
-			status: "failed",
+			status: "held",
 			error: "interrupted",
 		});
 		expect(await reborn.result({ sessionId, waitSeconds: 0 })).toMatchObject({
 			ok: true,
-			data: { status: "failed", mode: "server", error: "interrupted" },
+			data: { status: "held", mode: "server", error: "interrupted" },
 		});
 		expect(reborn.status({ sessionId })).toEqual({
 			ok: true,
-			data: { sessionId, status: "failed", pendingCount: 0, pending: [] },
+			data: { sessionId, status: "held", pendingCount: 0, pending: [] },
 		});
 		expect(
 			h.store.db
 				.query<{ status: string }, [string]>("SELECT status FROM runs WHERE id = ?")
 				.get(run.id)?.status,
-		).toBe("failed");
+		).toBe("paused-for-blocker");
 	});
 
 	test("a job file without a runId is ignored", async () => {
@@ -2831,7 +2831,7 @@ describe("headless planner: cancel, queue and drain", () => {
 		]);
 	});
 
-	test("beginDrain refuses new plans and ends queued waiters; shutdown ends accepted jobs as interrupted", async () => {
+	test("beginDrain refuses new plans and ends queued waiters; shutdown holds accepted jobs as interrupted", async () => {
 		const h = setup({ maxConcurrentPlans: 1 }, { completer: NEVER_ANSWERS });
 		const running = randomUUID();
 		await startRunning(h, running);
@@ -2850,10 +2850,10 @@ describe("headless planner: cancel, queue and drain", () => {
 		await flush();
 		h.clock.fire(5_000);
 		await closing;
-		expect(jobFile(h.stateDir, running)).toMatchObject({ status: "failed", error: "interrupted" });
+		expect(jobFile(h.stateDir, running)).toMatchObject({ status: "held", error: "interrupted" });
 		expect(
 			h.store.listRunsForOwner("ultrathink-server-planner", 10).map((run) => run.status),
-		).toEqual(["failed"]);
+		).toEqual(["paused-for-blocker"]);
 	});
 
 	test("shutdown alone refuses queued waiters instead of letting them start", async () => {

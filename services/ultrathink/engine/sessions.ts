@@ -21,11 +21,11 @@ import { readJson } from "../../../src/shared.ts";
 import { isSessionId } from "./journal.ts";
 import { oneLine } from "./text.ts";
 
-type SessionStatus = "running" | "planned" | "failed" | "invalid" | "skipped";
+type SessionStatus = "running" | "planned" | "failed" | "invalid" | "skipped" | "held";
 
 export interface SessionSummary {
 	sessionId: string;
-	/** Server jobs report running/planned/failed/invalid/skipped; client-driven sessions report running/planned/invalid/skipped. */
+	/** Server jobs report running/planned/failed/invalid/skipped/held; client-driven sessions report running/planned/invalid/skipped. */
 	status: SessionStatus;
 	mode: "server" | "client";
 	/** Milliseconds since the epoch. */
@@ -76,6 +76,7 @@ const JOB_STATUSES: Record<string, true> = {
 	failed: true,
 	invalid: true,
 	skipped: true,
+	held: true,
 };
 const JSON_SUFFIX = ".json";
 
