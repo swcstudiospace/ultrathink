@@ -20,6 +20,8 @@ export interface PhaseNode {
 	holdOrigin(): string | undefined;
 	gateQuestion(): string | undefined;
 	holdReason(): string | undefined;
+	/** Whether the machine accepts the event now, so a host can record it before it applies it. */
+	can(event: PhaseEvent): boolean;
 	/** Applies one event and returns the record it appended, or null when the machine refuses it (nothing changes). */
 	send(event: PhaseEvent): PhaseTransitionRecord | null;
 }
@@ -35,6 +37,7 @@ export function createPhaseNode(input: {
 		holdOrigin: () => actor.getSnapshot().context.holdOrigin,
 		gateQuestion: () => actor.getSnapshot().context.gateQuestion,
 		holdReason: () => actor.getSnapshot().context.holdReason,
+		can: (event) => actor.getSnapshot().can(event),
 		send(event) {
 			if (!actor.getSnapshot().can(event)) return null;
 			actor.send(event);

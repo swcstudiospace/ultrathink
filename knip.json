@@ -18,6 +18,7 @@
 		"services/ultrathink/obs/audit-verify.worker.ts",
 		"src/claude/atomic.worker.ts",
 		"src/claude/atomic.recovery.worker.ts",
+		"src/continuum/graph-run.worker.ts",
 		"services/ultrathink/obs/audit-cli.ts",
 		"services/ultrathink/store/snapshots-cli.ts",
 		"services/ultrathink/ui/harness/serve.ts",

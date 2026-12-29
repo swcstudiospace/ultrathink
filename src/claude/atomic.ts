@@ -594,6 +594,27 @@ export function withFileLock<T>(target: string, fn: () => T, options: LockOption
 	}
 }
 
+/**
+ * Takes `<target>.lock` and keeps it until the returned function runs, for an owner that writes over a longer time
+ * than one callback. Unlike {@link withFileLock} it never goes on without the lock: a live holder throws
+ * {@link LockTimeoutError}, and a lock file that cannot be created throws too.
+ */
+export function holdFileLock(target: string, options: LockOptions = {}): () => void {
+	const lockPath = `${target}.lock`;
+	let reason = "unavailable";
+	const strict: LockOptions = {
+		...options,
+		onTimeout: "throw",
+		log: (message) => {
+			reason = message;
+			options.log?.(message);
+		},
+	};
+	const token = acquire(lockPath, strict);
+	if (token === undefined) throw new Error(`lock ${lockPath} not taken: ${reason}`);
+	return () => release(lockPath, token, options);
+}
+
 /** How many times {@link updateJsonAtomic} re-reads and re-applies before it reports busy. */
 const JSON_UPDATE_ATTEMPTS = 5;
 
