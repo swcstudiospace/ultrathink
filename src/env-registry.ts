@@ -239,6 +239,14 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 	),
 	row(
 		"stack",
+		"substrate-dataplane",
+		"bool1",
+		"ULTRATHINK_DATAPLANE",
+		"Set to 1 to report plan facts to Agent Substrate's data plane and ask it before starting or closing a node. Needs SUBSTRATE_URL or substrate.url.",
+		{ reader: "raw" },
+	),
+	row(
+		"stack",
 		"substrate-token",
 		"string",
 		"SUBSTRATE_TOKEN",

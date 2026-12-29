@@ -70,6 +70,7 @@ import {
 } from "../resilience/retry.ts";
 import { abortableSleep } from "../resilience/sleep.ts";
 import { FlightThrottle } from "../resilience/throttle.ts";
+import { fenceRefusal, lifecycleContext } from "../substrate/dataplane-lifecycle.ts";
 import { TOT_BRANCHES } from "../think/types.ts";
 import { DEFAULT_GROK_CONFIG } from "../grok/types.ts";
 import { runExplicitRecall } from "../recall/explicit.ts";
@@ -3400,6 +3401,19 @@ export function createOmpExtension(
 							// pending for this session is armed; read-only prep above (classifier, cap check) stays untouched.
 							const gateCheck = defaultPendingStore.gateFor(sessionId, "substantive");
 							if (!gateCheck.allowed) return sendSessionText(sessionId, ctx, gateCheck.reason);
+							// A plan handed to another host is not dispatched from this one.
+							const coordination = graphId
+								? lifecycleContext({
+										env: environment.read(),
+										url: flightConfig(cwd).substrate.url,
+										host: "omp",
+										stateDir: dir,
+										cwd,
+									})
+								: undefined;
+							const fenced =
+								coordination && graphId ? await fenceRefusal(coordination, graphId) : undefined;
+							if (fenced) return sendSessionText(sessionId, ctx, fenced);
 							const guarded = spawnGuarded(preflight.spawn, {
 								stateDir: dir,
 								cwd,
