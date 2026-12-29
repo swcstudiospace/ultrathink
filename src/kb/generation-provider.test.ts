@@ -9,6 +9,7 @@ import {
 	GENERATION_MODEL_ENV,
 	GENERATION_PROVIDER_ENV,
 	GenerationProviderError,
+	type GenerationProviderErrorCode,
 	SESSION_GENERATION_ENDPOINT,
 	SESSION_GENERATION_MODEL,
 	generationProviderEntries,
@@ -20,7 +21,7 @@ import {
 
 const NO_ENV: Record<string, string | undefined> = {};
 
-function expectProviderError(fn: () => unknown, code: string): void {
+function expectProviderError(fn: () => unknown, code: GenerationProviderErrorCode): void {
 	try {
 		fn();
 	} catch (err) {
