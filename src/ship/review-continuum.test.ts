@@ -337,6 +337,34 @@ describe("review round 1 regressions", () => {
 		expect(sane.getSnapshot().context.finalScore).toBe(4);
 	});
 
+	test("F-18: a fix push naming the return head itself is refused, never a scoring deadlock", () => {
+		const actor = driveToCap();
+		const push = sendReviewEvent(actor, {
+			type: "FIX_PUSHED",
+			eventId: "fix-same",
+			at: AT,
+			headSha: HEAD_A,
+		});
+		expect(push.applied).toBe(false);
+		expect(String(actor.getSnapshot().value)).toBe("escalated");
+	});
+
+	test("F-16/F-17: snapshots with an impossible in-flight round or a state/context disagreement are refused", () => {
+		const actor = createReviewContinuum({ repo: "o/r", pr: 7, headSha: HEAD_A });
+		sendReviewEvent(actor, { type: "ROUND_STARTED", eventId: "start-1", at: AT, round: 1 });
+		const inFlight = JSON.parse(snapshotReviewContinuum(actor)) as {
+			context: Record<string, unknown>;
+		};
+		inFlight.context.inFlightRound = 3;
+		expect(() => restoreReviewContinuum(JSON.stringify(inFlight))).toThrow("refusing to restore");
+		const forged = JSON.parse(snapshotReviewContinuum(actor)) as {
+			value: unknown;
+			context: Record<string, unknown>;
+		};
+		forged.value = "merged";
+		expect(() => restoreReviewContinuum(JSON.stringify(forged))).toThrow("refusing to restore");
+	});
+
 	test("the raw machine is directly drivable and its records are typed as exported", () => {
 		expect(REVIEW_CONTINUUM_VERSION).toBe("1.0.0");
 		const actor = createActor(reviewContinuumMachine, {

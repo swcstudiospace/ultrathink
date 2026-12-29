@@ -180,6 +180,18 @@ export const reviewContinuumMachine = setup({
 			(context.inFlightRound === undefined || context.inFlightRound === event.round),
 		ciForCurrentHead: ({ context, event }) =>
 			event.type === "CI_UPDATED" && event.headSha === context.headSha,
+		// A fix push must move to a genuinely new head (F-18): pushing
+		// the return head itself would strand the chart in finalScoring,
+		// where that head can never be scored.
+		fixIsNewHead: ({ context, event }) =>
+			event.type === "FIX_PUSHED" &&
+			event.headSha !== context.headSha &&
+			event.headSha !== context.returnHeadSha,
+		fixFromLiveOriginator: ({ context, event }) =>
+			context.originatorPresent &&
+			event.type === "FIX_PUSHED" &&
+			event.headSha !== context.headSha &&
+			event.headSha !== context.returnHeadSha,
 		scoreHeadIsCurrentNonReturn: ({ context, event }) =>
 			event.type === "FINAL_SCORE" &&
 			event.headSha === context.headSha &&
@@ -334,7 +346,7 @@ export const reviewContinuumMachine = setup({
 			on: {
 				ORIGINATOR_ABSENT: { target: "handoffRecorded", actions: "recordHandoff" },
 				FIX_PUSHED: {
-					guard: "originatorIsPresent",
+					guard: "fixFromLiveOriginator",
 					target: "finalScoring",
 					actions: "recordFixPushed",
 				},
@@ -350,7 +362,11 @@ export const reviewContinuumMachine = setup({
 		},
 		awaitingFix: {
 			on: {
-				FIX_PUSHED: { target: "finalScoring", actions: "recordFixPushed" },
+				FIX_PUSHED: {
+					guard: "fixIsNewHead",
+					target: "finalScoring",
+					actions: "recordFixPushed",
+				},
 			},
 		},
 		finalScoring: {
@@ -434,11 +450,14 @@ function isRecordedContext(
 		context.roundsUsed > context.maxRounds
 	)
 		return false;
+	// The in-flight round is exactly the next round (F-16): the only
+	// value the chart can hold, bounded by the cap like any round.
 	if (
 		context.inFlightRound !== undefined &&
 		(typeof context.inFlightRound !== "number" ||
 			!Number.isSafeInteger(context.inFlightRound) ||
-			context.inFlightRound < 1)
+			context.inFlightRound !== context.roundsUsed + 1 ||
+			context.inFlightRound > context.maxRounds)
 	)
 		return false;
 	if (!isScoreOrNull(context.lastScore) || !isScoreOrNull(context.finalScore)) return false;
@@ -513,6 +532,39 @@ function isRecordedContext(
 	return true;
 }
 
+const REVIEW_CONTINUUM_STATES: readonly string[] = [
+	"reviewing",
+	"passedReview",
+	"escalated",
+	"handoffRecorded",
+	"awaitingFix",
+	"finalScoring",
+	"scoreRecorded",
+	"merged",
+];
+
+function isRecordedStateValue(value: unknown, context: ReviewContinuumContext): boolean {
+	if (typeof value !== "string" || !REVIEW_CONTINUUM_STATES.includes(value)) return false;
+	switch (value) {
+		case "merged":
+			return (
+				context.finalScore !== null &&
+				context.scoreHeadSha === context.headSha &&
+				context.ciGreen &&
+				context.ciHeadSha === context.headSha
+			);
+		case "scoreRecorded":
+			return context.finalScore !== null && context.scoreHeadSha === context.headSha;
+		case "escalated":
+		case "handoffRecorded":
+		case "awaitingFix":
+		case "finalScoring":
+			return context.escalation !== undefined;
+		default:
+			return context.escalation === undefined;
+	}
+}
+
 /**
  * Restores an actor from `snapshotReviewContinuum` output; recorded state
  * is exactly as snapshotted. Fails closed (F-3): a snapshot whose recorded
@@ -529,6 +581,16 @@ export function restoreReviewContinuum(snapshot: string): ReviewContinuumActor {
 			: undefined;
 	if (!isRecordedContext(context)) {
 		throw new Error("review continuum snapshot lacks a recorded context; refusing to restore");
+	}
+	// The persisted state value must agree with the context (F-17/F-19):
+	// a snapshot claiming `merged` without a captured score and green CI
+	// for the scored head, or an escalated-family state without its
+	// escalation record, is not a state this chart ever recorded.
+	const value = (parsed as { value?: unknown }).value;
+	if (!isRecordedStateValue(value, context)) {
+		throw new Error(
+			"review continuum snapshot state disagrees with its context; refusing to restore",
+		);
 	}
 	const actor = createActor(reviewContinuumMachine, {
 		// Validated above as a persisted snapshot of this machine.
