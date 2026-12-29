@@ -1,25 +1,35 @@
-<!-- openwiki:v1 {"module":"src/workflow (3/4)","sourcesHash":"f3c04dd30219b94ce9f6a744fb320687ad821d45537660928723e41c8c6cc1b8","sourceSha":"b05526da9d13d1c1341b368f9a6b502589c71192","sources":["src/workflow/phase-loop.ts","src/workflow/preconditions.ts"]} -->
+<!-- openwiki:v1 {"module":"src/workflow (3/4)","sourcesHash":"e82cb6a5cafa8fe7df8fe93c3cf7a52114a346638dee9b10f8db567daa595515","sourceSha":"dd29c1dba2cfc8603705f219f6fbd6bda893da2a","sources":["src/workflow/phase-loop.ts","src/workflow/preconditions.ts"]} -->
 # src/workflow (3/4)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase records and gates the Discuss–Plan–Execute–Verify–Ship lifecycle for a runtime, including human items, audits, overrides, budgets, and resume state.
+This part implements the gated Discuss–Plan–Execute–Verify–Ship lifecycle for a runtime, including HTIL items, audits, override decisions, budgets, checkpoints, and derived operator status.
 
-## Interface
+## Interface (exported names and what calls them)
 
-In `src/workflow/phase-loop.ts`, exported functions are `attemptPhase`, `confirmShip`, `open`, `resolve`, `escalateHtilEntry`, `recordAudit`, `recordOverrideDecision`, `approveDecision`, `revokeDecision`, `repairRuntimeMarker`, `cleanupPhaseLoop`, `checkpointPhaseLoop`, `restorePhaseLoop`, `phaseLoopStatus`, `deriveLifecycle`, `resumeLifecycle`, `isGraphPointerStale`, `nextEvents`, `phaseStateTransitions`, `nextPhaseStates`, `isLegalPhaseTransition`, `replayPhaseLifecycle`, `isVisitedPhaseSequence`, `planAttemptDelta`, `isDecisionLive`, `isQuorumMet`, `decisionRefusals`, `budgetLedgerFor`, `clearBudgetLedgers`, `setActiveGraphContext`, `setReconcileResult`, `clearReconcileResult`, and `resetPhaseLoopStateForTests`. It also exports `PhaseLoopCorruptError`, re-exports `FsmError`, and exports constants `FSM_SCHEMA_VERSION`, `PHASE_LIFECYCLES`, and `PHASE_STATE_MATRIX`, plus types including `PhaseName`, `PhaseLoopState`, `PhaseLifecycle`, `GateOutcome`, `PhaseAttemptInput`, `ShipConfirmationInput`, `AuditRecord`, `OverrideDecision`, `HtilEntry`, `HtilResolution`, `TransitionOptions`, and `RestoreReport`. Internally, the gated functions call the private `transition` helper, which calls `commitStoreMutation` when a `PhaseLoopStore` is supplied. In `src/workflow/preconditions.ts`, `evaluatePrecondition` dispatches to `planGate`, `shipConfirmation`, `htilSla`, `quorum`, `workbookComplete`, `budgetGate`, and `trainProof`, also exposed through `PRECONDITION_REGISTRY`.
+In `src/workflow/phase-loop.ts`: `attemptPhase`, `confirmShip`, `open`, `resolve`, `escalateHtilEntry`, `recordAudit`, `recordOverrideDecision`, `approveDecision`, `revokeDecision`, `repairRuntimeMarker`, `cleanupPhaseLoop`, `checkpointPhaseLoop`, and `restorePhaseLoop` mutate or restore a `PhaseLoopState` through the private `transition` or `commitStoreMutation` helpers. `phaseLoopStatus`, `deriveLifecycle`, `resumeLifecycle`, `isGraphPointerStale`, `planAttemptDelta`, `isDecisionLive`, `isQuorumMet`, and `decisionRefusals` are read-only derivations. `isVisitedPhaseSequence`, `nextEvents`, `phaseStateTransitions`, `nextPhaseStates`, `isLegalPhaseTransition`, and `replayPhaseLifecycle` expose `PHASE_STATE_MATRIX` and `PHASE_LIFECYCLES`. `setActiveGraphContext`, `setReconcileResult`, `clearReconcileResult`, `budgetLedgerFor`, `clearBudgetLedgers`, and `resetPhaseLoopStateForTests` manage module-level maps. Exported types include `PhaseName`, `PhaseAttemptInput`, `ShipConfirmationInput`, `AuditRecord`, `OverrideDecision`, `HtilEntry`, `HtilResolution`, `GateOutcome`, `ShipConfirmation`, `PhaseLoopState`, `PhaseLoopStatus`, `AttemptDelta`, `AttemptPlan`, and `RestoreReport`; `FsmError` is re-exported and `PhaseLoopCorruptError` is defined here.
 
-## Contracts
+In `src/workflow/preconditions.ts`: `evaluatePrecondition` dispatches by `inputSource` to `planGate`, `shipConfirmation`, `htilSla`, `quorum`, `workbookComplete`, `budgetGate`, and `trainProof`, also collected as `PRECONDITION_REGISTRY`.
 
-`src/workflow/phase-loop.ts` allows only the successors Discuss→Plan, Plan→Execute, Execute→Verify, Verify→Execute, and Verify→Ship; `snapshot` throws `PhaseLoopCorruptError` for any other recorded order. Most gated calls return `GateOutcome` with `accepted`, a state snapshot, parallel `refusals` and `refusalCodes`; refused calls leave the row unchanged except for refusal recording when `TransitionOptions.at` and `recordRefusals` permit it. Accepted timestamped transitions append to a ring capped at 50 records while cumulative counters continue. Store commits retry up to three times on compare-and-swap failure, then throw a transient `FsmError`; quarantined store records throw `PhaseLoopCorruptError` before gates run, except `restorePhaseLoop`, which reports quarantine. `confirmShip` requires Verify last, a connected runtime, no open HTIL entries, and either a previously recorded passing audit matching id, kind, recorded time, and evidence rules, or a complete, live, quorum-met override. Revoked overrides never close or defer; expiry uses the caller-supplied clock and mutating paths refuse stored expiring decisions when none is supplied. Execute is blocked by an open `budget:<​nodeId>` HTIL entry and permanently refused after a recorded scope-cut; budget entries resolve only by extension or scope-cut. With `strict: true`, an FSM-refused would-be acceptance throws instead of returning a refusal. `cleanupPhaseLoop` and `checkpointPhaseLoop` throw `FsmError` on guard failure rather than returning `GateOutcome`.
+No external call sites are shown in the given source.
 
-## Connections
+## Contracts (invariants and failure behaviour the code enforces)
 
-`src/workflow/phase-loop.ts` imports `commitGraphPointer` from `src/think/graph-expand.ts`, `progressOf` and step-state types from `src/pstack/ingest.ts`, `Workbook` from `src/pstack/workbook.ts`, refusal helpers from `src/workflow/gates.ts`, budget ledgers from `src/workflow/budgets.ts`, cursor helpers from `src/workflow/cursor.ts`, FSM types from `src/workflow/fsm-strict.ts`, train-proof assessment from `src/workflow/train-proof.ts`, continuum mirroring from `src/workflow/continuum-adapter.ts`, store types from `src/workflow/phase-loop-store.ts`, and `DecisionProvenance` from `src/decisions/provenance.ts`. It imports `evaluatePrecondition` from `src/workflow/preconditions.ts`, while `src/workflow/preconditions.ts` imports `decisionRefusals` and types back from `src/workflow/phase-loop.ts`.
+Most gated calls return `GateOutcome` with parallel `refusals` and `refusalCodes`; a non-empty refusal list means the row mutation in that helper is not applied. `attemptPhase` requires connection, a legal next phase via the phase-loop chart, Execute uplift/clarification gates, verification-command and test-citation gates from `src/workflow/phase-loop.ts`'s imported gate helpers, and budget blocks. `Ship` is not accepted through `attemptPhase`.
 
-## Review notes
+`confirmShip` collects failures for after-Verify, Verify-last, connection, close record, workbook completeness, train proof, and every open HTIL entry. A close record is either a previously recorded passing audit matching id, kind, and `recordedAt` plus evidence rules, or a complete, live, quorum-met override; the recorded override with the same id takes precedence over the presented one.
 
-Check that any new gate is routed through `src/workflow/preconditions.ts` and collected into precondition outcomes only on commit, that refusal text and codes stay parallel, and that `snapshot` deep-copies every newly added field. Verify first-write-wins fields, graph-pointer omission on failed joint commit, cursor checkpoint and branch appends, and that `afterShip` entries remain the only Ship-closed HTIL exception. For overrides, test revoked, expired, invalid-expiry, missing-clock, duplicate-approval, and quorum-short cases. For stores, test quarantine, CAS retry on a fresh row, and that unrecorded refusals write nothing.
+HTIL `done` requires evidence and resolver fields; `deferred` requires a recorded decision. Budget entries accept only an extension or scope-cut exit, never deferral. Override expiry uses strict ISO parsing; revoked, expired, invalid-quorum, or quorum-short decisions produce refusals in `decisionRefusals`.
+
+`snapshot` throws `PhaseLoopCorruptError` when `phaseOrder` is not a legal walk. Store-backed mutation retries up to three compare-and-swap attempts, wraps store failures as transient `FsmError`, and throws `PhaseLoopCorruptError` for quarantined records. `cleanupPhaseLoop` and `checkpointPhaseLoop` throw `FsmError` on guard failures instead of returning `GateOutcome`.
+
+## Connections (what it depends on)
+
+`src/workflow/phase-loop.ts` imports from `src/workflow/gates.ts`, `src/workflow/budgets.ts`, `src/workflow/cursor.ts`, `src/workflow/fsm-strict.ts`, `src/workflow/preconditions.ts`, and `src/workflow/train-proof.ts`. It also depends on the continuum phase-loop machine and adapter, graph-pointer commit, workbook/step progress, and the `PhaseLoopStore` types. `src/workflow/preconditions.ts` imports `decisionRefusals` and types from `src/workflow/phase-loop.ts`, while `src/workflow/phase-loop.ts` imports `evaluatePrecondition` from `src/workflow/preconditions.ts`.
+
+## Review notes (what to check when it changes)
+
+Check refusal order and completeness, especially first-failure paths in `applyAttempt` versus all-failures collection in `applyShipConfirmation`. Verify `refusals` and `refusalCodes` stay parallel after `normalizeRefusals`. Check strict-mode FSM gating, `afterShip` ungated paths, terminal-lifecycle guards, and that refused unrecorded transitions do not persist precondition outcomes, graph ids, correlation ids, or workbook refs. Review CAS retry behaviour, the 50-record transition ring versus cumulative counters, cursor journal appends, snapshot copying, and any change to decision expiry or quorum handling.
 
 <!-- openwiki:generated -->
 
@@ -36,6 +46,7 @@ Check that any new gate is routed through `src/workflow/preconditions.ts` and co
 - `scripts/reconcile-filing.ts`
 - `src/claude/hook.ts`
 - `src/completion-report.ts`
+- `src/continuum/kernel/phase-loop.machine.ts`
 - `src/host/chat-handoff.ts`
 - `src/host/omp-phase.ts`
 - `src/host/plan.ts`
@@ -44,7 +55,6 @@ Check that any new gate is routed through `src/workflow/preconditions.ts` and co
 - `src/pstack/templates.ts`
 - `src/ship/cli.ts`
 - `src/think/graph.ts`
-- `src/track/create.ts`
 
 ## Files
 

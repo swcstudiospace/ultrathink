@@ -52,6 +52,7 @@ Check strict parsers for added permissiveness, hashing/canonicalization changes 
 - `scripts/run-calibration.ts`
 - `scripts/validate-reviews.ts`
 - `services/review-app/actions-fix.ts`
+- `services/review-app/dispatch-resume.worker.ts`
 - `services/review-app/dispatch.ts`
 - `services/review-app/fix-pipeline.ts`
 - `services/review-app/merge.ts`
@@ -68,7 +69,6 @@ Check strict parsers for added permissiveness, hashing/canonicalization changes 
 - `src/ship/muse-fix-loop.ts`
 - `src/ship/panel/adapters.ts`
 - `src/ship/panel/brief.ts`
-- `src/ship/panel/threshold.ts`
 
 ## Files
 

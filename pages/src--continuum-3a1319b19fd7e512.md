@@ -48,6 +48,8 @@ This module implements the per-PR review continuum, wave handoff to AI surfaces,
 - `src/claude/resumable-planning.ts`
 - `src/ship/muse-ci.ts`
 - `src/substrate/dataplane-continuum.ts`
+- `src/workflow/phase-loop-log.ts`
+- `src/workflow/phase-loop-store.ts`
 
 ## Files
 

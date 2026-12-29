@@ -1,35 +1,25 @@
-<!-- openwiki:v1 {"module":"src/workflow (2/4)","sourcesHash":"8d51924218d94fe9bee285616066b2ee6dbf4cfbc750307fd1b5bb57303fb928","sourceSha":"02a586078d4cccb04055565ebcdb3df2c7740f80","sources":["src/workflow/phase-loop-store.ts"]} -->
+<!-- openwiki:v1 {"module":"src/workflow (2/4)","sourcesHash":"0a57d6daae4b2bf845ed16b74572d5e14f1fdd982c4f6f9be4aa5ee55923983a","sourceSha":"dd29c1dba2cfc8603705f219f6fbd6bda893da2a","sources":["src/workflow/phase-loop-store.ts"]} -->
 # src/workflow (2/4)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module provides durable filesystem storage for phase-loop records, one JSON file per runtime id, with schema migrations and strict validation on read in `src/workflow/phase-loop-store.ts`.
+This module persists one phase-loop record per runtime id to disk, with schema migration, validation, quarantine of corrupt data, and an append-only change log.
 
 ## Interface
 
-Exported types are `CheckpointReason` (`"pause" | "kill"`), `Checkpoint`, `PhaseLoopRecord` (a `PhaseLoopState` plus optional `checkpoint` and `auditLog`), `LoadOutcome` (`found` | `absent` | `quarantined` with `quarantinedAs`), `PhaseLoopStore`, and `PhaseLoopFs`.
-
-Exported functions are `migrateRecordToV2(stored)`, which returns a schema-v2 copy, `isV3(record)`, which tests `schemaVersion === 3`, `migrateRecordToV3(stored)`, which returns a schema-v3 copy, `appendAuditLogToRecord(record, input)`, which returns a new record with one audit entry appended, and `fileStore(stateDir, fs?)`, which constructs a `PhaseLoopStore`.
-
-`PhaseLoopStore` has `load(runtimeId)` and `save(runtimeId, record)`, plus optional `digest(runtimeId)`, `saveIfUnchanged(runtimeId, record, expectedDigest)`, and `appendAuditLog(runtimeId, input)`; the `fileStore` implementation provides all of them. No callers outside this file are shown in the given source; internally, `fileStore.load` and `fileStore.appendAuditLog` call `migrateRecordToV3`, and `appendAuditLog` calls `appendAuditLogToRecord`.
+`src/workflow/phase-loop-store.ts` exports `CheckpointReason` and `Checkpoint` for pause/kill markers, `PhaseLoopRecord` for the stored shape, and `LoadOutcome` as `found`/`absent`/`quarantined`. It exports pure migrations `migrateRecordToV2`, `isV3`, and `migrateRecordToV3`, plus `appendAuditLogToRecord` for an append-only extension of a record's `auditLog`. The main entry is `fileStore(stateDir, fs?)`, which returns the `PhaseLoopStore` interface: `load`, `save`, optional `digest`, optional `saveIfUnchanged` (digest-compare-and-swap with an optional `PhaseLoopStep`), optional `appendAuditLog`, and optional `rebuild`. `PhaseLoopFs` exposes only `renameSync`, used to move corrupt records aside. No external call sites are shown in this source; internally, `fileStore`'s methods call the migrations, `appendAuditLogToRecord`, and the private `commit`/`guarded` helpers.
 
 ## Contracts
 
-`load` reads the file named by hex-encoding the UTF-8 runtime id with a `.json` suffix under `stateDir`. A missing file returns the latest quarantined copy as `quarantined` if `corruptCopies` finds one, otherwise `absent`; any other read error is rethrown. Text that fails `JSON.parse`, fails `isPhaseLoopRecord`, or whose `runtimeId` differs from the requested id is passed to `setAsideCorrupt` and reported `quarantined`; if that rename fails with `ENOENT`, `load` falls back to `outcomeWithoutRecord`. A valid record is returned after `migrateRecordToV3`, and records without `humanItems` read as `humanItems: []`; `load` performs no write.
-
-`isPhaseLoopRecord` rejects any top-level key outside `RECORD_KEYS` and requires a string `runtimeId`, a `phaseOrder` satisfying `isVisitedPhaseSequence`, and non-negative integer `executeStarts`, `shipStarts`, and `operatorConfirmations`. Optional fields are validated when present: `schemaVersion` must be 1, 2, or 3; `checkpoint.reason` must be `pause` or `kill` with a string `at`; `humanItems`, `audits`, `overrides`, `attemptHistory`, `auditLog`, and `cursorJournal` must be arrays whose entries pass their dedicated validators; `transitionStats` counts must satisfy `attempts === accepted + refused`; and `isTransitionConsistency` requires ring `seq` values not to exceed `transitionSeq`, `transitionStats.attempts` to equal `transitionSeq` when both are present, and ring accepted/refused counts not to exceed the cumulative stats. Override revocation is all-or-nothing: some but not all of `revokedAt`, `revokedBy`, and `revokeReason` present fails validation.
-
-`migrateRecordToV2` clones each transition and its `refusals`, fills missing `refusalCodes` by mapping `refusalCodeForMessage` over `refusals`, derives `transitionStats` and `transitionSeq` from the ring only when absent, and stamps `schemaVersion: 2`. `migrateRecordToV3` returns a v3 record unchanged, otherwise applies the v2 migration, stamps 3, sets `workbookRef` from an existing value or the last `attemptHistory` entry's `workbookDigest` when present, and defaults `preconditionOutcomes` to `{}`.
-
-`save` creates `stateDir` with mode `0o700`, then attempts `withLockMutation` up to 50 times with a 5 ms `Atomics.wait` between attempts, throwing `phase record for <​id> is locked; save not recorded` after exhausting them. `writeRecord` writes `JSON.stringify(record)` plus a newline to a `<​target>.<​pid>.<​random>.tmp` file opened `wx` with mode `0o600`, fsyncs it, renames it over the target, removes the temp file on error, and calls `fsyncDirectory(stateDir)`. `digest` returns the SHA-256 hex of the file read as UTF-8, or `undefined` on `ENOENT`, rethrowing other errors. `saveIfUnchanged` makes a single locked attempt: it returns `false` without writing when the current digest differs from `expectedDigest`, otherwise writes and returns `true`. `appendAuditLog` retries like `save`; inside the lock it reads and parses the record, throws `phase record for <​id> is corrupt; audit append refused` when parsing returns `undefined`, migrates to v3, appends, writes, and returns the last audit entry; `appendAuditLogToRecord` itself throws when `isAppendOnlyExtension` rejects the result.
+`load` returns the v3-migrated record in memory and leaves the file untouched until the next save; `migrateRecordToV2` derives `transitionStats`/`transitionSeq` only when absent, normalises missing `refusalCodes` via `refusalCodeForMessage`, and clones ring entries, while `migrateRecordToV3` returns a v3 record as-is and otherwise derives `workbookRef` from the last `attemptHistory` digest and defaults `preconditionOutcomes` to `{}`. Validation in `isPhaseLoopRecord` rejects unknown top-level keys, requires `runtimeId` to match the requested id, restricts `schemaVersion` to absent/1/2/3, validates nested HTIL entries, audits, overrides (including all-or-none revocation), transitions, counters (`attempts === accepted + refused`, ring counts never exceeding cumulative stats, no `seq` above `transitionSeq`), and strict ISO timestamps; pre-111 records without `humanItems` read with `[]`. Unparseable or wrong-shape records are renamed aside by `setAsideCorrupt` and reported `quarantined`, and a missing record with an existing corrupt copy stays `quarantined`; a `RunLogError` from the log also yields `quarantined`, while other read errors throw. `commit` appends to the run log before replacing the record file when a step is given or a log exists, adopting an externally written record first when the log is not current. `writeRecord` writes a same-directory temp file with mode `0o600`, fsyncs, renames over the target, then fsyncs the directory (state dir mode `0o700`). Writes run under `withLockMutation` keyed on the record file, retrying 50 times at 5 ms; on exhaustion `save` and `appendAuditLog` throw, and `saveIfUnchanged` returns `false`. `appendAuditLog` throws on absent (via `readFileSync`) or corrupt records and on non-append-only results. Filenames are the hex of the UTF-8 runtime id plus `.json`.
 
 ## Connections
 
-This file depends on `node:crypto` for `createHash` and `randomBytes`, on `node:fs` synchronous file operations, and on `node:path` `join`. It imports `withLockMutation` from `src/claude/atomic.ts`, `corruptCopies`, `fsyncDirectory`, and `setAsideCorrupt` from `src/durable-file.ts`, `isDecisionProvenance` and `DecisionProvenance` from `src/decisions/provenance.ts`, audit-log helpers and types from `src/workflow/audit-log.ts`, `isCursor` and `isCursorEntry` from `src/workflow/cursor.ts`, `refusalCodeForMessage` from `src/workflow/gates.ts`, and the phase-loop types plus `isVisitedPhaseSequence` from `src/workflow/phase-loop.ts`.
+It depends on `node:crypto` and `node:fs`/`node:path`, `withLockMutation` from `src/claude/atomic.ts`, `openRunLog`/`readRunLog`/`RunLogError`/`runLogPath` from `src/continuum/run-log.ts`, `corruptCopies`/`fsyncDirectory`/`setAsideCorrupt` from `src/durable-file.ts`, `isDecisionProvenance` from `src/decisions/provenance.ts`, and within `src/workflow/`: `audit-log.ts`, `cursor.ts`, `gates.ts` (`refusalCodeForMessage`), `phase-loop-log.ts` (`foldPhaseLoopLog`, `recordChange`, `recordStanding`), and `phase-loop.ts` (types and `deriveLifecycle`, `isVisitedPhaseSequence`).
 
 ## Review notes
 
-When `PhaseLoopState` gains a field, check that `RECORD_KEYS` and `isPhaseLoopRecord` are updated together, since an unlisted key quarantines every record carrying it. When migration logic changes, check that existing `transitionStats` and `transitionSeq` are preserved rather than recomputed from the bounded ring, and that migrating an already-migrated record yields the same result. When the write path changes, check that the temp-write, fsync, rename, and directory-fsync order is kept, and that callbacks passed to `withLockMutation` still call only `writeRecord`, `digestOfRecord`, and `parseRecord` rather than re-entering store methods. When validators change, check the sub-validators for HTIL entries, attempt deltas, transitions, and precondition outcomes, since each rejects unknown keys independently.
+Check that any new record field is added to `RECORD_KEYS` and its validator together, since unknown keys quarantine existing records. Check migration changes preserve idempotence and do not overwrite present counters, `workbookRef`, or `preconditionOutcomes`. Check that `commit` still writes the log before the record and that `currentDigest` still prefers the log digest when the file is behind. Check lock changes for re-entrancy, since `guarded` callbacks must not call back into the store. Check that quarantine paths still distinguish `ENOENT` races from other errors, which must throw.
 
 <!-- openwiki:generated -->
 
@@ -46,6 +36,7 @@ When `PhaseLoopState` gains a field, check that `RECORD_KEYS` and `isPhaseLoopRe
 - `scripts/reconcile-filing.ts`
 - `src/claude/hook.ts`
 - `src/completion-report.ts`
+- `src/continuum/kernel/phase-loop.machine.ts`
 - `src/host/chat-handoff.ts`
 - `src/host/omp-phase.ts`
 - `src/host/plan.ts`
@@ -54,7 +45,6 @@ When `PhaseLoopState` gains a field, check that `RECORD_KEYS` and `isPhaseLoopRe
 - `src/pstack/templates.ts`
 - `src/ship/cli.ts`
 - `src/think/graph.ts`
-- `src/track/create.ts`
 
 ## Files
 
