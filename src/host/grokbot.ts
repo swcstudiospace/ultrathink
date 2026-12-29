@@ -54,6 +54,7 @@ import { UPLIFT_SYSTEM_PROMPT } from "../uplift/prompt.ts";
 import { checkUpliftXml, escapeXml } from "../uplift/xml.ts";
 import type { ModelResolution, SelectedEngine } from "./engine.ts";
 import { type PlanResponse, planPrompt } from "./plan.ts";
+import { appendSessionTransition } from "./session-transitions.ts";
 
 export const GROKBOT_LABEL = "host:grok-bot";
 /** The no-hook engine family the adapter plans under (state dir is always explicit). */
@@ -1029,6 +1030,13 @@ export async function runGrokbotPlan(input: GrokbotPlanInput): Promise<GrokbotPl
 				...(input.transcriptPath ? { transcriptPath: input.transcriptPath } : {}),
 				status: "needs-model",
 			});
+			// W4 (ULTRATHINK-59): the transition ledger records the run's
+			// start beside the meta write; best-effort, it never fails a plan.
+			appendSessionTransition(dir, {
+				to: "needs-model",
+				event: "run-started",
+				evidence: input.replan ? "replan run started" : "run started",
+			});
 			clearAbandonedPending(dir);
 			return undefined;
 		},
@@ -1100,10 +1108,23 @@ export async function runGrokbotPlan(input: GrokbotPlanInput): Promise<GrokbotPl
 	};
 	if (missed.length > 0) {
 		writeMeta(dir, { ...readMeta(dir), sessionId: input.sessionId, status: "needs-model" });
+		// W4 (ULTRATHINK-59): needs-model is the continuum's gated phase;
+		// the pending requests are its named questions.
+		appendSessionTransition(dir, {
+			to: "needs-model",
+			event: "model-requested",
+			evidence: `${missed.length} pending model request(s)`,
+			questions: base.pending,
+		});
 		return { status: "needs-model", ...base };
 	}
 	if (response.skipped || !response.statePath) {
 		writeMeta(dir, { ...readMeta(dir), sessionId: input.sessionId, status: "skipped" });
+		appendSessionTransition(dir, {
+			to: "skipped",
+			event: "plan-skipped",
+			evidence: response.skipped ?? "plan produced no state path",
+		});
 		return {
 			status: "skipped",
 			...base,
@@ -1124,6 +1145,13 @@ export async function runGrokbotPlan(input: GrokbotPlanInput): Promise<GrokbotPl
 		...(check.ok
 			? { checkErrors: undefined, checkStepsPerNode: undefined }
 			: { checkErrors: check.errors, checkStepsPerNode: check.stepsPerNode }),
+	});
+	appendSessionTransition(dir, {
+		to: status,
+		event: "plan-checked",
+		evidence: check.ok
+			? `plan record ${response.statePath}`
+			: check.errors.join("; ").slice(0, 2000),
 	});
 	return { status, ...base, response, check };
 }
