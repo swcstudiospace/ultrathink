@@ -62,6 +62,7 @@ import {
 	reportTrackerResults,
 	trackTodos,
 } from "../substrate/dataplane-lifecycle.ts";
+import { planningShadow, type PlanningShadow } from "../continuum/kernel/planning-shadow.ts";
 import { recordFollowUp, settleFollowUp } from "../substrate/dataplane-records.ts";
 import { sanitizeBrief } from "../substrate/inject.ts";
 import { resolveBranch, resolveRepoSlug } from "../track/git.ts";
@@ -216,6 +217,11 @@ export interface HookDeps {
 	think?: (opts: RunThinkOptions) => Promise<ThinkResult>;
 	/** Test seam for the data plane's requests; the global `fetch` when absent. */
 	dataplaneFetch?: typeof fetch;
+	/**
+	 * Set by a hook process whose turns the chart shadow follows (`ULTRATHINK_STATECHART=shadow`); `claimed` when this
+	 * process holds the turn's claim. An in-process host follows its own flights instead.
+	 */
+	statechart?: { claimed: boolean };
 	/** First error the completer threw (already redacted), surfaced in the summary. */
 	engineError?: () => string | undefined;
 	/** A successful failover to another route this run (not an error), e.g. "claude:… → grok:… (plan-limit)". */
@@ -1505,7 +1511,9 @@ export async function runPromptSubmit(
 ): Promise<PromptSubmitResult> {
 	const now = deps.now ?? Date.now;
 	const timers = deps.timers ?? platformTimers;
+	let chart: PlanningShadow | undefined;
 	const emit = (event: ProgressEvent): void => {
+		chart?.progress(event);
 		try {
 			deps.progress?.(event);
 		} catch {
@@ -1622,6 +1630,15 @@ export async function runPromptSubmit(
 	}
 	const records: DecisionRecord[] = gate.record ? [gate.record] : [];
 	const withResolution = deps.modelResolution ? { modelResolution: deps.modelResolution } : {};
+	if (deps.statechart) {
+		chart = planningShadow({
+			env: deps.decisionsDeps?.env ?? process.env,
+			stateDir: deps.stateDir,
+			actorId: `${sessionId}:${started}`,
+			now,
+		});
+		if (deps.statechart.claimed) chart?.claim("CLAIM");
+	}
 	emit({
 		type: "begin",
 		at: now(),
@@ -2871,6 +2888,8 @@ export async function runPromptSubmit(
 			...(outcomeDetail ? { detail: outcomeDetail } : {}),
 			...withResolution,
 		});
+		// A turn that failed leaves its claim unfinished, for a retry to take over.
+		if (deps.statechart?.claimed && outcome !== "failed") chart?.claim("CLAIM_DONE");
 		// A cancelled flight reports nothing more.
 		if (!cancellation.aborted) await settleAside?.();
 	}

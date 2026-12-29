@@ -137,19 +137,18 @@ async function main(): Promise<void> {
 	} catch {
 		// reason: fail-open: a throwing skill parser plans the prompt as written
 	}
+	let claimed = false;
 	if (grok) {
 		// Grok may dispatch this hook twice per turn (global hook file plus plugin hooks); only the
 		// first plans, and it owns the carrier: a duplicate must not clear the plan it writes.
 		const promptId = envelope.prompt_id ?? envelope.promptId;
 		const turnSessionId = typeof raw.session_id === "string" ? raw.session_id.trim() : "";
-		if (
-			typeof promptId === "string" &&
-			promptId.trim() &&
-			turnSessionId &&
-			!claimTurn(stateDir, `${turnSessionId}:${promptId.trim()}`)
-		) {
-			noteSkip("duplicate-hook");
-			return;
+		if (typeof promptId === "string" && promptId.trim() && turnSessionId) {
+			claimed = claimTurn(stateDir, `${turnSessionId}:${promptId.trim()}`);
+			if (!claimed) {
+				noteSkip("duplicate-hook");
+				return;
+			}
 		}
 	}
 	// Start the owned turn with no carrier: every exit below that plans nothing leaves none, because a reader takes the file
@@ -241,6 +240,7 @@ async function main(): Promise<void> {
 		correlationId,
 		trackingOff: trackingOff(config, state),
 		trackCommand: trackCommand(),
+		statechart: { claimed },
 	});
 	if (result.skipped) noteSkip(result.reason ?? result.skipped, stateDir);
 	// A Jev skip shows its notice only: no hookSpecificOutput, so the prompt reaches the model unchanged. Grok discards

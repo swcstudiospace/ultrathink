@@ -15,6 +15,7 @@ import { resolveStateDir } from "../config/config.ts";
 import { defaultGraphResources, loadCatalogWithFallback } from "../mcp/connector-host.ts";
 import { assertToolDefinitions } from "../mcp/definitions.ts";
 import { type McpToolHost, TOOL_DEFINITIONS, type ToolOutcome } from "../mcp/mcp.ts";
+import { createReceiptSink } from "../../../src/substrate/tool-receipts.ts";
 import { createToolHost } from "../mcp/tool-host.ts";
 import { type LogLevel, type Logger, createLogger } from "../obs/log.ts";
 import { serveStdio } from "./server.ts";
@@ -38,7 +39,11 @@ export function logLevelFrom(env: Env = process.env): LogLevel {
 }
 
 /** The tool host without a planner, behind the same failure handling as the HTTP router's. */
-export function createStdioHost(stateDir: string, logger: Logger): McpToolHost {
+export function createStdioHost(
+	stateDir: string,
+	logger: Logger,
+	env: Env = process.env,
+): McpToolHost {
 	const catalog = loadCatalogWithFallback((error) =>
 		logger.warn("command_catalog_fallback", { error }),
 	);
@@ -46,10 +51,13 @@ export function createStdioHost(stateDir: string, logger: Logger): McpToolHost {
 		journalOpts: { stateDir, maxPromptChars: MAX_PROMPT_CHARS, maxAnswerChars: MAX_ANSWER_CHARS },
 		catalog,
 		resources: defaultGraphResources(),
+		env,
 	});
+	const receipts = createReceiptSink(env);
 	return {
 		capabilities: toolHost.capabilities,
 		resources: toolHost.resources,
+		...(receipts ? { receipts } : {}),
 		async call(name, args) {
 			let outcome: ToolOutcome;
 			try {
@@ -85,7 +93,7 @@ export async function main(env: Env = process.env): Promise<number> {
 		stateDir = resolveConnectorStateDir(env);
 		assertToolDefinitions(TOOL_DEFINITIONS);
 		mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-		host = createStdioHost(stateDir, logger);
+		host = createStdioHost(stateDir, logger, env);
 	} catch (error) {
 		process.stderr.write(
 			`ultrathink-connector: cannot start: ${error instanceof Error ? error.message : "unknown error"}\n`,

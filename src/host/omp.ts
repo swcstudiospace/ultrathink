@@ -71,6 +71,7 @@ import {
 import { abortableSleep } from "../resilience/sleep.ts";
 import { FlightThrottle } from "../resilience/throttle.ts";
 import { fenceRefusal, lifecycleContext } from "../substrate/dataplane-lifecycle.ts";
+import { planningShadow, type PlanningShadow } from "../continuum/kernel/planning-shadow.ts";
 import { TOT_BRANCHES } from "../think/types.ts";
 import { DEFAULT_GROK_CONFIG } from "../grok/types.ts";
 import { runExplicitRecall } from "../recall/explicit.ts";
@@ -2025,6 +2026,8 @@ export function createOmpExtension(
 			earlyDelivered?: boolean;
 			/** The completion gate guarding this flight; absent when the gate is off, which keeps the old race. */
 			gate?: CompletionGate;
+			/** The statechart shadow of this flight (`ULTRATHINK_STATECHART=shadow`); it only records. */
+			chart?: PlanningShadow;
 			/** The gate-released Plan already went (or is going) out as the flight's one aside: the duplicate guard. */
 			gateAsideDelivered?: boolean;
 			/** Tracker rows are expected in the plan (tracking on and a tracker configured when the flight launched). */
@@ -2186,7 +2189,13 @@ export function createOmpExtension(
 			// suppression flags are already set, so the settlement publishes nothing.
 			guard(() => flight.finishFlight({ context: "" }));
 			guard(() => flight.controller.abort());
-			if (!flight.settled) barWrite(flight.generation, () => store.skipped(note, now()));
+			if (!flight.settled) {
+				flight.chart?.settled(false);
+				barWrite(flight.generation, () => {
+					flight.chart?.bar("BAR_SKIPPED");
+					store.skipped(note, now());
+				});
+			}
 		};
 		/** Ownership plus the lazily read live model, at lifecycle, native call and delivery boundaries; a changed target cancels. */
 		const current = (flight: Flight): boolean => {
@@ -3676,6 +3685,8 @@ export function createOmpExtension(
 							: (result?.skipped ?? flight.endDetail ?? "the planner produced no plan"),
 					);
 			}
+			// A cancelled flight's chart was already abandoned by `cancel`.
+			if (!flight.cancelled) flight.chart?.settled(flight.content !== "", gate?.state);
 			if (!current(flight)) return;
 			if (result?.modelResolution) observe(flight.sessionId, result.modelResolution);
 			// A deferred flight whose planner failed with nothing to show is relaunched (up to 3 automatic relaunches); the new flight delivers its own outcome.
@@ -3697,14 +3708,19 @@ export function createOmpExtension(
 					flight.ctx,
 				);
 			barWrite(flight.generation, () => {
-				if (!flight.content)
+				if (!flight.content) {
+					flight.chart?.bar("BAR_SKIPPED");
 					store.skipped(flight.timedOut ? "timed out" : (flight.endDetail ?? "no plan"), now());
+				}
 			});
 			barWrite(flight.generation, refreshMcp);
 			// Pass-through state: a waiting_for_plan has nothing to show, deferred or inline.
 			// A silent settle ends planning: the spinner must stop even though nothing was delivered.
 			if (gate && gate.state === "waiting_for_plan") {
-				barWrite(flight.generation, () => store.skipped("plan not ready", now()));
+				barWrite(flight.generation, () => {
+					flight.chart?.bar("BAR_SKIPPED");
+					store.skipped("plan not ready", now());
+				});
 				return;
 			}
 			if (!flight.deferred) return;
@@ -3732,11 +3748,18 @@ export function createOmpExtension(
 			if (!(await sendAside(flight, planMessage(body, flight.view)))) {
 				flight.deferred = false;
 				flight.gateAsideDelivered = false;
-				if (flight.content) barWrite(flight.generation, () => store.skipped("aside failed", now()));
+				if (flight.content)
+					barWrite(flight.generation, () => {
+						flight.chart?.bar("BAR_SKIPPED");
+						store.skipped("aside failed", now());
+					});
 				return;
 			}
 			if (flight.content)
-				barWrite(flight.generation, () => store.delivered("aside", flight.view, now()));
+				barWrite(flight.generation, () => {
+					flight.chart?.bar("BAR_DELIVERED");
+					store.delivered("aside", flight.view, now());
+				});
 			if (flight.content && body === flight.content) markPlanDelivered(flight);
 		};
 
@@ -3822,8 +3845,20 @@ export function createOmpExtension(
 			// A reentrant session/model cancellation of this flight during the previous abort runs synchronously
 			// above: a flight that lost ownership there admits no planner and schedules no outer timer.
 			if (flight.cancelled) return flight;
+			guard(() => {
+				const env = environment.read();
+				if (env.ULTRATHINK_STATECHART !== "shadow") return;
+				const chart = planningShadow({
+					env,
+					stateDir: stateDir(request.cwd),
+					actorId: `${request.sessionId}:${instanceStartedAt}:${generation}`,
+					now,
+				});
+				if (chart) flight.chart = chart;
+			});
 			guard(() => store.setLiveSession(request.sessionId));
 			guard(() => store.begin(now()));
+			flight.chart?.bar("BAR_BEGIN");
 			const onEvent = (event: ProgressEvent) =>
 				guard(() => {
 					flight.gate?.touch();
@@ -3848,6 +3883,7 @@ export function createOmpExtension(
 							);
 						});
 					}
+					flight.chart?.progress(event);
 					barWrite(generation, () => store.apply(event));
 					if (event.type === "end" && event.detail) flight.endDetail = event.detail;
 				});
@@ -4192,13 +4228,25 @@ export function createOmpExtension(
 				);
 			}
 		};
+		/** The plan claim of a delivery: it is taken once and is done at once. */
+		const chartClaim = (flight: Flight): void => {
+			flight.chart?.claim("CLAIM");
+			flight.chart?.claim("CLAIM_DONE");
+		};
+		const barPending = (flight: Flight): void =>
+			barWrite(flight.generation, () => {
+				flight.chart?.bar("BAR_PENDING");
+				store.pending();
+			});
 		/** A plan the host took, inline or as an aside: claimed in the store and remembered for this session, so a repeat is refused. */
 		const markPlanDelivered = (flight: Flight): void => {
 			const key = planRecordKey(flight);
 			if (key === undefined) return;
 			deliveredKeys.add(key);
-			if (claimPlan(stateDir(flight.cwd), key) === "unwritable")
+			const claim = claimPlan(stateDir(flight.cwd), key);
+			if (claim === "unwritable")
 				guard(() => flight.ctx?.ui?.notify?.(STORE_UNWRITABLE, "warning"));
+			else if (claim === "claimed") chartClaim(flight);
 		};
 		/** What a recovery found for a flight: a stored plan to deliver now, a store warning, or nothing. */
 		type Recovery =
@@ -4227,6 +4275,7 @@ export function createOmpExtension(
 			const claim = claimPlan(dir, key);
 			if (claim === "unwritable") return { kind: "warn", text: STORE_UNWRITABLE };
 			if (claim === "lost") return { kind: "none" };
+			chartClaim(flight);
 			deliveredKeys.add(key);
 			return {
 				kind: "recovered",
@@ -4245,7 +4294,10 @@ export function createOmpExtension(
 				if (recovery.planId && recovery.planHash)
 					flight.releasedPlan = { planId: recovery.planId, planHash: recovery.planHash };
 				flight.deliveredInline = true;
-				barWrite(flight.generation, () => store.delivered("inline", recovery.view, now()));
+				barWrite(flight.generation, () => {
+					flight.chart?.bar("BAR_DELIVERED");
+					store.delivered("inline", recovery.view, now());
+				});
 				return { message: planMessage(recovery.text, recovery.view) };
 			}
 			return {
@@ -4262,7 +4314,10 @@ export function createOmpExtension(
 					flight.deliveredInline = true;
 					// The aside already sent this plan as the one aside: never repeat it inline.
 					if (flight.gateAsideDelivered) return undefined;
-					barWrite(flight.generation, () => store.delivered("inline", flight.view, now()));
+					barWrite(flight.generation, () => {
+						flight.chart?.bar("BAR_DELIVERED");
+						store.delivered("inline", flight.view, now());
+					});
 					markPlanDelivered(flight);
 					return { message: planMessage(delivery.text, flight.view) };
 				case "notice": {
@@ -4270,7 +4325,10 @@ export function createOmpExtension(
 					// A gated notice ends planning: the spinner must stop even though nothing was delivered.
 					// A recovered stored plan already marked delivered inline above; never overwrite it.
 					if (!flight.deliveredInline)
-						barWrite(flight.generation, () => store.skipped("plan not ready", now()));
+						barWrite(flight.generation, () => {
+							flight.chart?.bar("BAR_SKIPPED");
+							store.skipped("plan not ready", now());
+						});
 					return result;
 				}
 				default:
@@ -4396,7 +4454,7 @@ export function createOmpExtension(
 						if (result === null && !flight.settled) {
 							if (flight.cancelled) return cancelledOutcome(flight);
 							flight.deferred = true;
-							barWrite(flight.generation, () => store.pending());
+							barPending(flight);
 							return undefined;
 						}
 						if (retryDue(flight)) {
@@ -4414,14 +4472,14 @@ export function createOmpExtension(
 						if (early) {
 							// A final uplift goes inline now; the whole final plan follows as the one aside.
 							flight.earlyDelivered = true;
-							barWrite(flight.generation, () => store.pending());
+							barPending(flight);
 							return {
 								message: planMessage(
 									`${early.context}\n\nThe rest of the plan follows as an aside when planning finishes.`,
 								),
 							};
 						}
-						barWrite(flight.generation, () => store.pending());
+						barPending(flight);
 						return undefined;
 					}
 					if (retryDue(flight)) {
@@ -4434,7 +4492,10 @@ export function createOmpExtension(
 					flight.deliveredInline = true;
 					saveReleased(flight, result.context);
 					markPlanDelivered(flight);
-					barWrite(flight.generation, () => store.delivered("inline", result.view, now()));
+					barWrite(flight.generation, () => {
+						flight.chart?.bar("BAR_DELIVERED");
+						store.delivered("inline", result.view, now());
+					});
 					return {
 						message: planMessage(
 							result.context,

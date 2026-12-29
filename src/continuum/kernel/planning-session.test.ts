@@ -297,6 +297,29 @@ describe("planning session chart", () => {
 		session.stop();
 	});
 
+	test("a stopped or orphaned node is marked and its siblings continue, across a restore", () => {
+		const first = createPlanningSession({ inactivityMs: 0 });
+		apply(
+			first,
+			{ type: "UPLIFTED" },
+			{ type: "GRAPHED", nodes: [{ id: "a" }, { id: "b" }, { id: "c" }] },
+			{ type: "NODE_START", nodeId: "a" },
+			{ type: "NODE_STOPPED", nodeId: "a" },
+			{ type: "NODE_ORPHANED", nodeId: "b" },
+		);
+		const session = createPlanningSession({ restore: JSON.parse(JSON.stringify(first.persist())) });
+		first.stop();
+		expect(["a", "b", "c"].map((id) => session.nodeState(id))).toEqual([
+			"stopped",
+			"orphaned",
+			"waiting",
+		]);
+		apply(session, { type: "NODE_START", nodeId: "c" }, { type: "NODE_DONE", nodeId: "c" });
+		expect(session.state()).toBe("clarify");
+		expect(session.nodeState("a")).toBe("stopped");
+		session.stop();
+	});
+
 	test("restores mid-flight from JSON, keeping node actors and applied event ids", () => {
 		const before = createPlanningSession({ inactivityMs: 0 });
 		apply(before, { type: "UPLIFTED" }, GRAPH, { type: "NODE_START", nodeId: "a" });
