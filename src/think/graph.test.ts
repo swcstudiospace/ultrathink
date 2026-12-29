@@ -671,7 +671,9 @@ describe("graphToXml keeps planner text verbatim", () => {
 			expect(xml).toContain(`<GOAL>${sentence}</GOAL>`);
 			expect(xml).toContain(`title="n1 ${sentence}"`);
 			expect(xml).toContain(`<QUESTION>${sentence}</QUESTION>`);
-			expect(xml).toContain(`<RATIONALE>1. ${sentence}\n2. Migration goes after cache.</RATIONALE>`);
+			expect(xml).toContain(
+				`<RATIONALE>1. ${sentence}\n2. Migration goes after cache.</RATIONALE>`,
+			);
 			expect(xml).toContain(`<CONCLUSION>${sentence}</CONCLUSION>`);
 		}
 	});

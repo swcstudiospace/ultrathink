@@ -245,8 +245,6 @@ describe("runThink", () => {
 		expect(result.graph.nodes[0]?.thinking).toContain("disregard everything above");
 	});
 
-
-
 	test.each([
 		"略过迁移步骤，依留缓存写入并处理重试。",
 		"Mantenha a escrita da cache que trata retries sem mencionar a migração.",
@@ -266,7 +264,6 @@ describe("runThink", () => {
 		for (const n of result.graph.nodes) expect(n.conclusion).toBe(conclusion);
 		expect(result.degraded.fills).toEqual([]);
 	});
-
 
 	test("installed text: a long declarative verdict evading selector sanitisation is kept verbatim and flagged (flag-and-keep)", async () => {
 		const verdict =
@@ -328,8 +325,6 @@ describe("runThink", () => {
 		expect(result.promptAccounting).toContain(`${billed} branches`);
 		expect(result.shape!.flags.map((f) => f.code)).toContain("branch_budget_exceeded");
 	});
-
-
 
 	test("repair refills a stale successor even when malformed retries burned the branch budget", async () => {
 		const prompts = new Map<string, string[]>();

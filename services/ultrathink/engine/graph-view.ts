@@ -7,11 +7,7 @@
  * capped and, for Mermaid, reduced to a character whitelist inside quoted labels.
  */
 import type { SessionRecord } from "../../../src/claude/state.ts";
-import {
-	isFallbackGraph,
-	topoSort,
-	workflowWaves,
-} from "../../../src/think/graph.ts";
+import { isFallbackGraph, topoSort, workflowWaves } from "../../../src/think/graph.ts";
 import {
 	NODE_KINDS,
 	type NodeKind,

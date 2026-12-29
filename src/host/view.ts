@@ -13,9 +13,7 @@ import {
 	OPAQUE_MODEL,
 	OPAQUE_PROVIDER,
 } from "../claude/output.ts";
-import {
-	dependencyLevels,
-} from "../think/graph.ts";
+import { dependencyLevels } from "../think/graph.ts";
 import { promptAccounting } from "../think/double-uplift.ts";
 import { allocateBranches } from "../think/shape.ts";
 import { isNodeKind, type ThoughtNode } from "../think/types.ts";
@@ -685,9 +683,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				: {}),
 		...(record.skill ? { skill: record.skill.name } : {}),
 		...(plan?.graphId ? { graphId: plan.graphId } : {}),
-		...(typeof graph?.goal === "string" && graph.goal
-			? { goal: graph.goal.slice(0, 262144) }
-			: {}),
+		...(typeof graph?.goal === "string" && graph.goal ? { goal: graph.goal.slice(0, 262144) } : {}),
 		// F-26: restore the persisted-view contract: a persisted record's
 		// final prompt is exposed as fullPromptXml (display-only projection;
 		// dispatch gating below still derives from the record's own gate
