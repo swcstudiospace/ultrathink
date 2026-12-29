@@ -2655,7 +2655,7 @@ const RATIONALE_ANCHOR_NAMES = ["candidate-reference", "lens", "superlative", "v
  * it would have dropped it. Nothing here removes text; the caller
  * records the flags on the node beside the verbatim rationale.
  */
-export function flagRationaleSentences(text: string): RationaleFlag[] {
+function flagRationaleSentences(text: string): RationaleFlag[] {
 	// Judge per sentence, with selectorCandidateText's boundary discipline
 	// (newlines always split; sentence punctuation splits except after a
 	// 1-3 digit step marker and before a continuation conjunction), so a
