@@ -83,7 +83,7 @@ function expectSound(built: GraphView): void {
 }
 
 describe("buildGraphView", () => {
-	test("persisted steering sentences render verbatim in conclusion and steps", () => {
+	test("persisted steering sentences render verbatim in the conclusion field and in steps", () => {
 		const verdict =
 			"The third candidate clearly provides the most robust implementation because it handles caching in store.ts.";
 		const g: ThoughtGraph = {
