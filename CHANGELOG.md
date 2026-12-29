@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The CI review and fix loop is driven by the review statechart and saves every round in the verdict comment. A killed job is picked up by the next run without repeating a finished round or a push. See `docs/review-continuum.md`.
 - The phase-loop mirror uses the one kernel phase machine; its second copy is gone. The swarm queue, lease, reservation and drain-budget modules, which nothing imported, are removed.
 - Planning keeps steering text. The filters that deleted sentences they read as steering are gone: goals, titles, questions, rationales and conclusions install, reach the selector and render exactly as the planner wrote them. Rationale sentences are still flagged on the record.
 - A plan is `invalid` only when there is no plan to use (no uplift, no graph, the boilerplate fallback, or no filled node). A node or step count outside the bounds, or a degraded stage, is now a warning.

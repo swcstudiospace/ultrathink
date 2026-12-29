@@ -75,6 +75,13 @@ import {
 	resolveReturnAddressee,
 } from "./findings-return.ts";
 import {
+	fixLoopRecordBlock,
+	parseFixLoopRecord,
+	resumePoint,
+	type ResumePoint,
+} from "./fix-loop-record.ts";
+import type { ReviewedRound } from "./fix-loop-rules.ts";
+import {
 	addedLinesFromDiff,
 	type ChangedRanges,
 	changedRangesFromDiff,
@@ -214,6 +221,8 @@ export interface MuseCiInput {
 	review?: (headSha: string) => Promise<ReviewResult>;
 	postCheck?: typeof postMuseCheck;
 	postVerdict?: typeof upsertVerdictComment;
+	/** Writes the verdict comment while the fix loop still runs, so that a killed run can be resumed. */
+	saveProgress?: typeof upsertVerdictComment;
 	/**
 	 * Posts a standalone PR comment (the findings-return bundle of the
 	 * review-flow ruling, 2026-12-29); the default shells out to `gh`.
@@ -320,6 +329,10 @@ const FIX_LOOP_SUSPEND_LABEL = "muse:no-fix";
  * interference, never a round cap (owner directive 2026-12-08 stands).
  */
 const FIX_LOOP_MAX_DEFERRED_CYCLES = 3;
+
+/** Tries at saving a round before the loop stops, and the wait between them. */
+const SAVE_ATTEMPTS = 3;
+const SAVE_RETRY_MS = 5_000;
 
 /** Interval between the guard's in-flight polls (DESIGN §1.2). */
 const FIX_LOOP_DEFER_POLL_MS = 30_000;
@@ -906,10 +919,6 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		};
 	}
 	let head = status.headSha;
-	// The head this run started on. A different final head means the fix loop
-	// pushed during this run, and the merge decision must bind to that head's
-	// own CI - never to this head's green (substrate #296).
-	const startHead = head;
 	const rounds: ReviewResult[] = [];
 	// Five-suite shadow wiring (panel/TREX/enforcement/calibration/KB
 	// feed + uplift/substrate seams): created once per run, fail-open
@@ -997,8 +1006,23 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			if (prior.findingsReturn) ledger.findingsReturn = prior.findingsReturn;
 		}
 	}
+	// A record in the comment means the run before this one was killed inside its
+	// fix loop: this run goes on from its last saved round. One that names a
+	// passing round is not the driver's, and a return leaves only the scoring pass.
+	const record =
+		priorVerdict && !ledger.findingsReturn ? parseFixLoopRecord(priorVerdict, ledger) : undefined;
+	const interrupted: ResumePoint | undefined = record && resumePoint(record, head);
+	const resume = interrupted?.rounds.some(({ result }) => reviewPasses(config, result))
+		? undefined
+		: interrupted;
+	const resumed: readonly ReviewedRound[] = resume?.rounds ?? [];
+	rounds.push(...resumed.map(({ result }) => result));
 	// Round persistence (DESIGN §5): this run continues the ledger's global sequence.
-	const startRound = (ledger.lastRound ?? 0) + 1;
+	const startRound = (resume?.before ?? ledger.lastRound ?? 0) + 1;
+	// The head this run started on, or the killed run it continues. A different
+	// final head means the fix loop pushed, and the merge decision must bind to
+	// that head's own CI - never to this head's green (substrate #296).
+	const startHead = resumed[0]?.headSha ?? head;
 	// Human disposition markers (DESIGN §4): honoured only from authors
 	// whose permission on the repo resolves to admin or maintain (issue
 	// #543, owner ruling 2026-12-18: collaborator-permission resolution,
@@ -1507,7 +1531,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// (see `gatingScore` in merge.ts) - shadow mode
 	// (`MUSE_DRIVER_SCORE_SHADOW=on` or `ship.driverScoreGate: "shadow"`)
 	// is the one-release rollback that gates on the self-assessed score.
-	const reconcile = async (result: ReviewResult, round: number): Promise<void> => {
+	// With `restored`, the round was folded and saved by a killed run: its stages do
+	// not run again, and what only a new review may record is left alone.
+	const reconcile = async (
+		result: ReviewResult,
+		round: number,
+		restored?: { stageRuns: StageRun[] },
+	): Promise<void> => {
 		if (result.status !== "completed") return;
 		// Self-artifact exclusion (fix-loop-overtake DESIGN §2.3, FM-3):
 		// findings targeting the driver's own artifacts are dropped at
@@ -1536,19 +1566,21 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// incumbent's, so one round's identity and disposition rules govern
 		// every producer. A stage failure never fails the round - it
 		// records a failed run and contributes no findings.
-		const security = await (input.securityStages ?? runSecurityStages)({
-			run,
-			cwd: input.cwd,
-			repo: input.repo,
-			prNumber: input.prNumber,
-			headSha: result.headSha ?? head,
-			timeoutMs,
-			env: input.env ?? process.env,
-			stages: config.stages,
-			kbPackPresent: kbPack !== undefined,
-			session: securityHierarchySession,
-			openrouterModel: config.openrouterModel,
-		});
+		const security: SecurityOutcome = restored
+			? { ...restored, raws: [], waivers: [] }
+			: await (input.securityStages ?? runSecurityStages)({
+					run,
+					cwd: input.cwd,
+					repo: input.repo,
+					prNumber: input.prNumber,
+					headSha: result.headSha ?? head,
+					timeoutMs,
+					env: input.env ?? process.env,
+					stages: config.stages,
+					kbPackPresent: kbPack !== undefined,
+					session: securityHierarchySession,
+					openrouterModel: config.openrouterModel,
+				});
 		raws.push(...security.raws.filter((raw) => !isReviewArtifactPath(raw.path)));
 		// Incumbent + security raws, captured for the panel shadow's
 		// incumbent runner (the panel compares against this round's own
@@ -1679,18 +1711,23 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 		// A review that never completed is no evidence that the loop is stalling.
 		if (result.status === "completed") {
-			advisory((session) =>
-				session.review({
-					head: reviewedHead,
-					passed: reviewPasses(config, result),
-					round,
-					score: scored.score,
-					open: scored.openBlockers + scored.openMajors + scored.openMinors,
-					raised: raised.map(raisedFinding),
-					history: ledger.findings.map(raisedFinding),
-				}),
-			);
+			const reviewed = {
+				head: reviewedHead,
+				passed: reviewPasses(config, result),
+				round,
+				score: scored.score,
+				open: scored.openBlockers + scored.openMajors + scored.openMinors,
+				// The stages of a restored round did not run again, but the head they raised a
+				// finding on says which ones they were.
+				raised: (restored
+					? ledger.findings.filter((f) => isOpenForScoring(f) && f.headSha === reviewedHead)
+					: raised
+				).map(raisedFinding),
+				history: ledger.findings.map(raisedFinding),
+			};
+			advisory((session) => (restored ? session.resume(reviewed) : session.review(reviewed)));
 		}
+		if (restored) return;
 		// Both scores on the run log every round: in gate mode this is the
 		// audit trail for the score that judged the round; in shadow mode it
 		// is the shadow contract itself (log both, gate on self-assessed).
@@ -1723,9 +1760,29 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// The parts the KB context request named on this run's verdict check,
 	// for the verdict comment's KB section (Greptile-Parity Phase 3).
 	let kbRequestedParts: string[] = [];
-	const initial = await review(head);
+	/** The killed run's round for this head, when all it lacks is its fix. A pass is always reviewed again. */
+	const standingRound = async (): Promise<ReviewResult | undefined> => {
+		const standing = resume?.standing;
+		if (!standing || !record) return undefined;
+		await reconcile(standing, startRound + rounds.length, { stageRuns: record.stages });
+		const fixable =
+			standing.status === "completed" &&
+			standing.comments.length > 0 &&
+			!reviewPasses(config, standing);
+		return fixable ? standing : undefined;
+	};
+	const pushed = resume?.pushed;
+	if (pushed) advisory((session) => session.fix(pushed.base, { commit: pushed.commit }));
+	const standing = await standingRound();
+	if (resume) {
+		const where = standing ? "its fix" : "its review";
+		console.log(
+			`muse-ci: the run before this one was killed; resuming at round ${startRound + rounds.length} with ${where}`,
+		);
+	}
+	const initial = standing ?? (await review(head));
 	rounds.push(initial);
-	await reconcile(initial, startRound);
+	if (!standing) await reconcile(initial, startRound + rounds.length - 1);
 
 	// A person working the PR by hand (the no-fix label) is never waved past.
 	const waveUnlessSuspended = (trigger: WaveTrigger, reason: string, headSha: string) =>
@@ -1940,6 +1997,31 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		return { status: "blocked", headSha: finalHead, rounds, reason: gate.reason };
 	};
 
+	/** What the verdict comment says of the rounds so far, whether the loop is still running or over. */
+	const verdictSoFar = (): Omit<Parameters<typeof buildVerdictComment>[0], "outcome"> => {
+		const driverScore = [...rounds].reverse().find((round) => round.driverScore)?.driverScore;
+		return {
+			rounds,
+			...(stopNote ? { stopNote } : {}),
+			...(input.configDriftNote ? { configDrift: input.configDriftNote } : {}),
+			...(input.reviewerSha ? { reviewerSha: input.reviewerSha } : {}),
+			ledger,
+			...(driverScore ? { driverScore } : {}),
+			driverScoreGate: driverScoreGateMode(config),
+			...(lastStageRuns.length > 0 ? { stages: lastStageRuns } : {}),
+			...(lastCiSuitesInfo ? { ciSuites: lastCiSuitesInfo } : {}),
+			...(readjudicatedThisRun.length > 0 ? { readjudicated: readjudicatedThisRun } : {}),
+			...(ignoredMarkers.length > 0 ? { ignoredMarkers } : {}),
+			...(repeatedClosed.size > 0 ? { repeatedClosed: [...repeatedClosed] } : {}),
+			// A record that could not be built or rendered is left unreadable,
+			// so the next run keeps refusing what this one refused.
+			continuum: continuumEnabled(env)
+				? (advisory((session) => session.render()) ?? [`<!-- ${CONTINUUM_MARKER} -->`])
+				: [],
+			...(lastWiki ? { wiki: lastWiki } : {}),
+		};
+	};
+
 	const finish = async (latest: ReviewResult): Promise<MuseCiOutcome> => {
 		const outcome = await finishOutcome(latest);
 		advisory((session) => {
@@ -1984,7 +2066,6 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					`muse-ci: ${lineResult.failed} finding line comment(s) could not be posted (line not in the diff or gh failure); the ledger in the verdict comment remains canonical`,
 				);
 			}
-			const driverScore = [...rounds].reverse().find((round) => round.driverScore)?.driverScore;
 			// CP02 reconciliation summary (VEYRA Wave 2): descriptive
 			// accounting attached at verdict finalisation. Fail-open by
 			// construction - a throwing seam is logged and the section is
@@ -2002,26 +2083,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				repo: input.repo,
 				prNumber: input.prNumber,
 				body: buildVerdictComment({
-					rounds,
+					...verdictSoFar(),
 					outcome,
-					...(stopNote ? { stopNote } : {}),
-					...(input.configDriftNote ? { configDrift: input.configDriftNote } : {}),
-					...(input.reviewerSha ? { reviewerSha: input.reviewerSha } : {}),
-					ledger,
-					...(driverScore ? { driverScore } : {}),
-					driverScoreGate: driverScoreGateMode(config),
-					...(lastStageRuns.length > 0 ? { stages: lastStageRuns } : {}),
-					...(lastCiSuitesInfo ? { ciSuites: lastCiSuitesInfo } : {}),
-					...(readjudicatedThisRun.length > 0 ? { readjudicated: readjudicatedThisRun } : {}),
-					...(ignoredMarkers.length > 0 ? { ignoredMarkers } : {}),
-					...(repeatedClosed.size > 0 ? { repeatedClosed: [...repeatedClosed] } : {}),
 					...(cp02 ? { cp02 } : {}),
-					// A record that could not be built or rendered is left unreadable,
-					// so the next run keeps refusing what this one refused.
-					continuum: continuumEnabled(env)
-						? (advisory((session) => session.render()) ?? [`<!-- ${CONTINUUM_MARKER} -->`])
-						: [],
-					...(lastWiki ? { wiki: lastWiki } : {}),
 					kb: {
 						requestedParts: kbRequestedParts,
 						...(kbPack ? { pack: kbPack } : {}),
@@ -2520,6 +2584,44 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	let fixLoopDeferredCycles = 0;
 	let fixLoopUnknownCycles = 0;
 	const loopNotes: string[] = [];
+	// The loop's rounds go into the verdict comment as they finish: this runner's
+	// disk does not outlive a killed job. A save that keeps failing stops the loop,
+	// and the next run goes on from the last one that worked.
+	let finished: readonly ReviewedRound[] = [];
+	const saveLoop = async (push?: string): Promise<void> => {
+		const round = startRound - 1 + finished.length;
+		const body = buildVerdictComment({
+			...verdictSoFar(),
+			outcome: {
+				status: "blocked",
+				reason: `the fix loop is still running, round ${round} is done`,
+			},
+			fixLoopRecord: fixLoopRecordBlock({
+				repo: input.repo,
+				pr: input.prNumber,
+				before: startRound - 1,
+				rounds: finished,
+				stages: lastStageRuns,
+				...(push === undefined ? {} : { push }),
+			}),
+		});
+		const save = input.saveProgress ?? upsertVerdictComment;
+		let error = "";
+		for (let attempt = 1; attempt <= SAVE_ATTEMPTS; attempt += 1) {
+			if (attempt > 1) await sleepMs(SAVE_RETRY_MS);
+			const saved = save({
+				run,
+				cwd: input.cwd,
+				repo: input.repo,
+				prNumber: input.prNumber,
+				body,
+				timeoutMs,
+			});
+			if (saved.ok) return;
+			error = saved.error;
+		}
+		throw new Error(error);
+	};
 	const awaitReviewQuiescent = async (
 		baseHead: string,
 	): Promise<{ push: true; deferred: number } | { push: false; reason: string }> => {
@@ -2577,9 +2679,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	};
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
 		...(input.maxRounds !== undefined ? { maxRounds: input.maxRounds } : {}),
-		// startRound is this run's initial review (1-based, ledger lastRound + 1);
-		// priorRounds excludes it, since the loop counts `initial` itself.
+		// startRound is this run's first round (1-based, ledger lastRound + 1), or the
+		// first of the killed run it continues; priorRounds excludes it, since the loop
+		// counts `resumed` and `initial` itself.
 		priorRounds: startRound - 1,
+		resumed,
+		save: async (reviewed) => {
+			finished = reviewed;
+			await saveLoop();
+		},
 		run,
 		cwd: input.cwd,
 		initial,
@@ -3488,6 +3596,19 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					};
 				}
 			}
+			// Named before it is pushed: a run killed right after the push finds the PR on
+			// this commit and reviews it, instead of taking it for someone else's.
+			try {
+				await saveLoop(fixed.headSha);
+			} catch (error) {
+				transientStop = true;
+				return {
+					ok: false,
+					error: short(
+						`fix round ${round} was not pushed because it could not be recorded: ${String(error)}`,
+					),
+				};
+			}
 			// F-58: push the exact validated commit, never the moving HEAD
 			// refspec (a concurrent commit between check and spawn must not ride along).
 			// F-67 (round 3): re-validate HEAD/tree/git-surface AFTER the long secret audit, and pin remote.origin.url (validated at baseline) on the push -- a rewrite during the audit fails closed instead of redirecting the push.
@@ -3675,7 +3796,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const stall = advisory((session) => session.stall());
 		const unreviewed = lastRound.status !== "completed";
 		markEscalation({
-			...(transientStop || unreviewed
+			...(transientStop || loop.unsaved || unreviewed
 				? {}
 				: { wave: stall?.trigger ?? (cycling ? "recurrence" : "fixer_stopped") }),
 			kind: unreviewed ? "silent_round" : cycling ? "cycling" : "converge_stop",

@@ -42,13 +42,17 @@
  * Replay safety: every event carries an `eventId`; an id that was
  * already applied is refused by `sendReviewEvent` before it reaches the
  * actor, so a duplicated transition event never double-advances a round.
+ * The fix loop (`muse-fix-loop.ts`) drives this chart: it reports every round
+ * and every pushed fix here, and the state the chart then stands in decides
+ * whether the PR passed, returns its findings at the cap, or gets another fix.
+ *
  * A process dying mid-round loses nothing the chart recorded: the
  * snapshot (`snapshotReviewContinuum`) restores roundsUsed exactly, and
  * a round that was started but never completed counts for nothing - no
  * phantom round.
  */
 import { assign, createActor, setup, type Actor } from "../continuum/kernel/xstate/xstate.esm.js";
-import { resolveFixLoopMaxRounds, resolveFixLoopMaxRoundsInput } from "./muse-fix-loop.ts";
+import { resolveFixLoopMaxRounds, resolveFixLoopMaxRoundsInput } from "./round-cap.ts";
 
 export const REVIEW_CONTINUUM_VERSION = "1.0.0";
 
@@ -147,6 +151,8 @@ export const reviewContinuumMachine = setup({
 			pr: number;
 			headSha: string;
 			maxRounds?: number;
+			/** Rounds this PR spent before the chart was started; they count against the cap. */
+			roundsUsed?: number;
 			originatorPresent?: boolean;
 			addressedTo?: string;
 		},
@@ -187,6 +193,11 @@ export const reviewContinuumMachine = setup({
 			event.type === "FIX_PUSHED" &&
 			event.headSha !== context.headSha &&
 			event.headSha !== context.returnHeadSha,
+		fixBetweenRounds: ({ context, event }) =>
+			event.type === "FIX_PUSHED" &&
+			event.headSha !== context.headSha &&
+			context.roundsUsed > 0 &&
+			context.inFlightRound === undefined,
 		fixFromLiveOriginator: ({ context, event }) =>
 			context.originatorPresent &&
 			event.type === "FIX_PUSHED" &&
@@ -301,7 +312,7 @@ export const reviewContinuumMachine = setup({
 		pr: input.pr,
 		headSha: input.headSha,
 		maxRounds: resolveFixLoopMaxRoundsInput(input.maxRounds),
-		roundsUsed: 0,
+		roundsUsed: input.roundsUsed ?? 0,
 		lastScore: null,
 		finalScore: null,
 		ciGreen: false,
@@ -329,6 +340,8 @@ export const reviewContinuumMachine = setup({
 					},
 					{ guard: "roundIsNext", actions: "recordRoundCompleted" },
 				],
+				// The CI fixer's push: the next round reviews the new head.
+				FIX_PUSHED: { guard: "fixBetweenRounds", actions: "recordFixPushed" },
 			},
 		},
 		passedReview: {
@@ -397,6 +410,7 @@ export function createReviewContinuum(input: {
 	pr: number;
 	headSha: string;
 	maxRounds?: number;
+	roundsUsed?: number;
 	originatorPresent?: boolean;
 	addressedTo?: string;
 }): ReviewContinuumActor {
