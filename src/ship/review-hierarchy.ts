@@ -36,6 +36,11 @@ import {
 	resolveClaudeReviewModel,
 	resolveDeepseekReviewModel,
 } from "../review/api-providers.ts";
+import {
+	providerRegistryEntry,
+	type ReviewProviderId,
+	reviewHierarchyOrder,
+} from "../review/provider-registry.ts";
 import { balancedObjectEnd, lastScoredJsonObject } from "../review/json-object.ts";
 import { QWEN_REVIEW_EFFORT, createQwenCompleter, resolveQwenReviewModel } from "../review/qwen.ts";
 import {
@@ -50,23 +55,23 @@ import { MUSE_REVIEW_MODEL, reviewWithMuse } from "./muse-review.ts";
 import { defaultRun } from "./run.ts";
 import { GREPTILE_MAX_SCORE, type ReviewResult, type Run, type ShipConfig } from "./types.ts";
 
-/** The chain, in replacement order: each leg runs only when every earlier leg failed or was skipped. */
-const REVIEW_HIERARCHY_LEGS = ["muse", "claude", "qwen", "deepseek", "openrouter"] as const;
+/**
+ * The chain, in replacement order: each leg runs only when every earlier leg failed or was skipped.
+ * Derived from the provider registry (W3, ULTRATHINK-163) — the registry is the single source for
+ * which providers exist and in what order they replace each other.
+ */
+const REVIEW_HIERARCHY_LEGS = reviewHierarchyOrder();
 
 /** Env switch for the CI driver's hierarchy default: anything but "off" (case-insensitive, trimmed) keeps it on. */
 const REVIEW_HIERARCHY_ENV = "ULTRATHINK_REVIEW_HIERARCHY";
 
-/** One bot in the chain. */
-export type HierarchyLeg = (typeof REVIEW_HIERARCHY_LEGS)[number];
+/** One bot in the chain: a provider registry id. */
+export type HierarchyLeg = ReviewProviderId;
 
-/** Signal source stamped on a result each leg produces when it wins. */
-const LEG_SIGNAL_SOURCE: Record<HierarchyLeg, string> = {
-	muse: "muse-ember",
-	claude: "claude-api",
-	deepseek: "deepseek-api",
-	qwen: "qwen-code",
-	openrouter: "omp-openrouter",
-};
+/** Signal source stamped on a result each leg produces when it wins: the registry's, per leg. */
+const LEG_SIGNAL_SOURCE: Record<HierarchyLeg, string> = Object.fromEntries(
+	REVIEW_HIERARCHY_LEGS.map((leg) => [leg, providerRegistryEntry(leg).hierarchy.signalSource]),
+) as Record<HierarchyLeg, string>;
 
 /**
  * Sticky per-run session: once a leg wins, later calls in the same session
