@@ -39,19 +39,10 @@
  * Shape discipline mirrors the W3 provider registry
  * (`src/review/provider-registry.ts`): that registry describes the review
  * legs; this module is its generation counterpart, with the same
- * version-pinning rule - consumers pin {@link GENERATION_PROVIDER_VERSION}
- * and a shape change bumps it.
+ * entry shape; a shape change is a deliberate, reviewed edit.
  */
-import { PROVIDER_REGISTRY_VERSION } from "../review/provider-registry.ts";
-
-/** The generation-provider contract version. Consumers pin this; a shape change bumps it. */
-export const GENERATION_PROVIDER_VERSION = "1.0.0";
-
-/** The registry contract this module's entry shape follows (W3, `src/review/provider-registry.ts`). */
-export const GENERATION_PROVIDER_REGISTRY_BASIS = PROVIDER_REGISTRY_VERSION;
-
 /** The provider kinds KB generation can be pointed at. */
-export type GenerationProviderKind = "session" | "subscription" | "api";
+type GenerationProviderKind = "session" | "subscription" | "api";
 
 /** What the resolved provider will be used for. `ingest` is KB (re-)ingestion; `adhoc` is operator-named one-off work. */
 export type GenerationPurpose = "ingest" | "adhoc";
@@ -76,7 +67,7 @@ export const API_GENERATION_ENDPOINT = "https://api.routin.ai/v1";
 export const API_GENERATION_MODEL = "ark-code-latest";
 
 /** The language every generation provider is pinned to (owner Q1 ruling: en-AU, one consistent locale). */
-export const GENERATION_LANGUAGE = "en-au";
+const GENERATION_LANGUAGE = "en-au";
 
 /** A resolved generation provider: everything OpenDeepWiki's AI config needs, minus any credential value. */
 export interface GenerationProvider {
