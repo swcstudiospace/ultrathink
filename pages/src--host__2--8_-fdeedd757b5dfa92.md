@@ -1,36 +1,36 @@
-<!-- openwiki:v1 {"module":"src/host (2/8)","sourcesHash":"9b6aada04b8bee790710683d890340c99b7b59854d4161f48c661d0b72214aa1","sourceSha":"d3fdb5691c6f8e127122b52f7f02ef83d3bfcc50","sources":["src/host/grokbot-hitl.ts","src/host/grokbot-prompts.ts","src/host/grokbot-skills.ts","src/host/grokbot-teach.ts","src/host/grokbot-track.ts","src/host/grokbot.ts","src/host/kill-checkpoint.fixture.ts","src/host/memory-chain.ts"]} -->
+<!-- openwiki:v1 {"module":"src/host (2/8)","sourcesHash":"27603387455e237df6d7479d4abd3a8d9dcbd3bba67d3938a31ffcac82d68dc6","sourceSha":"156ba13d9dda34e9c215a985ec885c3b9a64b957","sources":["src/host/grokbot-hitl.ts","src/host/grokbot-prompts.ts","src/host/grokbot-skills.ts","src/host/grokbot-teach.ts","src/host/grokbot-track.ts","src/host/grokbot.ts","src/host/kill-checkpoint.fixture.ts","src/host/memory-chain.ts"]} -->
 # src/host (2/8)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase provides the Grok Bot host adapters for recorded human answers, cloud-agent prompts, tracker bridging, journalled planning, teach digests, skill checks, and pinned memory-bank inference.
+`src/host` contains the Grok Bot host adapters that record human answers, build cloud-agent prompts and tracker payloads, journal model requests for planning, and pin the models allowed for memory-bank inference.
 
 ## Interface
 
-- `src/host/grokbot-hitl.ts` exports `AnswersInput`, `parseAnswersInput`, `recordAnswers`, and `mirrorLast`; `mirrorLast` is called by `recordRefs` in `src/host/grokbot-track.ts` within the shown sources.
+- `src/host/grokbot-hitl.ts` exports `AnswersInput`, `parseAnswersInput`, `recordAnswers`, and `mirrorLast`; `recordRefs` in `src/host/grokbot-track.ts` also calls `mirrorLast`.
 - `src/host/grokbot-prompts.ts` exports `DEFAULT_DESK_RULES`, `UnitDispatch`, `untrackedSpec`, `unitSubissueCount`, `buildCloudPrompt`, `wellFormed`, and `validateCloudPrompt`.
-- `src/host/grokbot-skills.ts` exports `SkillDrift` and `skillsStatus`; `src/host/grokbot-teach.ts` exports `GROKBOT_TEACH_HOST` and `grokbotDigest`.
-- `src/host/grokbot-track.ts` exports `TrackPayloads`, `buildTrackPayloads`, `RealRefs`, `recordRefs`, and `graphRegisterPayload`.
-- `src/host/grokbot.ts` exports constants `GROKBOT_LABEL` and `GROKBOT_ENGINE_HOST`; types `Stage`, `PendingOwner`, `PendingRequest`, `JournalMeta`, `JournalCompleter`, `Validation`, `PlanCheck`, `TranscriptCopy`, `GrokbotPlanInput`, and `GrokbotPlanResult`; and functions including `grokbotStateDir`, `hostResolution`, `journalDir`, `readMeta`, `writeMeta`, `stageOf`, `listPending`, `createJournalCompleter`, `decisionsJournalFetch`, `validateUplift`, `validateGraph`, `validateNodeFill`, `validateClarify`, `validateBranchSelection`, `storeAnswer`, `thinkingOff`, `checkRecord`, `normalizeTranscript`, `runGrokbotPlan`, and `deepenTargets`.
-- `src/host/memory-chain.ts` exports `MemoryChainEntry`, `MEMORY_CHAIN`, `MemoryChainViolation`, `MemoryChainError`, `assertMemoryChain`, and `memoryChainFor`.
-- `src/host/kill-checkpoint.fixture.ts` exports nothing; it installs a kill checkpoint from environment values, keeps the event loop alive, and sends itself `SIGTERM`.
+- `src/host/grokbot-skills.ts` exports `SkillDrift` and `skillsStatus`. `src/host/grokbot-teach.ts` exports `GROKBOT_TEACH_HOST` and `grokbotDigest`.
+- `src/host/grokbot-track.ts` exports `TrackPayloads`, `RealRefs`, `buildTrackPayloads`, `recordRefs`, and `graphRegisterPayload`.
+- `src/host/grokbot.ts` exports the journal and plan surface: `grokbotStateDir`, `hostResolution`, `journalDir`, `readMeta`, `writeMeta`, `stageOf`, `listPending`, `createJournalCompleter`, `decisionsJournalFetch`, `validateUplift`, `validateGraph`, `validateNodeFill`, `validateClarify`, `validateBranchSelection`, `storeAnswer`, `thinkingOff`, `checkRecord`, `normalizeTranscript`, `runGrokbotPlan`, and `deepenTargets`, plus their types and `GROKBOT_LABEL`/`GROKBOT_ENGINE_HOST`. `storeAnswer` and `runGrokbotPlan` call the internal validators and completer.
+- `src/host/memory-chain.ts` exports `MEMORY_CHAIN`, `MemoryChainError`, `assertMemoryChain`, and `memoryChainFor`. `src/host/kill-checkpoint.fixture.ts` exports nothing; it installs a kill hook and signals its own process.
 
 ## Contracts
 
-- `parseAnswersInput` throws for a non-object, non-string answer values, and empty answers with no non-blank `response`; `recordAnswers` maps `qN` keys to question text, returns early with `unknownIds` for unmatched `qN` keys, and returns `refused` without writing when the seal does not verify and an anchor key exists.
-- `buildCloudPrompt` throws when graph/plan is missing, the unit is unknown, or extra desk rules exceed ten; `validateCloudPrompt` reports missing sections, rule-count or mandatory-rule failures, out-of-range subissue counts, missing verbatim `ORIGINAL`, missing dispatch branch, follow-up without agent id/block, placeholder text outside `ORIGINAL`, and secret-shaped strings.
-- `recordRefs` validates `RealRefs` shapes before reading or writing state, throws for malformed Linear refs or Notion URLs, and sets tracking status to `complete`, `partial`, or `failed` from configured trackers and stored refs.
-- `createJournalCompleter` replays a stored answer only for non-`other` stages; on a miss it writes a pending request and raises an `AbortError` after the debounce abort. `storeAnswer` requires a 32-character lowercase hex key, an existing pending or replaceable request, and no existing answer unless `replace` is set; `validateAnswer` rejects empty, oversize, and unrecognised-stage answers.
-- `validateBranchSelection` fails closed for multiple current nodes, zero presented candidates, duplicate or out-of-range candidate indices, and replies not matching the whole `<​selection>` shape with a non-empty reason.
-- `assertMemoryChain` accepts only `[primary]` or `[primary, fallback]` for `claude:claude-haiku-5-5` then `grok:grok-build-0.1`, throwing `MemoryChainError` with `length`, `order`, `vendor`, `model`, or `duplicate` violations.
+- `parseAnswersInput` throws on non-object input, non-string answer values, and empty answers with no non-blank `response`. `recordAnswers` returns early with `unknownIds` for unmatched `q\d+` keys without writing, and returns `refused` with no write when a seal key exists and verification fails. `mirrorLast` writes only when `last.json` exists and its `sessionId` matches; lock or write failure becomes a returned `warning`, not a throw.
+- `buildCloudPrompt` throws when the record lacks graph/plan, the unit is unknown, or extra rules exceed 10. `validateCloudPrompt` reports malformed XML, missing sections, rule-count or mandatory-rule violations, subissue counts outside `MIN_STEPS`–`MAX_STEPS`, missing verbatim `ORIGINAL`, branch or follow-up defects, placeholder text, and secret-shaped strings.
+- `skillsStatus` only reads `SKILL.md` files and compares 12-character SHA-256 prefixes as `in-sync`, `drift`, or `not-installed`.
+- `grokbotDigest` skips blank and malformed JSONL lines, drops interrupted turns while marking interruption, and converts Claude-shaped and desk tool rows into agent messages before delegating.
+- `buildTrackPayloads` throws without a plan and records tracker calls in order with placeholder refs and `assumesEmptyTracker: true`. `recordRefs` validates all refs via `assertRefShapes` before reading state, then sets tracking status to `complete`, `partial`, or `failed` from configured trackers and present refs. `graphRegisterPayload` throws without a plan and omits absent fields and, unless requested, `nodes`/`steps`/`edges`.
+- In `src/host/grokbot.ts`, answers replay only for recognised stages; `storeAnswer` requires a 32-char lowercase hex key, rejects duplicate answers unless `replace` is set, validates before storing, and runs under the session record lock. Validators reject oversize or empty answers and fail closed on selector payloads with no presented candidates, multiple current nodes, or invalid candidate indices.
+- `assertMemoryChain` accepts only `[primary]` or `[primary, fallback]` from `MEMORY_CHAIN` and throws `MemoryChainError` otherwise. `memoryChainFor` adds the fallback only when `claude.fallbackToGrok` and `grok.enabled` are both true.
 
 ## Connections
 
-These files depend on `src/claude/atomic.ts`, `src/claude/state.ts`, and `src/claude/origin-seal.ts` for locking, atomic writes, session records, and seals; on `src/hitl/answers.ts` and `src/hitl/format.ts` in `src/host/grokbot-hitl.ts`; on `src/track/*`, `src/uplift/xml.ts`, `src/redact.ts`, and `src/substrate/surface.ts` in the prompt and track files; on `src/teach/digest.ts` in `src/host/grokbot-teach.ts`; and on planning, graph, uplift, clarify, decisions, throttle, and config modules in `src/host/grokbot.ts`. `src/host/kill-checkpoint.fixture.ts` depends only on `installKillCheckpoint` from `src/host/omp-phase.ts`, whose implementation is not shown here.
+These files depend on `../claude/atomic.ts`, `../claude/origin-seal.ts`, and `../claude/state.ts` for locking, atomic writes, seals, and `SessionRecord`; on `../hitl/*`, `../think/*`, `../track/*`, `../uplift/*`, `../teach/*`, `../decisions/client.ts`, `../resilience/throttle.ts`, `../substrate/surface.ts`, `../redact.ts`, `../config.ts`, and `./plan.ts`, `./engine.ts`, `./session-transitions.ts`, and `./omp-phase.ts`.
 
 ## Review notes
 
-Check that changes preserve the lock scopes and test seams in `recordAnswers`, `recordRefs`, `storeAnswer`, and `runGrokbotPlan`, especially early returns that must not write state. Check seal handling after mutation in `src/host/grokbot-hitl.ts` and `src/host/grokbot-track.ts`, and that companion XML is regenerated from the record rather than trusted from disk. In prompts, keep `buildCloudPrompt` and `validateCloudPrompt` in step on required sections, rule counts, subissue counts, escaping, and `untrackedSpec` use. In `src/host/grokbot.ts`, re-check candidate-index stamping and legacy fallbacks together, journal replay rules for `other` stages, and the different-original and already-planned short-circuits.
+Check lock scope and ordering around state, XML, `last.json`, and journal writes; seal verification and re-sealing paths; XML escaping in prompts and the untracked-spec stripping; placeholder-to-real-ref key mapping in tracker calls; the dense fail-closed branch-selection index logic; and that new stages, vendors, or models cannot bypass the journal validators or `MEMORY_CHAIN`.
 
 <!-- openwiki:generated -->
 
@@ -54,8 +54,8 @@ Check that changes preserve the lock scopes and test seams in `recordAnswers`, `
 - `services/ultrathink/engine/journal.ts`
 - `services/ultrathink/engine/plan-view.ts`
 - `services/ultrathink/engine/prompt-store.ts`
+- `services/ultrathink/engine/sessions.ts`
 - `services/ultrathink/stdio/main.ts`
-- `src/claude/hook.ts`
 
 ## Files
 
