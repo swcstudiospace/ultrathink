@@ -54,6 +54,7 @@ This part of the codebase transforms thought-graph data into normalized graphs, 
 - `src/config.ts`
 - `src/config/think.ts`
 - `src/hitl/pipeline.ts`
+- `src/host/duet-model.fixture.ts`
 - `src/host/grokbot-cli.ts`
 - `src/host/grokbot-prompts.ts`
 - `src/host/grokbot.ts`
@@ -61,7 +62,6 @@ This part of the codebase transforms thought-graph data into normalized graphs, 
 - `src/host/view.ts`
 - `src/track/create.ts`
 - `src/track/gateway.ts`
-- `src/track/plan.ts`
 
 ## Files
 

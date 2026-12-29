@@ -1,47 +1,45 @@
-<!-- openwiki:v1 {"module":"src/host (2/8)","sourcesHash":"dad234475a8f3b904cb9dafadd9241b9bf4ac59c9045f22fc4ce97a5220ea714","sourceSha":"4eac4139f95e17ebbc2bbbf2c97cf30e7dc359f2","sources":["src/host/grokbot-hitl.ts","src/host/grokbot-prompts.ts","src/host/grokbot-skills.ts","src/host/grokbot-teach.ts","src/host/grokbot-track.ts","src/host/grokbot.ts","src/host/kill-checkpoint.fixture.ts","src/host/memory-chain.ts"]} -->
+<!-- openwiki:v1 {"module":"src/host (2/8)","sourcesHash":"fa13cc4b2cb1a446863b6b92ece9c412114a0a5015617e32dbff73bedb89a252","sourceSha":"984a2ae545ea5977e942b4ddcb91885e02391272","sources":["src/host/engine.ts","src/host/envelope.ts","src/host/grokbot-cli.ts","src/host/grokbot-hitl.ts","src/host/grokbot-prompts.ts","src/host/grokbot-skills.ts","src/host/grokbot-teach.ts","src/host/grokbot-track.ts"]} -->
 # src/host (2/8)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part provides the grok-bot host layer that records human answers, builds and validates cloud prompts, bridges tracking and teach transcripts, checks skill drift, drives journal-based planning, and pins memory-bank models.
+This part of the codebase selects the planning engine for each host and provides the grok-bot command-line host that lets an external agent drive planning, tracking, review and teaching flows.
 
 ## Interface
 
-- `src/host/grokbot-hitl.ts` exports `AnswersInput`, `parseAnswersInput`, `recordAnswers`, and `mirrorLast`; `recordAnswers` and `recordRefs` in `src/host/grokbot-track.ts` call `mirrorLast`.
-- `src/host/grokbot-prompts.ts` exports `DEFAULT_DESK_RULES`, `UnitDispatch`, `untrackedSpec`, `unitSubissueCount`, `buildCloudPrompt`, `wellFormed`, and `validateCloudPrompt`; `validateCloudPrompt` calls `wellFormed` and `unitSubissueCount`, and `buildCloudPrompt` calls `untrackedSpec`.
-- `src/host/grokbot-skills.ts` exports `SkillDrift` and `skillsStatus`.
-- `src/host/grokbot-teach.ts` exports `GROKBOT_TEACH_HOST` and `grokbotDigest`.
-- `src/host/grokbot-track.ts` exports `TrackPayloads`, `buildTrackPayloads`, `RealRefs`, `recordRefs`, and `graphRegisterPayload`.
-- `src/host/grokbot.ts` exports `GROKBOT_LABEL`, `GROKBOT_ENGINE_HOST`, `grokbotStateDir`, `hostResolution`, journal types and helpers (`readMeta`, `writeMeta`, `stageOf`, `listPending`, `createJournalCompleter`, `decisionsJournalFetch`, `storeAnswer`), validators (`validateUplift`, `validateGraph`, `validateNodeFill`, `validateClarify`, `validateBranchSelection`), and plan drivers (`thinkingOff`, `checkRecord`, `normalizeTranscript`, `runGrokbotPlan`, `deepenTargets`).
-- `src/host/memory-chain.ts` exports `MEMORY_CHAIN`, `MemoryChainEntry`, `MemoryChainViolation`, `MemoryChainError`, `assertMemoryChain`, and `memoryChainFor`.
-- `src/host/kill-checkpoint.fixture.ts` exports nothing; it calls `installKillCheckpoint` from `src/host/omp-phase.ts`, then sends itself `SIGTERM`.
+- `src/host/engine.ts` exports `selectEngine`, `selectJudgeEngine`, `selectNativeEngine`, `engineLabel`, `engineForSessionModel`, `captureFirstError`, `assertMemoryCandidates`, `HOST_DEFAULT_ENGINES`, `GROK_LOGIN_REQUIRED`, and the types `ModelResolution`, `SelectedEngine`, `EngineSkip`, `EngineSelection`, `ModelIntent`, `NativeEngineSelector`, `EngineSelectionContext`, `NativeModelIdentity`, `NativeModelQuery`. `selectJudgeEngine` calls `selectEngine` for non-Grok sessions; internal routes call `captureFirstError`, `grokCandidates` and `failoverRoute`.
+- `src/host/envelope.ts` exports `normalizeEnvelope`, `parseEnvelope`, `isSubagentEnvelope`, `responseText`; no internal caller is shown in this module.
+- `src/host/grokbot-cli.ts` exports `main`, `summarize`, `reviewRead`, `dirFetcher`, `promoteGuard`, `grokbotStatusLines`. `main` dispatches through `COMMANDS` to handlers calling `listPending`, `storeAnswer`, `recordAnswers`, `skillsStatus`, `buildCloudPrompt`, `validateCloudPrompt`, `buildTrackPayloads`, `recordRefs`, `graphRegisterPayload` and `grokbotDigest` from sibling files.
+- `src/host/grokbot-hitl.ts` exports `AnswersInput`, `parseAnswersInput`, `recordAnswers`, `mirrorLast`; `recordAnswers` is called by `cmdAnswers` in `src/host/grokbot-cli.ts`, `mirrorLast` by `recordRefs` in `src/host/grokbot-track.ts`.
+- `src/host/grokbot-prompts.ts` exports `DEFAULT_DESK_RULES`, `UnitDispatch`, `untrackedSpec`, `unitSubissueCount`, `buildCloudPrompt`, `wellFormed`, `validateCloudPrompt`.
+- `src/host/grokbot-skills.ts` exports `SkillDrift`, `skillsStatus`; `src/host/grokbot-teach.ts` exports `GROKBOT_TEACH_HOST`, `grokbotDigest`; `src/host/grokbot-track.ts` exports `TrackPayloads`, `buildTrackPayloads`, `RealRefs`, `recordRefs`, `graphRegisterPayload`.
 
 ## Contracts
 
-- `parseAnswersInput` throws for a non-object input, a non-string answer value, or no answers and no non-blank `response`; `recordAnswers` maps `qN` keys through existing clarification ids, returns early with `unknownIds` for unmatched `qN` keys, and returns `refused` with `UNVERIFIED_ANSWERS_NOTICE` when a key exists and `verifyOriginSealWithKey` fails. `mirrorLast` returns a warning string instead of throwing when refresh or locking fails.
-- `buildCloudPrompt` throws when the record lacks graph or plan, when `dispatch.unit` is not a node, or when `dispatch.rules` exceeds 10 entries; `validateCloudPrompt` collects errors for malformed XML, missing required sections, rule count outside 10–20, any mandatory rule absent verbatim, subissue count outside `MIN_STEPS`–`MAX_STEPS`, missing verbatim `ORIGINAL`, missing branch, follow-up without agent id or `FOLLOW_UP` block, placeholder text outside `ORIGINAL`, and `hasSecretShape` matches.
-- `skillsStatus` only reads `SKILL.md` files, hashes with SHA-256 truncated to 12 hex characters, and classifies each staged directory as `in-sync`, `drift`, or `not-installed`.
-- `grokbotDigest` skips blank and unparseable lines, drops meta and non-user/assistant Claude entries, converts `tool_use` and `tool_result` parts into tool-call and tool-result messages, sets `interrupted` from the interrupted marker only when `meta.outcome` is undefined, and passes other entries through unchanged.
-- `buildTrackPayloads` throws without a plan, records only `save_issue`, `list_issues`, `notion-create-pages`, `notion-fetch`, and `notion-query-data-sources` calls, sets `assumesEmptyTracker: true`, and counts Linear and Notion creates by key shape. `recordRefs` calls `assertRefShapes` before any read or write, throws for malformed Linear refs or non-http(s) Notion URLs, and sets tracking status to `complete`, `partial`, or `failed` from configured trackers and ref presence. `graphRegisterPayload` throws without a plan and includes `nodes`, `steps`, and `edges` only when `withNodes` is set and tracking exists.
-- In `src/host/grokbot.ts`, `createJournalCompleter` replays a stored answer only for a non-`other` stage, otherwise writes a pending file and aborts through the controller after the debounce; `storeAnswer` rejects keys not matching 32 lowercase hex characters, rejects an already-answered request without `replace`, and `validateAnswer` rejects empty answers, answers over 200,000 characters, and `other`-stage requests. `validateBranchSelection` returns failure when a supplied request presents zero candidates or spans multiple `current_node` elements, and otherwise requires the whole reply to be one `selection` block whose number is in the presented index set. `checkRecord` puts only missing-plan conditions in `errors`; node/step bounds and degraded stages on a usable plan go in `warnings`.
-- `assertMemoryChain` accepts exactly `[primary]` or `[primary, fallback]` from `MEMORY_CHAIN` and otherwise throws `MemoryChainError` with violation `length`, `duplicate`, `vendor`, `order`, or `model`; `memoryChainFor` returns the fallback only when `claude.fallbackToGrok` and `grok.enabled` are both true.
+- `resolutionRecord` in `src/host/engine.ts` builds every `ModelResolution`: unresolved records carry no `modelId`, selected ids pass through `displayId`, `modelKnown` reflects presence of `modelId`, and `label` is generated from route, target and tag. `unresolvedSkip` returns `skipped` equal to the resolution reason.
+- Control characters in a wire model, host override or native selector produce an unresolved `selector-invalid` record in `claudeRoute`, `selectEngine`, `selectNativeEngine` and `nativeDefault`; a provider-only legacy override produces `transport-incompatible`. Grok candidates with control characters are dropped in `grokCandidates`.
+- `routeGrok` returns `concrete-model-required` when the wire model is empty, returns `GROK_LOGIN_REQUIRED` when `grokAuthStatusFresh` reports logged-out or expired unless `fallbackToClaude` is set, and `selectEngine` routes Grok to Claude when `grok.enabled` is false. `memoryRoute` always starts from `MEMORY_CHAIN.primary` and `assertMemoryCandidates` forwards candidate vendor/model pairs to `assertMemoryChain`.
+- `selectNativeEngine` tries an explicit host override, then a usable live model matching any provider constraint, then `nativeDefault`; a failed explicit or configured selector returns unresolved instead of falling through, and provider mismatch, unsupported or unavailable checks return the mapped reason. `captureFirstError` stores only the first error, passed through `redactLine` and `redactSecrets` bounded by `MAX_ENGINE_ERROR_CHARS`, and builds a report capped at `MAX_REPORT_CAUSE_CHARS`.
+- `parseEnvelope` returns `{}` on JSON parse failure; `normalizeEnvelope` returns `{}` for non-objects and arrays, prefers snake_case keys, and maps known Grok event names through `GROK_EVENT_TO_PASCAL`.
+- `recordAnswers` in `src/host/grokbot-hitl.ts` runs under `withFileLock`, returns unknown `q\d+` ids without writing, returns `refused` when a seal key exists and verification fails, and only re-seals when the record verified. `parseAnswersInput` throws for non-object input, non-string answers, or empty input.
+- `promptPath` in `src/host/grokbot-cli.ts` rejects empty names, separators, `..` and NUL, and paths escaping `--out-dir`. `reviewRead` throws on non-OK GitHub responses, converts timeouts after 15000 ms to an error, and `getAll` stops after 20 pages or a short page. `promoteGuard` rejects `teach promote --install` and requires `--target drafts` unless `--due` is present.
+- `buildCloudPrompt` throws without graph/plan, for an unknown unit, or for more than 10 extra rules. `validateCloudPrompt` checks tag balance via `wellFormed`, required sections, rule count, `MIN_STEPS`–`MAX_STEPS` subissues, verbatim `ORIGINAL`, branch presence, follow-up requirements, placeholder patterns and `hasSecretShape`.
+- `recordRefs` in `src/host/grokbot-track.ts` validates ref shapes before reading state, then under lock computes tracking status as `complete`, `partial` or `failed` from which configured trackers have all required refs.
 
 ## Connections
 
-- `src/host/grokbot-hitl.ts` depends on `../claude/atomic.ts`, `../claude/origin-seal.ts`, `../claude/state.ts`, `../hitl/answers.ts`, `../hitl/format.ts`, and `../hitl/types.ts`.
-- `src/host/grokbot-prompts.ts` depends on `../claude/output.ts`, `../claude/state.ts`, `../track/plan.ts`, `../track/render.ts`, `../track/types.ts`, `../uplift/xml.ts`, `../think/types.ts`, and `../redact.ts`.
-- `src/host/grokbot-teach.ts` depends on `../teach/digest.ts` and `../teach/types.ts`; `src/host/grokbot-track.ts` depends on `../claude/atomic.ts`, `../claude/origin-seal.ts`, `../claude/state.ts`, `../track/create.ts`, `../track/render.ts`, `../track/types.ts`, `../substrate/surface.ts`, and `mirrorLast` from `src/host/grokbot-hitl.ts`.
-- `src/host/grokbot.ts` depends on `../claude/atomic.ts`, `../claude/state.ts`, `../config.ts`, `../decisions/client.ts`, `../hitl/pipeline.ts`, `../hitl/prompts.ts`, `../resilience/throttle.ts`, `../swarm/lane.ts`, `../teach/observe.ts`, `../think/graph.ts`, `../think/prompts.ts`, `../think/types.ts`, `../track/plan.ts`, `../uplift/prompt.ts`, `../uplift/xml.ts`, `../../services/ultrathink/security/events.ts`, and sibling `src/host/engine.ts`, `src/host/plan.ts`, and `src/host/session-transitions.ts`.
-- `src/host/memory-chain.ts` depends only on the `UltrathinkConfig` type from `../config.ts`; `src/host/grokbot-skills.ts` uses only Node `crypto`, `fs`, and `path`.
+- `src/host/engine.ts` depends on `../grok/auth.ts`, `../grok/complete.ts`, `../claude/complete.ts`, `../muse/complete.ts`, `../failover/chain.ts`, `../config.ts`, `../route-defaults.ts`, `../resilience/retry.ts`, `../completion-report.ts`, `./detect.ts`, `./memory-chain.ts`, `./paths.ts` and `node:crypto`/`node:path` for cooldown identity and persistence paths.
+- `src/host/grokbot-cli.ts` depends on `../decisions/cli.ts`, `../hindsight/cli.ts`, `../ragflow/cli.ts`, `../teach/cli.ts`, `../claude/state.ts`, `../config.ts`, `./grokbot.ts`, `./grokbot-track.ts`, `./grokbot-hitl.ts`, `./grokbot-skills.ts`, `./grokbot-teach.ts` and Node filesystem/path APIs.
+- `src/host/grokbot-hitl.ts` depends on `../claude/atomic.ts`, `../claude/origin-seal.ts`, `../claude/state.ts`, `../hitl/answers.ts`, `../hitl/format.ts`. `src/host/grokbot-prompts.ts` depends on `../track/plan.ts`, `../track/render.ts`, `../uplift/xml.ts`, `../redact.ts`. `src/host/grokbot-track.ts` depends on `../track/create.ts`, `../track/render.ts`, `../claude/atomic.ts`, `../claude/origin-seal.ts`, `./grokbot-hitl.ts`. `src/host/grokbot-teach.ts` depends on `../teach/digest.ts`; `src/host/grokbot-skills.ts` uses only Node `crypto`, `fs` and `path`.
 
 ## Review notes
 
-- Check lock scope and atomic-write order in `recordAnswers`, `recordRefs`, and `storeAnswer`, especially early returns that must not write, and the re-seal or seal-deletion branch after verification.
-- Check XML escaping in `buildCloudPrompt` attributes and text, the `untrackedSpec` embedding, and that `validateCloudPrompt` still counts subissues only inside the unit block.
-- Check placeholder definition order and key derivation in `buildTrackPayloads` against the substitution and status logic in `recordRefs`, including omitted-tracker handling.
-- Check fail-closed paths in `validateBranchSelection` for duplicate, out-of-range, gapped, contiguous, index-less, and multi-node candidate payloads, and that `presentedCandidateIndices` uses the first closing candidates tag.
-- Check journal owner liveness and abandoned-pending cleanup in `runGrokbotPlan`, replay exclusion for `other` stages in `createJournalCompleter`, and that `decisionsJournalFetch` keys only on URL plus string POST body.
-- Check that `MEMORY_CHAIN` values and order stay pinned and that `memoryChainFor` still ignores model, host, and engine config fields.
+- Check any change to precedence in `selectEngine`, `routeGrok`, `claudeRoute` and `selectNativeEngine` against every early return, since several branches return a skip instead of a completer.
+- Check new model or provider strings pass `hasControlCharacter` and `displayId` handling before reaching a completer, header or label.
+- Check failover changes preserve candidate order, `routeIdentity` inputs, cooldown persistence path, and that `resolution` remains that of the first candidate.
+- Check `normalizeEnvelope` key precedence and `GROK_EVENT_TO_PASCAL` additions against both snake_case and camelCase inputs.
+- Check writes in `recordAnswers` and `recordRefs` stay inside `withFileLock`, validate before writing, and keep the `last.json` mirror as warning-only.
+- Check `buildTrackPayloads` placeholder keys (`PEND-<​n>`, pending Notion URLs) still align with the keys `recordRefs` and `graphRegisterPayload` consume.
 
 <!-- openwiki:generated -->
 
@@ -70,11 +68,11 @@ This part provides the grok-bot host layer that records human answers, builds an
 
 ## Files
 
+- `src/host/engine.ts`
+- `src/host/envelope.ts`
+- `src/host/grokbot-cli.ts`
 - `src/host/grokbot-hitl.ts`
 - `src/host/grokbot-prompts.ts`
 - `src/host/grokbot-skills.ts`
 - `src/host/grokbot-teach.ts`
 - `src/host/grokbot-track.ts`
-- `src/host/grokbot.ts`
-- `src/host/kill-checkpoint.fixture.ts`
-- `src/host/memory-chain.ts`

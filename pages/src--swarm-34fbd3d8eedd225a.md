@@ -50,6 +50,7 @@ This module integrates external AgentSwarm lanes with the host: planning, spawni
 
 - `src/claude/atomic.ts`
 - `src/host/claim.ts`
+- `src/host/duet-run.ts`
 - `src/host/grokbot.ts`
 - `src/host/omp-lanes.ts`
 - `src/host/omp-render.ts`

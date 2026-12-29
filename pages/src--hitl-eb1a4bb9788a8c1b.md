@@ -50,6 +50,7 @@ This module generates, validates, orders, formats, answers, and optionally synch
 - `src/config.ts`
 - `src/config/hitl.ts`
 - `src/gateway/trace.ts`
+- `src/host/duet-cli.ts`
 - `src/host/grokbot-cli.ts`
 - `src/host/grokbot-hitl.ts`
 - `src/host/grokbot.ts`
