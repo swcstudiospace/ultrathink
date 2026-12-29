@@ -5,7 +5,7 @@
  *
  * OpenDeepWiki generation needs an OpenAI-compatible LLM endpoint. Until
  * this module, which endpoint that was lived only in the generator's own
- * appsettings — the generation era pointed it at a paid API route whose key
+ * appsettings - the generation era pointed it at a paid API route whose key
  * has since vanished, which is what parked KB re-ingestion. This module is
  * the one place the estate names its generation providers:
  *
@@ -28,7 +28,7 @@
  * endpoint or model, a malformed endpoint URL, or a non-loopback session
  * endpoint (the session bridge is loopback-only by design) all throw
  * {@link GenerationProviderError}. Nothing falls back to another provider
- * silently — a misconfigured generation run stops before it starts.
+ * silently - a misconfigured generation run stops before it starts.
  *
  * The module resolves and describes; it never calls a model and never
  * surfaces a credential value. `apiKeyPresent` is a boolean; the emitted
@@ -39,7 +39,7 @@
  * Shape discipline mirrors the W3 provider registry
  * (`src/review/provider-registry.ts`): that registry describes the review
  * legs; this module is its generation counterpart, with the same
- * version-pinning rule — consumers pin {@link GENERATION_PROVIDER_VERSION}
+ * version-pinning rule - consumers pin {@link GENERATION_PROVIDER_VERSION}
  * and a shape change bumps it.
  */
 import { PROVIDER_REGISTRY_VERSION } from "../review/provider-registry.ts";
@@ -91,7 +91,7 @@ export interface GenerationProvider {
 	contentModel: string;
 	/** True when the route spends paid API credit. Ingestion excludes paid routes (see the ingest resolver). */
 	paid: boolean;
-	/** Whether an API key is configured for this provider (presence only — never the value). */
+	/** Whether an API key is configured for this provider (presence only - never the value). */
 	apiKeyPresent: boolean;
 	/** The env var the generator instance reads its API key from, when the route needs one. */
 	apiKeyEnv?: string;
@@ -153,7 +153,7 @@ const ENTRIES: readonly GenerationProviderEntry[] = [
 	},
 ];
 
-/** Every generation provider entry, in resolution-preference order (session first — the owner default). */
+/** Every generation provider entry, in resolution-preference order (session first - the owner default). */
 export function generationProviderEntries(): readonly GenerationProviderEntry[] {
 	return ENTRIES;
 }
@@ -206,7 +206,7 @@ function isLoopback(url: URL): boolean {
  *
  * The kind comes from {@link GENERATION_PROVIDER_ENV} (default `session`);
  * endpoint and model may be overridden per selection. For `ingest`, the
- * paid `api` kind throws `paid-route-excluded` — use
+ * paid `api` kind throws `paid-route-excluded` - use
  * {@link resolveIngestGenerationProvider} to get that exclusion in the
  * return type as well.
  */
@@ -288,7 +288,7 @@ export function resolveGenerationProvider(
 /**
  * Resolve the provider for KB (re-)ingestion. The return type omits the
  * paid `api` kind, so an ingestion caller cannot be handed a paid route
- * by any resolution path — selecting one throws instead.
+ * by any resolution path - selecting one throws instead.
  */
 export function resolveIngestGenerationProvider(
 	env: Record<string, string | undefined>,
