@@ -44,6 +44,7 @@
 #   src/mcp/providers.ts         provider, symbol  key-provider registry: id "openrouter" and the Jev key variable
 #   src/muse/types.ts            provider          Phase 168 review selection: ReviewProvider union and openrouter: prefix grammar
 #   src/review/openrouter.ts     host, provider, symbol  Phase 168 opt-in OpenRouter review transport (owner decision 2026-12-10)
+#   src/review/provider-registry.ts env, provider, symbol  Review provider registry: the existing OpenRouter legs endpoint, default model and key variables, single source for the hierarchy (W3, ULTRATHINK-163)
 #   src/review/omp-openrouter.ts env, symbol      Three-bot hierarchy OpenRouter leg via omp CLI (owner decision 2026-12-10)
 #   src/review/qwen.ts           env               Qwen completer: OpenRouter key passthrough for OpenAI-compatible routes (owner decision 2026-12-10)
 #   src/route-defaults.ts        env, symbol       scrub list: the Jev key variables never reach model-CLI children
@@ -71,6 +72,7 @@ openrouter_allowed := {
 	"src/mcp/providers.ts": "Jev key: provider registry entry and key variable",
 	"src/muse/types.ts": "Phase 168 review selection: ReviewProvider union and the openrouter: prefix grammar (owner decision 2026-12-10)",
 	"src/review/openrouter.ts": "Phase 168 opt-in OpenRouter review transport: chat-completions host, completer symbols, Jev key resolver reuse (owner decision 2026-12-10)",
+	"src/review/provider-registry.ts": "Review provider registry (W3, ULTRATHINK-163): catalogues the existing Phase 168 / three-bot OpenRouter legs - endpoint, default model and key variables - as the single source for review-hierarchy; no new OpenRouter path (owner decision 2026-12-10)",
 	"src/review/omp-openrouter.ts": "Three-bot hierarchy OpenRouter leg via omp CLI: OPENROUTER_API_KEY env and completer symbols (owner decision 2026-12-10)",
 	"src/review/qwen.ts": "Qwen completer: OPENROUTER_API_KEY passthrough for OpenAI-compatible routes (owner decision 2026-12-10)",
 	"src/route-defaults.ts": "Scrub list: the Jev key variables are dropped from model-CLI child envs",
