@@ -380,10 +380,19 @@ export function buildFreshness(dir: string): BuildFreshness {
 			parkReason = t.note ?? t.evidence ?? null;
 		} else if (t.event === "RESUME") {
 			parkReason = null;
+			// The kick that resumes a parked daemon also resets its
+			// failure counter (PR #710 F-10): the freshness fold mirrors
+			// the daemon's own accounting across the park boundary.
+			consecutiveFailures = 0;
+			lastError = null;
 		}
 	}
 	return {
-		phase: buildNodePhase(record),
+		// Every record carries the phase it left the node in, so the
+		// current phase is the last record's `to` - no kernel replay on
+		// the status path (PR #710 F-12). The fold remains the writers'
+		// discipline and the fallback for a record that lacks one.
+		phase: record.transitions.at(-1)?.to ?? buildNodePhase(record),
 		lastLanded,
 		consecutiveFailures,
 		lastError,
