@@ -5,7 +5,48 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openReviewStore, type RecordDeliveryInput } from "./store.ts";
+import { type NewReviewJob, openReviewStore, type RecordDeliveryInput } from "./store.ts";
+
+/** The tables a job and a KB emission lived in before any column or table was added to them. */
+const FIRST_SCHEMA = `
+CREATE TABLE review_jobs (
+	id TEXT PRIMARY KEY,
+	installation_id INTEGER NOT NULL,
+	repo_id INTEGER NOT NULL,
+	repo_full_name TEXT NOT NULL,
+	pr_number INTEGER NOT NULL,
+	head_sha TEXT NOT NULL,
+	base_sha TEXT,
+	round INTEGER NOT NULL,
+	state TEXT NOT NULL,
+	lease_owner TEXT,
+	lease_expires_at INTEGER,
+	attempts INTEGER NOT NULL DEFAULT 0,
+	score REAL,
+	check_run_id INTEGER,
+	review_id INTEGER,
+	terminal_reason TEXT,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	UNIQUE (repo_id, pr_number, head_sha, round)
+);
+CREATE TABLE job_events (
+	job_id TEXT NOT NULL REFERENCES review_jobs(id),
+	seq INTEGER NOT NULL,
+	kind TEXT NOT NULL,
+	detail_redacted TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (job_id, seq)
+);
+CREATE TABLE kb_pack_emissions (
+	dedupe_key TEXT PRIMARY KEY,
+	delivery_id TEXT NOT NULL,
+	transport TEXT NOT NULL,
+	order_ref TEXT,
+	detail TEXT,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);`;
 
 function store() {
 	const dir = mkdtempSync(join(tmpdir(), "review-store-"));
@@ -237,6 +278,159 @@ describe("review store", () => {
 		await other.stdout.getReader().read();
 		openReviewStore(path).close();
 		expect(await other.exited).toBe(0);
+	});
+
+	describe.each([
+		["work order", "claimWorkOrderEmission", "resolveWorkOrderEmission", "getWorkOrderEmission"],
+		["KB pack", "claimKbPackEmission", "resolveKbPackEmission", "getKbPackEmission"],
+	] as const)("%s emission clocks", (_name, claim, resolve, get) => {
+		const windows = { pendingReclaimMs: 100, failedRetryMs: 200, failedGiveUpMs: 1000 };
+		const key = { dedupeKey: "k", deliveryId: "d", ...windows };
+
+		test("claiming a row again keeps the time of its first attempt, so it is given up on schedule", () => {
+			const s = store();
+			try {
+				expect(s[claim]({ ...key, now: 1000 })).toBe(true);
+				// Two emitters crash in a row; each claim is taken over once it is stale.
+				expect(s[claim]({ ...key, now: 1050 })).toBe(false);
+				expect(s[claim]({ ...key, now: 1100 })).toBe(true);
+				expect(s[claim]({ ...key, now: 1200 })).toBe(true);
+				expect(s[get]("k")).toMatchObject({ createdAt: 1000, updatedAt: 1200 });
+				s[resolve]("k", { transport: "failed", now: 1210 });
+				expect(s[claim]({ ...key, now: 1410 })).toBe(true);
+				s[resolve]("k", { transport: "failed", now: 1420 });
+				expect(s[claim]({ ...key, now: 2000 })).toBe(false);
+			} finally {
+				s.close();
+			}
+		});
+
+		test("a retry in progress is not stale just because its first attempt was long ago", () => {
+			const s = store();
+			try {
+				s[claim]({ ...key, now: 1000 });
+				s[resolve]("k", { transport: "failed", now: 1010 });
+				expect(s[claim]({ ...key, now: 1500 })).toBe(true);
+				expect(s[claim]({ ...key, now: 1501 })).toBe(false);
+				const stale = { now: 1501, reclaimMs: windows.pendingReclaimMs, limit: 5 };
+				expect(s.listStalePendingEmissions(stale)).toEqual([]);
+				expect(s.listStalePendingKbEmissions(stale)).toEqual([]);
+				expect(s[claim]({ ...key, now: 1600 })).toBe(true);
+			} finally {
+				s.close();
+			}
+		});
+	});
+
+	describe("worker results", () => {
+		const question = { phase: "review", inputDigest: "digest-1" } as const;
+
+		/** A job claimed for dispatch, with a stored review. */
+		function reviewed() {
+			const s = store();
+			const jobId = s.recordDelivery(delivery()).jobId as string;
+			s.transitionJob(jobId, "reviewing", { now: 1500, eventKind: "t", eventDetail: "t" });
+			s.claimReviewingJob("dispatch-main", 1000, 2000);
+			s.saveWorkerResult(
+				{ jobId, ...question },
+				{ outcome: { score: 4 }, now: 2100, event: { kind: "model.invocation", detail: "{}" } },
+			);
+			return { s, jobId };
+		}
+
+		test("a result answers only the job, phase and input it was given for", () => {
+			const { s, jobId } = reviewed();
+			try {
+				expect(s.getWorkerResult({ jobId, ...question })).toEqual({ score: 4 });
+				expect(s.getWorkerResult({ jobId, ...question, phase: "fix" })).toBeUndefined();
+				expect(s.getWorkerResult({ jobId, ...question, inputDigest: "other" })).toBeUndefined();
+				expect(s.getWorkerResult({ ...question, jobId: "other" })).toBeUndefined();
+				expect(s.listJobEvents(jobId).at(-1)?.kind).toBe("model.invocation");
+			} finally {
+				s.close();
+			}
+		});
+
+		test("it outlives a retry and an expired lease, and goes when the job leaves dispatch", () => {
+			const { s, jobId } = reviewed();
+			try {
+				s.transitionJob(jobId, "reviewing", { now: 2200, eventKind: "t", eventDetail: "t" });
+				s.claimReviewingJob("dispatch-main", 1000, 2300);
+				s.claimReviewingJob("dispatch-main", 1000, 9000);
+				expect(s.getWorkerResult({ jobId, ...question })).toEqual({ score: 4 });
+				s.completeReviewJob(jobId, { score: 4, now: 9100, eventDetail: "t", state: "awaiting_ci" });
+				expect(s.getWorkerResult({ jobId, ...question })).toBeUndefined();
+			} finally {
+				s.close();
+			}
+		});
+
+		test("a superseded job loses its result, and one that arrives late is not kept", () => {
+			const { s, jobId } = reviewed();
+			try {
+				const next = { ...delivery().job, headSha: "9999999" } as NewReviewJob;
+				s.enqueueJob(next, 3000, "test");
+				expect(s.getWorkerResult({ jobId, ...question })).toBeUndefined();
+				s.saveWorkerResult(
+					{ jobId, ...question },
+					{ outcome: {}, now: 3100, event: { kind: "model.invocation", detail: "late" } },
+				);
+				expect(s.getWorkerResult({ jobId, ...question })).toBeUndefined();
+				expect(s.listJobEvents(jobId).at(-1)?.detail).toBe("late");
+			} finally {
+				s.close();
+			}
+		});
+	});
+
+	test("a database from before worker results opens with its rows, and works as a new one does", () => {
+		const path = join(mkdtempSync(join(tmpdir(), "review-store-")), "review.db");
+		const old = new Database(path);
+		old.exec(FIRST_SCHEMA);
+		old.exec(`
+			INSERT INTO review_jobs VALUES
+				('job-1', 7, 42, 'swcstudiospace/ultrathink', 9, 'abc1234', 'def4567', 0, 'leased',
+				 'dispatch-main', 1000, 1, NULL, 55, NULL, NULL, 100, 200);
+			INSERT INTO job_events VALUES ('job-1', 1, 'loop.queued', 'delivery', 100);
+			INSERT INTO kb_pack_emissions VALUES
+				('waiting', 'd1', 'failed', NULL, 'verdict comment not posted yet', 1000, 5000),
+				('crashed', 'd2', 'pending', NULL, NULL, 1000, 4000);`);
+		old.close();
+
+		openReviewStore(path).close();
+		const s = openReviewStore(path);
+		try {
+			expect(s.quickCheck()).toEqual({ ok: true });
+			expect(s.getKbPackEmission("waiting")).toMatchObject({ createdAt: 1000, updatedAt: 5000 });
+			const windows = { pendingReclaimMs: 600, failedRetryMs: 900, failedGiveUpMs: 10_000 };
+			for (const dedupeKey of ["waiting", "crashed"]) {
+				expect(s.claimKbPackEmission({ dedupeKey, deliveryId: "d", now: 6000, ...windows })).toBe(
+					true,
+				);
+				expect(s.getKbPackEmission(dedupeKey)).toMatchObject({
+					transport: "pending",
+					createdAt: 1000,
+					updatedAt: 6000,
+				});
+			}
+			expect(s.claimReviewingJob("dispatch-main", 1000, 2000)).toMatchObject({
+				id: "job-1",
+				checkRunId: 55,
+				heldUntil: null,
+			});
+			const question = { jobId: "job-1", phase: "review", inputDigest: "digest" } as const;
+			s.saveWorkerResult(question, { outcome: { score: 5 }, now: 2100 });
+			expect(s.getWorkerResult(question)).toEqual({ score: 5 });
+			s.completeReviewJob("job-1", { score: 5, now: 2200, eventDetail: "t" });
+			expect(s.getWorkerResult(question)).toBeUndefined();
+			expect(s.listJobEvents("job-1").map(({ kind }) => kind)).toEqual([
+				"loop.queued",
+				"lease.acquired",
+				"review.completed",
+			]);
+		} finally {
+			s.close();
+		}
 	});
 
 	test("a held job is not claimed before it is due", () => {

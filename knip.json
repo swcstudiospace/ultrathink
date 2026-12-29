@@ -21,6 +21,7 @@
 		"src/continuum/graph-run.worker.ts",
 		"src/claude/resumable-planning.worker.ts",
 		"src/ship/muse-ci-resume.worker.ts",
+		"services/review-app/dispatch-resume.worker.ts",
 		"services/ultrathink/obs/audit-cli.ts",
 		"services/ultrathink/store/snapshots-cli.ts",
 		"services/ultrathink/ui/harness/serve.ts",

@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Entry points: `ultrathink-kb`, `ultrathink-kb-ping` and `ultrathink-wave` failed with "Cannot find package 'xstate'" wherever `bun install` had not run. XState 5.33.5 is now vendored, so every launcher, hook and service starts without installed packages.
+- Review host: a review or fix that the worker has finished is stored until its job leaves dispatch. A job that is retried or picked up after a kill publishes that result instead of paying for the model call again.
+- Review host: a knowledge-base write-back or work order that keeps failing is given up 24 hours after its first attempt. Claiming it again used to restart that clock, and a retry in progress could be claimed a second time, so some ran for days.
 - Planning: `claude.budgetMs` now defaults to one hour instead of 15 minutes, which cut high-effort native plans off and left fallback nodes. A budget that runs out is now named in the record instead of "Ultrathink planning was cancelled".
 - Failover: a probe rejected for its request (such as HTTP 400) no longer keeps every later call on that candidate, so a recovered primary is tried again.
 - Flow evaluation: a timeout, network error or server error is no longer repeated as a repair, so it stays within `decisions.timeoutMs` and one retry.
