@@ -1,41 +1,44 @@
-<!-- openwiki:v1 {"module":"src/think (4/4)","sourcesHash":"21e128798e7f30424e883ad64e6ea388c3805638a40c73d2b89290953240452e","sourceSha":"5b003b602b2d740d52744747595168b1ed2ad39a","sources":["src/think/pipeline.ts","src/think/prompts.ts","src/think/reuplift-diff.ts","src/think/shape.ts","src/think/test.helpers.ts","src/think/types.ts"]} -->
+<!-- openwiki:v1 {"module":"src/think (4/4)","sourcesHash":"ebeeb8d82a45b2d58634ee302066e9d77d439b8a0b0ec5f63ba609379ee505d9","sourceSha":"d3fdb5691c6f8e127122b52f7f02ef83d3bfcc50","sources":["src/think/pipeline.ts","src/think/prompts.ts","src/think/reuplift-diff.ts","src/think/shape.ts","src/think/test.helpers.ts","src/think/types.ts"]} -->
 # src/think (4/4)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of `src/think` builds a thought graph, fills each node through multiple branch candidates and a selector, records shape and evidence, and supplies prompts, graph types, and a re-uplift diff.
+This part of the codebase builds, fills, selects, sanitises, and records a Graph-of-Thought plan, together with its prompt text, shape accounting, vocabulary, and graph-diff helper.
 
 ## Interface
 
-- In the visible part of `src/think/pipeline.ts`, `sanitizeNodePair(thinking, conclusion)` returns a pair after selector-candidate and installed-pair sanitisation; it is called by `applyFill` and its survivor checks. `runThink(opts)` is the entry point called by `instantThink` in `src/think/test.helpers.ts`.
-- `src/think/prompts.ts` exports `PromptValidationError`, `buildGraphSystemPrompt`, `GRAPH_SYSTEM_PROMPT`, `buildTotBranchSystemPrompt`, `TOT_BRANCH_SYSTEM_PROMPT`, `buildTotSelectorSystemPrompt`, `TOT_SELECTOR_SYSTEM_PROMPT`, `buildThinkAddendum`, `THINK_ADDENDUM`, and `THINK_ADDENDUM_UNTRACKED`. The visible pipeline code uses the graph, branch, and selector system-prompt constants.
-- `src/think/shape.ts` exports `BRANCH_BUDGET`, `TOT_LENSES`, `lensesForCount`, `defaultBranchesForKind`, `allocateBranches`, `prescribedNodeCount`, `buildShapeBlock`, `derivedTopLevelCalls`, and `buildTotEvidence`, plus the `TotLens`, `SizingSignals`, and `ShapeBlock` types. The visible pipeline code calls `allocateBranches`, `buildShapeBlock`, and `buildTotEvidence`, and reads `TOT_LENSES` and `BRANCH_BUDGET`.
-- `src/think/types.ts` exports node, step, and branch bounds, `ThoughtNode`, `ThoughtGraph`, `TotEvidence`, `BranchProvenance`, `ThinkConfig`, `FALLBACK_GRAPH`, kind/engine/reasoning sets, and the guards `isNodeKind`, `isBranchSelectionMode`, `isThinkEngine`, and `isThinkReasoningCeiling`.
-- `src/think/reuplift-diff.ts` exports `DiffNode`, `DiffGraph`, and `diffGraphs(oldGraph, newGraph)`.
+- `src/think/pipeline.ts` (part 2 of 2 only): exports `runThink(opts)` and `sanitizeNodePair(thinking, conclusion)`. `runThink` builds the graph, fills dependency levels via `fillWave`/`fillNode`, optionally repairs failures, applies a final cross-node sweep, and returns graph, shape, metrics, accounting, and degradation data. Internal helpers include `buildGraph`, `attemptBranch`, `attemptSelection`, `attemptBranches`, `attemptFill`, `applyFill`, `degradeNode`, `chargeCalls`, `repairPass`, and `sanitizeGraphNodePairs`.
+- `src/think/prompts.ts`: exports `PromptValidationError`, prompt builders `buildGraphSystemPrompt`, `buildTotBranchSystemPrompt`, `buildTotSelectorSystemPrompt`, `buildThinkAddendum`, and prebuilt constants `GRAPH_SYSTEM_PROMPT`, `TOT_BRANCH_SYSTEM_PROMPT`, `TOT_SELECTOR_SYSTEM_PROMPT`, `THINK_ADDENDUM`, `THINK_ADDENDUM_UNTRACKED`. The pipeline excerpt calls the three system-prompt constants.
+- `src/think/shape.ts`: exports `BRANCH_BUDGET`, `TOT_LENSES`, `lensesForCount`, `defaultBranchesForKind`, `allocateBranches`, `prescribedNodeCount`, `buildShapeBlock`, `derivedTopLevelCalls`, `buildTotEvidence`, and related types. The pipeline excerpt calls `allocateBranches`, `buildTotEvidence`, and `buildShapeBlock`.
+- `src/think/types.ts`: exports node/step/branch bounds, `TOT_BRANCHES`, `FALLBACK_GRAPH`, types including `ThoughtNode`, `ThoughtGraph`, `TotEvidence`, `BranchProvenance`, `RationaleFlag`, and guards `isBranchSelectionMode`, `isNodeKind`, `isThinkEngine`, `isThinkReasoningCeiling`.
+- `src/think/reuplift-diff.ts`: exports `diffGraphs(oldGraph, newGraph)` plus `DiffNode`/`DiffGraph` input types.
+- `src/think/test.helpers.ts`: exports `instantThink(opts)`, which calls `runThink` with zero-delay sleep unless overridden.
 
 ## Contracts
 
-- `buildTotBranchSystemPrompt` and `buildThinkAddendum` throw `PromptValidationError` for non-positive-integer or inverted step ranges and for a non-boolean `tracked` value.
-- `pairNormP` in `src/think/pipeline.ts` normalises case and marks, folds listed confusables in mixed-script words, replaces non-letter/number runs with spaces, and caps input at 128 words, 64 characters per word, and 4096 characters. `selectorCandidatePair` drops segments matching the imperative-ing or omission patterns only when the thinking/conclusion pair contains complementary or duplicated directive halves; `sanitizeGraphNodePairs` applies the same drop across adjacent and `dependsOn` node pairs and to nested branch/evidence conclusions.
-- Branch and selection launches in `attemptBranch` and `attemptSelection` throw `BudgetExceededError` when their reservation callbacks refuse. `chargeCalls` floors and floors-at-zero the reported count, adds it in full to the branch or selection counter, releases the reservation count, and records overflow separately per pool against `BRANCH_BUDGET`.
-- `attemptBranches` rethrows the first abort, throws `BranchPhaseError` when no branch succeeds, and otherwise returns survivors sorted by branch index. A sole survivor with no failed branches skips selection; other cases go through `attemptSelection`, whose unusable reply throws `FillRejectedError` and is wrapped as `SelectorFailedError` carrying survivors.
-- `applyFill` degrades a node by clearing `thinking`, `conclusion`, `branches`, `selectedBranch`, `totEvidence`, and `branchProvenance` when the installed conclusion is empty or a non-empty rationale is fully filtered. It keeps non-chosen survivors for repair only when their installed conclusion is non-empty; otherwise it marks the node malformed-failed. On success it installs the filtered rationale and pair-sanitised conclusion and builds `totEvidence` for every allocated branch.
-- `degradeNode` leaves failed fills empty and records the node in `failed` and `causes`; provider and malformed classification depend on completer reports and on whether causes are `FillRejectedError` but not `BudgetExceededError`. `runThink` retries graph building once only when the failure is not a provider failure, skips all fills after a graph provider failure, runs at most one repair pass unless repair is disabled or every node failed, and rethrows aborts after attaching the partial graph.
-- `allocateBranches` stamps per-kind defaults, trims toward the 48-branch ceiling in the coded kind order, and never trims below kind floors; unknown kinds use the critique default. `buildShapeBlock` normalises invalid allocations to kind defaults or clamps them to 5–8 before summing and emitting flags. `diffGraphs` sorts added, removed, changed-edge, and unchanged lists lexicographically, and marks a node unchanged only when title, kind, question, and ordered dependencies match and every dependency is recursively unchanged.
+- `src/think/prompts.ts`: `assertStepRange` throws `PromptValidationError` for non-positive or non-integer step bounds or `minSteps > maxSteps`; `buildThinkAddendum` throws the same error when `tracked` is not boolean.
+- `src/think/pipeline.ts`: `buildGraph` retries a non-provider, non-abort graph failure once, then returns a fallback graph with either `failure` or `cause` set; aborts rethrow. `attemptBranch` and `attemptSelection` throw `BudgetExceededError` when their reservation callback refuses. `attemptBranches` rethrows the first abort, otherwise throws `BranchPhaseError` when no branch succeeds.
+- `classifyFill` returns non-transient for aborts, budget exhaustion, malformed fills, and errors carrying a completer report; branch-phase transience requires every aggregated cause to be transient.
+- `applyFill` installs only the pair-sanitised conclusion; an empty installed conclusion, or an empty installed rationale for non-empty input, clears node evidence, marks the node degraded, and either retains install-surviving branches for selection-only repair or marks the node malformed-failed. `installRationaleText` returns rationale text unchanged; `flagRationaleSentences` only records flags.
+- `chargeCalls` floors non-negative finite counts, charges branch and selection pools separately, releases reservations, and records per-pool overflow above `BRANCH_BUDGET`.
+- `src/think/shape.ts`: `allocateBranches` stamps kind defaults, then trims toward 48 without going below kind floors; when floors alone exceed 48, the floor sum is returned and `buildShapeBlock` records `branch_budget_exceeded`. Shape flags are computed data on the returned block.
+- `src/think/reuplift-diff.ts`: `diffGraphs` sorts ids and edge lists, deduplicates dependencies, and marks a node unchanged only when its content, edges, and transitive dependencies match.
 
 ## Connections
 
-- `src/think/pipeline.ts` visible code depends on `opts.complete`, `opts.throttle`, `opts.signal`, `opts.sleep`, and `opts.random`, on graph helpers such as `dependencyLevels` and `topoSort`, and on shape and type exports from `src/think/shape.ts` and `src/think/types.ts`.
-- `src/think/shape.ts` imports `dependencyLevels` from `src/think/graph.ts` and bounds and types from `src/think/types.ts`. `src/think/prompts.ts` imports only step bounds from `src/think/types.ts`. `src/think/types.ts` imports `DecisionProvenance` from `src/decisions/provenance.ts`.
-- `src/think/test.helpers.ts` imports `abortableSleep` from `src/resilience/sleep.ts` and `runThink` from `src/think/pipeline.ts`, overriding only the retry sleep.
+- `src/think/prompts.ts` imports `MIN_STEPS`/`MAX_STEPS` from `src/think/types.ts`.
+- `src/think/shape.ts` imports `dependencyLevels` from `src/think/graph.ts` and bounds/types from `src/think/types.ts`.
+- `src/think/types.ts` imports `DecisionProvenance` from `src/decisions/provenance.ts`.
+- `src/think/test.helpers.ts` imports `abortableSleep` from `src/resilience/sleep.ts` and `runThink` from `src/think/pipeline.ts`.
+- The `src/think/pipeline.ts` excerpt also calls identifiers defined outside the excerpt, including `selectorCandidateText`, `sanitizeInstalledPair`, `normalizeGraph`, `parseNodeFill`, and `withRetry`; their definitions are not described here.
 
 ## Review notes
 
-- Check reservation and settlement together: launch gates use in-flight counters, while `chargeCalls` settles reported attempts in full, so changes to either side can misstate `branchCalls`, `selectionCalls`, overflow, node attempt stamps, or the shape block.
-- Check abort paths for exactly-once stamping, reservation release, no synthetic done events, and degradation of unfinished wave nodes without overwriting completed fills.
-- Check any change to sanitisation segment splitting or normalisation against both the selector stage and the later installed-text and graph-pair sweeps in `runThink`, including predecessor-split and goal-text cases.
-- Check prompt literal ranges against `src/think/types.ts`: the graph prompt text fixes 6 to 8 nodes in prose, while the branch prompt interpolates `MIN_STEPS` and `MAX_STEPS`.
-- Check forged or legacy graph handling in `src/think/shape.ts` for null nodes, frozen nodes, duplicate or empty ids, invalid allocations, and missing evidence, and check `diffGraphs` for dependency cycles and removed dependencies.
+- Check any change to bounds in `src/think/types.ts` against prompt step ranges, branch allocation, shape flags, and evidence indexes in `src/think/shape.ts`.
+- Check abort, late-settlement, and reservation paths together: stamping, `chargeCalls`, partial-graph attachment, and degraded-node sweeps must stay consistent.
+- Check rationale changes preserve flag-and-keep behaviour: detection may add `rationaleFlags`, but installed thinking is not filtered by `installRationaleText`.
+- Check selector-failure paths still degrade rather than install a fallback winner, and that repair eligibility distinguishes malformed, budget, provider, and stale-successor failures.
+- Check `diffGraphs` cycle handling and duplicate-id behaviour explicitly; the excerpt shows a visiting-set guard but no dedicated cycle test.
 
 <!-- openwiki:generated -->
 

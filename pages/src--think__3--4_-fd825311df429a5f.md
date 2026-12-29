@@ -1,25 +1,44 @@
-<!-- openwiki:v1 {"module":"src/think (3/4)","sourcesHash":"cb9ef8fa2516e94403c999c9190690d9126da210e7bbeee9dc738a64b64c9952","sourceSha":"5b003b602b2d740d52744747595168b1ed2ad39a","sources":["src/think/pipeline.ts"]} -->
+<!-- openwiki:v1 {"module":"src/think (3/4)","sourcesHash":"2a3b70a10e16d4110a1c658637224e33cbb1ebe32c7a0d43c88be3d0ce058ce6","sourceSha":"d3fdb5691c6f8e127122b52f7f02ef83d3bfcc50","sources":["src/think/pipeline.ts"]} -->
 # src/think (3/4)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This portion of `src/think/pipeline.ts` defines the think pipeline's result and option types, its internal fill-failure types, payload builders for graph and tree-of-thought branch calls, and the exported selector-candidate text filter.
+This part of `src/think/pipeline.ts` defines the think pipeline's result and option types, internal fill-error types, payload builders for graph and branch calls, and filtering of text presented to the branch selector.
 
 ## Interface
 
-Exported names in the shown portion are `ThinkResult`, `RunThinkOptions`, and `selectorCandidateText(text: string): string` in `src/think/pipeline.ts`. `ThinkResult` extends `UpliftResult` and adds `graph`, `degraded` (`graph`, `fills`, optional `causes`, `repaired`, `graphFailure`, `graphCause`), and optional `stageMetrics`, `shape`, `promptAccounting`, and `partial`. `RunThinkOptions` carries the caller's `uplift`, a `complete(system, user, signal?) => Promise<​string>` callback, an optional `AbortSignal`, node bounds, `onProgress`/`onEvent` sinks, `concurrency`, `fillRetries`, `repair`, `prescribedNodeCount`, `throttle`, and `sleep`/`random` seams. `ThinkEvent` is an unexported union of a `graph` event and `node` start/done events referenced by `onEvent`. No external callers are shown in this portion; internal helpers include `predecessorBlock`, `graphUserPayload`, `totBranchUserPayload`, `branchCountFor`, `mutableGraphCopy`, `selectorEmittedText`, `safely`, and `ensureLive`, plus unexported error classes `FillRejectedError`, `SelectorFailedError`, `BudgetExceededError`, and `BranchPhaseError`, and the constant `PAIR_IMP_ING`.
+- `ThinkResult` in `src/think/pipeline.ts` extends `UpliftResult` and adds `graph: ThoughtGraph`, required `degraded`, and optional `stageMetrics`, `shape`, `promptAccounting`, and `partial`. Its `degraded` object requires `graph: boolean` and `fills: string[]`, with optional `causes`, `repaired`, `graphFailure`, and `graphCause`.
+- `RunThinkOptions` in `src/think/pipeline.ts` requires `uplift: UpliftResult` and `complete: (system, user, signal?) => Promise<​string>`. Optional fields include `signal`, `minNodes`, `maxNodes`, `onProgress`, `concurrency`, `onEvent`, `fillRetries`, `repair`, `prescribedNodeCount`, `throttle`, `sleep`, and `random`.
+- `selectorCandidateText(text: string): string` is the only exported function in this part. No call site for it appears in the provided part.
+- Un-exported `ThinkEvent` is the type of the `onEvent` callback value: either a `graph` event or a `node` event with `phase: "start" | "done"`.
 
 ## Contracts
 
-`branchCountFor` returns `defaultBranchesForKind(node.kind)` when `allocatedBranches` is not an integer `>= 1`, otherwise clamps it to `MIN_BRANCHES..MAX_BRANCHES`. `mutableGraphCopy` returns the graph unchanged only when neither the graph, its nodes, nor their `dependsOn` arrays are frozen; otherwise it returns shallow node copies with copied `dependsOn` arrays. `ensureLive` awaits `abortableSleep(0, signal)` when the signal is already aborted. `safely` swallows any exception thrown by its callback. `SelectorFailedError` and `BranchPhaseError` extend `FillRejectedError`; they store branch data and, when a cause has text, replace the generic message with that text and set `cause`. `BudgetExceededError` also extends `FillRejectedError` with message `branch budget exhausted`. `selectorCandidateText` splits input on newlines and sentence boundaries (not after a 1–3 digit ordinal marker), strips format/variation-selector/tatweel characters from emitted text, judges a separately normalised copy (NFKD, combining marks removed, lowercased, confusables folded conditionally, punctuation collapsed to spaces), drops segments matched by the directive, squeezed-letter, foreign-language, token co-occurrence, neighbour-pair, and length-gated rules, and joins surviving segments with `\n`.
+- `FillRejectedError` extends `Error`, sets `name` to `"FillRejectedError"`, and constructs its message from `MIN_STEPS` and `MAX_STEPS` imported from `src/think/types.ts`.
+- `SelectorFailedError` extends `FillRejectedError`, stores `branches`, `failedBranches`, and optional `providerCause`, and when `providerCause` is present assigns it to `cause` and replaces `message` with its text when that text is non-empty.
+- `BudgetExceededError` extends `FillRejectedError` and replaces `message` with `"branch budget exhausted"`.
+- `BranchPhaseError` extends `FillRejectedError`, stores `failedBranches`, `causes` defaulting to `[cause]`, and `cause`, and replaces `message` with the cause's text when non-empty.
+- `branchCountFor(node)` returns `defaultBranchesForKind(node.kind)` when `node.allocatedBranches` is not an integer number or is below `1`; otherwise it returns that value clamped with `Math.max(MIN_BRANCHES, Math.min(MAX_BRANCHES, v))`.
+- `mutableGraphCopy(graph)` returns the same object when neither the graph, any node, nor any `dependsOn` array is frozen; otherwise it returns a shallow graph copy whose nodes and `dependsOn` arrays are also copied.
+- `safely(call)` invokes `call` and discards any thrown value.
+- `ensureLive(signal)` awaits `abortableSleep(0, signal)` only when `signal?.aborted` is true.
+- `predecessorBlock(graph, node)` returns `"(no predecessors)"` when no `dependsOn` id resolves; for each resolved predecessor it emits `"(predecessor unavailable)"` when `degraded` is true or the trimmed conclusion is empty, otherwise the `escapeXml`-escaped conclusion, inside a `<​predecessor>` element with escaped `id` and `title`.
+- `xmlWithoutOriginal(xml)` removes every `<​ORIGINAL>...<​/ORIGINAL>` span and one following newline when present.
+- `selectorCandidateText` splits on newlines and on sentence-final punctuation with exceptions in its split regex, passes each segment through `selectorEmittedText`, drops segments matching its directive, squeezed-form, foreign-language, token-pair, or length-dependent checks, and joins survivors with `"\n"`. `selectorEmittedText` returns the segment normalized to NFC with format characters, variation selectors, and tatweel removed.
 
 ## Connections
 
-`src/think/pipeline.ts` imports from `src/redact.ts`, `src/resilience/limits.ts`, `src/resilience/retry.ts`, `src/resilience/sleep.ts`, `src/resilience/throttle.ts`, `src/shared.ts`, `src/track/plan.ts`, `src/think/double-uplift.ts`, `src/completion-report.ts`, `src/types.ts`, `src/uplift/xml.ts`, `src/think/graph.ts`, `src/think/prompts.ts`, `src/think/shape.ts`, and `src/think/types.ts`. In the shown code, `escapeXml`, `graphSketch`, `matchesSqueezed`, `defaultBranchesForKind`, `TOT_LENSES`, `MIN_BRANCHES`/`MAX_BRANCHES`, `MIN_STEPS`/`MAX_STEPS`, and `abortableSleep` are directly exercised; other imports are not used in this portion.
+- This part imports from `src/redact.ts`, `src/resilience/limits.ts`, `src/resilience/retry.ts`, `src/resilience/sleep.ts`, `src/resilience/throttle.ts`, `src/shared.ts`, `src/track/plan.ts`, `src/completion-report.ts`, `src/types.ts`, and `src/uplift/xml.ts`.
+- Within `src/think`, it imports from `src/think/double-uplift.ts`, `src/think/graph.ts`, `src/think/prompts.ts`, `src/think/shape.ts`, and `src/think/types.ts`.
+- Payload builders use `escapeXml` from `src/uplift/xml.ts`, `graphSketch` from `src/think/graph.ts`, `TOT_LENSES` and `defaultBranchesForKind` from `src/think/shape.ts`, and branch limits from `src/think/types.ts`.
 
 ## Review notes
 
-Check any change to `selectorCandidateText` against both false drops of legitimate conclusions and missed steering phrasing, especially the normalised-versus-emitted text divergence, the 64/512-word and 8192-character gates, and neighbour-segment pairing. Note the segment rule guarded by `words.length <​= 0 && words.some(...)` can never fire as written. Verify `branchCountFor` clamping stays aligned with allocation in `src/think/shape.ts`, that `mutableGraphCopy` still protects a frozen fallback graph, and that new failure classes preserve the `FillRejectedError` hierarchy and cause/message behaviour.
+- Check changes to `selectorCandidateText` against both copies it derives per segment: the emitted segment from `selectorEmittedText` and the normalized judged copy, including NFKD mark stripping, confusable folding, the `robustµ2` rewrite, and the 8-word, 64-word, 512-word, and 8192-character thresholds that select different checks.
+- Check that changes to `branchCountFor` keep its fallback and clamping consistent with `allocateBranches` imported from `src/think/shape.ts` and with `MIN_BRANCHES` and `MAX_BRANCHES` from `src/think/types.ts`.
+- Check error-class changes for their effect on `message`, `name`, and `cause`, since `BranchPhaseError` and `SelectorFailedError` overwrite the inherited message from a carried cause.
+- Check `mutableGraphCopy` whenever graph or node shapes gain nested mutable fields, because its copy is shallow apart from `nodes` and each `dependsOn`.
+- Check any new use of `safely` and `ensureLive`, because the former discards callback exceptions and the latter only acts when the signal is already aborted.
 
 <!-- openwiki:generated -->
 
