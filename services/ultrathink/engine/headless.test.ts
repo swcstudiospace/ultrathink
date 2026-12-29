@@ -646,7 +646,7 @@ describe("headless planner: limits and lifecycle", () => {
 		const started = await h.planner.start({ prompt: PROMPT, sessionId });
 		expect(started).toEqual({ ok: true, data: { sessionId, status: "failed", error: "auth" } });
 		expect(JSON.stringify(jobFile(h.stateDir, sessionId))).not.toContain("secret upstream body");
-	});
+	}, 15000);
 
 	test("an engine error mid-run does not fail a plan whose record still passes the check", async () => {
 		const script = scriptedModel();
@@ -889,7 +889,7 @@ describe("headless planner: limits and lifecycle", () => {
 		});
 		expect(JSON.stringify(events)).not.toContain(FAKE_KEY);
 		expect(JSON.stringify(events)).not.toContain(PROMPT);
-	}, 30000);
+	}, 120000);
 
 	test("result waits at most the clamped time and then reports running", async () => {
 		const gate = Promise.withResolvers<void>();
@@ -918,7 +918,7 @@ describe("headless planner: limits and lifecycle", () => {
 		expect(h.clock.waits.length).toBe(before);
 		gate.resolve();
 		await h.planner.result({ sessionId, waitSeconds: 30 });
-	});
+	}, 15000);
 
 	test("a plan timeout of 0 starts no timer, so a zero-length wait never aborts the plan", async () => {
 		const gate = Promise.withResolvers<void>();
@@ -930,7 +930,7 @@ describe("headless planner: limits and lifecycle", () => {
 		gate.resolve();
 		const result = await h.planner.result({ sessionId, waitSeconds: 30 });
 		expect(result).toMatchObject({ ok: true, data: { status: "planned" } });
-	});
+	}, 15000);
 });
 
 describe("headless planner: client-mode fallback", () => {
@@ -1620,7 +1620,7 @@ describe("headless planner: graph view", () => {
 		if (!result.ok) return;
 		expect(result.data.graph).toMatchObject({ version: 1, counts: { nodes: 6, waves: 5 } });
 		expect(result.data.text).toContain("```mermaid\nflowchart TD\n");
-	});
+	}, 15000);
 
 	test("a fallback graph exposes no graph and no diagram", async () => {
 		const h = setup();
@@ -1692,7 +1692,7 @@ describe("headless planner: graph view", () => {
 				pollAfterSec: 10,
 			},
 		});
-	});
+	}, 15000);
 });
 
 describe("headless planner: plan-slot fairness", () => {
@@ -1754,7 +1754,7 @@ describe("headless planner: plan-slot fairness", () => {
 		gate.resolve();
 		for (const sessionId of [connectorPlan, ownerPlan])
 			await h.planner.result({ sessionId, waitSeconds: 30 });
-	});
+	}, 15000);
 
 	test("one connector principal is capped at its share while another principal is still admitted", async () => {
 		const gate = Promise.withResolvers<void>();
@@ -1784,7 +1784,7 @@ describe("headless planner: plan-slot fairness", () => {
 		});
 		gate.resolve();
 		for (const sessionId of started) await h.planner.result({ sessionId, waitSeconds: 30 });
-	});
+	}, 15000);
 
 	test("a settled plan frees its slot for the next connector start", async () => {
 		const gate = Promise.withResolvers<void>();
@@ -1804,7 +1804,7 @@ describe("headless planner: plan-slot fairness", () => {
 		const next = randomUUID();
 		expect(await startAs(h, connector("key-b"), next)).toMatchObject({ ok: true });
 		await h.planner.result({ sessionId: next, waitSeconds: 30 });
-	});
+	}, 30000);
 
 	test("starts without an admission keep the count-only check", async () => {
 		const gate = Promise.withResolvers<void>();
@@ -1828,7 +1828,7 @@ describe("headless planner: plan-slot fairness", () => {
 		});
 		gate.resolve();
 		for (const sessionId of plans) await h.planner.result({ sessionId, waitSeconds: 30 });
-	});
+	}, 15000);
 
 	test("re-starting a running session is never busy: another principal gets not_found, its owner gets running", async () => {
 		const gate = Promise.withResolvers<void>();

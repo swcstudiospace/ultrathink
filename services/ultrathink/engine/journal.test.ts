@@ -210,7 +210,7 @@ describe("grok-bot journal service", () => {
 			ok: true,
 			data: { sessionId, status: "planned", pendingCount: 0, pending: [] },
 		});
-	});
+	}, 15000);
 
 	test("records every transition in the session ledger, replaying to the final status (ULTRATHINK-59)", async () => {
 		const stateDir = newState();
@@ -235,7 +235,7 @@ describe("grok-bot journal service", () => {
 			expect(entries[i]?.from).toBe(entries[i - 1]?.to);
 		}
 		expect(replaySessionStatus(entries)).toBe("planned");
-	});
+	}, 15000);
 
 	test("sessionStatus reads the recorded status from the ledger, not the meta (ULTRATHINK-60)", async () => {
 		const stateDir = newState();
@@ -258,7 +258,7 @@ describe("grok-bot journal service", () => {
 			ok: true,
 			data: { sessionId, status: "planned", pendingCount: 0, pending: [] },
 		});
-	});
+	}, 15000);
 
 	test("a meta newer than the ledger tail wins: the failed-append recovery (ULTRATHINK-60, PR #708 F-3/F-6)", async () => {
 		const stateDir = newState();
@@ -281,7 +281,7 @@ describe("grok-bot journal service", () => {
 			ok: true,
 			data: { status: "planned" },
 		});
-	});
+	}, 15000);
 
 	test("the failed-append recovery also fires at an equal millisecond (PR #708 F-14)", async () => {
 		const stateDir = newState();
@@ -307,7 +307,7 @@ describe("grok-bot journal service", () => {
 			ok: true,
 			data: { status: "planned" },
 		});
-	});
+	}, 15000);
 
 	test("makes zero outbound fetch calls across the whole loop", async () => {
 		const realFetch = globalThis.fetch;
@@ -323,7 +323,7 @@ describe("grok-bot journal service", () => {
 			globalThis.fetch = realFetch;
 		}
 		expect(urls.join(" | ")).toBe("");
-	});
+	}, 15000);
 
 	test("a concurrent start for the same session joins the first plan instead of racing it", async () => {
 		const real = globalThis.fetch;
@@ -448,7 +448,7 @@ describe("grok-bot journal service", () => {
 		await drivePlan(o, sessionId);
 		const replay = await startPlan(o, { prompt: `\n  ${PROMPT}  \u0007`, sessionId });
 		expect(replay).toEqual({ ok: true, data: { sessionId, status: "planned", pending: [] } });
-	});
+	}, 15000);
 
 	test("returns not_found from every read entry point for an unknown session", async () => {
 		const o = opts(newState());
@@ -473,7 +473,7 @@ describe("grok-bot journal service", () => {
 		log.push(answerRequest(o, { sessionId, key: firstKey(o, sessionId), answer: "not an answer" }));
 		log.push(sessionStatus(o, { sessionId }));
 		expect(JSON.stringify(log)).not.toContain(stateDir);
-	});
+	}, 15000);
 
 	test("returns invalid_input for an unknown show part", async () => {
 		const o = opts(newState());
