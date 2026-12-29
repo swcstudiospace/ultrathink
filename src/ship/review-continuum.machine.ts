@@ -499,6 +499,12 @@ function isRecordedContext(
 			!isScoreOrNull(context.escalation.score) ||
 			context.escalation.roundsUsed !== context.roundsUsed ||
 			context.escalation.maxRounds !== context.maxRounds ||
+			typeof context.escalation.findingsCount !== "number" ||
+			!Number.isSafeInteger(context.escalation.findingsCount) ||
+			context.escalation.findingsCount < 0 ||
+			typeof context.escalation.originatorPresent !== "boolean" ||
+			(context.escalation.addressedTo !== undefined &&
+				!isBoundedString(context.escalation.addressedTo)) ||
 			!isBoundedString(context.escalation.scorePath, 512))
 	)
 		return false;
@@ -508,7 +514,8 @@ function isRecordedContext(
 			context.handoff === null ||
 			!isBoundedString(context.handoff.at) ||
 			context.handoff.reason !== "originator_absent" ||
-			context.handoff.reseatBy !== "main-seat")
+			context.handoff.reseatBy !== "main-seat" ||
+			(context.handoff.addressedTo !== undefined && !isBoundedString(context.handoff.addressedTo)))
 	)
 		return false;
 	// Cross-field bindings the chart itself always maintains (F-14): a
@@ -555,6 +562,17 @@ function isRecordedStateValue(value: unknown, context: ReviewContinuumContext): 
 			);
 		case "scoreRecorded":
 			return context.finalScore !== null && context.scoreHeadSha === context.headSha;
+		case "passedReview":
+			// F-20: passedReview is earned by a completed passing round
+			// and by nothing else - the recorded history must contain
+			// that round and the accounting must count it. The default
+			// arm's escalation check alone would let a forged snapshot
+			// claim the state with zero rounds behind it.
+			return (
+				context.escalation === undefined &&
+				context.roundsUsed >= 1 &&
+				context.history.some((entry) => entry.event === "ROUND_COMPLETED")
+			);
 		case "escalated":
 		case "handoffRecorded":
 		case "awaitingFix":
