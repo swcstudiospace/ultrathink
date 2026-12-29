@@ -91,7 +91,7 @@ export function detectNodeLog(delivery: StoredDelivery): ReviewNodeLog | undefin
 }
 
 /** Maps one ship-side node to its store snapshot, folding the phase through the kernel record. */
-function toSnapshot(node: ReviewNode) {
+export function reviewNodeSnapshot(node: ReviewNode) {
 	return {
 		key: node.key,
 		repo: node.repo,
@@ -144,7 +144,7 @@ export function createReviewNodeService(deps: {
 					if (nodeLog) {
 						for (const node of nodeLog.nodes) {
 							try {
-								const outcome = deps.store.recordReviewNode(toSnapshot(node), now());
+								const outcome = deps.store.recordReviewNode(reviewNodeSnapshot(node), now());
 								// Only an actual write counts as recorded: a
 								// re-recorded snapshot is a verified no-op in
 								// the store, and a divergent one is rejected.
