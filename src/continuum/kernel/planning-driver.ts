@@ -11,7 +11,7 @@ import {
 	type AnyActorLogic,
 	createActor,
 	type Snapshot,
-} from "xstate";
+} from "./xstate/xstate.esm.js";
 import {
 	BAR_STATES,
 	type BarState,

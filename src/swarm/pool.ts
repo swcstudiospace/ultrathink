@@ -337,13 +337,12 @@ export function createAdapterPoolRun(opts: PoolAdapterRunOptions): PoolAsyncRun 
 
 /**
  * Run one task on one worker with bounded retries, async: the single-task
- * core of {@link drainPoolAsync}, exported so queue wrappers re-semanticize
- * scheduling without re-implementing routing. Fail-closed: a task whose
+ * core of {@link drainPoolAsync}. Fail-closed: a task whose
  * stage has no exact skill on disk is `verification-failed` with zero
  * attempts and `run` is never invoked; an absent worker is `blocked`. A
  * `false` from `run` retries up to `pool.maxAttempts`, then `degraded`.
  */
-export async function runPoolTaskAsync(
+async function runPoolTaskAsync(
 	pool: WorkerPool,
 	task: PoolTask,
 	worker: PoolWorker | undefined,

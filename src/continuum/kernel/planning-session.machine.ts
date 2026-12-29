@@ -15,7 +15,7 @@
  * After `ready` the chart follows the CompletionGate edges (see `GATE_PROJECTION`); the conformance test holds the two
  * together. Conformance only: the gate and the session journal stay the authority.
  */
-import { assign, enqueueActions, sendParent, sendTo, setup } from "xstate";
+import { assign, enqueueActions, sendParent, sendTo, setup } from "./xstate/xstate.esm.js";
 import type { GateState } from "../../host/completion-gate.ts";
 
 export const PLANNING_MACHINE_VERSION = "2.0.0";
