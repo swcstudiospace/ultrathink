@@ -167,6 +167,10 @@ Read only by the hosted service (`services/ultrathink`) at start. A bad value st
 | `REALM_SOCKET` | — | no | string | — | Realm daemon socket path enabling live TREX sandbox execution in CI; absent records trex skipped. |
 | `ULTRATHINK_CI_UPLIFT` | — | no | string | — | Set to on to prepend the Ultrathink CI uplift prefix to review/fix prompts (no tracker writes from CI). |
 | `ULTRATHINK_WIKI_CONTEXT` | — | no | string | — | Set to on to give the CI reviewer the openwiki pages covering the pull request's files. |
+| `ULTRATHINK_KB_GENERATION_PROVIDER` | — | no | enum | `session` | Which provider KB generation uses: session (Muse tokens via the loopback Muse CLI bridge; the default), subscription (a configured OpenAI-compatible route), or api (paid; refused for ingestion). |
+| `ULTRATHINK_KB_GENERATION_ENDPOINT` | — | no | url | — | OpenAI-compatible endpoint override for the selected KB generation provider. The session route must stay loopback; the subscription route has no default and requires this. |
+| `ULTRATHINK_KB_GENERATION_MODEL` | — | no | string | — | Model override for the selected KB generation provider (catalog and content passes). The subscription route has no default and requires this. |
+| `ULTRATHINK_KB_GENERATION_API_KEY` | — | yes | string | — | API key for the selected KB generation provider when its route needs one. Read by the generator instance on the server side; tooling reports presence only, never the value. |
 
 ## Stack variables
 

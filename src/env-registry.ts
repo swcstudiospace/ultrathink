@@ -1279,6 +1279,38 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"ULTRATHINK_WIKI_CONTEXT",
 		"Set to on to give the CI reviewer the openwiki pages covering the pull request's files.",
 	),
+	// KB generation providers (src/kb/generation-provider.ts resolves them; ingestion excludes the paid route).
+	row(
+		"service",
+		"kb-generation",
+		"enum",
+		"ULTRATHINK_KB_GENERATION_PROVIDER",
+		"Which provider KB generation uses: session (Muse tokens via the loopback Muse CLI bridge; the default), subscription (a configured OpenAI-compatible route), or api (paid; refused for ingestion).",
+		{ default: "session", values: ["session", "subscription", "api"], reader: "trims" },
+	),
+	row(
+		"service",
+		"kb-generation",
+		"url",
+		"ULTRATHINK_KB_GENERATION_ENDPOINT",
+		"OpenAI-compatible endpoint override for the selected KB generation provider. The session route must stay loopback; the subscription route has no default and requires this.",
+		{ urlPolicy: "http" },
+	),
+	row(
+		"service",
+		"kb-generation",
+		"string",
+		"ULTRATHINK_KB_GENERATION_MODEL",
+		"Model override for the selected KB generation provider (catalog and content passes). The subscription route has no default and requires this.",
+	),
+	row(
+		"service",
+		"kb-generation",
+		"string",
+		"ULTRATHINK_KB_GENERATION_API_KEY",
+		"API key for the selected KB generation provider when its route needs one. Read by the generator instance on the server side; tooling reports presence only, never the value.",
+		{ secret: true },
+	),
 ];
 
 type EnvProblem = "bad-kind" | "out-of-range" | "alias-conflict" | "kill-switch";
