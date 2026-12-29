@@ -30,7 +30,7 @@
  * injected, so the driver is testable end to end with fakes; the CLI
  * wires the real implementations.
  */
-import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Run } from "../ship/types.ts";
 import {
@@ -104,9 +104,10 @@ export function parseGenerationStatus(raw: unknown): GenerationStatus {
 			lowered === "processing" ||
 			lowered === "completed" ||
 			lowered === "failed" ||
-			lowered === "cancelled"
+			lowered === "cancelled" ||
+			lowered === "canceled"
 		) {
-			return lowered;
+			return lowered === "canceled" ? "cancelled" : lowered;
 		}
 	}
 	return "unknown";
@@ -143,8 +144,13 @@ export function parseInstanceRepository(raw: unknown): InstanceRepository | null
 		for (const rawBranch of rawBranches) {
 			const branch = asRecord(rawBranch);
 			if (branch === null) continue;
+			const branchName = pickString(branch, "branchName", "BranchName", "branch", "Branch");
+			// A nameless branch entry names nothing; never guess it is the
+			// requested branch (a guessed match once let an unrelated
+			// branch's status stand in for the pinned one).
+			if (branchName === "") continue;
 			branches.push({
-				branch: pickString(branch, "branchName", "BranchName", "branch", "Branch") || "main",
+				branch: branchName,
 				status: parseGenerationStatus(
 					pick(branch, "generationStatus", "GenerationStatus", "status", "Status"),
 				),
@@ -221,6 +227,8 @@ export interface ReingestProject {
 	repo: string;
 	branch?: string;
 	gitUrl: string;
+	/** Visibility recorded on the instance at submission; defaults to public (the estate manifest lists public repos only). */
+	isPublic?: boolean;
 }
 
 /** The language gate's verdict for one project inside a store. */
@@ -303,6 +311,7 @@ export interface ReingestDeps {
 	/** Filesystem seam for the swap. */
 	fs?: {
 		exists(path: string): boolean;
+		isSymlink(path: string): boolean;
 		rename(from: string, to: string): void;
 		remove(path: string): void;
 		writeFile(path: string, content: string): void;
@@ -329,6 +338,13 @@ const DEFAULT_TIMEOUT_MS = 3 * 60 * 60 * 1000;
 
 const defaultFs: NonNullable<ReingestDeps["fs"]> = {
 	exists: (path) => existsSync(path),
+	isSymlink: (path) => {
+		try {
+			return lstatSync(path).isSymbolicLink();
+		} catch {
+			return false;
+		}
+	},
 	rename: (from, to) => renameSync(from, to),
 	remove: (path) => rmSync(path, { recursive: true, force: true }),
 	writeFile: (path, content) => writeFileSync(path, content, "utf8"),
@@ -361,6 +377,7 @@ export async function runReingest(
 	);
 
 	const ordered = orderProjects(options.projects);
+	const seenRepos = new Set<string>();
 	for (const project of ordered) {
 		if (splitRepo(project.repo) === null) {
 			throw new Error(
@@ -370,6 +387,12 @@ export async function runReingest(
 		if (project.gitUrl === "") {
 			throw new Error(`reingest: manifest repo ${project.repo} carries no gitUrl to submit`);
 		}
+		// Results are keyed by repo string; a duplicate would silently
+		// merge two projects' outcomes into one record.
+		if (seenRepos.has(project.repo)) {
+			throw new Error(`reingest: manifest repo ${project.repo} appears more than once`);
+		}
+		seenRepos.add(project.repo);
 	}
 
 	const startedAt = now().toISOString();
@@ -390,44 +413,73 @@ export async function runReingest(
 				candidate.name.toLowerCase() === parts.name.toLowerCase(),
 		);
 	};
+	// Only the requested branch's own status ever counts: an unrelated
+	// branch's state must not stand in for the pinned branch.
 	const branchStatus = (repo: InstanceRepository | undefined, branch: string): GenerationStatus => {
 		if (repo === undefined) return "unknown";
-		const match =
-			repo.branches.find((candidate) => candidate.branch === branch) ?? repo.branches[0];
+		const match = repo.branches.find((candidate) => candidate.branch === branch);
 		return match?.status ?? "unknown";
 	};
 
+	// Submit every project that is not already generating. A repo that
+	// merely exists on the instance - completed under an older language
+	// pin, failed, or cancelled - is resubmitted so this run's en-AU pin
+	// is what actually generates; submission is the generation trigger.
+	const submitted = new Set<string>();
+	const submitFailed = new Set<string>();
 	for (const project of ordered) {
 		const parts = splitRepo(project.repo) as { org: string; name: string };
 		const branch = project.branch ?? "main";
-		if (findRepo(listed, project.repo) === undefined) {
+		const current = branchStatus(findRepo(listed, project.repo), branch);
+		if (current === "pending" || current === "processing") {
+			log(`reingest: ${project.repo} generation already ${current}; polling it`);
+			continue;
+		}
+		try {
 			await deps.instance.submitRepository({
 				gitUrl: project.gitUrl,
 				branchName: branch,
 				orgName: parts.org,
 				repoName: parts.name,
 				languageCode: REINGEST_LANGUAGE_CODE,
-				isPublic: true,
+				isPublic: project.isPublic ?? true,
 			});
+			submitted.add(project.repo);
 			log(`reingest: submitted ${project.repo} (${REINGEST_LANGUAGE_CODE})`);
-		} else {
-			log(`reingest: ${project.repo} already on the instance`);
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			submitFailed.add(project.repo);
+			record(project.repo, { generation: "not-submitted", error: `submission failed: ${message}` });
+			failures.push(`${project.repo}: submission failed: ${message}`);
+			log(`reingest: ${project.repo} submission failed: ${message}`);
 		}
 	}
 
 	for (const project of ordered) {
+		if (submitFailed.has(project.repo)) continue;
 		const branch = project.branch ?? "main";
 		const deadline = Date.now() + timeoutMs;
+		// A project this run submitted must show completion on two
+		// consecutive polls: the first read can still be the previous
+		// generation's completed status before the new task registers.
+		const requiredCompletedReads = submitted.has(project.repo) ? 2 : 1;
+		let completedReads = 0;
 		let status: GenerationStatus = "unknown";
 		for (;;) {
 			const repos = await deps.instance.listRepositories();
 			status = branchStatus(findRepo(repos, project.repo), branch);
-			if (status === "completed" || status === "failed" || status === "cancelled") break;
+			if (status === "failed" || status === "cancelled") break;
+			if (status === "completed") {
+				completedReads += 1;
+				if (completedReads >= requiredCompletedReads) break;
+			} else {
+				completedReads = 0;
+			}
 			if (Date.now() >= deadline) {
-				status = "failed";
 				record(project.repo, {
 					error: `generation timed out after ${timeoutMs}ms (last status ${status})`,
 				});
+				status = "failed";
 				break;
 			}
 			await sleep(pollMs);
@@ -441,11 +493,17 @@ export async function runReingest(
 		}
 	}
 
-	// 3. Sync the completed projects into the beside store.
+	// 3. Sync the completed projects into the beside store. The beside
+	// store starts empty: leftovers from an earlier run must never
+	// satisfy this run's gate.
 	const completed = ordered.filter(
 		(project) => results.get(project.repo)?.generation === "completed",
 	);
 	let syncFailed = false;
+	if (completed.length > 0 && fs.exists(options.besideDir)) {
+		fs.remove(options.besideDir);
+		log(`reingest: cleared the previous beside store at ${options.besideDir}`);
+	}
 	if (completed.length > 0) {
 		const syncFetch = deps.fetch;
 		const syncAll =
@@ -483,29 +541,31 @@ export async function runReingest(
 	}
 
 	// 4. Gate the beside store per project.
+	const gateStore =
+		deps.gateStore ??
+		((storeDir: string, repos: string[]) => {
+			const result = evaluateGate(scanStore(storeDir));
+			const decisions = new Map<string, ProjectGateDecision>();
+			for (const repo of repos) {
+				const subdir = kbRepoSubdir(repo);
+				const aggregate = result.byProject.get(subdir);
+				if (aggregate === undefined) continue;
+				decisions.set(repo, {
+					pass: aggregate.cjkProse === 0,
+					proseCjk: aggregate.cjkProse,
+					failingFiles: result.failing.filter((scan) => scan.project === subdir).length,
+					pages: aggregate.pages,
+				});
+			}
+			return decisions;
+		});
+	let gateDecisions: Map<string, ProjectGateDecision> | undefined;
 	if (!syncFailed && completed.length > 0) {
-		const gateStore =
-			deps.gateStore ??
-			((storeDir: string, repos: string[]) => {
-				const result = evaluateGate(scanStore(storeDir));
-				const decisions = new Map<string, ProjectGateDecision>();
-				for (const repo of repos) {
-					const subdir = kbRepoSubdir(repo);
-					const aggregate = result.byProject.get(subdir);
-					if (aggregate === undefined) continue;
-					decisions.set(repo, {
-						pass: aggregate.cjkProse === 0,
-						proseCjk: aggregate.cjkProse,
-						failingFiles: result.failing.filter((scan) => scan.project === subdir).length,
-						pages: aggregate.pages,
-					});
-				}
-				return decisions;
-			});
 		const decisions = gateStore(
 			options.besideDir,
 			completed.map((project) => project.repo),
 		);
+		gateDecisions = decisions;
 		for (const project of completed) {
 			const decision = decisions.get(project.repo);
 			if (decision === undefined) {
@@ -537,24 +597,80 @@ export async function runReingest(
 		failures,
 	};
 	if (failures.length === 0 && completed.length === ordered.length) {
-		fs.writeFile(
-			join(options.besideDir, "reingest-manifest.json"),
-			`${JSON.stringify(manifest, null, 2)}\n`,
-		);
-		if (fs.exists(options.previousDir)) {
-			const archived = `${options.previousDir}-${startedAt.replace(/[:.]/g, "-")}`;
-			fs.rename(options.previousDir, archived);
-			log(`reingest: earlier previous store retained at ${archived}`);
+		// Re-gate immediately before the swap: the verdict must still
+		// hold for the exact tree being swapped in, not just for the
+		// tree as it stood when first gated.
+		if (gateDecisions !== undefined) {
+			const recheck = gateStore(
+				options.besideDir,
+				completed.map((project) => project.repo),
+			);
+			for (const project of completed) {
+				const before = gateDecisions.get(project.repo);
+				const after = recheck.get(project.repo);
+				if (
+					after === undefined ||
+					!after.pass ||
+					before === undefined ||
+					after.proseCjk !== before.proseCjk ||
+					after.pages !== before.pages
+				) {
+					failures.push(
+						`${project.repo}: beside store changed between the gate and the swap; refusing to swap`,
+					);
+				}
+			}
 		}
-		if (fs.exists(options.storeDir)) fs.rename(options.storeDir, options.previousDir);
-		fs.rename(options.besideDir, options.storeDir);
-		manifest.swapped = true;
-		// Rewrite the manifest inside the swapped store with the final verdict.
-		fs.writeFile(
-			join(options.storeDir, "reingest-manifest.json"),
-			`${JSON.stringify(manifest, null, 2)}\n`,
-		);
-		log(`reingest: swapped - the regenerated store is live at ${options.storeDir}`);
+		// A symlinked store path would redirect the renames outside the
+		// KB; refuse rather than follow one.
+		if (
+			fs.isSymlink(options.storeDir) ||
+			fs.isSymlink(options.besideDir) ||
+			fs.isSymlink(options.previousDir)
+		) {
+			failures.push(
+				"reingest: store, beside and previous paths must not be symlinks; refusing to swap",
+			);
+		}
+	}
+	if (failures.length === 0 && completed.length === ordered.length) {
+		let movedToPrevious = false;
+		try {
+			fs.writeFile(
+				join(options.besideDir, "reingest-manifest.json"),
+				`${JSON.stringify(manifest, null, 2)}\n`,
+			);
+			if (fs.exists(options.previousDir)) {
+				const archived = `${options.previousDir}-${startedAt.replace(/[:.]/g, "-")}`;
+				fs.rename(options.previousDir, archived);
+				log(`reingest: earlier previous store retained at ${archived}`);
+			}
+			if (fs.exists(options.storeDir)) {
+				fs.rename(options.storeDir, options.previousDir);
+				movedToPrevious = true;
+			}
+			fs.rename(options.besideDir, options.storeDir);
+			manifest.swapped = true;
+			// Rewrite the manifest inside the swapped store with the final verdict.
+			fs.writeFile(
+				join(options.storeDir, "reingest-manifest.json"),
+				`${JSON.stringify(manifest, null, 2)}\n`,
+			);
+			log(`reingest: swapped - the regenerated store is live at ${options.storeDir}`);
+		} catch (err) {
+			// Roll back: a failed swap must never leave the store path
+			// missing while the previous store sits beside it.
+			manifest.swapped = false;
+			if (movedToPrevious && !fs.exists(options.storeDir) && fs.exists(options.previousDir)) {
+				try {
+					fs.rename(options.previousDir, options.storeDir);
+					log("reingest: swap failed; the previous store was restored to the store path");
+				} catch {
+					log("reingest: swap failed and the rollback rename also failed; see the manifest");
+				}
+			}
+			failures.push(`reingest: swap failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
 	} else {
 		log(`reingest: no swap - ${failures.length} failure(s); the live store is untouched`);
 	}

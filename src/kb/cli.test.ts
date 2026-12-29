@@ -662,4 +662,55 @@ describe("runKbCli reingest", () => {
 		expect(await runKbCli(["reingest", "--poll-ms", "abc"], h3.deps)).toBe(2);
 		expect(h3.errors()).toContain("--poll-ms needs a positive integer");
 	});
+
+	test("--json keeps stdout as pure JSON (progress goes to stderr)", async () => {
+		const { fetch } = reingestFetch();
+		const h = harness({ fetch: fetch as KbFetch });
+		const manifestPath = writeManifest(h.deps.cwd as string);
+		mkdirSync(h.dir, { recursive: true });
+		const code = await runKbCli(
+			["reingest", "--dir", h.dir, "--manifest", manifestPath, "--poll-ms", "1", "--json"],
+			h.deps,
+		);
+		expect(code).toBe(0);
+		const parsed = JSON.parse(h.output()) as { swapped: boolean; failures: string[] };
+		expect(parsed.swapped).toBe(true);
+		expect(parsed.failures).toEqual([]);
+		expect(h.errors()).toContain("reingest: provider session");
+	});
+
+	test("a manifest entry without a branch refuses the run", async () => {
+		const h = harness();
+		const manifestPath = join(h.deps.cwd as string, "repos.json");
+		writeFileSync(manifestPath, JSON.stringify({ repos: [{ repo: "acme/widgets" }] }));
+		const code = await runKbCli(["reingest", "--dir", h.dir, "--manifest", manifestPath], h.deps);
+		expect(code).toBe(1);
+		expect(h.errors()).toContain("no branch in manifest for acme/widgets");
+	});
+
+	test("a manifest url that is not the repo's own GitHub URL is a usage error", async () => {
+		const h = harness();
+		const manifestPath = join(h.deps.cwd as string, "repos.json");
+		writeFileSync(
+			manifestPath,
+			JSON.stringify({
+				repos: [{ repo: "acme/widgets", url: "https://example.com/other/repo", branch: "main" }],
+			}),
+		);
+		const code = await runKbCli(["reingest", "--dir", h.dir, "--manifest", manifestPath], h.deps);
+		expect(code).toBe(2);
+		expect(h.errors()).toContain("must be its https://github.com/acme/widgets URL");
+	});
+
+	test("colliding store paths are a usage error", async () => {
+		const { fetch } = reingestFetch();
+		const h = harness({ fetch: fetch as KbFetch });
+		const manifestPath = writeManifest(h.deps.cwd as string);
+		const code = await runKbCli(
+			["reingest", "--dir", h.dir, "--manifest", manifestPath, "--beside", h.dir],
+			h.deps,
+		);
+		expect(code).toBe(2);
+		expect(h.errors()).toContain("three distinct paths");
+	});
 });

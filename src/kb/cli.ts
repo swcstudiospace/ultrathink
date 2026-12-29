@@ -1597,6 +1597,24 @@ function loadManifest(manifestPath: string): ManifestLoad {
 	return { entries };
 }
 
+/**
+ * A manifest entry's url is trusted as the submission gitUrl only when it
+ * is exactly the repo's GitHub https URL (a `.git` suffix or trailing
+ * slash aside): anything else could point the generator at an arbitrary
+ * repository or host.
+ */
+function isRepoGitUrl(url: string, repo: string): boolean {
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return false;
+	}
+	if (parsed.protocol !== "https:" || parsed.hostname !== "github.com") return false;
+	const path = parsed.pathname.replace(/\/+$/, "").replace(/\.git$/, "");
+	return path === `/${repo}`;
+}
+
 async function runReingestCommand(deps: KbCliDeps, args: ParsedArgs, dir: string) {
 	const manifestPath = resolve(
 		deps.cwd ?? process.cwd(),
@@ -1607,11 +1625,18 @@ async function runReingestCommand(deps: KbCliDeps, args: ParsedArgs, dir: string
 	const projects: ReingestProject[] = [];
 	const skipped: string[] = [];
 	for (const entry of loaded.entries) {
-		if (entry.branch === null) skipped.push(entry.repo);
+		if (entry.url !== undefined && !isRepoGitUrl(entry.url, entry.repo))
+			return usageError(
+				deps,
+				`manifest url for ${entry.repo} must be its https://github.com/${entry.repo} URL`,
+			);
+		// Re-ingestion pins a branch per project; an entry without one
+		// (null or omitted) cannot be regenerated deterministically.
+		if (entry.branch === null || entry.branch === undefined) skipped.push(entry.repo);
 		else
 			projects.push({
 				repo: entry.repo,
-				branch: entry.branch ?? undefined,
+				branch: entry.branch,
 				gitUrl: entry.url ?? `https://github.com/${entry.repo}`,
 			});
 	}
@@ -1623,6 +1648,20 @@ async function runReingestCommand(deps: KbCliDeps, args: ParsedArgs, dir: string
 		);
 		return 1;
 	}
+	const storePath = resolve(dir);
+	const besidePath = resolve(args.beside ?? `${dir}.next`);
+	const previousPath = resolve(args.previous ?? `${dir}.previous`);
+	const pathsCollide = (a: string, b: string): boolean =>
+		a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+	if (
+		pathsCollide(storePath, besidePath) ||
+		pathsCollide(storePath, previousPath) ||
+		pathsCollide(besidePath, previousPath)
+	)
+		return usageError(
+			deps,
+			"--dir, --beside and --previous must be three distinct paths, none inside another",
+		);
 	const baseUrl = args.baseUrl ?? DEFAULT_KB_BASE_URL;
 	const env = deps.env ?? process.env;
 	const fetchImpl = (deps.fetch ?? defaultFetch) as ReingestFetch;
@@ -1639,14 +1678,15 @@ async function runReingestCommand(deps: KbCliDeps, args: ParsedArgs, dir: string
 				fetch: fetchImpl,
 				run: deps.run,
 				cwd: deps.cwd,
-				log: (line) => deps.stdout(`${line}\n`),
+				// In --json mode stdout carries the manifest alone; progress goes to stderr.
+				log: (line) => (args.json ? stderr(`${line}\n`) : deps.stdout(`${line}\n`)),
 			},
 			{
 				projects,
 				baseUrl,
-				storeDir: dir,
-				besideDir: args.beside ?? `${dir}.next`,
-				previousDir: args.previous ?? `${dir}.previous`,
+				storeDir: storePath,
+				besideDir: besidePath,
+				previousDir: previousPath,
 				pollMs: args.pollMs,
 				timeoutMs: args.timeoutMs,
 			},

@@ -51,17 +51,21 @@ class FakeInstance implements InstanceClient {
 class FakeFs {
 	paths = new Set<string>();
 	renames: { from: string; to: string }[] = [];
+	removes: string[] = [];
 	writes: { path: string; content: string }[] = [];
+	symlinks = new Set<string>();
 	constructor(existing: string[]) {
 		for (const path of existing) this.paths.add(path);
 	}
 	exists = (path: string): boolean => this.paths.has(path);
+	isSymlink = (path: string): boolean => this.symlinks.has(path);
 	rename = (from: string, to: string): void => {
 		this.renames.push({ from, to });
 		this.paths.delete(from);
 		this.paths.add(to);
 	};
 	remove = (path: string): void => {
+		this.removes.push(path);
 		this.paths.delete(path);
 	};
 	writeFile = (path: string, content: string): void => {
@@ -188,13 +192,26 @@ describe("runReingest", () => {
 		expect(JSON.parse(manifestWrite?.content as string).swapped).toBe(true);
 	});
 
-	test("repos already on the instance are not resubmitted", async () => {
+	test("a generation already in flight is polled, not resubmitted", async () => {
+		const processing: InstanceRepository[] = [
+			repoWithStatus("swcstudiospace", "substrate", "processing"),
+			repoWithStatus("swcstudiospace", "ultrathink", "processing"),
+			repoWithStatus("swcstudiospace", "zeta", "processing"),
+			repoWithStatus("swcstudiospace", "alpha", "processing"),
+		];
+		const instance = new FakeInstance([processing, ALL_COMPLETED[1] as InstanceRepository[]]);
+		const manifest = await runReingest(baseDeps({ instance }), OPTIONS);
+		expect(instance.submitted).toEqual([]);
+		expect(manifest.swapped).toBe(true);
+	});
+
+	test("a completed repo is resubmitted so the en-AU pin regenerates it", async () => {
 		const instance = new FakeInstance([
 			ALL_COMPLETED[1] as InstanceRepository[],
 			ALL_COMPLETED[1] as InstanceRepository[],
 		]);
 		const manifest = await runReingest(baseDeps({ instance }), OPTIONS);
-		expect(instance.submitted).toEqual([]);
+		expect(instance.submitted.length).toBe(4);
 		expect(manifest.swapped).toBe(true);
 	});
 
@@ -289,5 +306,112 @@ describe("runReingest", () => {
 	test("a manifest repo without a gitUrl is a run-level error", async () => {
 		const projects: ReingestProject[] = [{ repo: "swcstudiospace/broken", gitUrl: "" }];
 		await expect(runReingest(baseDeps({}), { ...OPTIONS, projects })).rejects.toThrow("no gitUrl");
+	});
+});
+
+describe("runReingest review fixes", () => {
+	test("the US spelling Canceled maps to cancelled", () => {
+		expect(parseGenerationStatus("Canceled")).toBe("cancelled");
+		expect(parseGenerationStatus("Cancelled")).toBe("cancelled");
+	});
+
+	test("a nameless branch entry is skipped, never guessed as the pinned branch", () => {
+		const parsed = parseInstanceRepository({
+			orgName: "acme",
+			repoName: "widgets",
+			branches: [{ generationStatus: "Completed" }, { branchName: "dev", generationStatus: 0 }],
+		});
+		expect(parsed?.branches).toEqual([{ branch: "dev", status: "pending" }]);
+	});
+
+	test("an unrelated branch's completion does not count for the pinned branch", async () => {
+		const project: ReingestProject = {
+			repo: "acme/widgets",
+			gitUrl: "https://github.com/acme/widgets",
+			branch: "main",
+		};
+		const lists: InstanceRepository[][] = [
+			[{ org: "acme", name: "widgets", branches: [{ branch: "dev", status: "completed" }] }],
+		];
+		const manifest = await runReingest(baseDeps({ instance: new FakeInstance(lists) }), {
+			...OPTIONS,
+			projects: [project],
+			timeoutMs: 25,
+			pollMs: 1,
+		});
+		expect(manifest.swapped).toBe(false);
+		expect(manifest.projects[0]?.error).toContain("last status unknown");
+		expect(manifest.failures).toEqual(["acme/widgets: generation failed"]);
+	});
+
+	test("one project's submission failure is recorded and the rest still run", async () => {
+		class FlakyInstance extends FakeInstance {
+			override async submitRepository(submission: RepositorySubmission): Promise<void> {
+				if (submission.repoName === "zeta") throw new Error("HTTP 500 on submit");
+				await super.submitRepository(submission);
+			}
+		}
+		const fs = new FakeFs(["/store"]);
+		const manifest = await runReingest(
+			baseDeps({ instance: new FlakyInstance(ALL_COMPLETED), fs }),
+			OPTIONS,
+		);
+		expect(manifest.swapped).toBe(false);
+		expect(manifest.failures).toEqual([
+			"swcstudiospace/zeta: submission failed: HTTP 500 on submit",
+		]);
+		expect(fs.renames).toEqual([]);
+	});
+
+	test("the beside store is cleared before syncing", async () => {
+		const fs = new FakeFs(["/store", "/store.next"]);
+		const manifest = await runReingest(
+			baseDeps({ instance: new FakeInstance(ALL_COMPLETED), fs }),
+			OPTIONS,
+		);
+		expect(manifest.swapped).toBe(true);
+		expect(fs.removes).toContain("/store.next");
+	});
+
+	test("a mid-swap failure rolls the previous store back", async () => {
+		class SwapFailFs extends FakeFs {
+			override rename = (from: string, to: string): void => {
+				if (from === "/store.next") throw new Error("rename across devices");
+				this.renames.push({ from, to });
+				this.paths.delete(from);
+				this.paths.add(to);
+			};
+		}
+		const fs = new SwapFailFs(["/store"]);
+		const manifest = await runReingest(
+			baseDeps({ instance: new FakeInstance(ALL_COMPLETED), fs }),
+			OPTIONS,
+		);
+		expect(manifest.swapped).toBe(false);
+		expect(manifest.failures.some((failure) => failure.includes("swap failed"))).toBe(true);
+		expect(fs.paths.has("/store")).toBe(true);
+		expect(fs.renames).toContainEqual({ from: "/store.previous", to: "/store" });
+	});
+
+	test("a symlinked store path refuses the swap", async () => {
+		const fs = new FakeFs(["/store"]);
+		fs.symlinks.add("/store");
+		const manifest = await runReingest(
+			baseDeps({ instance: new FakeInstance(ALL_COMPLETED), fs }),
+			OPTIONS,
+		);
+		expect(manifest.swapped).toBe(false);
+		expect(manifest.failures.some((failure) => failure.includes("symlinks"))).toBe(true);
+		expect(fs.renames).toEqual([]);
+	});
+
+	test("duplicate manifest repos are a run-level error", async () => {
+		const projects: ReingestProject[] = [
+			{ repo: "acme/widgets", gitUrl: "https://github.com/acme/widgets" },
+			{ repo: "acme/widgets", gitUrl: "https://github.com/acme/widgets" },
+		];
+		await expect(runReingest(baseDeps({}), { ...OPTIONS, projects })).rejects.toThrow(
+			"appears more than once",
+		);
 	});
 });
