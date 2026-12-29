@@ -160,8 +160,9 @@ States: **native** means the connector implements it; **alias** means the same a
 | `/ultrathink-protocol` | unsupported | It is an operator control for a plugin host's own planner. | Use it in a plugin host. |
 | `/ultrathink-hitl` | unsupported | Clarifying questions are part of every plan result. | Read the plan's questions. |
 | `/ultrathink-cursor` | unsupported | It is a Cursor host command, and the connector has no Cursor session to run it in. | Run it in Cursor with the ultrathink plugin installed. |
+| `/ultrathink-duet` | unsupported | It runs plans on your own server through a command connector, and this connector runs no commands. | Run `bin/ultrathink-duet` through a connector that can run commands on that server. |
 
-That is 23 commands: 4 native, 1 alias, 1 passthrough and 17 unsupported. The six supported ones are listed as MCP prompts, with the arguments above (`request` is required for `/ultrathink` and `/ultrathink-plan`, `message` for `/ultrathink-quick`, and `sessionId` and `node` are optional for `/ultrathink-think`). `ultrathink_command` also accepts a bare name (`ship`), a slash form, the `ultrathink:` plugin namespace and any case, and `help` lists every command with its state. A command argument is limited to 20,000 characters.
+That is 24 commands: 4 native, 1 alias, 1 passthrough and 18 unsupported. The six supported ones are listed as MCP prompts, with the arguments above (`request` is required for `/ultrathink` and `/ultrathink-plan`, `message` for `/ultrathink-quick`, and `sessionId` and `node` are optional for `/ultrathink-think`). `ultrathink_command` also accepts a bare name (`ship`), a slash form, the `ultrathink:` plugin namespace and any case, and `help` lists every command with its state. A command argument is limited to 20,000 characters.
 
 ### How each client reaches a command
 
@@ -632,6 +633,17 @@ With `ship` in `decisions.points` and a Jev key for the resolved rail, `assess` 
 ### `bin/ultrathink-connector`
 
 The local stdio MCP server of the [connector](#connector): newline-delimited JSON-RPC on stdin and stdout, one reply line per request. It is a POSIX shell wrapper like the others (it follows symlinks and runs through `bin/run-bun`); without Bun it exits 127 with the install hint. On Windows run `bun <path>\services\ultrathink\stdio\main.ts`. It has no planner, no OAuth and no network access, serves nine tools (no `ultrathink_uplift`), six prompts and the graph card resource, and keeps its sessions under `ULTRATHINK_STATE_DIR`, or else the `connector` directory under the host state directory. `ULTRATHINK_LOG_LEVEL` (`info`, `warn`, `error`; default `warn`) sets the stderr log level; stdout carries protocol lines only, and logs never contain request text. It ends when stdin closes and on `SIGINT` or `SIGTERM`. The client configuration and a hand check are in [Use /ultrathink in Claude, Claude Code and Grok Chat](how-to/use-ultrathink-in-chat.md#local-stdio) and the [runbook](ops/runbook-ultrathink.md#13-connector-surface-and-diagnostics).
+
+### `bin/ultrathink-duet`
+
+Plan runs that survive a restart, for a caller without a prompt hook such as Claude Duet. The guide, with every state and exit code, is [Plan from Claude Duet](how-to/use-in-claude-duet.md).
+
+```text
+Usage: ultrathink-duet start --project <dir> (--request-file <file> | --stdin) [--host <host>] [--detach] [--allow-off-main]
+       ultrathink-duet resume <run> [--detach] [--allow-off-main]
+       ultrathink-duet status <run> | result <run> [--json] | answers <run> (--file <file> | --stdin) | cancel <run>
+       ultrathink-duet list [--project <dir>] [--open]
+```
 
 ### `scripts/setup.ts`
 

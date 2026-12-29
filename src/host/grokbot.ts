@@ -189,7 +189,7 @@ export function stageOf(system: string): Stage {
 
 const CURRENT_NODE_RE = /<current_node id="([^"]+)" kind="([^"]+)" title="([^"]*)">/;
 
-function describeRequest(system: string, user: string, now = Date.now()): PendingRequest {
+export function describeRequest(system: string, user: string, now = Date.now()): PendingRequest {
 	const stage = stageOf(system);
 	const request: PendingRequest = {
 		key: requestKey(system, user),
@@ -978,14 +978,33 @@ const runsInProgress = new Set<string>();
 function ownerAlive(owner: PendingOwner | undefined): boolean {
 	if (owner === undefined || !Number.isInteger(owner.pid) || owner.pid <= 0) return false;
 	if (owner.pid === process.pid) return runsInProgress.has(owner.run);
+	return processAlive(owner);
+}
+
+/** Whether the process a record names still runs: its pid exists and, when recorded, its start identity matches. */
+export function processAlive(owner: Pick<PendingOwner, "pid" | "startTime">): boolean {
 	try {
 		process.kill(owner.pid, 0);
 	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "EPERM";
+		// EPERM: the pid now belongs to another user's process, which the identity check below tells apart.
+		if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
 	}
+	if (isZombie(owner.pid)) return false;
 	if (owner.startTime === "") return true;
 	const identity = processIdentity(owner.pid);
 	return identity === undefined || identity === owner.startTime;
+}
+
+/** An exited process its parent has not collected yet still answers signal 0. Told apart on Linux only. */
+function isZombie(pid: number): boolean {
+	try {
+		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+		// The state follows the command name, which is in parentheses and may hold any character.
+		return stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z");
+	} catch {
+		// reason: no /proc on this platform, or the process went meanwhile; the identity check decides
+		return false;
+	}
 }
 
 /** The owner a pending file names, or undefined when the file is unreadable or names none. */
