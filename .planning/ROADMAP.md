@@ -240,20 +240,20 @@ Phases 101-108 (107 verified; 108 closed as accepted tech debt), 30 requirements
   - Merge at 5/5 with green CI; move the reviewer pins of adopted repositories
   - Muse and Duet watch their wave labels; one real PR waves out and lands
 
-## Planned Milestone: v1.45 Continuum authority
+## Milestone v1.45 Continuum authority (merged 2026-12-30)
 
 **Goal**: The continuum drives orchestration, so a crashed run picks up where it stopped, in every host including Claude Duet. Design: [ADR-0029](../docs/adr/0029-continuum-authority.md). Requirements: [v1.45](milestones/v1.45-REQUIREMENTS.md).
 
 **Waves**: wave 1 is phases 210 then 211; wave 2 is phases 212, 214 and 215 in parallel; wave 3 is phases 213, 216 and 217.
 
-- [ ] **Phase 210: Continuum runtime foundation** (wave 1) - CONT-45-01
-- [ ] **Phase 211: Durable log and resume** (wave 1, after 210) - CONT-45-02, CONT-45-03
-- [ ] **Phase 212: Resumable planning** (wave 2) - CONT-45-04
-- [ ] **Phase 213: Hosted planner resume** (wave 3) - CONT-45-05
-- [ ] **Phase 214: Review and fix continuum** (wave 2) - CONT-45-06
-- [ ] **Phase 215: Claude Duet runner** (wave 2) - CONT-45-07
-- [ ] **Phase 216: Phase loop statechart** (wave 3, owner decision on the loop contract) - CONT-45-08
-- [ ] **Phase 217: Remaining loops** (wave 3) - CONT-45-09
+- [x] **Phase 210: Continuum runtime foundation** (wave 1) - CONT-45-01 - merged (PR #717)
+- [x] **Phase 211: Durable log and resume** (wave 1, after 210) - CONT-45-02, CONT-45-03 - merged (PR #718)
+- [x] **Phase 212: Resumable planning** (wave 2) - CONT-45-04 - merged (PR #720)
+- [x] **Phase 213: Hosted planner resume** (wave 3) - CONT-45-05 - merged (PR #722)
+- [x] **Phase 214: Review and fix continuum** (wave 2) - CONT-45-06 - merged (PR #721)
+- [x] **Phase 215: Claude Duet runner** (wave 2) - CONT-45-07 - merged (PR #719; gsd-pstack PR #290)
+- [x] **Phase 216: Phase loop statechart** (wave 3, owner decision on the loop contract) - CONT-45-08 - merged (PR #724; the loop contract is unchanged)
+- [x] **Phase 217: Remaining loops** (wave 3) - CONT-45-09 - merged (PR #723)
 
 ## Next Milestone
 **v1.13 vendored.** Plugin source is `plugins/omp-token-opt`, commit `40f34b9`, finished in `1392f75`, with fixes in `5f2281b` and `bbef5f6`, linked as `omp-token-opt`.
