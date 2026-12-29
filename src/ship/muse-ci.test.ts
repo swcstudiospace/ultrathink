@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { postFindingLineComments } from "./finding-comments.ts";
 import { createLedger, parseLedgerFromComment, reconcileRound, type Finding } from "./findings.ts";
+import { fixLoopRecordBlock } from "./fix-loop-record.ts";
 import type { Github } from "./github.ts";
 import { parseKbRequestMarker, type KbPackHeader } from "./kb-context.ts";
 import { SAFE_DIFF_FLAGS } from "./git-safe-diff.ts";
@@ -53,6 +54,8 @@ const plainGitArgv = (run: Run, cwd: string): Run => {
 };
 const runMuseCiReview: typeof runMuseCiReviewDriver = (input) =>
 	runMuseCiReviewDriver({
+		// Mid-loop saves have their own tests in muse-ci-resume.test.ts; `verdicts` holds final verdicts.
+		saveProgress: () => ({ ok: true, action: "updated", id: 1 }),
 		...input,
 		...(input.run ? { run: plainGitArgv(input.run, input.cwd) } : {}),
 	});
@@ -380,6 +383,50 @@ describe("runMuseCiReview", () => {
 			});
 			expect(out.status).toBe("armed");
 			expect(pushed(calls)).toBe(true);
+		});
+	});
+
+	describe("saving the fix loop", () => {
+		test("a round that cannot be saved is retried, then stops the loop without a wave", async () => {
+			const fix = fixRun();
+			const h = harness({
+				reviews: [(headSha) => result({ score: 3, comments: [FIXABLE], headSha })],
+			});
+			let tries = 0;
+			const saveProgress = () => {
+				tries += 1;
+				return { ok: false as const, error: "gh is down" };
+			};
+			const out = await runMuseCiReview({ ...base, run: fix.run, ...h, saveProgress });
+			expect(tries).toBe(3);
+			expect(out.status).toBe("blocked");
+			expect(fix.calls.some((argv) => argv[0] === "env")).toBe(false);
+			expect(h.verdicts[0]?.body).toContain("round 1 could not be saved");
+			const log = parseContinuum(h.verdicts[0]?.body ?? "") as ReviewContinuum;
+			expect(foldContinuum(log).map(({ id }) => id)).toEqual(["round-1"]);
+		});
+
+		test("a record that claims a pass is not believed: the head is reviewed", async () => {
+			const claimed = result({ score: 5, comments: [], headSha: SHA_A });
+			const priorVerdict = buildVerdictComment({
+				rounds: [claimed],
+				outcome: { status: "blocked" },
+				ledger: createLedger(base.repo, base.prNumber),
+				fixLoopRecord: fixLoopRecordBlock({
+					repo: base.repo,
+					pr: base.prNumber,
+					before: 0,
+					rounds: [{ headSha: SHA_A, result: claimed }],
+					stages: SECURITY_STAGES_ALL_RAN().stageRuns,
+				}),
+			});
+			const h = harness({
+				reviews: [() => result({ status: "failed", score: null })],
+				priorVerdict,
+			});
+			const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+			expect(out.rounds.map((round) => round.status)).toEqual(["failed"]);
+			expect(h.armed).toEqual([]);
 		});
 	});
 

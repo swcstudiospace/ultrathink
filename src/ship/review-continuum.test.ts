@@ -380,6 +380,23 @@ describe("review round 1 regressions", () => {
 	});
 });
 
+describe("driven by the fix loop", () => {
+	test("a fix between rounds moves the head, so the return names the head the cap was hit on", () => {
+		const actor = createReviewContinuum({ repo: "o/r", pr: 7, headSha: HEAD_A, roundsUsed: 3 });
+		const push = (eventId: string, headSha: string) =>
+			sendReviewEvent(actor, { type: "FIX_PUSHED", eventId, at: AT, headSha });
+		expect(push("early", HEAD_A).applied).toBe(false);
+		failingRound(actor, 4);
+		expect(push("fix-4", HEAD_B).applied).toBe(true);
+		expect(String(actor.getSnapshot().value)).toBe("reviewing");
+		sendReviewEvent(actor, { type: "ROUND_STARTED", eventId: "start-5", at: AT, round: 5 });
+		expect(push("mid-round", HEAD_A).applied).toBe(false);
+		failingRound(actor, 5);
+		expect(String(actor.getSnapshot().value)).toBe("escalated");
+		expect(actor.getSnapshot().context.returnHeadSha).toBe(HEAD_B);
+	});
+});
+
 describe("passing path", () => {
 	test("a passing round still needs a captured score and green CI to merge", () => {
 		const actor = createReviewContinuum({ repo: "o/r", pr: 7, headSha: HEAD_A });

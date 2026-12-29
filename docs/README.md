@@ -31,6 +31,7 @@ ultrathink plans every non-trivial prompt into a spec and a Graph of Thought bef
 - [Upgrade and move](how-to/upgrade-and-move.md): update each host and move the clone.
 - [Uninstall](how-to/uninstall.md): remove ultrathink from each host, plus its shared config, credentials and state.
 - [Use with Grok Bot](how-to/use-with-grok-bot.md): the native Grok Bot host (`bin/ultrathink-grokbot` plus skills; no prompt hook).
+- [Plan from Claude Duet](how-to/use-in-claude-duet.md): plan runs on your own server that a cloud session starts, reads and resumes by id (`bin/ultrathink-duet`).
 - [Use /ultrathink in Claude, Claude Code and Grok Chat](how-to/use-ultrathink-in-chat.md): connect the hosted connector or the local stdio server to each client, with what is and is not verified per client.
 - [Run pstack skills beside GSD in Cursor](how-to/use-pstack-with-cursor.md): install the Cursor hook, enable it in your user config, and check it with doctor.
 - [Self-host ultrathink](how-to/self-host.md): run the hosted service (`/mcp`, OAuth, the owner login, `/healthz` and `/readyz`) on a machine you control, with variables you supply.

@@ -220,6 +220,13 @@ export const COMMAND_OVERLAY: Readonly<Record<string, OverlayEntry>> = {
 		reason: "it is a Cursor host command, and the connector has no Cursor session to run it in",
 		instead: "run it in Cursor with the ultrathink plugin installed",
 	},
+	"ultrathink-duet": {
+		state: "unsupported",
+		tools: [],
+		reason:
+			"it runs plans on the user's own server through a command connector, and this connector runs no commands",
+		instead: "run bin/ultrathink-duet through a connector that can run commands on that server",
+	},
 	"ultrathink-skills": {
 		state: "unsupported",
 		tools: [],
