@@ -38,6 +38,7 @@ import { detectHost } from "../src/host/detect.ts";
 import { selectEngine } from "../src/host/engine.ts";
 import { createGatewayTracker, trackCommand } from "../src/track/gateway.ts";
 import { isSubagentEnvelope, parseEnvelope } from "../src/host/envelope.ts";
+import { isHeadlessCompletion } from "../src/muse/headless.ts";
 import { isCorrelationId, mintCorrelationId } from "../src/workflow/correlation.ts";
 
 function log(message: string): void {
@@ -100,6 +101,12 @@ async function main(): Promise<void> {
 	const cwd = raw.cwd?.trim() || process.cwd();
 	const host = detectHost();
 	const stateDir = defaultStateDir();
+	// A program calling Muse for one completion is not a person asking for work: its prompt passes through untouched.
+	if (host === "muse" && isHeadlessCompletion()) {
+		noteSkip("headless-completion");
+		clearCarrier(stateDir);
+		return;
+	}
 	// Grok's rule reads this session's last-plan.<sessionId>.json every turn, so a turn that ends without a plan must
 	// not leave the previous prompt's carrier behind.
 	const grok = host === "grok-build";
