@@ -171,6 +171,14 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		{ reader: "raw" },
 	),
 	row(
+		"plugin",
+		"statechart",
+		"enum",
+		"ULTRATHINK_STATECHART",
+		"Set to shadow to follow planning with the session statechart: it keeps snapshots, transitions and divergences under the state directory and changes nothing else.",
+		{ values: ["shadow"], reader: "raw" },
+	),
+	row(
 		"stack",
 		KILL,
 		"bool1",
@@ -244,6 +252,13 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"ULTRATHINK_DATAPLANE",
 		"Set to 1 to report plan facts to Agent Substrate's data plane and ask it before starting or closing a node. Needs SUBSTRATE_URL or substrate.url.",
 		{ reader: "raw" },
+	),
+	row(
+		"stack",
+		"substrate-dataplane",
+		"string",
+		"SUBSTRATE_CAPTURE_TOOLS",
+		"Set to 1, true, yes or on to report each MCP tool call to Agent Substrate as a tool.receipt (digests and argument key names only). Needs SUBSTRATE_URL.",
 	),
 	row(
 		"stack",

@@ -5,6 +5,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	utimesSync,
@@ -5503,6 +5504,38 @@ describe("/ultrathink-skills on the Claude host", () => {
 			);
 		} finally {
 			cleanup();
+		}
+	});
+});
+
+describe("runPromptSubmit statechart shadow", () => {
+	test("a planned turn drives the chart to ready with its claim done, and the flag off writes nothing", async () => {
+		for (const flag of ["shadow", ""]) {
+			const { deps, cleanup } = baseDeps({
+				complete: smartComplete(),
+				statechart: { claimed: true },
+				decisionsDeps: { env: { ULTRATHINK_DECISIONS: "0", ULTRATHINK_STATECHART: flag } },
+			});
+			try {
+				const result = await runPromptSubmit(input, deps);
+				expect(result.output).toBeDefined();
+				const dir = join(deps.stateDir, "statechart");
+				if (!flag) {
+					expect(existsSync(dir)).toBe(false);
+					continue;
+				}
+				const actor = readdirSync(dir).find(
+					(name) => name.endsWith(".json") && !name.startsWith("divergences"),
+				);
+				const stored = JSON.parse(readFileSync(join(dir, actor ?? ""), "utf8"));
+				expect(stored.snapshot.snapshot.value).toEqual({
+					lifecycle: "ready",
+					claim: "done",
+					bar: "idle",
+				});
+			} finally {
+				cleanup();
+			}
 		}
 	});
 });

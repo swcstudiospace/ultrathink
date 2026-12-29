@@ -38,6 +38,7 @@ Read by the hooks, `bin/ultrathink` and the other plugin commands, on every host
 | `ULTRATHINK_GATEWAY` | — | no | bool01 (disabled by 0) | — | Set to 0 to force Hindsight, RAGFlow and the Substrate brief back to their direct backends. |
 | `ULTRATHINK_PSTACK` | — | no | bool01 (disabled by 0) | — | Set to 0 so the Cursor pstack hook injects nothing for this process. |
 | `ULTRATHINK_PSTACK_STRICT` | — | no | bool1 | — | Set to 1 to fail closed when the pstack fleet cannot be resolved; unset (default) fails open to vanilla. |
+| `ULTRATHINK_STATECHART` | — | no | enum (one of shadow) | — | Set to shadow to follow planning with the session statechart: it keeps snapshots, transitions and divergences under the state directory and changes nothing else. |
 | `ULTRATHINK_PREFLIGHT_LIVE` | — | no | bool1 | — | Set to 1 to allow the preflight live adapter mode; the fabric must also be allowlisted. Default deny. |
 | `ULTRATHINK_PREFLIGHT_ALLOWLIST` | — | no | string | — | Comma-separated fabric ids allowed to run the preflight live adapter mode. Names only, never values. |
 | `ULTRATHINK_HINDSIGHT_BACKEND` | — | no | enum (one of direct, gateway) | — | Chooses the Hindsight backend and wins over hindsight.backend unless ULTRATHINK_GATEWAY is 0. |
@@ -177,6 +178,7 @@ Settings for the five stack links: Substrate, Swarm, Realm, Decisions and Hindsi
 | `ULTRATHINK_REALM` | — | no | enum (disabled by off) | — | Set to off to skip the Realm probe; any other value leaves it on. |
 | `SUBSTRATE_URL` | — | no | url | — | Agent Substrate base URL. It wins over substrate.url in the config file. |
 | `ULTRATHINK_DATAPLANE` | — | no | bool1 | — | Set to 1 to report plan facts to Agent Substrate's data plane and ask it before starting or closing a node. Needs SUBSTRATE_URL or substrate.url. |
+| `SUBSTRATE_CAPTURE_TOOLS` | — | no | string | — | Set to 1, true, yes or on to report each MCP tool call to Agent Substrate as a tool.receipt (digests and argument key names only). Needs SUBSTRATE_URL. |
 | `SUBSTRATE_TOKEN` | — | yes | string | — | Bearer sent to Agent Substrate. It wins over SUBSTRATE_TOKEN_FILE and the per-surface tokens directory. |
 | `SUBSTRATE_TOKEN_FILE` | — | no | path | — | File whose first line is the bearer when SUBSTRATE_TOKEN is empty. It wins over the per-surface tokens directory. |
 | `SUBSTRATE_TOKENS_DIR` | — | no | path | `/etc/substrate/tokens` | Directory of per-surface bearer files, read as DIR/SURFACE when neither SUBSTRATE_TOKEN nor SUBSTRATE_TOKEN_FILE gives one. The surface is the host name (claude-code, cursor, hermes, omp, muse, grok-build; prime-agent uses pi) and must match [a-z0-9][a-z0-9-]{0,63}. |
