@@ -76,6 +76,7 @@ import { instantThink } from "../think/test.helpers.ts";
 import type { ThoughtGraph } from "../think/types.ts";
 import { TOT_BRANCH_SYSTEM_PROMPT, TOT_SELECTOR_SYSTEM_PROMPT } from "../think/prompts.ts";
 import { PLANNING_CANCELLED_MESSAGE } from "../shared.ts";
+import { savedState } from "./state-dir.helpers.ts";
 
 function tempStateDir(): { dir: string; cleanup: () => void } {
 	const dir = mkdtempSync(join(tmpdir(), "ultrathink-hook-"));
@@ -3903,7 +3904,7 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 			for (const [name, signal] of Object.entries(signals))
 				expect({ name, aborted: signal?.aborted }).toEqual({ name, aborted: true });
 			expect({ reads, closed }).toEqual({ reads: 0, closed: 1 });
-			expect(existsSync(deps.stateDir)).toBe(false);
+			expect(savedState(deps.stateDir)).toEqual([]);
 		} finally {
 			controller.abort();
 			cleanup();
@@ -3988,7 +3989,7 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 				expect(events.some((event) => event.type === "node" && event.phase === "done")).toBe(false);
 				expect(events.at(-1)).toEqual(ENDED);
 				expect(tracked).toBe(0);
-				expect(existsSync(deps.stateDir)).toBe(false);
+				expect(savedState(deps.stateDir)).toEqual([]);
 			} finally {
 				controller.abort();
 				first.resolve("");
@@ -4223,7 +4224,7 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 				if (at === "uplift") {
 					expect(result.skipped).toBe("uplift-failed");
 					expect(result.output).toBeUndefined();
-					expect(existsSync(deps.stateDir)).toBe(false);
+					expect(savedState(deps.stateDir)).toEqual([]);
 				} else {
 					expect(result.skipped).toBeUndefined();
 					expect(result.output).toBeDefined();

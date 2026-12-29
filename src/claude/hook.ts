@@ -22,7 +22,12 @@ import { formatReconciliationLine, reconcileResume } from "../gateway/reconcile-
 import { restorePhaseLoop } from "../workflow/phase-loop.ts";
 import { fileStore } from "../workflow/phase-loop-store.ts";
 import type { UltrathinkConfig } from "../config.ts";
-import { createDecisions, type DecisionsDeps, decisionsKilled } from "../decisions/gate.ts";
+import {
+	createDecisions,
+	type Decisions,
+	type DecisionsDeps,
+	decisionsKilled,
+} from "../decisions/gate.ts";
 import { takeJevWarning } from "../decisions/health.ts";
 import type { DecisionRecord } from "../decisions/types.ts";
 import {
@@ -144,6 +149,7 @@ import { verifyDigestOrRefuse } from "../pstack/contract.ts";
 import type { WorkbookRegistry } from "../pstack/workbook.ts";
 import type { PhaseDispatchRecord, PhaseType } from "../pstack/outcome.ts";
 import { JEV_PLAN_SKIP, planGate } from "./plan-gate.ts";
+import { runResumablePlanning } from "./resumable-planning.ts";
 import { shipApplies } from "../ship/policy.ts";
 import {
 	clearSkipOnce,
@@ -1639,6 +1645,107 @@ export async function runPromptSubmit(
 		});
 		if (deps.statechart.claimed) chart?.claim("CLAIM");
 	}
+	const turn: PlanTurn = {
+		now,
+		timers,
+		chart,
+		emit,
+		emitActivity,
+		stage,
+		started,
+		log,
+		cwd,
+		sessionId,
+		original: decision.text,
+		history,
+		decisions,
+		cancellation,
+		budgetController,
+		lifetime,
+		rethrowCancellation,
+		records,
+		withResolution,
+	};
+	return runResumablePlanning({
+		stateDir: deps.stateDir,
+		prompt: decision.text,
+		history,
+		context: conversationOf(skill, history),
+		// The whole configuration, because the engine's label does not name an endpoint or a planning setting.
+		scope: [cwd, deps.surface, deps.engine, deps.modelResolution, skill, deps.config],
+		complete,
+		signal: cancellation,
+		log,
+		plan: (answered) => planTurn(input, deps, turn, answered),
+		// A plan the budget cut short is delivered, and sending the prompt again continues from its answers.
+		finished: (result) => result.output !== undefined && !budgetController.signal.aborted,
+	});
+}
+
+/** The skill line and the recent turns, as the uplift and the clarifier read them. */
+function conversationOf(skill: SkillInvocation | undefined, history: string): string {
+	const skillLine = skill
+		? `The user invoked the "${skill.name}" skill with this message.${skill.summary ? ` Skill summary: ${skill.summary}` : ""}`
+		: "";
+	return [skillLine, history].filter(Boolean).join("\n");
+}
+
+/** What {@link runPromptSubmit} settled about a prompt before any planning started. */
+interface PlanTurn {
+	now: () => number;
+	timers: TimerPort;
+	chart: PlanningShadow | undefined;
+	emit: (event: ProgressEvent) => void;
+	emitActivity: (notice: ActivityNotice) => void;
+	stage: (name: StageName, phase: "start" | "end", ok?: boolean, detail?: string) => void;
+	started: number;
+	log: (message: string) => void;
+	cwd: string;
+	sessionId: string;
+	/** The prompt text that is planned. */
+	original: string;
+	history: string;
+	decisions: Decisions;
+	/** Aborted by the caller or by the provider: the turn ends with nothing delivered. */
+	cancellation: AbortSignal;
+	/** Aborted when the budget is spent: the plan built so far is delivered. */
+	budgetController: AbortController;
+	/** Either of the two. */
+	lifetime: AbortSignal;
+	rethrowCancellation: (error: unknown) => void;
+	records: DecisionRecord[];
+	withResolution: { modelResolution?: ModelResolution };
+}
+
+/** Plans one prompt with every model call going through `complete`: uplift, graph, fills, clarifications, tracking, save. */
+async function planTurn(
+	input: PromptSubmitInput,
+	deps: HookDeps,
+	turn: PlanTurn,
+	complete: ClaudeCompleter,
+): Promise<PromptSubmitResult> {
+	const {
+		now,
+		timers,
+		chart,
+		emit,
+		emitActivity,
+		stage,
+		started,
+		log,
+		cwd,
+		sessionId,
+		original,
+		history,
+		decisions,
+		cancellation,
+		budgetController,
+		lifetime,
+		rethrowCancellation,
+		records,
+		withResolution,
+	} = turn;
+	const skill = input.skill;
 	emit({
 		type: "begin",
 		at: now(),
@@ -1671,11 +1778,7 @@ export async function runPromptSubmit(
 	/** Classifies a follow-up that ends without another plan; cleared once publishing takes it over. */
 	let settleAside: (() => Promise<void>) | undefined;
 	try {
-		const original = decision.text;
-		const skillLine = skill
-			? `The user invoked the "${skill.name}" skill with this message.${skill.summary ? ` Skill summary: ${skill.summary}` : ""}`
-			: "";
-		const conversation = [skillLine, history].filter(Boolean).join("\n");
+		const conversation = conversationOf(skill, history);
 
 		// Resolved once and shared by the brief and the TrackPlan below.
 		const git = (() => {

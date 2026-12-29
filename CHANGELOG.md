@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Continuum runs: `runGraph` works a graph of nodes from a durable append-only log, so a killed run resumes without repeating a recorded side effect. Nothing uses it yet; planning and the review loop follow. See `docs/continuum-runs.md`.
+- Continuum runs: `runGraph` works a graph of nodes from a durable append-only log, so a killed run resumes without repeating a recorded side effect. Planning uses it; the review loop follows. See `docs/continuum-runs.md`.
+- Resumable planning: a plan that is killed or crashes in the Claude Code hook or in omp continues when the same prompt is sent again, or when omp relaunches it. Model answers already received are read from disk instead of being paid for again. See `docs/continuum-runs.md`.
 - Substrate data plane: with `ULTRATHINK_DATAPLANE=1`, plans, node progress, commits, tracker writes and the daily token budget are reported to Agent Substrate, a held or unverified node is flagged before it is started or closed, and `ultrathink dataplane` states acknowledgements, verdicts and approvals. Publishing a plan records its spec revision, recalled constraints, acceptance criteria and assumed answers; a follow-up prompt and each tracker row are recorded too. A hosted plan that reaches its run token ceiling asks an operator for more and continues when granted.
 - Review host: a pull request whose review produces no score within 20 minutes, or stays below 5/5 after two rounds, is now escalated with a work order and a receipt comment on the pull request. Only pull requests opened or updated after the first run are considered.
 - Muse review: a failed review marks a `silent_round` work order and shows its redacted errors on the check.
