@@ -39,6 +39,27 @@ function statusLine(status: JobStatus, error?: string): string {
 	}
 }
 
+/** Every flagged rationale sentence in a record, flattened with its node id for the result view. */
+function flaggedSentencesOf(
+	record: SessionRecord,
+): Array<{ nodeId: string; sentence: string; reasons: string[] }> {
+	const flagged: Array<{ nodeId: string; sentence: string; reasons: string[] }> = [];
+	for (const node of record.graph?.nodes ?? []) {
+		if (!node || typeof node !== "object" || typeof node.id !== "string") continue;
+		for (const flag of node.rationaleFlags ?? []) {
+			// The record is a stored artefact: trust nothing about its
+			// shape beyond what validates (a corrupt or hand-edited
+			// session file must not push non-strings into the view).
+			if (!flag || typeof flag.sentence !== "string") continue;
+			const reasons = Array.isArray(flag.reasons)
+				? flag.reasons.filter((r): r is string => typeof r === "string")
+				: [];
+			flagged.push({ nodeId: node.id, sentence: flag.sentence, reasons });
+		}
+	}
+	return flagged;
+}
+
 /** The planned view of a session record: chat text, open questions and the structured graph when there is one. */
 function renderPlanView(
 	sessionId: string,
@@ -49,11 +70,13 @@ function renderPlanView(
 ): ResultView {
 	const rendered = renderChatPlan(record, { detail, maxChars: DEFAULT_MAX_CHARS[detail] });
 	const graph = buildGraphView(record);
+	const flagged = flaggedSentencesOf(record);
 	return {
 		sessionId,
 		status: "planned",
 		mode,
 		text: rendered.text,
+		...(flagged.length > 0 ? { flaggedSentences: flagged } : {}),
 		...(rendered.truncated ? { truncated: true } : {}),
 		...(rendered.questions.length > 0 ? { questions: rendered.questions } : {}),
 		...(graph ? { graph } : {}),
@@ -114,13 +137,19 @@ export function clientPlanView(
 			},
 		};
 	}
+	const checkError =
+		status === "invalid" && meta.checkErrors?.length ? meta.checkErrors.join("; ") : undefined;
+	const record = readSession(stateDir, sessionId);
+	const flagged = record ? flaggedSentencesOf(record) : [];
 	return {
 		ok: true,
 		data: {
 			sessionId,
 			status,
 			mode: "client",
-			text: statusLine(status, status === "skipped" ? "skipped" : undefined),
+			text: statusLine(status, status === "skipped" ? "skipped" : checkError),
+			...(checkError ? { error: checkError } : {}),
+			...(flagged.length > 0 ? { flaggedSentences: flagged } : {}),
 		},
 	};
 }

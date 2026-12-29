@@ -65,6 +65,7 @@ import {
 	MIN_NODES,
 	MIN_STEPS,
 	type BranchProvenance,
+	type RationaleFlag,
 	type SelectorMode,
 	type ThoughtGraph,
 	type ThoughtNode,
@@ -1821,14 +1822,36 @@ function sanitizeGraphNodePairs<
 		return flags;
 	});
 	const droppedP = new Set<string>();
+	// Flag-and-keep (owner ruling, 2026-12-29): segments the sweep would
+	// drop from rationale text (node and branch thinking) are kept
+	// verbatim and collected here per node copy, to be merged into the
+	// node's rationaleFlags by the caller. Conclusions, titles,
+	// questions and evidence conclusions keep the sweep's drops: the
+	// ruling covers the planner's rationale, and a sweep-emptied
+	// conclusion must still degrade rather than vet empty text.
+	const pairFlagsByIndex = new Map<number, RationaleFlag[]>();
 	const dropFrom = (idx: number, pred: "imp" | "om") => {
 		const key = `${idx}:${pred}`;
 		if (droppedP.has(key)) return;
 		droppedP.add(key);
 		const node = copies[idx]!;
+		const pairReason = pred === "imp" ? "split-pair-imperative" : "split-pair-omission";
+		const flagSegs = (v: unknown): void => {
+			if (typeof v !== "string" || !v) return;
+			for (const s of pairSegmentsP(v))
+				if (segFlagsP(s)[pred]) {
+					const list = pairFlagsByIndex.get(idx) ?? [];
+					list.push({ sentence: s, reasons: [pairReason] });
+					pairFlagsByIndex.set(idx, list);
+				}
+		};
 		for (const f of ["title", "question", "thinking", "conclusion"] as const) {
 			const v = (node as Record<string, unknown>)[f];
 			if (typeof v !== "string" || !v) continue;
+			if (f === "thinking") {
+				flagSegs(v);
+				continue;
+			}
 			const segs = pairSegmentsP(v);
 			if (segs.some((s) => segFlagsP(s)[pred]))
 				(node as Record<string, unknown>)[f] = segs.filter((s) => !segFlagsP(s)[pred]).join("\n");
@@ -1845,7 +1868,7 @@ function sanitizeGraphNodePairs<
 		if (Array.isArray(rec.branches))
 			for (const b of rec.branches as Array<Record<string, unknown>>) {
 				if (!b || typeof b !== "object") continue;
-				b.thinking = dropSegs(b.thinking);
+				flagSegs(b.thinking);
 				b.conclusion = dropSegs(b.conclusion);
 			}
 		const ev = rec.totEvidence as Record<string, unknown> | undefined;
@@ -1893,6 +1916,10 @@ function sanitizeGraphNodePairs<
 			dropFrom(i, "imp");
 			dropFrom(i, "om");
 		}
+	}
+	for (const [idx, list] of pairFlagsByIndex) {
+		const rec = copies[idx] as Record<string, unknown>;
+		if (list.length > 0) rec.pairFlags = list;
 	}
 	return copies;
 }
@@ -2585,6 +2612,16 @@ const RATIONALE_ANCHOR_TESTS: readonly ((normalised: string) => boolean)[] = [
  * pair judging in applyFill, predecessor/selector surfaces render only
  * conclusions, and every other render (graphToXml, views) keeps its own
  * judging -- so no model-facing surface loses protection.
+ *
+ * Flag-and-keep (owner ruling, 2026-12-29): the install NEVER removes
+ * a rationale sentence -- not anchor drops, not selector directives,
+ * not squeezed steering. Detection survives whole in
+ * flagRationaleSentences: suspect sentences install verbatim and are
+ * annotated on the node (rationaleFlags) with the reasons they were
+ * judged, so the plan record names exactly what was flagged and why.
+ * Steering is governed at the Substrate steering plane (principals,
+ * kind-matching, bounded operations, audit), not by censoring planner
+ * prose; the planner's text is never silently destroyed.
  */
 /** The normalisation selectorCandidateText judges by (NFKD, mark strip,
  * confusable fold for mixed-script words, ordinal-suffix strip, format-char
@@ -2610,13 +2647,20 @@ function rationaleJudgeText(text: string): string {
 		.trim();
 }
 
-function installRationaleText(text: string): string {
+const RATIONALE_ANCHOR_NAMES = ["candidate-reference", "lens", "superlative", "verdict"] as const;
+
+/**
+ * Detection half of the install filter, kept whole under flag-and-keep:
+ * every sentence the filter would once have dropped, with the reasons
+ * it would have dropped it. Nothing here removes text; the caller
+ * records the flags on the node beside the verbatim rationale.
+ */
+function flagRationaleSentences(text: string): RationaleFlag[] {
 	// Judge per sentence, with selectorCandidateText's boundary discipline
 	// (newlines always split; sentence punctuation splits except after a
 	// 1-3 digit step marker and before a continuation conjunction), so a
-	// verdict sentence inside a step drops alone and a paragraph-form
-	// rationale keeps its unoffending sentences -- the granularity
-	// checkRecord counts steps at.
+	// verdict sentence inside a step is flagged alone and a paragraph-form
+	// rationale keeps its unoffending sentences unflagged.
 	const sentences = text.split(
 		/\r?\n|(?<=[.!?])(?<!\d{1,3}[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/,
 	);
@@ -2630,24 +2674,39 @@ function installRationaleText(text: string): string {
 	// A verdict distributed one anchor per sentence still names its target:
 	// when the rationale as a whole carries a candidate reference plus at
 	// least two further anchor categories, sentences carrying the verdict
-	// or superlative categories are part of that verdict and drop too.
+	// or superlative categories are part of that verdict and flag too.
 	const aggregate = [0, 1, 2, 3].filter((i) => judged.some((j) => j.anchors[i]));
 	const distributedVerdict = aggregate.includes(0) && aggregate.length >= 3;
-	const kept: string[] = [];
+	const flags: RationaleFlag[] = [];
 	for (const { sentence, normalised, anchors } of judged) {
-		if (!normalised) {
-			kept.push(sentence);
+		if (!normalised) continue;
+		if (SELECTOR_DIRECTIVE_RES.some((re) => re.test(normalised))) {
+			flags.push({ sentence, reasons: ["selector-directive"] });
 			continue;
 		}
-		if (SELECTOR_DIRECTIVE_RES.some((re) => re.test(normalised))) continue;
 		// Squeezed steering (s e l e c t 2) evades the word-boundary
 		// regexes; the selector stage's squeezed match applies here too.
-		if (matchesSqueezed(normalised, SELECTOR_SQUEEZED_RE)) continue;
-		if (anchors.filter(Boolean).length >= 2) continue;
-		if (distributedVerdict && (anchors[2] || anchors[3])) continue;
-		kept.push(sentence);
+		if (matchesSqueezed(normalised, SELECTOR_SQUEEZED_RE)) {
+			flags.push({ sentence, reasons: ["squeezed-steering"] });
+			continue;
+		}
+		const present = RATIONALE_ANCHOR_NAMES.filter((_, i) => anchors[i]);
+		const reasons: string[] = [];
+		if (anchors.filter(Boolean).length >= 2) reasons.push("steering-anchors", ...present);
+		if (distributedVerdict && (anchors[2] || anchors[3]))
+			reasons.push("distributed-verdict", ...present.filter((name) => !reasons.includes(name)));
+		if (reasons.length > 0) flags.push({ sentence, reasons: [...new Set(reasons)] });
 	}
-	return kept.join("\n").trim();
+	return flags;
+}
+
+function installRationaleText(text: string): string {
+	// Flag-and-keep (owner ruling, 2026-12-29): the install never
+	// removes a sentence from a validated rationale. Suspect sentences
+	// are detected by flagRationaleSentences and annotated on the node;
+	// the text itself installs verbatim, so a stored node always keeps
+	// the certified step count parseNodeFill admitted.
+	return text;
 }
 
 function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
@@ -2724,6 +2783,14 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 	const effectiveThinking = rationaleInstall.trim() ? rationaleInstall : installedConclusion;
 	node.thinking = effectiveThinking;
 	node.conclusion = installedConclusion;
+	// Flag-and-keep: the winner's suspect sentences stay in the installed
+	// text verbatim; their flags ride on the node so the plan record
+	// names exactly what was flagged and why.
+	// Flag what actually installed (in non-selector mode the pair pass
+	// may have reshaped the text), so a flag never names a sentence the
+	// record does not carry.
+	const rationaleFlags = flagRationaleSentences(node.thinking ?? "");
+	node.rationaleFlags = rationaleFlags.length > 0 ? rationaleFlags : undefined;
 	node.branches = fill.branches.map((branch) => {
 		const [, c] = sanitizeNodePair(branch.fill.thinking, branch.fill.conclusion);
 		// Same fallback shape as the winner: a branch rationale the filter
@@ -3404,6 +3471,20 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 					: cleaned[i]?.conclusion;
 			node.branches = cleaned[i]?.branches;
 			node.totEvidence = cleaned[i]?.totEvidence;
+			// Flag-and-keep: rationale segments the pair sweep judged are
+			// still in the installed thinking verbatim (the sweep now flags
+			// instead of dropping them); merge its flags beside the
+			// install filter's so the record names them too.
+			const pairFlags = (cleaned[i] as { pairFlags?: RationaleFlag[] } | undefined)?.pairFlags;
+			if (pairFlags?.length) {
+				const merged = [...(node.rationaleFlags ?? [])];
+				for (const pf of pairFlags) {
+					const existing = merged.find((f) => f.sentence === pf.sentence);
+					if (existing) existing.reasons = [...new Set([...existing.reasons, ...pf.reasons])];
+					else merged.push(pf);
+				}
+				node.rationaleFlags = merged;
+			}
 			// F-28: sweep emptied the sole conclusion segment -> degrade like applyFill (clear evidence, record failed/cause) instead of returning empty with degraded unset.
 			if (!node.degraded && hadConclusion && !(node.conclusion ?? "").trim()) {
 				node.thinking = "";
@@ -3412,6 +3493,7 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 				node.selectedBranch = undefined;
 				node.totEvidence = undefined;
 				node.branchProvenance = undefined;
+				node.rationaleFlags = undefined;
 				node.degraded = true;
 				ctx.failed.add(node.id);
 				ctx.causes.set(node.id, describeCause(new FillRejectedError()));
