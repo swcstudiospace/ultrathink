@@ -61,7 +61,7 @@ describe("recordContinuumTransition", () => {
 			instanceId: "weird id with spaces ###",
 		});
 		const graphId = facts[0]?.graphId ?? "";
-		expect(graphId).toMatch(/^[0-9a-f]{32}$/);
+		expect(graphId).toMatch(/^dg-[0-9a-f]{29}$/);
 	});
 
 	test("a refused report resolves false, and the sink form swallows it", async () => {

@@ -117,5 +117,10 @@ describe("queryKb", () => {
 			{ loadWiki: load(many) },
 		);
 		expect(two.hits.length).toBe(2);
+		const zero = await queryKb(
+			{ repoDir: "/repo", topic: "review", limit: 0 },
+			{ loadWiki: load(many) },
+		);
+		expect(zero.hits.length).toBe(1);
 	});
 });

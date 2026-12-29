@@ -24,11 +24,11 @@
 import type { ContinuumTransitionRecord, TransitionSink } from "../continuum/actor-system.ts";
 import { type Dataplane, factDigest } from "./dataplane.ts";
 
-/** The server's token shape (as in dataplane-records.ts): ids outside it are sent as their digest. */
+/** The server's token shape (as in dataplane-records.ts): ids outside it are sent as a `dg-` prefixed digest, so a hashed id can never be mistaken for a literal one. */
 const TOKEN = /^[A-Za-z0-9._/:-]{1,100}$/;
 
 const token = (value: string): string =>
-	TOKEN.test(value) ? value : factDigest(value).slice(0, 32);
+	TOKEN.test(value) ? value : `dg-${factDigest(value).slice(0, 29)}`;
 
 /**
  * Reports one continuum transition as a ledger fact. The instance id

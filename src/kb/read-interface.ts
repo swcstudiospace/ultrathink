@@ -133,8 +133,14 @@ export async function queryKb(
 ): Promise<KbQueryResult> {
 	const load = deps.loadWiki ?? loadWiki;
 	const snapshot = await load(input.repoDir, input.env ?? process.env);
+	const requested = input.limit;
 	const limit = Math.min(
-		Math.max(1, Math.floor(input.limit ?? DEFAULT_HITS) || DEFAULT_HITS),
+		Math.max(
+			1,
+			typeof requested === "number" && Number.isFinite(requested)
+				? Math.floor(requested)
+				: DEFAULT_HITS,
+		),
 		KB_READ_MAX_HITS,
 	);
 	const terms = topicTerms(input.topic);

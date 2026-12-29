@@ -61,9 +61,11 @@ export interface JetStreamTransitionSinkOptions {
 }
 
 /**
- * The JetStream transition sink. Resolves its endpoint per record via
- * the wiki publisher's resolver, so a rotated substrate env file value
- * is honoured the same way wiki events honour it; when no endpoint
+ * The JetStream transition sink. Resolves its endpoint via the wiki
+ * publisher's resolver on first use and reuses it for the sink's life
+ * (a rotated substrate env file value is picked up by new sinks);
+ * while no endpoint resolves it keeps re-resolving per record, so a
+ * plane that comes up later is still found. When no endpoint
  * resolves, records are dropped silently (the wiki publisher's
  * fail-closed posture: never publish to an unauthenticated guess).
  */
@@ -72,11 +74,20 @@ export function createJetStreamTransitionSink(
 ): TransitionSink {
 	const env = options.env ?? process.env;
 	const publishFn = options.publishFn ?? publish;
+	let resolved: Endpoint | undefined;
 	return {
 		name: "jetstream",
 		async recordTransition(record) {
 			if (env.ULTRATHINK_CONTINUUM_EVENTS === "0") return;
-			const endpoint = options.endpoint !== undefined ? options.endpoint : resolveEndpoint(env);
+			let endpoint: Endpoint | null;
+			if (options.endpoint !== undefined) {
+				endpoint = options.endpoint;
+			} else if (resolved !== undefined) {
+				endpoint = resolved;
+			} else {
+				endpoint = resolveEndpoint(env);
+				if (endpoint !== null) resolved = endpoint;
+			}
 			if (endpoint === null) return;
 			await publishFn(
 				continuumTransitionSubject(record.machine),

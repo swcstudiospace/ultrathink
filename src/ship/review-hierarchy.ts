@@ -37,7 +37,7 @@ import {
 	resolveDeepseekReviewModel,
 } from "../review/api-providers.ts";
 import {
-	providerRegistryEntry,
+	providerSignalSource,
 	type ReviewProviderId,
 	reviewHierarchyOrder,
 } from "../review/provider-registry.ts";
@@ -68,10 +68,7 @@ const REVIEW_HIERARCHY_ENV = "ULTRATHINK_REVIEW_HIERARCHY";
 /** One bot in the chain: a provider registry id. */
 export type HierarchyLeg = ReviewProviderId;
 
-/** Signal source stamped on a result each leg produces when it wins: the registry's, per leg. */
-const LEG_SIGNAL_SOURCE: Record<HierarchyLeg, string> = Object.fromEntries(
-	REVIEW_HIERARCHY_LEGS.map((leg) => [leg, providerRegistryEntry(leg).hierarchy.signalSource]),
-) as Record<HierarchyLeg, string>;
+/** Signal source stamped on a result each leg produces when it wins: the registry's, per leg, read through providerSignalSource at the use site (fails closed on an unknown leg). */
 
 /**
  * Sticky per-run session: once a leg wins, later calls in the same session
@@ -434,7 +431,7 @@ async function runCompleterLeg(
 				...(comment.priorId ? { priorId: comment.priorId } : {}),
 			})),
 			model,
-			signalSource: LEG_SIGNAL_SOURCE[leg],
+			signalSource: providerSignalSource(leg),
 			...(parsed.resolved ? { resolved: parsed.resolved } : {}),
 			headSha: input.headSha,
 			at: (input.now ?? Date.now)(),
@@ -470,7 +467,7 @@ async function runMuseLeg(input: HierarchyReviewInput, env: EnvMap): Promise<Leg
 		result: {
 			...result,
 			model: MUSE_REVIEW_MODEL,
-			signalSource: LEG_SIGNAL_SOURCE.muse,
+			signalSource: providerSignalSource("muse"),
 		},
 	};
 }
@@ -559,13 +556,13 @@ export async function completeWithHierarchy(
 			if (leg === "muse") {
 				text = await input.muse(remainingMs)(input.system, input.user, signal);
 				model = MUSE_REVIEW_MODEL;
-				signalSource = LEG_SIGNAL_SOURCE.muse;
+				signalSource = providerSignalSource("muse");
 			} else {
 				model = modelForLeg(leg, input, env);
 				const legContext = { ...input, timeoutMs: remainingMs };
 				const completer = completerForLeg(leg, model, legContext, run, env);
 				text = await completer(input.system, input.user, signal);
-				signalSource = LEG_SIGNAL_SOURCE[leg];
+				signalSource = providerSignalSource(leg);
 			}
 			const invalid = input.validate?.(text);
 			if (invalid !== undefined) throw new Error(invalid);

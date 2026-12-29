@@ -9,6 +9,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	createContinuumActorSystem,
 	createMemoryTransitionSink,
+	stateValueName,
 	type TransitionSink,
 } from "./actor-system.ts";
 
@@ -136,5 +137,14 @@ describe("sink discipline", () => {
 		await system.flush();
 		expect(memory.records).toHaveLength(1);
 		expect(memory.records[0]?.machine).toBe("future-machine");
+	});
+});
+
+describe("stateValueName", () => {
+	test("a string value is itself; nested and parallel values fold to leaf paths", () => {
+		expect(stateValueName("reviewing")).toBe("reviewing");
+		expect(stateValueName({ reviewing: { round: "fixing" } })).toBe("reviewing.round.fixing");
+		expect(stateValueName({ a: "x", b: "y" })).toBe("a.x+b.y");
+		expect(stateValueName({ reviewing: {} })).toBe("reviewing");
 	});
 });

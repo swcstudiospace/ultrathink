@@ -12,7 +12,7 @@
  * planned / invalid / skipped, a `needs-model` session is not
  * complete and is never recorded) to `ultrathink.prompt_records`,
  * append-only: the writer only INSERTs, and a replayed insert is
- * `ON CONFLICT DO NOTHING`, so the same completion recorded twice is
+ * `ON CONFLICT (session_id, created_at) DO NOTHING`, so the same completion recorded twice is
  * one row. Retention is keep-indefinitely; nothing here updates or
  * deletes.
  *
@@ -129,11 +129,11 @@ export function createBunPromptStoreDb(url: string): PromptStoreDb {
 				VALUES
 					(${row.sessionId}, ${row.createdAt}, ${row.originalPrompt},
 					 ${row.upliftedSpec ?? null},
-					 ${row.graphPayload === undefined ? null : JSON.stringify(row.graphPayload)},
+					 ${row.graphPayload === undefined ? null : sql.json(row.graphPayload)},
 					 ${row.verdict}, ${row.host ?? null}, ${row.engine ?? null},
-					 ${row.modelResolution === undefined ? null : JSON.stringify(row.modelResolution)},
+					 ${row.modelResolution === undefined ? null : sql.json(row.modelResolution)},
 					 ${row.source})
-				ON CONFLICT DO NOTHING
+				ON CONFLICT (session_id, created_at) DO NOTHING
 			`;
 		},
 		close() {
@@ -173,7 +173,13 @@ export function createPromptStore(
 	};
 }
 
-/** Builds the row for one completed session from its journal meta and session record. */
+/**
+ * Builds the row for one completed session from its journal meta and
+ * session record. Returns undefined when there is no original prompt,
+ * or when the record carries no trustworthy timestamp: created_at is
+ * the hypertable's partition and dedupe key, so an invented "now"
+ * would file the row under the wrong time and defeat replay dedupe.
+ */
 export function promptRecordFromSession(input: {
 	sessionId: string;
 	verdict: PromptVerdict;
@@ -184,12 +190,10 @@ export function promptRecordFromSession(input: {
 	const original = input.original ?? input.record?.result.original;
 	if (original === undefined || original === "") return undefined;
 	const at = input.record?.at;
+	if (typeof at !== "number" || !Number.isFinite(at)) return undefined;
 	return {
 		sessionId: input.sessionId,
-		createdAt:
-			typeof at === "number" && Number.isFinite(at)
-				? new Date(at).toISOString()
-				: new Date().toISOString(),
+		createdAt: new Date(at).toISOString(),
 		originalPrompt: original,
 		...(input.record?.result.xml ? { upliftedSpec: input.record.result.xml } : {}),
 		...(input.record?.graph !== undefined ? { graphPayload: input.record.graph } : {}),
@@ -210,6 +214,27 @@ export function promptRecordFromSession(input: {
  * landed, and every failure mode, no store, no record file, an
  * unreadable record, is a quiet `false`.
  */
+let sharedStore: PromptStore | undefined;
+let sharedStoreUrl: string | undefined;
+
+/**
+ * The process-wide store for the engine path: one Bun SQL client,
+ * created on first use and reused for every completion, instead of a
+ * fresh connection per recorded session. Keyed by the resolved URL,
+ * so a changed connection string replaces it (closing the old one).
+ */
+function defaultPromptStore(env: Record<string, string | undefined>): PromptStore | undefined {
+	if (!promptDbEnabled(env)) return undefined;
+	const url = resolvePromptDbUrl(env);
+	if (url === undefined) return undefined;
+	if (sharedStore === undefined || sharedStoreUrl !== url) {
+		sharedStore?.close();
+		sharedStore = createPromptStore(env, createBunPromptStoreDb(url));
+		sharedStoreUrl = url;
+	}
+	return sharedStore;
+}
+
 export async function recordJournalSessionPrompt(input: {
 	stateDir: string;
 	sessionId: string;
@@ -218,7 +243,7 @@ export async function recordJournalSessionPrompt(input: {
 	env?: Record<string, string | undefined>;
 	store?: PromptStore;
 }): Promise<boolean> {
-	const store = input.store ?? createPromptStore(input.env);
+	const store = input.store ?? defaultPromptStore(input.env ?? process.env);
 	if (store === undefined) return false;
 	try {
 		const dir = journalDir(input.stateDir, input.sessionId);
@@ -242,7 +267,5 @@ export async function recordJournalSessionPrompt(input: {
 		return await store.record(row);
 	} catch {
 		return false;
-	} finally {
-		if (input.store === undefined) store.close();
 	}
 }

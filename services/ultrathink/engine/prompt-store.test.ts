@@ -129,6 +129,28 @@ describe("promptRecordFromSession", () => {
 	});
 });
 
+describe("promptRecordFromSession timestamps", () => {
+	test("no trustworthy record timestamp is no row (an invented now would defeat dedupe)", () => {
+		expect(
+			promptRecordFromSession({
+				sessionId: "s",
+				verdict: "planned",
+				original: "x",
+				source: "engine",
+			}),
+		).toBeUndefined();
+		expect(
+			promptRecordFromSession({
+				sessionId: "s",
+				verdict: "planned",
+				original: "x",
+				record: { ...RECORD, at: Number.NaN },
+				source: "engine",
+			}),
+		).toBeUndefined();
+	});
+});
+
 describe("store.record", () => {
 	test("a landed insert resolves true; a database failure resolves false and never throws", async () => {
 		const good = fakeDb();
@@ -137,6 +159,7 @@ describe("store.record", () => {
 			sessionId: "s",
 			verdict: "planned",
 			original: "x",
+			record: RECORD,
 			source: "engine",
 		}) as PromptRecordRow;
 		expect(await store?.record(row)).toBe(true);

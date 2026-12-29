@@ -115,25 +115,61 @@ export interface ContinuumActorSystem {
 }
 
 /** Creates the actor system over the given sinks (possibly none). */
+/**
+ * Flattens an XState state value to one deterministic name: a string
+ * value is itself; an object value (nested or parallel states) folds
+ * to its leaf paths, dotted within a branch and joined with "+"
+ * across parallel branches, so a recorded from-state is never the
+ * "[object Object]" a bare String(value) would produce.
+ */
+export function stateValueName(value: unknown): string {
+	if (typeof value === "string") return value;
+	if (value !== null && typeof value === "object") {
+		const paths: string[] = [];
+		const walk = (node: unknown, prefix: string): void => {
+			if (typeof node === "string") {
+				paths.push(prefix === "" ? node : `${prefix}.${node}`);
+				return;
+			}
+			if (node !== null && typeof node === "object") {
+				const entries = Object.entries(node as Record<string, unknown>);
+				if (entries.length === 0) {
+					if (prefix !== "") paths.push(prefix);
+					return;
+				}
+				for (const [key, sub] of entries) walk(sub, prefix === "" ? key : `${prefix}.${key}`);
+				return;
+			}
+			if (prefix !== "") paths.push(prefix);
+		};
+		walk(value, "");
+		if (paths.length > 0) return paths.join("+");
+	}
+	return String(value);
+}
+
+/** Creates the actor system over the given sinks (possibly none). */
 export function createContinuumActorSystem(
 	sinks: readonly TransitionSink[] = [],
 ): ContinuumActorSystem {
-	const pending = new Set<Promise<void>>();
+	const pending = new Set<{ promise: Promise<void> }>();
 	const emit = (record: ContinuumTransitionRecord): void => {
 		for (const sink of sinks) {
-			const settled = Promise.resolve()
-				.then(() => sink.recordTransition(record))
-				.catch(() => undefined)
-				.then(() => {
-					pending.delete(settled);
-				});
-			pending.add(settled);
+			const entry = {
+				promise: Promise.resolve()
+					.then(() => sink.recordTransition(record))
+					.catch(() => undefined),
+			};
+			pending.add(entry);
+			void entry.promise.then(() => {
+				pending.delete(entry);
+			});
 		}
 	};
 	return {
 		emit,
 		async flush() {
-			while (pending.size > 0) await Promise.all([...pending]);
+			while (pending.size > 0) await Promise.all([...pending].map((entry) => entry.promise));
 		},
 		spawnPhaseNode(input) {
 			const node = createPhaseNode(input);
@@ -182,7 +218,7 @@ export function createContinuumActorSystem(
 							machine: "review-continuum",
 							machineVersion: REVIEW_CONTINUUM_VERSION,
 							instanceId,
-							from: String(before.value),
+							from: stateValueName(before.value),
 							to: result.state,
 							eventType: event.type,
 							at: event.at,
