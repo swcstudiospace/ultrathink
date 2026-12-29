@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The release script gives each test 20 seconds, so a busy host no longer refuses a release on Bun's 5 second default.
 - Claude Duet: an uplift reply the planner cannot use is asked for once more, and never stored. A second one holds the run. Before, the run planned every node on the fallback spec and then ended as failed.
 - Entry points: `ultrathink-kb`, `ultrathink-kb-ping` and `ultrathink-wave` failed with "Cannot find package 'xstate'" wherever `bun install` had not run. XState 5.33.5 is now vendored, so every launcher, hook and service starts without installed packages.
 - Review host: a review or fix that the worker has finished is stored until its job leaves dispatch. A job that is retried or picked up after a kill publishes that result instead of paying for the model call again.
