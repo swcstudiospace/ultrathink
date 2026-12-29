@@ -257,6 +257,26 @@ describe("a server plan whose service was stopped", () => {
 		]);
 		expect(planner.cancel?.({ sessionId })).toEqual({ ok: false, code: "not_found" });
 	});
+
+	test("a cancel ends a resume that still waits for a slot, and the plan does not start", async () => {
+		await stopServiceAfter(3);
+		const { complete, stalled } = stallsAfter(0);
+		const { planner } = open(complete, {}, { ULTRATHINK_MAX_CONCURRENT_PLANS: "1" });
+		const running = randomUUID();
+		const first = planner.start({ prompt: PROMPT, sessionId: running });
+		await stalled;
+		const resume = planner.start({ prompt: PROMPT, sessionId });
+		await Bun.sleep(10);
+		expect(planner.cancel?.({ sessionId })).toMatchObject({ ok: true });
+		planner.cancel?.({ sessionId: running });
+		await first;
+		expect(await resume).toEqual({
+			ok: true,
+			data: { sessionId, status: "failed", error: "aborted" },
+		});
+		expect(job()).toMatchObject({ status: "failed", error: "aborted" });
+		expect(bill.paid()).toHaveLength(3);
+	});
 });
 
 describe("what a held plan keeps to itself", () => {
