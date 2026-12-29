@@ -1446,7 +1446,7 @@ describe("grok-bot prompts build", () => {
 		).toMatch(/secret-like/);
 	}, 30000);
 
-	test("a graph-free plan is valid only when thinking is off", async () => {
+	test("only a missing plan is rejected; a graph-free plan passes only when thinking is off", async () => {
 		const root = tmp();
 		const stateDir = join(root, "state");
 		const { result } = await drive(stateDir, root, hostModel(5));
@@ -1458,9 +1458,28 @@ describe("grok-bot prompts build", () => {
 		expect(checkRecord(empty).ok).toBe(false);
 		expect(checkRecord(empty).errors.join()).toMatch(/0 nodes/);
 		expect(checkRecord(empty, { thinkOff: true }).ok).toBe(true);
-		const broken = structuredClone(record);
-		broken.graph?.nodes.splice(0, 3);
-		expect(checkRecord(broken, { thinkOff: true }).ok).toBe(false);
+		// A plan outside the shape bounds is still the plan: warnings, never a rejection.
+		const short = structuredClone(record);
+		short.graph?.nodes.splice(0, 3);
+		for (const node of short.graph?.nodes ?? []) node.thinking = "1. Only step.";
+		const shortCheck = checkRecord(short);
+		expect(shortCheck).toMatchObject({ ok: true, errors: [] });
+		expect(shortCheck.warnings).toContain(`graph has ${short.graph?.nodes.length} nodes`);
+		expect(shortCheck.warnings).toContain(`${short.graph?.nodes[0]?.id} has 1 steps`);
+		const partial = structuredClone(record);
+		const first = partial.graph?.nodes[0];
+		if (first) first.degraded = true;
+		partial.degraded = [`fill:${first?.id}`];
+		expect(checkRecord(partial)).toMatchObject({
+			ok: true,
+			warnings: [`degraded stages: fill:${first?.id}`],
+		});
+		const unfilled = structuredClone(partial);
+		for (const node of unfilled.graph?.nodes ?? []) node.degraded = true;
+		expect(checkRecord(unfilled).errors).toEqual([
+			"no graph node was filled",
+			`degraded stages: fill:${first?.id}`,
+		]);
 		expect(thinkingOff(stateDir, root, testEnv(root))).toBe(false);
 		writeControl(stateDir, { thinkEnabled: false });
 		expect(thinkingOff(stateDir, root, testEnv(root))).toBe(true);
@@ -2703,7 +2722,10 @@ describe("grok-bot check-error persistence (invalid_plan fix)", () => {
 					result: { xml: "", original: PROMPT, root: "BUILD_PROMPT", source: "llm" },
 					graph: {
 						goal: "Ship it",
-						nodes: ["n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"].map((id) => node(id, steps)),
+						nodes:
+							steps === 0
+								? []
+								: ["n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"].map((id) => node(id, steps)),
 					},
 					degraded: [],
 				}),
@@ -2712,7 +2734,7 @@ describe("grok-bot check-error persistence (invalid_plan fix)", () => {
 			statePath: recordPath,
 			specPath: recordPath.replace(/\.json$/, ".xml"),
 		})) as unknown as typeof planPrompt;
-		writeRecord(1);
+		writeRecord(0);
 		const invalid = await runGrokbotPlan({
 			sessionId: "s1",
 			prompt: PROMPT,
@@ -2724,17 +2746,8 @@ describe("grok-bot check-error persistence (invalid_plan fix)", () => {
 		});
 		expect(invalid.status).toBe("invalid");
 		const dir = journalDir(stateDir, "s1");
-		expect(readMeta(dir)?.checkErrors?.join(" ")).toContain("n1 has 1 steps");
-		expect(readMeta(dir)?.checkStepsPerNode).toEqual({
-			n1: 1,
-			n2: 1,
-			n3: 1,
-			n4: 1,
-			n5: 1,
-			n6: 1,
-			n7: 1,
-			n8: 1,
-		});
+		expect(readMeta(dir)?.checkErrors).toEqual(["graph has 0 nodes"]);
+		expect(readMeta(dir)?.checkStepsPerNode).toEqual({});
 		writeRecord(5);
 		const planned = await runGrokbotPlan({
 			sessionId: "s1",
