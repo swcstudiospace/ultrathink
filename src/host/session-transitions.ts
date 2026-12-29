@@ -32,7 +32,7 @@ import { join } from "node:path";
 export type LedgerSessionStatus = "needs-model" | "planned" | "invalid" | "skipped";
 
 /** The Graph Phase Continuum phases a session node moves through. */
-export type SessionPhase = "proposed" | "active" | "gated" | "held" | "landed";
+type SessionPhase = "proposed" | "active" | "gated" | "held" | "landed";
 
 /** One pending model request as a gated phase's named question. */
 export interface PendingQuestion {
