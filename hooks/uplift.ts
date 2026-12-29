@@ -100,12 +100,13 @@ async function main(): Promise<void> {
 	}
 	const cwd = raw.cwd?.trim() || process.cwd();
 	const host = detectHost();
+	const stateDir = defaultStateDir();
 	// A program calling Muse for one completion is not a person asking for work: its prompt passes through untouched.
 	if (host === "muse" && isHeadlessCompletion()) {
 		noteSkip("headless-completion");
+		clearCarrier(stateDir);
 		return;
 	}
-	const stateDir = defaultStateDir();
 	// Grok's rule reads this session's last-plan.<sessionId>.json every turn, so a turn that ends without a plan must
 	// not leave the previous prompt's carrier behind.
 	const grok = host === "grok-build";

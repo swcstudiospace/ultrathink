@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { carrierPathFor, writePlanCarrier } from "../host/carrier.ts";
 import { resolveMuseBin } from "./complete.ts";
 import { isHeadlessCompletion } from "./headless.ts";
 
@@ -32,6 +33,7 @@ describe("isHeadlessCompletion", () => {
 		["an exec run with room to work", [MUSE, "exec", "--max-model-steps", "40", "fix it"]],
 		["an exec run with no step limit", [MUSE, "exec", "fix it"]],
 		["a prompt that only quotes the flag", [MUSE, "exec", "use --max-model-steps 1 here"]],
+		["the flag passed as prompt words", [MUSE, "exec", "--", "--max-model-steps", "1"]],
 	])("%s is planned", (_name, argv) => {
 		expect(isHeadlessCompletion(chain(argv), 100)).toBe(false);
 	});
@@ -47,6 +49,17 @@ describe.skipIf(!existsSync("/proc/self/cmdline"))("the hook entry under a real 
 		const dir = mkdtempSync(join(tmpdir(), "ultrathink-headless-"));
 		try {
 			const entry = join(import.meta.dir, "..", "..", "hooks", "uplift.ts");
+			// An earlier turn's plan carrier for this session must not outlive a turn that plans nothing.
+			const stateDir = join(dir, "muse", "ultrathink");
+			mkdirSync(stateDir, { recursive: true });
+			writePlanCarrier({
+				host: "muse",
+				stateDir,
+				sessionId: "headless-1",
+				context: "an earlier plan",
+			});
+			const carrier = carrierPathFor(stateDir, "headless-1");
+			expect(existsSync(carrier)).toBe(true);
 			// `exec -a muse` makes the shell's command line read as Muse's; `; exit $?` keeps it alive as the parent.
 			const proc = Bun.spawn(
 				[
@@ -81,6 +94,7 @@ describe.skipIf(!existsSync("/proc/self/cmdline"))("the hook entry under a real 
 			expect(await proc.exited).toBe(0);
 			expect(out).toBe("");
 			expect(err).toContain("skipped: headless-completion");
+			expect(existsSync(carrier)).toBe(false);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
@@ -99,6 +113,8 @@ describe("resolveMuseBin", () => {
 			expect(resolveMuseBin("sh", env)).toBe("sh");
 			expect(resolveMuseBin("/opt/muse", env)).toBe("/opt/muse");
 			expect(resolveMuseBin("muse-absent-bin", env)).toBe("muse-absent-bin");
+			writeFileSync(join(bin, "muse-stale-bin"), "", { mode: 0o644 });
+			expect(resolveMuseBin("muse-stale-bin", env)).toBe("muse-stale-bin");
 		} finally {
 			rmSync(home, { recursive: true, force: true });
 		}

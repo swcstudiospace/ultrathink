@@ -30,7 +30,7 @@
  * matters most - the Muse takes it over the account login, so leaking it
  * would silently leave the subscription lane this transport exists to use.
  */
-import { existsSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -229,8 +229,8 @@ export function parseMuseJsonl(
  */
 export function resolveMuseBin(bin: string, env: Record<string, string | undefined>): string {
 	if (bin.includes("/") || Bun.which(bin, { PATH: env.PATH ?? "" })) return bin;
-	const installed = join(env.HOME || homedir(), ".local", "bin", bin);
-	return existsSync(installed) ? installed : bin;
+	// `which` answers only for an executable file, so a stale or unreadable entry leaves the bare name to fail as before.
+	return Bun.which(bin, { PATH: join(env.HOME || homedir(), ".local", "bin") }) ?? bin;
 }
 
 export async function museComplete(
