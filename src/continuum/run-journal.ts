@@ -52,6 +52,8 @@ interface NodeState {
 	phase: PhaseNode;
 	/** Accepted phase events so far. */
 	steps: number;
+	/** Starts since the last recorded answer of an effect. */
+	idleStarts: number;
 	effects: Map<string, EffectState>;
 	result?: { value: Json; evidence: string };
 }
@@ -60,6 +62,8 @@ export interface NodeView {
 	readonly phase: PhaseState;
 	readonly holdReason: string | undefined;
 	readonly result: { readonly value: Json } | undefined;
+	/** How often the node started since an effect last recorded a value. It climbs when the stored values stop it. */
+	readonly idleStarts: number;
 }
 
 type Nodes = Map<string, NodeState>;
@@ -100,6 +104,7 @@ function apply(nodes: Nodes, id: string, event: RunEvent, at: string): void {
 			spec: { id: nodeId, title, owner, needs },
 			phase: createPhaseNode({ nodeId, title, owner }),
 			steps: 0,
+			idleStarts: 0,
 			effects: new Map(),
 		});
 		return;
@@ -109,6 +114,7 @@ function apply(nodes: Nodes, id: string, event: RunEvent, at: string): void {
 		case "phase":
 			node.phase.send({ ...event.step, at } as PhaseEvent);
 			node.steps++;
+			if (event.step.type === "ACTIVATE" || event.step.type === "RESUME") node.idleStarts++;
 			break;
 		case "intent": {
 			const attempts = node.effects.get(event.effect)?.attempts ?? 0;
@@ -117,6 +123,7 @@ function apply(nodes: Nodes, id: string, event: RunEvent, at: string): void {
 		}
 		case "receipt":
 			(node.effects.get(event.effect) as EffectState).receipt = { value: event.value };
+			node.idleStarts = 0;
 			break;
 		case "result":
 			node.result = { value: event.value, evidence: id };
@@ -139,6 +146,7 @@ function view(node: NodeState): NodeView {
 		phase: node.phase.state(),
 		holdReason: node.phase.holdReason(),
 		result: node.result && { value: node.result.value },
+		idleStarts: node.idleStarts,
 	};
 }
 

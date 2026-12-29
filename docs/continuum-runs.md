@@ -2,7 +2,7 @@
 
 A continuum run is a graph of work that survives being killed. Every step is on disk before it takes
 effect, so running it again picks up where it stopped. This is the runtime of ADR-0029. Planning
-(phase 212) moves onto it next; nothing uses it yet.
+uses it.
 
 The CI review loop follows the same rules with its own store: a CI runner's disk goes with the job, so
 its rounds are kept in the pull request. See [Review continuum](review-continuum.md#when-a-review-job-is-killed).
@@ -81,6 +81,33 @@ To reopen a run after damage, restore a good copy at the original name, or remov
 to start the run from nothing, which repeats its effects.
 
 The log holds results in full, so keep secrets out of them.
+
+## Planning
+
+The prompt hook and the omp extension plan inside a run (`src/claude/resumable-planning.ts`). It has one node, and
+each model call is an effect: the uplift, the graph, every branch and selection of a fill, the clarifier and the second
+uplift. An answer is on disk before the planner uses it. When a plan dies, sending the same prompt again (or omp's own
+relaunch) runs the planner from the top, and every question that was answered is answered from the log. The rest is
+asked. Because the answers are the same, so are the graph and its id, and rows already in the tracker are adopted.
+
+Unfinished runs are in `<state directory>/planning-runs/`. A finished plan removes its run. The
+first prompt of a session can also be finished from a new session. These rules keep an old
+answer out of a new plan:
+
+| Changed | What happens |
+|---|---|
+| Prompt, directory, host, engine or model, skill, configuration | Another run, so nothing is reused |
+| The last 1,500 characters of the conversation before the prompt, or the session once there is one | Another run. The unanswered prompt itself in the transcript does not count |
+| A prompt template, in a new release | The question no longer matches, so it is asked again |
+| The code that reads an answer | The answer is kept as the model wrote it and is read again |
+| A day has passed since the last answer | The run is removed |
+| Two resumes in a row ended without a new answer | The run is removed, in case a stored answer is what stops it |
+
+The log cannot stop a plan. If it is damaged, locked by another process or cannot be written, the planner asks the model
+directly and the plan goes on without it. A plan that `claude.budgetMs` cut short is delivered as before and keeps its
+run, so sending the prompt again completes it.
+
+Lookups, the knowledge base and Jev checks are not stored. They run again.
 
 ## How it is built
 
