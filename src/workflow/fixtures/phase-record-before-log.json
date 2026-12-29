@@ -1,0 +1,210 @@
+{
+	"runtimeId": "session-before-log",
+	"phaseOrder": [
+		"Discuss",
+		"Plan",
+		"Execute",
+		"Verify"
+	],
+	"executeStarts": 1,
+	"shipStarts": 0,
+	"operatorConfirmations": 0,
+	"humanItems": [
+		{
+			"id": "verification:216",
+			"owner": "owner",
+			"state": "open",
+			"severity": "high",
+			"createdAt": "2026-12-01T00:07:00.000Z",
+			"dueAt": "2026-12-02T00:07:00.000Z"
+		}
+	],
+	"audits": [
+		{
+			"id": "review:abc",
+			"kind": "validation",
+			"result": "fail",
+			"recordedAt": "2026-12-01T00:05:00.000Z",
+			"evidenceRef": "review:abc"
+		}
+	],
+	"runtimeSessionId": "session-before-log",
+	"schemaVersion": 3,
+	"transitions": [
+		{
+			"at": "2026-12-01T00:00:00.000Z",
+			"from": "ready",
+			"event": "attempt(Discuss)",
+			"to": "discussing",
+			"accepted": true,
+			"refusals": [],
+			"source": "omp",
+			"refusalCodes": [],
+			"seq": 1
+		},
+		{
+			"at": "2026-12-01T00:01:00.000Z",
+			"from": "discussing",
+			"event": "attempt(Execute)",
+			"to": "discussing",
+			"accepted": false,
+			"refusals": [
+				"Execute is not the next phase"
+			],
+			"source": "omp",
+			"refusalCodes": [
+				"PHASE_NOT_NEXT"
+			],
+			"seq": 2
+		},
+		{
+			"at": "2026-12-01T00:02:00.000Z",
+			"from": "discussing",
+			"event": "attempt(Plan)",
+			"to": "planning",
+			"accepted": true,
+			"refusals": [],
+			"source": "omp",
+			"refusalCodes": [],
+			"seq": 3
+		},
+		{
+			"at": "2026-12-01T00:03:00.000Z",
+			"from": "planning",
+			"event": "attempt(Execute)",
+			"to": "executing",
+			"accepted": true,
+			"refusals": [],
+			"source": "omp",
+			"refusalCodes": [],
+			"seq": 4
+		},
+		{
+			"at": "2026-12-01T00:04:00.000Z",
+			"from": "executing",
+			"event": "attempt(Verify)",
+			"to": "verifying",
+			"accepted": true,
+			"refusals": [],
+			"source": "omp",
+			"refusalCodes": [],
+			"seq": 5
+		},
+		{
+			"at": "2026-12-01T00:06:00.000Z",
+			"from": "verifying",
+			"event": "recordAudit(review:abc)",
+			"to": "blocked",
+			"accepted": true,
+			"refusals": [],
+			"source": "omp",
+			"refusalCodes": [],
+			"seq": 6
+		},
+		{
+			"at": "2026-12-01T00:07:00.000Z",
+			"from": "blocked",
+			"event": "open(HTIL verification:216)",
+			"to": "awaiting-decision",
+			"accepted": true,
+			"refusals": [],
+			"source": "omp",
+			"refusalCodes": [],
+			"seq": 7
+		}
+	],
+	"transitionSeq": 7,
+	"transitionStats": {
+		"attempts": 7,
+		"accepted": 6,
+		"refused": 1
+	},
+	"correlationId": "corr_before_log",
+	"preconditionOutcomes": {
+		"plan-gate": {
+			"ok": true
+		},
+		"htil-sla": {
+			"ok": true
+		}
+	},
+	"cursor": {
+		"graphId": "",
+		"nodeId": "n1",
+		"stepIndex": 4,
+		"journalSeq": 6,
+		"branchId": "main"
+	},
+	"cursorJournal": [
+		{
+			"kind": "checkpoint",
+			"cursor": {
+				"graphId": "",
+				"nodeId": "n1",
+				"stepIndex": 1,
+				"journalSeq": 1,
+				"branchId": "main"
+			},
+			"seq": 1
+		},
+		{
+			"kind": "checkpoint",
+			"cursor": {
+				"graphId": "",
+				"nodeId": "n1",
+				"stepIndex": 2,
+				"journalSeq": 2,
+				"branchId": "main"
+			},
+			"seq": 2
+		},
+		{
+			"kind": "checkpoint",
+			"cursor": {
+				"graphId": "",
+				"nodeId": "n1",
+				"stepIndex": 3,
+				"journalSeq": 3,
+				"branchId": "main"
+			},
+			"seq": 3
+		},
+		{
+			"kind": "checkpoint",
+			"cursor": {
+				"graphId": "",
+				"nodeId": "n1",
+				"stepIndex": 4,
+				"journalSeq": 4,
+				"branchId": "main"
+			},
+			"seq": 4
+		},
+		{
+			"kind": "checkpoint",
+			"cursor": {
+				"graphId": "",
+				"nodeId": "n1",
+				"stepIndex": 4,
+				"journalSeq": 5,
+				"branchId": "main"
+			},
+			"seq": 5
+		},
+		{
+			"kind": "checkpoint",
+			"cursor": {
+				"graphId": "",
+				"nodeId": "n1",
+				"stepIndex": 4,
+				"journalSeq": 6,
+				"branchId": "main"
+			},
+			"seq": 6
+		}
+	],
+	"checkpoint": {
+		"reason": "pause",
+		"at": "2026-12-01T00:08:00.000Z"
+	}
+}

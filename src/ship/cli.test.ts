@@ -23,6 +23,8 @@ import { DEFAULT_DECISIONS_CONFIG } from "../decisions/types.ts";
 import type { DecisionsConfig, DecisionsErrorKind } from "../decisions/types.ts";
 import { engineForSessionModel } from "../host/engine.ts";
 import { hangingFetch, JEV, recordingFetch } from "../test.helpers.ts";
+import { openRunLog } from "../continuum/run-log.ts";
+import type { PhaseLoopLogEvent } from "../workflow/phase-loop-log.ts";
 import { fileStore, type PhaseLoopStore } from "../workflow/phase-loop-store.ts";
 import { attemptPhase, open, recordAudit, type PhaseName } from "../workflow/phase-loop.ts";
 import type { Github, LocalBranchDelete, ReviewThreads, ReviewThreadsOptions } from "./github.ts";
@@ -3328,6 +3330,30 @@ describe("phase verify", () => {
 			String(tamperChecks.find((check) => check.name === "transition-seq-contiguous")?.detail),
 		).toContain("missing seq 2");
 		expect(readFileSync(recordFile(), "utf8")).toBe(before);
+	});
+
+	test("a log that does not lead to a record fails its check, although the record itself is fine", async () => {
+		seedSequenced();
+		const log = openRunLog<PhaseLoopLogEvent>(phaseLoopDir(), "s");
+		log.append("forged", {
+			kind: "step",
+			event: "cleanup",
+			moves: [{ type: "CLEANUP" }],
+			from: "verifying",
+			to: "cleaned-up",
+			accepted: true,
+			change: {},
+			before: null,
+			digest: createHash("sha256").update(readFileSync(recordFile())).digest("hex"),
+		});
+		log.close();
+		const out = await verify(deps({ phases: [] }), "--session", "s");
+		expect(out.output).toMatchObject({ ok: false, verified: false });
+		expect(out.output.checks).toContainEqual({
+			name: "log-rebuilds-record",
+			ok: false,
+			detail: expect.stringContaining("the loop is verifying and refuses CLEANUP"),
+		});
 	});
 
 	test("a missing record reports absent with ok:false and exit 0", async () => {

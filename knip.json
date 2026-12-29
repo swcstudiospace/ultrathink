@@ -20,6 +20,7 @@
 		"src/claude/atomic.worker.ts",
 		"src/claude/atomic.recovery.worker.ts",
 		"src/continuum/graph-run.worker.ts",
+		"src/workflow/phase-loop-log.worker.ts",
 		"src/claude/resumable-planning.worker.ts",
 		"src/ship/muse-ci-resume.worker.ts",
 		"services/review-app/dispatch-resume.worker.ts",

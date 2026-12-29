@@ -6,6 +6,8 @@ uses it.
 
 The CI review loop follows the same rules with its own store: a CI runner's disk goes with the job, so
 its rounds are kept in the pull request. See [Review continuum](review-continuum.md#when-a-review-job-is-killed).
+The GSD phase loop has its own statechart and events in the same log format. See
+[Harness FSM](fsm-harness.md#persistence-and-recovery).
 
 ## Use it
 
