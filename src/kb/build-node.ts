@@ -32,9 +32,9 @@ import { createPhaseNode, type PhaseNode, type PhaseState } from "../continuum/k
 import type { PhaseEvent } from "../continuum/kernel/phase-state.machine.ts";
 
 /** The build node record file, beside the KB dir's daemon state. */
-export const BUILD_NODE_FILE = "build-node.json";
+const BUILD_NODE_FILE = "build-node.json";
 
-export interface BuildTransition {
+interface BuildTransition {
 	at: string;
 	actor: string;
 	/** A kernel lifecycle event name, "proposed", or a domain event name. */
