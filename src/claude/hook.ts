@@ -62,7 +62,7 @@ import {
 	reportTrackerResults,
 	trackTodos,
 } from "../substrate/dataplane-lifecycle.ts";
-import { recordFollowUp } from "../substrate/dataplane-records.ts";
+import { recordFollowUp, settleFollowUp } from "../substrate/dataplane-records.ts";
 import { sanitizeBrief } from "../substrate/inject.ts";
 import { resolveBranch, resolveRepoSlug } from "../track/git.ts";
 import { buildTrackPlan } from "../track/plan.ts";
@@ -1651,6 +1651,8 @@ export async function runPromptSubmit(
 		log(`pending arm failed: ${error instanceof Error ? error.message : String(error)}`);
 		pendingCtx = undefined;
 	}
+	/** Classifies a follow-up that ends without another plan; cleared once publishing takes it over. */
+	let settleAside: (() => Promise<void>) | undefined;
 	try {
 		const original = decision.text;
 		const skillLine = skill
@@ -1883,6 +1885,8 @@ export async function runPromptSubmit(
 						...(git.repo === undefined ? {} : { repo: git.repo }),
 					})
 				: undefined;
+		if (dataplane && followUp)
+			settleAside = () => settleFollowUp(dataplane.dataplane, followUp, followUp.priorGraphId);
 		if (priorGraphId) {
 			const localSeq = localFsmSeq(deps.stateDir, sessionId);
 			if (localSeq !== undefined) {
@@ -2773,6 +2777,7 @@ export async function runPromptSubmit(
 				signal: lifetime,
 			});
 			if (dataplane) {
+				settleAside = undefined;
 				await publishPlan(dataplane, {
 					plan,
 					spec: result.xml,
@@ -2866,6 +2871,8 @@ export async function runPromptSubmit(
 			...(outcomeDetail ? { detail: outcomeDetail } : {}),
 			...withResolution,
 		});
+		// A cancelled flight reports nothing more.
+		if (!cancellation.aborted) await settleAside?.();
 	}
 }
 

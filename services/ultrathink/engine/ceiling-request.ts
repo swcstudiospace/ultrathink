@@ -65,12 +65,15 @@ export async function requestCeiling(
 	const deadline = input.now() + input.deadlineSeconds * 1000;
 	while (!signal.aborted && input.now() < deadline) {
 		const grant = await dataplane.ceilingGrant(key);
-		if (!grant.ok) return undefined;
-		if (grant.result.state === "granted" && grant.result.tokens > 0) {
-			ledger.extend(input.runId, key, grant.result.tokens);
-			return { key, dataplane };
-		}
-		if (grant.result.state !== "requested") return undefined;
+		if (grant.ok) {
+			if (grant.result.state === "granted" && grant.result.tokens > 0) {
+				// No grant is worth more than a whole day's budget, whatever the server answers.
+				ledger.extend(input.runId, key, Math.min(grant.result.tokens, input.dailyTokenCeiling));
+				return { key, dataplane };
+			}
+			if (grant.result.state !== "requested") return undefined;
+			// A refusal is final; a missing or failing server may answer the next poll.
+		} else if (!/^(unreachable|http-(5\d\d|429))$/.test(grant.reason)) return undefined;
 		await input.sleep(DECISION_POLL_MS, signal);
 	}
 	return undefined;

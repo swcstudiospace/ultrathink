@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "../claude/atomic.ts";
+import { redactSecrets } from "../redact.ts";
 import { isRecord } from "../shared.ts";
 import { defaultRun } from "../ship/run.ts";
 import type { Clarification } from "../hitl/types.ts";
@@ -32,6 +33,16 @@ const PLAN_ID = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
 const MAX_PATH_BYTES = 6000;
 const MAX_HUNKS = 100;
 const COMMIT = /^[0-9a-f]{7,64}$/;
+/** `git`, any global options, then `subcommand`, not as a dry run: `git log --grep commit` is not a commit. */
+const gitRuns = (subcommand: string): RegExp =>
+	new RegExp(
+		String.raw`\bgit(?:\s+(?:(?:-[Cc]|--git-dir|--work-tree)\s+(?:"[^"]*"|'[^']*'|[^\s&|;]+)|--?[\w-]+(?:=[^\s&|;]+)?))*\s+${subcommand}(?![\w-])(?![^&|;\n]*\s--dry-run\b)`,
+	);
+const COMMITS = gitRuns("commit");
+const PUSHES = gitRuns("push");
+/** Server text goes into the model's context: one line, bounded. */
+const oneLine = (text: string): string =>
+	text.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").slice(0, 500);
 /** A repository-relative file path cited in plan text: at least one directory and an extension. */
 const CITED_PATH = /(?<![\w./:-])(?:[\w.-]+\/)+[\w.-]*[\w-]\.[A-Za-z][A-Za-z0-9]{0,7}(?![\w/-])/g;
 
@@ -39,6 +50,8 @@ export interface PlanState {
 	repo?: string;
 	baseCommit?: string;
 	specDigest?: string;
+	/** The plan revision last reported; it moves when the spec does. */
+	revision?: number;
 	fence?: number;
 	node?: string;
 	lastCommit?: string;
@@ -104,19 +117,27 @@ export function writePlanState(stateDir: string, graphId: string, patch: PlanSta
 	}
 }
 
-/** This installation's id for cross-host fences: random, kept in the state directory. */
-export function hostId(stateDir: string): string {
+/** This installation's id for cross-host fences: random, kept in the state directory; undefined if it cannot be. */
+export function hostId(stateDir: string): string | undefined {
 	const file = join(stateDir, "dataplane", "host-id");
-	try {
-		const stored = readFileSync(file, "utf8").trim();
-		if (stored) return stored;
-	} catch {
-		// reason: first use
-	}
+	const stored = (): string | undefined => {
+		try {
+			return readFileSync(file, "utf8").trim() || undefined;
+		} catch {
+			return undefined;
+		}
+	};
+	const known = stored();
+	if (known !== undefined) return known;
 	const id = randomUUID();
-	mkdirSync(join(stateDir, "dataplane"), { recursive: true });
-	writeFileSync(file, id, { flag: "wx" });
-	return id;
+	try {
+		mkdirSync(join(stateDir, "dataplane"), { recursive: true });
+		writeFileSync(file, id, { flag: "wx" });
+		return id;
+	} catch {
+		// Another process made it first, or the directory cannot be written.
+		return stored();
+	}
 }
 
 function git(context: LifecycleContext, argv: string[]): string | undefined {
@@ -212,26 +233,33 @@ export async function publishPlan(
 	const { dataplane, stateDir } = context;
 	const { plan, repo, priorGraphId } = input;
 	const graphId = plan.graphId;
-	const specDigest = factDigest(input.spec);
+	const spec = redactSecrets(input.spec);
+	const specDigest = factDigest(spec);
 	const baseCommit = headCommit(context);
 	const cited = citedPaths(plan);
+	const stored = readPlanState(stateDir, graphId);
+	const revision =
+		stored.specDigest === specDigest ? (stored.revision ?? 1) : (stored.revision ?? 0) + 1;
 	writePlanState(stateDir, graphId, {
 		specDigest,
+		revision,
 		cited: [...new Set([...cited.values()].flat())],
 		...(repo === undefined ? {} : { repo }),
 		...(baseCommit === undefined ? {} : { baseCommit }),
 	});
-	await dataplane.report({ action: "ultrathink.plan.revision", graphId, payload: { revision: 1 } });
+	await dataplane.report({ action: "ultrathink.plan.revision", graphId, payload: { revision } });
 	if (repo !== undefined) {
-		for (const [nodeId, paths] of cited) {
-			await dataplane.report({
-				action: "ultrathink.plan.paths",
-				graphId,
-				nodeId,
-				repo,
-				payload: { paths },
-			});
-		}
+		await Promise.all(
+			[...cited].map(([nodeId, paths]) =>
+				dataplane.report({
+					action: "ultrathink.plan.paths",
+					graphId,
+					nodeId,
+					repo,
+					payload: { paths },
+				}),
+			),
+		);
 	}
 	if (input.recallFailure !== undefined) {
 		await dataplane.report({
@@ -241,10 +269,10 @@ export async function publishPlan(
 		});
 	}
 	// The revision exists before it is acknowledged, or the acknowledgement moves nothing.
-	await publishSpec(dataplane, graphId, input.spec, repo);
+	await publishSpec(dataplane, graphId, spec, repo);
 	await dataplane.report({ action: "ultrathink.spec.ack", graphId, payload: { specDigest } });
 	await recordClosure(dataplane, plan, {
-		spec: input.spec,
+		spec,
 		lessons: input.lessons ?? [],
 		...(repo === undefined ? {} : { repo }),
 	});
@@ -286,7 +314,9 @@ export async function fenceRefusal(
 	graphId: string,
 ): Promise<string | undefined> {
 	const fence = readPlanState(context.stateDir, graphId).fence ?? 0;
-	const answer = await context.dataplane.fence(graphId, hostId(context.stateDir), fence);
+	const host = hostId(context.stateDir);
+	if (host === undefined) return undefined;
+	const answer = await context.dataplane.fence(graphId, host, fence);
 	return answer.ok && !answer.result.allowed
 		? `plan ${graphId} was handed to another host (fence ${answer.result.fence}); do not dispatch from here`
 		: undefined;
@@ -335,7 +365,7 @@ export async function startNode(
 		}
 	}
 	writePlanState(context.stateDir, graphId, { node: nodeId });
-	return lines;
+	return lines.map(oneLine);
 }
 
 /** Asked before a node is closed. A reason to keep it open, or undefined; unreadable closure keeps it open. */
@@ -365,7 +395,7 @@ export async function closeNode(
 				`open ${name}(s): ${answer.result.open.map((item) => `${item.key} ${item.state}`).join(", ")}`,
 			);
 	}
-	return reasons.length === 0 ? undefined : reasons.join("; ");
+	return reasons.length === 0 ? undefined : oneLine(reasons.join("; "));
 }
 
 /** The pre-image line ranges a commit changed, which are the lines an earlier review cited. */
@@ -391,8 +421,8 @@ export async function reportShellEffects(
 	graphId: string,
 	command: string,
 ): Promise<void> {
-	const committed = /\bgit\b[^&|;\n]*\bcommit\b/.test(command);
-	const pushed = /\bgit\b(?![^&|;\n]*\bstash\b)[^&|;\n]*\bpush\b/.test(command);
+	const committed = COMMITS.test(command);
+	const pushed = PUSHES.test(command);
 	const opened = /\bgh\s+pr\s+create\b/.test(command);
 	if (!committed && !pushed && !opened) return;
 	const head = headCommit(context);
@@ -543,7 +573,9 @@ export async function trackTodos(
 	const stored = readPlanState(context.stateDir, graphId);
 	const before = new Map((stored.todos ?? []).map((item) => [item.content, item.status]));
 	const started = new Set<string>();
-	const finished = new Set<string>(stored.held);
+	// A held node no todo stands for any more was dropped from the plan of work.
+	const listed = new Set(todos.flatMap((item) => nodesOfTodo(item.content, namedNodes)));
+	const finished = new Set<string>(stored.held?.filter((node) => listed.has(node)));
 	for (const item of todos) {
 		if (item.status === before.get(item.content) || item.status === "pending") continue;
 		for (const node of nodesOfTodo(item.content, namedNodes))

@@ -57,27 +57,30 @@ export async function recordClosure(
 	const nodeId = closingNode(plan);
 	if (nodeId === undefined) return;
 	const planSessionId = plan.graphId;
-	for (const lesson of input.lessons.slice(0, MAX_CONSTRAINTS)) {
-		await dataplane.create("CF-ULTRATHINK-14", {
-			planSessionId,
-			nodeId,
-			sourceMemory: token(lesson.id),
-			text: `${lesson.name}: ${lesson.description}`.slice(0, MAX_TEXT_CHARS),
-			binding: lesson.kind === "pitfall",
-			...inRepo(input.repo),
-		});
-	}
 	const criteria = new Set(
 		extractAcceptanceCriteria(input.spec).map((criterion) => criterion.slice(0, MAX_TEXT_CHARS)),
 	);
-	for (const criterion of [...criteria].slice(0, MAX_CRITERIA)) {
-		await dataplane.create("CF-ULTRATHINK-15", {
-			planSessionId,
-			criterion,
-			nodeId,
-			...inRepo(input.repo),
-		});
-	}
+	// Independent records on the prompt's path: sent together, not one round trip each.
+	await Promise.all([
+		...input.lessons.slice(0, MAX_CONSTRAINTS).map((lesson) =>
+			dataplane.create("CF-ULTRATHINK-14", {
+				planSessionId,
+				nodeId,
+				sourceMemory: token(lesson.id),
+				text: `${lesson.name}: ${lesson.description}`.slice(0, MAX_TEXT_CHARS),
+				binding: lesson.kind === "pitfall",
+				...inRepo(input.repo),
+			}),
+		),
+		...[...criteria].slice(0, MAX_CRITERIA).map((criterion) =>
+			dataplane.create("CF-ULTRATHINK-15", {
+				planSessionId,
+				criterion,
+				nodeId,
+				...inRepo(input.repo),
+			}),
+		),
+	]);
 }
 
 /** CF-ULTRATHINK-03: every question the plan proceeds on by its default. Which node relies on it is not known. */
@@ -88,17 +91,19 @@ export async function recordAssumptions(
 	repo: string | undefined,
 ): Promise<void> {
 	const dependents = plan.linearIssues.slice(0, MAX_DEPENDENTS).map((issue) => issue.nodeId);
-	for (const item of clarifications) {
-		if (item.default === undefined || (item.answer !== undefined && item.source !== "assumed"))
-			continue;
-		await dataplane.create("CF-ULTRATHINK-03", {
-			planSessionId: plan.graphId,
-			questionId: factDigest(item.question).slice(0, 32),
-			defaultAnswer: (item.answer ?? item.default).slice(0, MAX_TEXT_CHARS),
-			dependents,
-			...inRepo(repo),
-		});
-	}
+	await Promise.all(
+		clarifications.map(async (item) => {
+			if (item.default === undefined || (item.answer !== undefined && item.source !== "assumed"))
+				return;
+			await dataplane.create("CF-ULTRATHINK-03", {
+				planSessionId: plan.graphId,
+				questionId: factDigest(item.question).slice(0, 32),
+				defaultAnswer: (item.answer ?? item.default).slice(0, MAX_TEXT_CHARS),
+				dependents,
+				...inRepo(repo),
+			});
+		}),
+	);
 }
 
 export interface FollowUp {

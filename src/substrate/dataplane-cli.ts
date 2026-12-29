@@ -27,6 +27,17 @@ const USAGE = `usage: ultrathink dataplane <verb> --graph <id> [flags]
 
 class UsageError extends Error {}
 
+/** Every flag a verb takes; true for those that stand alone. */
+const FLAGS: Record<string, boolean> = {
+	irreversible: true,
+	failed: true,
+	...Object.fromEntries(
+		"graph to amendment gate instruction node effect compensation request tokens overlap first owner contest engine plan drift head interfaces saga external-id erasure surface constraint held fence"
+			.split(" ")
+			.map((flag) => [flag, false]),
+	),
+};
+
 type Flags = ReadonlyMap<string, readonly string[]>;
 
 function parse(args: readonly string[]): Flags {
@@ -34,12 +45,16 @@ function parse(args: readonly string[]): Flags {
 	for (let index = 0; index < args.length; index++) {
 		const name = args[index] as string;
 		if (!name.startsWith("--")) throw new UsageError();
+		const flag = name.slice(2);
 		const next = args[index + 1];
 		const value = next === undefined || next.startsWith("--") ? "" : next;
 		if (value !== "") index++;
-		const held = flags.get(name.slice(2));
+		// A misspelt or repeated flag would otherwise state a fact nobody meant (`--irreversable` as reversible).
+		if (!Object.hasOwn(FLAGS, flag) || (FLAGS[flag] && value !== "")) throw new UsageError();
+		const held = flags.get(flag);
+		if (held && flag !== "owner") throw new UsageError();
 		if (held) held.push(value);
-		else flags.set(name.slice(2), [value]);
+		else flags.set(flag, [value]);
 	}
 	return flags;
 }
@@ -212,7 +227,12 @@ export async function runDataplaneCommand(
 	try {
 		const host = detectHost(env);
 		const stateDir = input.stateDir ?? resolveStateDir(env);
-		if (verb === "host") return { code: 0, text: hostId(stateDir) };
+		if (verb === "host") {
+			const id = hostId(stateDir);
+			return id === undefined
+				? { code: 1, text: "ultrathink: dataplane: the host id cannot be read or written" }
+				: { code: 0, text: id };
+		}
 		const flags = parse(rest);
 		const dataplane = createDataplane({
 			env,

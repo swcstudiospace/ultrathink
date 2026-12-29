@@ -47,6 +47,23 @@ describe("ceiling extension request", () => {
 		});
 	});
 
+	test("one unanswered decision poll does not abandon the request, and a grant is capped at a day's budget", async () => {
+		const server = fakeSubstrate({
+			"CF-ULTRATHINK-05 grant": { state: "granted", tokens: 10_000 },
+		});
+		let dropped = false;
+		const request = input(server);
+		request.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+			if (!dropped && String(init?.body).includes('"query":"grant"')) {
+				dropped = true;
+				throw new Error("timeout");
+			}
+			return server.fetch(url, init);
+		}) as typeof fetch;
+		expect(await requestCeiling(request)).toBeDefined();
+		expect(request.grants).toEqual([["r1", expect.any(String), 1000]]);
+	});
+
 	test("a denied request leaves the ceiling", async () => {
 		const request = input(
 			fakeSubstrate({ "CF-ULTRATHINK-05 grant": { state: "denied", tokens: 0 } }),

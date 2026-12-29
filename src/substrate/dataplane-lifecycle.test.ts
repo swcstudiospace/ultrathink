@@ -112,6 +112,16 @@ describe("data plane lifecycle", () => {
 		});
 	});
 
+	test("republishing a plan with a changed spec reports the next revision", async () => {
+		const server = fakeSubstrate();
+		const { context } = setup(server);
+		for (const spec of ["<spec/>", "<spec/>", "<spec>2</spec>"])
+			await publishPlan(context, { plan: PLAN, spec });
+		expect(server.reported("ultrathink.plan.revision").map((event) => event.payload)).toMatchObject(
+			[{ revision: 1 }, { revision: 1 }, { revision: 2 }],
+		);
+	});
+
 	test("starting a node asks the fence, the wave gate and drift, reporting the diff since the plan first", async () => {
 		const server = fakeSubstrate();
 		const { context, stateDir } = setup(server);
@@ -223,6 +233,10 @@ describe("data plane lifecycle", () => {
 		writePlanState(stateDir, "g1", { repo: "o/r", node: "n1", baseCommit: HEAD });
 		await reportShellEffects(context, "g1", "git log --grep commit");
 		await reportShellEffects(context, "g1", "git stash push");
+		// Nor once HEAD has moved: neither command makes a commit.
+		writePlanState(stateDir, "g1", { baseCommit: "b".repeat(40) });
+		await reportShellEffects(context, "g1", "git log --grep commit");
+		await reportShellEffects(context, "g1", "git commit --dry-run");
 		expect(server.events).toEqual([]);
 	});
 

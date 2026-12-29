@@ -53,6 +53,13 @@ describe("data plane client", () => {
 		).toBe(false);
 	});
 
+	test("one unanswered call does not silence the client", async () => {
+		const server = fakeSubstrate({ "CF-ULTRATHINK-12 fence": null });
+		const dataplane = createDataplane({ env: DATAPLANE_ENV, fetch: server.fetch });
+		await dataplane?.fence("g1", "h", 0);
+		expect((await dataplane?.dispatch("g1", "n1"))?.ok).toBe(true);
+	});
+
 	test("digests match the server's: JSON of the value, and path owners in path order", () => {
 		expect(factDigest("a")).toBe(new Bun.CryptoHasher("sha256").update('"a"').digest("hex"));
 		expect(splitDigest({ b: "g2", a: "g1" })).toBe(

@@ -17,6 +17,9 @@ import { hostToEventSurface, hostToSurface, resolveSubstrateToken } from "./surf
 
 const DEFAULT_TIMEOUT_MS = 1500;
 const MAX_REPLY_BYTES = 256 * 1024;
+/** Unanswered calls in a row after which a client stops asking for a while, so a hung server costs no more. */
+const MAX_FAILURES = 3;
+const COOLDOWN_MS = 30_000;
 
 type Empty = Record<string, never>;
 
@@ -221,18 +224,28 @@ export function createDataplane(options: DataplaneOptions): Dataplane | undefine
 	const target = resolveSubstrate(env, options.url ?? "");
 	if (!target) return undefined;
 	const token = resolveSubstrateToken(env, hostToSurface(options.host));
-	const base = token ? checkServiceUrl(target.url) : ({ ok: true, url: target.url } as const);
+	// Checked without a bearer too: the URL can come from a workspace's config, and the facts are posted to it.
+	const base = checkServiceUrl(target.url);
 	if (!base.ok) return undefined;
 	const doFetch = options.fetch ?? fetch;
 	const timeout = Number(env.SUBSTRATE_TIMEOUT_MS);
 	const timeoutMs = Number.isFinite(timeout) && timeout > 0 ? timeout : DEFAULT_TIMEOUT_MS;
 
-	/** Set once the server does not answer: later calls of this client fail at once instead of each timing out. */
-	let down = false;
+	let failures = 0;
+	let retryAt = 0;
+	const unanswered = (): void => {
+		// The caller giving up says nothing about the server.
+		if (options.signal?.aborted) return;
+		if (++failures >= MAX_FAILURES) retryAt = Date.now() + COOLDOWN_MS;
+	};
+	/** A fresh request timeout, cut short when the caller cancels. */
+	const bounded = (): AbortSignal => {
+		const deadline = AbortSignal.timeout(timeoutMs);
+		return options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
+	};
 
 	const post = async (path: string, body: unknown): Promise<Response | undefined> => {
-		if (down) return undefined;
-		const deadline = AbortSignal.timeout(timeoutMs);
+		if (failures >= MAX_FAILURES && Date.now() < retryAt) return undefined;
 		try {
 			return await doFetch(`${base.url}${path}`, {
 				method: "POST",
@@ -242,12 +255,12 @@ export function createDataplane(options: DataplaneOptions): Dataplane | undefine
 					...(token ? { authorization: `Bearer ${token}` } : {}),
 				},
 				body: JSON.stringify(body),
-				signal: options.signal ? AbortSignal.any([deadline, options.signal]) : deadline,
+				signal: bounded(),
 				// A redirect would resend the bearer wherever it points.
 				redirect: "error",
 			});
 		} catch {
-			down = true;
+			unanswered();
 			return undefined;
 		}
 	};
@@ -265,13 +278,16 @@ export function createDataplane(options: DataplaneOptions): Dataplane | undefine
 		const response = await tool(name, args);
 		if (!response) return { ok: false, reason: "unreachable" };
 		if (!response.ok) {
+			failures = 0;
 			await response.body?.cancel().catch(() => undefined);
 			return { ok: false, reason: `http-${response.status}` };
 		}
 		try {
-			const body = await readBodyPrefix(response, MAX_REPLY_BYTES, AbortSignal.timeout(timeoutMs));
+			const body = await readBodyPrefix(response, MAX_REPLY_BYTES, bounded());
+			failures = 0;
 			return { ok: true, result: rpcReply(body.text) };
 		} catch {
+			unanswered();
 			return { ok: false, reason: "unreachable" };
 		}
 	};
@@ -324,6 +340,7 @@ export function createDataplane(options: DataplaneOptions): Dataplane | undefine
 				payload: { ...fact.payload, action: fact.action },
 			});
 			if (!response) return false;
+			failures = 0;
 			await response.body?.cancel().catch(() => undefined);
 			return response.ok;
 		},

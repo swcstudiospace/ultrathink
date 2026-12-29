@@ -132,6 +132,8 @@ describe("ultrathink dataplane", () => {
 	test("a missing flag is a usage error and nothing is sent; off says nothing was sent", async () => {
 		const server = fakeSubstrate();
 		expect((await run(["delegate", "--graph", "g1"], server)).code).toBe(2);
+		const misspelt = ["side-effect", "--graph", "g1", "--node", "n1", "--effect", "e"];
+		expect((await run([...misspelt, "--irreversable"], server)).code).toBe(2);
 		expect(
 			(await run(["delegate", "--graph", "g1", "--to", "omp"], server, { SUBSTRATE_TOKEN: "t" }))
 				.code,

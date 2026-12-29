@@ -212,7 +212,7 @@ interface Job extends JobFile {
 	/** Set when the breaker refused a model call; the retry hint of the first refusal. */
 	refusal?: { retryAfterMs: number | undefined };
 	seq: number;
-	/** Ceiling extensions asked for, the one now being waited on, and the granted one whose usage is not reported. */
+	/** Ceiling extensions asked for, the one now being waited on, and the latest granted one. */
 	extensions?: number;
 	extending?: Promise<boolean>;
 	grant?: { key: string; report: (tokens: number) => Promise<boolean> };
@@ -796,6 +796,8 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 					throw new Error(`meteredCompleter: ${failureLabel(error)}`, { cause: error });
 				}
 			}
+			// The grant this call was reserved under, so a later extension cannot take over its usage report.
+			const { grant } = job;
 			const reported: { usage?: PlanUsage } = {};
 			const startedAt = now();
 			const emit = (outcome: string, usage?: PlanUsage, attempts?: number): void => {
@@ -867,11 +869,7 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 				job.report = undefined;
 				emit("ok", usage);
 				bill(usage, reservationId);
-				const { grant } = job;
-				if (grant) {
-					job.grant = undefined;
-					await grant.report((usage?.promptTokens ?? 0) + (usage?.completionTokens ?? 0));
-				}
+				await grant?.report((usage?.promptTokens ?? 0) + (usage?.completionTokens ?? 0));
 				return text;
 			} catch (error) {
 				const code = failureCode(error);
@@ -896,6 +894,7 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 					}
 				} else if (cut) {
 					bill(cut, reservationId);
+					await grant?.report((cut.promptTokens ?? 0) + (cut.completionTokens ?? 0));
 				} else {
 					try {
 						ledger.abandon(reservationId);
