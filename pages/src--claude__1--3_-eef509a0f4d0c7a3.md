@@ -1,39 +1,43 @@
-<!-- openwiki:v1 {"module":"src/claude (1/3)","sourcesHash":"4758b389d8f7e606150c5488683959b286f9bab352aa1b30cda419a642a2bd72","sourceSha":"221ecd476277ed281415fec046f714415b8c187b","sources":["src/claude/atomic.recovery.worker.ts","src/claude/atomic.ts","src/claude/atomic.worker.ts","src/claude/complete.ts"]} -->
+<!-- openwiki:v1 {"module":"src/claude (1/3)","sourcesHash":"f15b3a76090c5838def1039221b5740d106a65e05a247a0405e259993bba54a4","sourceSha":"02a586078d4cccb04055565ebcdb3df2c7740f80","sources":["src/claude/atomic.recovery.worker.ts","src/claude/atomic.ts","src/claude/atomic.worker.ts","src/claude/complete.ts"]} -->
 # src/claude (1/3)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module provides atomic state-file persistence, cross-process locking, concurrency test workers, and headless Claude completion for `src/claude`.
+This module provides atomic state persistence, cross-process locking, and headless Claude completion for `src/claude`.
 
 ## Interface
 
-- `src/claude/atomic.ts` exports `writeFileAtomic`, `withFileLock`, `withLockMutation`, `updateJsonAtomic`, `removeDeadLockCandidate`, `errorCode`, `LockTimeoutError`, and the `AtomicWriteOptions` and `LockOptions` types. Within the supplied source, `updateJsonAtomic` calls `withFileLock` and `writeFileAtomic`; `withFileLock` calls the internal acquire and release helpers.
-- `src/claude/complete.ts` exports `CHILD_ENV`, `CLAUDE_AUTH_MODES`, `PLAN_SCRUBBED_ENV`, `planEnv`, `isChildInvocation`, `buildClaudeArgs`, `parseClaudeResult`, `parseClaudeJson`, `abortError`, `ClaudeResultError`, `truncatedReplyError`, `withCompletionReport`, `createClaudeCompleter`, `CHILD_OUTPUT_CAP_BYTES`, and related option and result types. `createClaudeCompleter` returns a `ClaudeCompleter` that invokes the internal completion path.
-- `src/claude/atomic.worker.ts` is an executable test worker, not a library: `bun atomic.worker.ts <​stateDir> <​sessionId> <​count>` repeatedly calls `updateSession` from `src/claude/state.ts`.
-- `src/claude/atomic.recovery.worker.ts` is also an executable fixture. It takes state directory, session ID, event directory, and actor arguments, installs a `node:fs` mock, then dynamically imports `updateSession` from `src/claude/state.ts`.
+`src/claude/atomic.ts` exports `writeFileAtomic`, `withFileLock`, `holdFileLock`, `withLockMutation`, `updateJsonAtomic`, `removeDeadLockCandidate`, `errorCode`, `LockTimeoutError`, and the `AtomicWriteOptions` and `LockOptions` types. Within the given source, `updateJsonAtomic` calls `withFileLock` and `writeFileAtomic`; `withFileLock` and `holdFileLock` call the internal `acquire` and `release`.
+
+`src/claude/complete.ts` exports `createClaudeCompleter`, `buildClaudeArgs`, `parseClaudeResult`, `parseClaudeJson`, `planEnv`, `isChildInvocation`, `withCompletionReport`, `truncatedReplyError`, `abortError`, `ClaudeResultError`, `CHILD_ENV`, `CLAUDE_AUTH_MODES`, `PLAN_SCRUBBED_ENV`, `CHILD_OUTPUT_CAP_BYTES`, and related option and result types. `createClaudeCompleter` wraps the internal `claudeComplete`.
+
+`src/claude/atomic.worker.ts` and `src/claude/atomic.recovery.worker.ts` export nothing. Both execute from `process.argv` and call `updateSession` from `src/claude/state.ts`, whose implementation is not in the given source.
 
 ## Contracts
 
-- `writeFileAtomic` in `src/claude/atomic.ts` writes a uniquely named temporary file in the target directory, flushes and fsyncs it, closes it, and renames it over the target. Defaults are file mode `0600` and directory mode `0700`, with explicit chmod or fchmod calls after creation. On failure it attempts to close any open descriptor and remove the temporary file, then rethrows. After a successful rename it attempts a directory fsync and sweeps up to 100 entries for orphan temporary files whose embedded pid is dead and whose mtime is at least 60,000 ms old; sweep and directory-fsync failures are swallowed.
-- `withLockMutation` prepares a guard candidate directory containing one owner marker file, then renames it to `<​lockPath>.guard`. An `EEXIST` or `ENOTEMPTY` result triggers one dead-guard reclaim attempt and one retry; a second such result returns `undefined`. A guard owner is considered dead only when its name matches the pid-plus-32-hex pattern and `process.kill(pid, 0)` returns `ESRCH`. Release unlinks only the caller's owner file and then attempts to remove the guard directory.
-- `removeDeadLockCandidate` only acts on paths ending in `.lock.guard.<​owner>.tmp` where the owner is dead, the path is a directory containing at most that owner file, and any such file is empty. With `dryRun` it changes nothing and returns `true` when removal would be allowed; `ENOENT` returns `false`, while other errors propagate.
-- `withFileLock` uses `<​target>.lock` containing JSON with `pid`, `startTime`, and `token`. A holder verified as live is never displaced; a dead holder is reclaimed immediately; an unverifiable or legacy holder is reclaimed only after `staleMs`, default 10,000 ms. The default wait is 2,000 ms with 15 ms polling plus jitter. On timeout or lock bookkeeping error it runs the callback unlocked unless `onTimeout: "throw"`, in which case it throws `LockTimeoutError`. Callback errors propagate, and release only unlinks the lock when the stored token matches.
-- `updateJsonAtomic` fingerprints the file before reading, applies the callback, and writes only if size, mtime, and inode are unchanged. It retries up to 5 times, treats a missing file as `initial`, passes unparseable content to the callback as raw text, returns `false` for no change or exhausted retries, and returns `true` only after `writeFileAtomic` succeeds.
-- `buildClaudeArgs` in `src/claude/complete.ts` throws when the system prompt exceeds 131,072 bytes. `planEnv` copies the environment and deletes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, and `CLAUDE_CODE_USE_FOUNDRY`; `api-key` auth skips that scrubbing. Completion sets `ULTRATHINK_CHILD=1`, caps child stdout and stderr at 4 MiB each, treats empty text or `stop_reason: "max_tokens"` as a truncated reply, and retries through `withCompletionReport` for up to 3 attempts. Abort errors are rethrown without an attached completion report; other failures have a report attached to the original error.
+`writeFileAtomic` in `src/claude/atomic.ts` writes to `.​<​name>.<​pid>.<​8 hex>.tmp` in the target directory using exclusive creation, applies the requested file mode with `fchmodSync`, writes all bytes, fsyncs, closes, and renames over the target. Defaults are `0o600` for files and `0o700` for created directories. On error it closes any open descriptor, attempts to unlink the temp file, and rethrows the original error. Directory fsync and orphan-temp sweeping swallow errors. Sweeping scans at most 100 entries and only unlinks matching temp files whose embedded pid is dead and whose mtime is at least 60,000 ms old.
+
+`withLockMutation` prepares a guard candidate directory containing one owner file, then renames it to `<​lockPath>.guard`. `EEXIST` or `ENOTEMPTY` triggers one dead-guard reclaim attempt and one retry; a second such error returns `undefined`. `removeDeadLockCandidate` only removes a `.lock.guard.<​pid>.<​32 hex>.tmp` directory when its single owner entry matches the name, is an empty regular file, and the pid is dead; `dryRun` performs the checks without removal.
+
+`withFileLock` uses `<​target>.lock` holding JSON `{pid, startTime, token}`. A holder verified live by pid and start identity is treated as fresh; a dead holder is unlinked immediately; an unverifiable holder is reclaimed only after `staleMs` (default 10,000 ms). Past `timeoutMs` (default 2,000 ms), or on lock bookkeeping error, the callback runs unlocked unless `onTimeout: "throw"`, which raises `LockTimeoutError` with code `ELOCKTIMEOUT`. Callback errors propagate. Release unlinks only when the stored token matches, and release failures are logged rather than thrown. `holdFileLock` forces throw-on-timeout and throws if no token was acquired.
+
+`updateJsonAtomic` makes at most 5 attempts. It fingerprints the file before reading, passes `initial` for a missing file and raw text for unparseable content, returns `false` when `apply` returns `undefined`, retries when the fingerprint changes, and otherwise writes pretty-printed JSON with a trailing newline. Exhausting attempts logs and returns `false`.
+
+In `src/claude/complete.ts`, `buildClaudeArgs` throws when the system prompt exceeds 131,072 bytes. `parseClaudeResult` throws on empty, non-JSON, or non-object output, and throws `ClaudeResultError` when `is_error` is true. `planEnv` copies the input and deletes the five `PLAN_SCRUBBED_ENV` names. `claudeComplete` throws an `AbortError` before starting if the signal is already aborted, sets `ULTRATHINK_CHILD` to `1`, and applies plan scrubbing unless `auth` is `"api-key"`. Each attempt caps stdout and stderr at 4,194,304 bytes; empty or `max_tokens`-terminated text becomes a `truncatedReplyError`. `withCompletionReport` retries up to 3 times, does not retry aborts or timeout-text failures, retries truncated replies, rethrows the unwrapped original error, and attaches a report unless the error is an abort.
 
 ## Connections
 
-- `src/claude/atomic.ts` depends on `node:crypto`, `node:fs`, and `node:path`, plus `diskFingerprint` from `src/shared.ts` and `processIdentity` from `src/swarm/lane.ts`.
-- `src/claude/complete.ts` depends on `src/redact.ts`, `src/resilience/child.ts`, `src/resilience/retry.ts`, `src/route-defaults.ts`, `src/shared.ts`, and `src/completion-report.ts`, and invokes the external `claude` binary.
-- Both workers in `src/claude/atomic.worker.ts` and `src/claude/atomic.recovery.worker.ts` depend on `updateSession` and `SessionRecord` from `src/claude/state.ts`; the recovery worker also uses `bun:test` mocking and filesystem event files for inter-process barriers with 20-second timeouts.
+`src/claude/atomic.ts` depends on `node:crypto`, `node:fs`, `node:path`, `diskFingerprint` from `src/shared.ts`, and `processIdentity` from `src/swarm/lane.ts`.
+
+`src/claude/complete.ts` depends on `redactSecrets` from `src/redact.ts`, `childFailure` and `runChild` from `src/resilience/child.ts`, retry helpers from `src/resilience/retry.ts`, `dropJevKeys` from `src/route-defaults.ts`, helpers from `src/shared.ts`, and report helpers from `src/completion-report.ts`.
+
+`src/claude/atomic.recovery.worker.ts` uses `mock.module` from `bun:test` to replace `node:fs` before dynamically importing `src/claude/state.ts`.
 
 ## Review notes
 
-- Check any change to guard naming, owner parsing, or release logic against successor races: release and reclaim paths must only remove the specific owner's entry, and token checks on the main lock must remain intact.
-- Check mode, fsync, temporary-file cleanup, and fingerprint ordering in `src/claude/atomic.ts`; moving the fingerprint after the read or dropping the chmod steps changes observable behaviour.
-- Check timeout, stale, polling, and `createParent` defaults in lock options, since callers rely on unlocked degradation rather than thrown lock errors unless they opt into `"throw"`.
-- Check the scrubbed-variable list, child-environment construction, output caps, JSON parsing fallbacks, and `onResult` error swallowing in `src/claude/complete.ts` together, because each affects which credentials and failures reach the child process or caller.
-- Check worker argument validation and exit codes: invalid arguments exit 2, a missing session exits 1 in `src/claude/atomic.worker.ts`, and barrier timeouts throw in `src/claude/atomic.recovery.worker.ts`.
+Check that any change to `src/claude/atomic.ts` preserves exclusive temp and lock creation, the token check before unlinking on release, the single-owner checks before guard reclamation, and fingerprint-before-read ordering in `updateJsonAtomic`. Changes to timeout or degraded behaviour alter when callbacks run without the lock.
+
+Check that changes to `src/claude/complete.ts` keep the scrub list, auth branching, output caps, retry classification, and report attachment aligned, and that `apply`-style callbacks passed to retried or re-applied operations tolerate being invoked more than once.
 
 <!-- openwiki:generated -->
 

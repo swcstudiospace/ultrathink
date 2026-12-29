@@ -39,6 +39,7 @@ Defined and exported here: `SimulatedClock`, `assertEvent`, `createMachine`, `ge
 ## Used by
 
 - `src/continuum/kernel/driver.ts`
+- `src/continuum/kernel/graph-run.machine.ts`
 - `src/continuum/kernel/phase-state.machine.ts`
 - `src/continuum/kernel/planning-driver.ts`
 - `src/continuum/kernel/planning-session.machine.ts`

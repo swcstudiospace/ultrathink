@@ -34,6 +34,7 @@ Check changes to node id and path construction, `idMap` registration, and initia
 ## Used by
 
 - `src/continuum/kernel/driver.ts`
+- `src/continuum/kernel/graph-run.machine.ts`
 - `src/continuum/kernel/phase-state.machine.ts`
 - `src/continuum/kernel/planning-driver.ts`
 - `src/continuum/kernel/planning-session.machine.ts`

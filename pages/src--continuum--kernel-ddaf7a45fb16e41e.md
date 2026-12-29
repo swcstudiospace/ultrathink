@@ -1,35 +1,40 @@
-<!-- openwiki:v1 {"module":"src/continuum/kernel","sourcesHash":"a50627e567dc4352a6e2257d6cdc52e160151c4eaa2957033acaf5cee32a21ca","sourceSha":"b90f2c51bdfddeed0eb1e9686d3368d0c887dca4","sources":["src/continuum/kernel/driver.ts","src/continuum/kernel/phase-state.machine.ts","src/continuum/kernel/planning-driver.ts","src/continuum/kernel/planning-session.machine.ts","src/continuum/kernel/planning-shadow.ts"]} -->
+<!-- openwiki:v1 {"module":"src/continuum/kernel","sourcesHash":"296e9b587a4c470c30b54afbbc4a1d46fee5dd33264e631d6cf36b3506e857c0","sourceSha":"02a586078d4cccb04055565ebcdb3df2c7740f80","sources":["src/continuum/kernel/driver.ts","src/continuum/kernel/graph-run.machine.ts","src/continuum/kernel/phase-state.machine.ts","src/continuum/kernel/planning-driver.ts","src/continuum/kernel/planning-session.machine.ts","src/continuum/kernel/planning-shadow.ts"]} -->
 # src/continuum/kernel
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module contains the state machines for continuum phase nodes and planning sessions, plus the drivers and shadow observer that expose them without exposing the underlying actor library directly.
+This module implements state machines and host-facing drivers for phase lifecycles, graph execution, and planning sessions.
 
 ## Interface
 
-`src/continuum/kernel/driver.ts` exports `PhaseState`, `PhaseNode`, and `createPhaseNode({nodeId, title, owner})`. `PhaseNode` exposes `state()`, `holdOrigin()`, `gateQuestion()`, `holdReason()`, and `send(event)`, which returns the appended `PhaseTransitionRecord` or `null`. `src/continuum/kernel/phase-state.machine.ts` exports `PHASE_MACHINE_VERSION`, `PhaseTransitionRecord`, `PhaseContext`, `PhaseEvent`, and `phaseStateMachine`.
-
-`src/continuum/kernel/planning-driver.ts` exports `PersistedPlanningSession`, `PlanningSession`, and `createPlanningSession(options)`. `PlanningSession` exposes `state()`, `claim()`, `bar()`, `needsModel()`, `nodeIds()`, `nodeState()`, `degradedNodes()`, `send(id, event)` returning `"applied" | "duplicate" | "refused"`, `persist()`, and `stop()`. `src/continuum/kernel/planning-session.machine.ts` exports `PLANNING_MACHINE_VERSION`, `PLANNING_LIMITS`, `PlanningState`, `GATE_PROJECTION`, `CLAIM_STATES`/`ClaimState`, `BAR_STATES`/`BarState`, `GraphNodeInput`, `PlanningCommand`, `isRunnableGraph`, `planningNodeMachine`, and `planningSessionMachine`.
-
-`src/continuum/kernel/planning-shadow.ts` exports `ActorSnapshot`, `PlanningShadow`, and `planningShadow({env, stateDir, actorId, now?})`, returning `undefined` unless `env.ULTRATHINK_STATECHART === "shadow"`. Within the given source, `planning-shadow.ts` is the only caller of `createPlanningSession`; the drivers are the callers of `createActor` on the machines.
+- `src/continuum/kernel/phase-state.machine.ts` exports `PHASE_MACHINE_VERSION`, `PhaseTransitionRecord`, `PhaseContext`, `PhaseEvent`, and `phaseStateMachine`.
+- `src/continuum/kernel/driver.ts` exports `PhaseState`, `PhaseNode`, and `createPhaseNode({nodeId, title, owner})`. `PhaseNode` exposes `state()`, `holdOrigin()`, `gateQuestion()`, `holdReason()`, `can(event)`, and `send(event)`, which returns the appended `PhaseTransitionRecord` or `null`.
+- `src/continuum/kernel/graph-run.machine.ts` exports `GraphNode`, `RunPorts`, and `runGraphActors(input, signal?)`, returning `Promise<​void>`. `RunPorts` requires `work`, `recordStart`, `recordLanded`, `recordFailed`, `recordInterrupted`, and `expand`.
+- `src/continuum/kernel/planning-session.machine.ts` exports `PLANNING_MACHINE_VERSION`, `PLANNING_LIMITS`, `PlanningState`, `GATE_PROJECTION`, `CLAIM_STATES`, `ClaimState`, `BAR_STATES`, `BarState`, `GraphNodeInput`, `PlanningCommand`, `isRunnableGraph`, `planningNodeMachine`, and `planningSessionMachine`.
+- `src/continuum/kernel/planning-driver.ts` exports `PersistedPlanningSession`, `PlanningSession`, and `createPlanningSession(options)`. `PlanningSession` exposes state, claim and bar getters, node queries, `send(id, event)` returning `"applied" | "duplicate" | "refused"`, `persist()`, and `stop()`.
+- `src/continuum/kernel/planning-shadow.ts` exports `ActorSnapshot`, `PlanningShadow`, and `planningShadow(options)`, returning `PlanningShadow | undefined`.
 
 ## Contracts
 
-In the phase machine, the only transitions are `proposed → active`, `active → gated|landed|held`, `gated → active|held`, `held → active|gated|proposed`, and `landed` is final. `LAND` requires a non-empty `evidenceRef`. `RESUME` from `held` targets `gated` when `holdOrigin === "gated"`, otherwise `active`; `HOLD`/`BLOCK` from `gated` keep `gateQuestion` set, while `GATE_REJECT` clears it and sets `holdOrigin: "gated"`. Each accepted transition appends one history record; `createPhaseNode.send` checks `can(event)` first and returns `null` without sending when refused.
-
-In the planning machine, stages run `uplift → graph → tot → clarify → distill → ready → executing → validating → complete|partialFailure`, with `CANCEL` to `failed` from planning, `ready`, `executing`, `validating`, and `partialFailure`, and `REPLAN` from `ready`/`partialFailure` back to `distill`. `GRAPHED` requires `isRunnableGraph`: 1–256 nodes, unique non-empty ids of at most 128 chars, at most 64 dependencies each, all dependencies present, and acyclic. Entering `tot` spawns one node actor per graph node; `NODE_START` requires settled dependencies, and a node in `needsModel` can reach `done` only with `fallback: true`. `PASS` requires trimmed non-empty evidence of at most 4096 chars. The `claim` and `bar` regions advance only on their named events.
-
-`createPlanningSession` throws `RangeError` for negative `inactivityMs` and clamps it to 2,147,483,647. Duplicate ids (in `applied` or `kept`) return `"duplicate"`; ids in the loop set (`DISTILLED`, `EXECUTE`, `VALIDATE`, `INCOMPLETE`, `REPLAN`) go to `kept` (capped at 1024, after which `REPLAN` is refused) and other ids to `applied` (capped at 1024, oldest evicted). A refused event records neither id. On restore, `restoreStored` throws on version mismatch and on any stored value outside what the machine could have produced, covering state/claim/bar combinations, graph consistency against `settled`/`degraded`/`stopped`/`orphaned`, evidence only in `complete`, and node children only in `tot`. `persist()` returns a `structuredClone` of the actor snapshot.
-
-The shadow observer catches all errors inside its `run` wrapper, appends at most 1 MiB per transition/divergence file (counting dropped lines), prunes actor files older than 7 days over at most 100 scanned entries, and names actor files by the first 32 hex chars of the SHA-256 of `actorId`.
+- In `src/continuum/kernel/phase-state.machine.ts`, `landed` is final. `proposed` accepts only `ACTIVATE`; `active` accepts `GATE`, guarded `LAND`, `HOLD`, and `BLOCK`; `gated` accepts `GATE_APPROVE`, `GATE_REJECT`, `HOLD`, and `BLOCK`; `held` accepts `RESUME` and `REPROPOSE`. `LAND` requires a non-empty string `evidenceRef`. `RESUME` targets `gated` when `holdOrigin === "gated"`, otherwise `active`. Each accepted transition appends a history record; `HOLD` and `BLOCK` record origin and reason, and resume or repropose clears both.
+- In `src/continuum/kernel/graph-run.machine.ts`, a node child is spawned for each added `ready` node. A node starts only when every entry in `needs` is `landed`, `stopping` is false, and `concurrency` capacity remains. Work completion records landed and expands successors; work failure records failed and reports `PARKED`; `STOP` records interrupted for working nodes and reports `PARKED`. The graph reaches final `over` when no node is `working`.
+- In `src/continuum/kernel/planning-session.machine.ts`, lifecycle, claim, and bar are parallel regions. `GRAPHED` requires `isRunnableGraph`: 1–256 nodes, unique non-empty ids of at most 128 characters, at most 64 dependencies each, dependencies present, and no cycles. `NODE_START` requires settled dependencies; `PASS` requires non-blank evidence of at most 4096 characters. A node in `needsModel` can reach `done` only with `fallback === true`.
+- In `src/continuum/kernel/planning-driver.ts`, duplicate ids return without applying the event; inapplicable events return `"refused"` without consuming the id. Non-loop applied ids are capped at 1024 with oldest-first eviction; loop-event ids are kept separately, and `REPLAN` is refused once 1024 are kept. Restoration rejects unsupported versions and malformed snapshots, validates graph and node consistency, and expires or touches the watchdog according to `idleMs`.
 
 ## Connections
 
-`src/continuum/kernel/driver.ts`, `src/continuum/kernel/planning-driver.ts`, and `src/continuum/kernel/planning-session.machine.ts` import from `./xstate/xstate.esm.js` inside this folder; `src/continuum/kernel/phase-state.machine.ts` likewise. The planning machine imports the `GateState` type from `../../host/completion-gate.ts`. `src/continuum/kernel/planning-shadow.ts` imports `node:crypto`, `node:fs`, `node:path`, `writeFileAtomic` from `../../claude/atomic.ts`, types from `../../host/completion-gate.ts` and `../../host/progress.ts`, and lazily `require`s `./planning-driver.ts` only when enabled.
+- All shown machines and drivers import XState APIs from `./xstate/xstate.esm.js` under `src/continuum/kernel/`.
+- `src/continuum/kernel/driver.ts` depends on `phaseStateMachine` from `src/continuum/kernel/phase-state.machine.ts`.
+- `src/continuum/kernel/planning-driver.ts` depends on the planning machines and limits from `src/continuum/kernel/planning-session.machine.ts`, and reconstructs persisted snapshots for `createActor`.
+- `src/continuum/kernel/planning-session.machine.ts` imports the `GateState` type from `src/host/completion-gate.ts` for `GATE_PROJECTION`.
+- `src/continuum/kernel/planning-shadow.ts` uses Node `crypto`, `fs`, and `path`, `writeFileAtomic` from `src/claude/atomic.ts`, host types from `src/host/completion-gate.ts` and `src/host/progress.ts`, and dynamically requires `src/continuum/kernel/planning-driver.ts` only when enabled.
 
 ## Review notes
 
-When changing a transition, check the matching `record*` action in the same edit: `from`/`to` strings, `origin`, and which context fields are set or cleared must stay consistent with the target state, especially `holdOrigin`/`gateQuestion` across `HOLD`, `BLOCK`, `GATE_REJECT`, `RESUME`, and `REPROPOSE`. When changing planning states or limits, check `storedState`, `AFTER_PLANNING`, `MODEL_STAGES`, `restoreStored`, and `GATE_PROJECTION` together, since restore validation restates the machine's invariants by hand. When changing `PlanningCommand`, check the driver's per-node `can` check, `LOOP_EVENTS`, and the shadow's `FOLLOWED`/`advance`/`loseNodes` walks. When changing the shadow, check that no path throws to the caller, writes outside `<​stateDir>/statechart/`, or loads the driver while the flag is off.
+- Check every phase transition against its guard, history `from`/`to`/`origin` fields, and clearing or preservation of `gateQuestion`, `holdReason`, and `holdOrigin`.
+- Check graph changes for dependency gating, concurrency counting, `stopping` behaviour, abort handling, and exactly-once recording through `RunPorts`.
+- Keep `src/continuum/kernel/planning-driver.ts` restore validation synchronized with context shape, node states, settled/degraded/stopped/orphaned sets, and machine version changes in `src/continuum/kernel/planning-session.machine.ts`.
+- Check shadow changes for the `ULTRATHINK_STATECHART=shadow` gate, swallowed errors, 1 MiB log caps, dropped-line accounting, actor-file pruning, and writes confined to `<​stateDir>/statechart/`.
 
 <!-- openwiki:generated -->
 
@@ -38,7 +43,9 @@ When changing a transition, check the matching `record*` action in the same edit
 - `services/ultrathink/mcp/tool-host.ts`
 - `src/claude/hook.ts`
 - `src/continuum/actor-system.ts`
+- `src/continuum/graph-run.ts`
 - `src/continuum/log.ts`
+- `src/continuum/run-journal.ts`
 - `src/host/omp.ts`
 - `src/kb/build-node.ts`
 - `src/ship/review-node.ts`
@@ -46,6 +53,7 @@ When changing a transition, check the matching `record*` action in the same edit
 ## Files
 
 - `src/continuum/kernel/driver.ts`
+- `src/continuum/kernel/graph-run.machine.ts`
 - `src/continuum/kernel/phase-state.machine.ts`
 - `src/continuum/kernel/planning-driver.ts`
 - `src/continuum/kernel/planning-session.machine.ts`
