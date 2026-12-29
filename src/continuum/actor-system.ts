@@ -43,8 +43,6 @@ import {
 	type PhaseTransitionRecord,
 } from "./kernel/phase-state.machine.ts";
 
-export const CONTINUUM_ACTOR_SYSTEM_VERSION = "1.0.0";
-
 /**
  * One applied continuum transition, as every sink receives it. `from` /
  * `to` are the machine's own state names; `contextRefs` carries bounded
@@ -81,12 +79,12 @@ export interface TransitionSink {
 }
 
 /** A phase node whose applied sends are observed by the actor system. */
-export interface TrackedPhaseNode extends PhaseNode {
+interface TrackedPhaseNode extends PhaseNode {
 	readonly nodeId: string;
 }
 
 /** A review continuum actor plus the one door its events enter through. */
-export interface TrackedReviewContinuum {
+interface TrackedReviewContinuum {
 	readonly actor: ReviewContinuumActor;
 	readonly instanceId: string;
 	send(event: ReviewContinuumEvent): SendReviewEventResult;

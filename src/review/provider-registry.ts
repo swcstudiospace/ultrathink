@@ -49,7 +49,7 @@ export const PROVIDER_REGISTRY_VERSION = "1.0.0";
 export type ReviewProviderId = "muse" | "claude" | "qwen" | "deepseek" | "openrouter";
 
 /** How a provider is reached: a subscription/session route, an HTTP API, or a local CLI. */
-export type ProviderRoute = "session" | "api" | "cli";
+type ProviderRoute = "session" | "api" | "cli";
 
 export interface ProviderRegistryEntry {
 	id: ReviewProviderId;

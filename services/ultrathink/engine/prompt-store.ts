@@ -118,7 +118,7 @@ export function promptDbEnabled(env: Record<string, string | undefined>): boolea
 }
 
 /** The production database seam over Bun's SQL client. */
-export function createBunPromptStoreDb(url: string): PromptStoreDb {
+function createBunPromptStoreDb(url: string): PromptStoreDb {
 	const sql = new SQL(url);
 	return {
 		async insertPromptRecord(row) {

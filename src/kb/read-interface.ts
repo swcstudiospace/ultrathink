@@ -46,7 +46,7 @@ const EXCERPT_CHARS = 400;
  * at main. The raw verdict and both heads ride along so a consumer
  * never has to trust the summary alone.
  */
-export interface KbFreshness {
+interface KbFreshness {
 	status: "fresh" | "stale" | "missing";
 	/** The query path's own verdict string, verbatim; null when there is no snapshot. */
 	verdict: string | null;
@@ -63,7 +63,7 @@ export interface KbFreshness {
 }
 
 /** One ranked KB page: identity, score, the sources it cites, and a bounded excerpt. */
-export interface KbQueryHit {
+interface KbQueryHit {
 	file: string;
 	module: string;
 	score: number;
