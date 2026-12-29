@@ -41,6 +41,7 @@ import {
 	decisionsJournalFetch,
 	journalDir,
 	listPending,
+	readMeta,
 	type PendingRequest,
 	runGrokbotPlan,
 	stageOf,
@@ -2672,5 +2673,80 @@ describe("grok-bot unreadable inputs and debounce timers", () => {
 			errors: [`pending request ${key} is unreadable`],
 		});
 		expect(existsSync(join(dir, "answers"))).toBe(false);
+	});
+});
+
+describe("grok-bot check-error persistence (invalid_plan fix)", () => {
+	test("an invalid verdict persists check errors in the meta; a later planned verdict clears them", async () => {
+		const root = tmp();
+		const stateDir = join(root, "state");
+		const recordPath = join(root, "record.json");
+		const node = (id: string, steps: number) => ({
+			id,
+			title: `Node ${id}`,
+			kind: "generate",
+			question: "What is built?",
+			thinking: Array.from(
+				{ length: steps },
+				(_, i) => `${i + 1}. Step ${i + 1} of the rationale, stated plainly.`,
+			).join("\n"),
+			conclusion: "Build the thing.",
+			dependsOn: [],
+		});
+		const writeRecord = (steps: number) =>
+			writeFileSync(
+				recordPath,
+				JSON.stringify({
+					sessionId: "s1",
+					prompt: PROMPT,
+					kind: "BUILD",
+					result: { xml: "", original: PROMPT, root: "BUILD_PROMPT", source: "llm" },
+					graph: {
+						goal: "Ship it",
+						nodes: ["n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"].map((id) => node(id, steps)),
+					},
+					degraded: [],
+				}),
+			);
+		const planStub = (async () => ({
+			statePath: recordPath,
+			specPath: recordPath.replace(/\.json$/, ".xml"),
+		})) as unknown as typeof planPrompt;
+		writeRecord(1);
+		const invalid = await runGrokbotPlan({
+			sessionId: "s1",
+			prompt: PROMPT,
+			cwd: root,
+			stateDir,
+			env: testEnv(root),
+			plan: planStub,
+			replan: true,
+		});
+		expect(invalid.status).toBe("invalid");
+		const dir = journalDir(stateDir, "s1");
+		expect(readMeta(dir)?.checkErrors?.join(" ")).toContain("n1 has 1 steps");
+		expect(readMeta(dir)?.checkStepsPerNode).toEqual({
+			n1: 1,
+			n2: 1,
+			n3: 1,
+			n4: 1,
+			n5: 1,
+			n6: 1,
+			n7: 1,
+			n8: 1,
+		});
+		writeRecord(5);
+		const planned = await runGrokbotPlan({
+			sessionId: "s1",
+			prompt: PROMPT,
+			cwd: root,
+			stateDir,
+			env: testEnv(root),
+			plan: planStub,
+			replan: true,
+		});
+		expect(planned.status).toBe("planned");
+		expect(readMeta(dir)?.checkErrors).toBeUndefined();
+		expect(readMeta(dir)?.checkStepsPerNode).toBeUndefined();
 	});
 });

@@ -38,6 +38,49 @@ describe("clientPlanView invalid surfacing (invalid_plan fix)", () => {
 		expect(view.data.text).toContain("n7 has 1 steps");
 	});
 
+	test("malformed rationaleFlags entries never reach the view", () => {
+		const sessionId = "12121212-3434-5656-7878-909090909090";
+		const stateDir = stateWithMeta({
+			sessionId,
+			status: "invalid",
+			checkErrors: ["n1 has 4 steps"],
+			checkStepsPerNode: { n1: 4 },
+		});
+		const record = {
+			sessionId,
+			at: 1,
+			result: { xml: "", original: "prompt", root: "BUILD_PROMPT", source: "llm" },
+			graph: {
+				goal: "goal",
+				nodes: [
+					{
+						id: "n1",
+						title: "Only node",
+						kind: "generate",
+						question: "What is built?",
+						dependsOn: [],
+						thinking: "1. A kept sentence.",
+						rationaleFlags: [
+							{ sentence: 42, reasons: ["steering-anchors"] },
+							null,
+							{ sentence: "A kept sentence.", reasons: ["lens", 7, null] },
+							{ sentence: "No reasons at all." },
+						],
+					},
+				],
+			},
+		};
+		mkdirSync(join(stateDir, "sessions"), { recursive: true });
+		writeFileSync(join(stateDir, "sessions", `${sessionId}.json`), JSON.stringify(record));
+		const view = clientPlanView(stateDir, sessionId, "brief");
+		expect(view.ok).toBe(true);
+		if (!view.ok) throw new Error("expected an ok view");
+		expect(view.data.flaggedSentences).toEqual([
+			{ nodeId: "n1", sentence: "A kept sentence.", reasons: ["lens"] },
+			{ nodeId: "n1", sentence: "No reasons at all.", reasons: [] },
+		]);
+	});
+
 	test("an invalid verdict without persisted errors keeps the generic line", () => {
 		const stateDir = stateWithMeta({
 			sessionId: "66666666-7777-8888-9999-000000000000",
@@ -50,7 +93,7 @@ describe("clientPlanView invalid surfacing (invalid_plan fix)", () => {
 		expect(view.data.error).toBeUndefined();
 		expect(view.data.text).toContain("invalid_plan");
 	});
-test("an invalid verdict surfaces the record's flagged sentences beside the check errors", () => {
+	test("an invalid verdict surfaces the record's flagged sentences beside the check errors", () => {
 		const sessionId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 		const stateDir = stateWithMeta({
 			sessionId,

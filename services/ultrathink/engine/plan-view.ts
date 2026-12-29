@@ -45,8 +45,16 @@ function flaggedSentencesOf(
 ): Array<{ nodeId: string; sentence: string; reasons: string[] }> {
 	const flagged: Array<{ nodeId: string; sentence: string; reasons: string[] }> = [];
 	for (const node of record.graph?.nodes ?? [])
-		for (const flag of node.rationaleFlags ?? [])
-			flagged.push({ nodeId: node.id, sentence: flag.sentence, reasons: flag.reasons });
+		for (const flag of node.rationaleFlags ?? []) {
+			// The record is a stored artefact: trust nothing about its
+			// shape beyond what validates (a corrupt or hand-edited
+			// session file must not push non-strings into the view).
+			if (!flag || typeof flag.sentence !== "string") continue;
+			const reasons = Array.isArray(flag.reasons)
+				? flag.reasons.filter((r): r is string => typeof r === "string")
+				: [];
+			flagged.push({ nodeId: node.id, sentence: flag.sentence, reasons });
+		}
 	return flagged;
 }
 
@@ -128,9 +136,7 @@ export function clientPlanView(
 		};
 	}
 	const checkError =
-		status === "invalid" && meta.checkErrors?.length
-			? meta.checkErrors.join("; ")
-			: undefined;
+		status === "invalid" && meta.checkErrors?.length ? meta.checkErrors.join("; ") : undefined;
 	const record = readSession(stateDir, sessionId);
 	const flagged = record ? flaggedSentencesOf(record) : [];
 	return {

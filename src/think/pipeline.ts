@@ -2695,7 +2695,7 @@ export function flagRationaleSentences(text: string): RationaleFlag[] {
 		if (anchors.filter(Boolean).length >= 2) reasons.push("steering-anchors", ...present);
 		if (distributedVerdict && (anchors[2] || anchors[3]))
 			reasons.push("distributed-verdict", ...present.filter((name) => !reasons.includes(name)));
-		if (reasons.length > 0) flags.push({ sentence, reasons });
+		if (reasons.length > 0) flags.push({ sentence, reasons: [...new Set(reasons)] });
 	}
 	return flags;
 }
@@ -3472,11 +3472,8 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 			// still in the installed thinking verbatim (the sweep now flags
 			// instead of dropping them); merge its flags beside the
 			// install filter's so the record names them too.
-			const pairFlags = (
-				cleaned[i] as { pairFlags?: RationaleFlag[] } | undefined
-			)?.pairFlags;
-			if (pairFlags?.length)
-				node.rationaleFlags = [...(node.rationaleFlags ?? []), ...pairFlags];
+			const pairFlags = (cleaned[i] as { pairFlags?: RationaleFlag[] } | undefined)?.pairFlags;
+			if (pairFlags?.length) node.rationaleFlags = [...(node.rationaleFlags ?? []), ...pairFlags];
 			// F-28: sweep emptied the sole conclusion segment -> degrade like applyFill (clear evidence, record failed/cause) instead of returning empty with degraded unset.
 			if (!node.degraded && hadConclusion && !(node.conclusion ?? "").trim()) {
 				node.thinking = "";
