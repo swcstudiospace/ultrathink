@@ -30,7 +30,8 @@
  * matters most - the Muse takes it over the account login, so leaking it
  * would silently leave the subscription lane this transport exists to use.
  */
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import {
 	abortError,
@@ -222,6 +223,16 @@ export function parseMuseJsonl(
 	return terminal.text;
 }
 
+/**
+ * A hook started by a service inherits that service's PATH, which often omits the per-user install directory. A bare
+ * binary name that PATH cannot resolve falls back to `~/.local/bin`, where the Muse installer puts it.
+ */
+export function resolveMuseBin(bin: string, env: Record<string, string | undefined>): string {
+	if (bin.includes("/") || Bun.which(bin, { PATH: env.PATH ?? "" })) return bin;
+	const installed = join(env.HOME || homedir(), ".local", "bin", bin);
+	return existsSync(installed) ? installed : bin;
+}
+
 export async function museComplete(
 	system: string,
 	user: string,
@@ -237,8 +248,8 @@ export async function museComplete(
 	// OAuth token is configured it stays the child's sole credential, and it
 	// is read solely from the explicit opts.env (no ambient inheritance).
 	const apiKey = token ? undefined : resolveMuseApiKey(opts.env);
-	const bin = opts.bin?.trim() || "muse";
 	const env = buildMuseChildEnv(opts.env ?? process.env);
+	const bin = resolveMuseBin(opts.bin?.trim() || "muse", env);
 	if (token) env[MUSE_OAUTH_TOKEN_ENV] = token;
 	if (apiKey) env[MUSE_API_KEY_ENV] = apiKey;
 	return withCompletionReport(
