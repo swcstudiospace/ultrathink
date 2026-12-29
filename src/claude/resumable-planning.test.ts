@@ -16,7 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reportSuccessAttempts, runWithAttemptReporting } from "../completion-report.ts";
-import { openRunLog, RunLogError } from "../continuum/run-log.ts";
+import { openRunLog, RunBusyError, RunLogError } from "../continuum/run-log.ts";
 import { defaultConfig } from "../config.ts";
 import { planningRunsDir, runResumablePlanning } from "./resumable-planning.ts";
 import {
@@ -179,6 +179,23 @@ describe("which answers are reused", () => {
 		await planOnce(root, "hook", fakeModel(bill));
 		expect(bill.paid()[9]).toBe("uplift");
 		expect(runs()).toEqual([]);
+	});
+
+	test("an old run that is still at work, or an entry that cannot go, is left and the plan is still saved", async () => {
+		const dir = planningRunsDir(stateDirOf(root));
+		const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+		mkdirSync(join(dir, "not-a-run"), { recursive: true });
+		const other = openRunLog(dir, "slow plan");
+		try {
+			for (const name of readdirSync(dir)) utimesSync(join(dir, name), old, old);
+			await stopAt(10);
+			expect(() => openRunLog(dir, "slow plan")).toThrow(RunBusyError);
+			const logs = readdirSync(dir).filter((name) => name.endsWith(".log"));
+			expect(logs).toHaveLength(2);
+			other.append("still", "at work");
+		} finally {
+			other.close();
+		}
 	});
 
 	test("the log is readable by its owner only", async () => {

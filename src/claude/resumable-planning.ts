@@ -80,7 +80,7 @@ export async function runResumablePlanning<T>(options: ResumablePlanning<T>): Pr
 	};
 	for (let tries = 1; work === undefined && tries <= BUSY_TRIES; tries++) {
 		try {
-			pruneRuns(dir);
+			pruneRuns(dir, log);
 			discardSpent(dir, runId);
 			await runGraph({ dir, runId, nodes: [node], signal, release: [NODE] });
 			break;
@@ -164,9 +164,8 @@ function savedAnswers(
 			return settle(asked && "answer" in asked ? asked.answer : saved.answer);
 		} catch (error) {
 			if (asked && "error" in asked) throw asked.error;
-			if (asked === undefined) return settle(await complete(system, user, signal));
 			log(`model answer not saved: ${messageOf(error)}`);
-			return settle(asked.answer);
+			return settle(asked ? asked.answer : await complete(system, user, signal));
 		}
 	};
 }
@@ -198,7 +197,10 @@ function discardSpent(dir: string, runId: string): void {
 
 /** Removes a run, unless another process has it. */
 function discard(dir: string, runId: string): void {
-	const path = runLogPath(dir, runId);
+	remove(runLogPath(dir, runId));
+}
+
+function remove(path: string): void {
 	const unlock = holdFileLock(path, { timeoutMs: 0 });
 	try {
 		rmSync(path, { force: true });
@@ -208,12 +210,19 @@ function discard(dir: string, runId: string): void {
 }
 
 /** Removes what crashed runs left behind, set-aside copies included, once it is too old to continue. */
-function pruneRuns(dir: string): void {
+function pruneRuns(dir: string, log: (message: string) => void): void {
 	if (!existsSync(dir)) return;
 	for (const name of readdirSync(dir)) {
 		const path = join(dir, name);
-		const written = statSync(path, { throwIfNoEntry: false })?.mtimeMs;
-		if (written !== undefined && Date.now() - written > MAX_AGE_MS) rmSync(path, { force: true });
+		// A lock goes after its log, never before: the plan that holds it may still be at work.
+		if (name.endsWith(".lock") && existsSync(path.slice(0, -".lock".length))) continue;
+		try {
+			const written = statSync(path, { throwIfNoEntry: false })?.mtimeMs;
+			if (written !== undefined && Date.now() - written > MAX_AGE_MS) remove(path);
+		} catch (error) {
+			// One entry that stays, such as the log of a plan still at work, is no reason to stop saving answers.
+			log(`old planning run not removed: ${messageOf(error)}`);
+		}
 	}
 }
 
