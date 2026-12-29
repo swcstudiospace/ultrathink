@@ -47,6 +47,7 @@ This part of the codebase implements the `/ultrathink-*` control surface, decide
 - `src/hitl/format.ts`
 - `src/host/completion-gate.ts`
 - `src/host/duet-model.fixture.ts`
+- `src/host/duet-plan.ts`
 - `src/host/grokbot-cli.ts`
 - `src/host/grokbot-prompts.ts`
 - `src/host/grokbot.ts`
@@ -56,7 +57,6 @@ This part of the codebase implements the `/ultrathink-*` control surface, decide
 - `src/host/uplift-gate.ts`
 - `src/muse/complete.ts`
 - `src/test.helpers.ts`
-- `src/think/double-uplift.ts`
 
 ## Files
 
