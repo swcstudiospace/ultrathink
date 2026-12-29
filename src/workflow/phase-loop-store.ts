@@ -7,14 +7,14 @@ import {
 	fsyncSync,
 	mkdirSync,
 	openSync,
-	readdirSync,
 	readFileSync,
 	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { withLockMutation } from "../claude/atomic.ts";
+import { corruptCopies, fsyncDirectory, setAsideCorrupt } from "../durable-file.ts";
 import { isDecisionProvenance, type DecisionProvenance } from "../decisions/provenance.ts";
 import {
 	appendAuditEntry,
@@ -688,15 +688,6 @@ function parseRecord(text: string, runtimeId: string): PhaseLoopRecord | undefin
 	return { ...value, humanItems: value.humanItems ?? [] };
 }
 
-function fsyncDirectory(dir: string): void {
-	const fd = openSync(dir, "r");
-	try {
-		fsyncSync(fd);
-	} finally {
-		closeSync(fd);
-	}
-}
-
 /** The SHA-256 of the record file's exact bytes, or undefined when the file is absent. */
 function digestOfRecord(path: string): string | undefined {
 	try {
@@ -733,37 +724,12 @@ export interface PhaseLoopFs {
 
 const defaultFs: PhaseLoopFs = { renameSync };
 
-/** Moves a corrupt record aside under a unique name. Its bytes are kept and never overwritten. */
-function quarantine(path: string, fs: PhaseLoopFs): string {
-	const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-	const target = `${path}.corrupt-${stamp}-${randomBytes(4).toString("hex")}`;
-	fs.renameSync(path, target);
-	return target;
-}
-
 /** The outcome for a record that is not at its name: its latest quarantined copy, or absent when there is none. */
 function outcomeWithoutRecord(path: string): LoadOutcome {
-	const copies = quarantinedCopies(path);
+	const copies = corruptCopies(path);
 	const latest = copies[copies.length - 1];
 	if (latest === undefined) return { status: "absent" };
 	return { status: "quarantined", quarantinedAs: latest };
-}
-
-/** Quarantined copies of one record path, oldest first. A missing directory has none. */
-function quarantinedCopies(path: string): string[] {
-	const dir = dirname(path);
-	const prefix = `${basename(path)}.corrupt-`;
-	let names: string[];
-	try {
-		names = readdirSync(dir);
-	} catch (error) {
-		if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
-		throw error;
-	}
-	return names
-		.filter((name) => name.startsWith(prefix))
-		.sort()
-		.map((name) => join(dir, name));
 }
 
 /**
@@ -796,7 +762,7 @@ export function fileStore(stateDir: string, fs: PhaseLoopFs = defaultFs): PhaseL
 			// it is rewritten only by the next commit that saves (no mass rewrite).
 			if (record) return { status: "found", record: migrateRecordToV3(record) };
 			try {
-				return { status: "quarantined", quarantinedAs: quarantine(path, fs) };
+				return { status: "quarantined", quarantinedAs: setAsideCorrupt(path, fs.renameSync) };
 			} catch (error) {
 				// reason: a concurrent load moved the record aside first, so its copy is the one this load reports
 				if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;

@@ -177,6 +177,7 @@ export function createContinuumActorSystem(
 				holdOrigin: () => node.holdOrigin(),
 				gateQuestion: () => node.gateQuestion(),
 				holdReason: () => node.holdReason(),
+				can: (event) => node.can(event),
 				send(event: PhaseEvent): PhaseTransitionRecord | null {
 					const record = node.send(event);
 					if (record !== null) {
