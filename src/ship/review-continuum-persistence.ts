@@ -39,7 +39,7 @@ import {
 } from "./review-continuum.machine.ts";
 
 /** The prefix marking a projected chart event on a review node. */
-export const CHART_EVENT_PREFIX = "chart:";
+const CHART_EVENT_PREFIX = "chart:";
 
 /** The chart event types a node's projection carries, in recorded order. */
 function projectedChartEvents(node: ReviewNode): string[] {
