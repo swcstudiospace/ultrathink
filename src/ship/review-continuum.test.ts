@@ -291,6 +291,52 @@ describe("review round 1 regressions", () => {
 		expect(() => restoreReviewContinuum(JSON.stringify(parsed))).toThrow("refusing to restore");
 	});
 
+	test("F-9: a bogus or duplicate ROUND_STARTED is refused and never overwrites the in-flight round", () => {
+		const actor = createReviewContinuum({ repo: "o/r", pr: 7, headSha: HEAD_A });
+		const bogus = sendReviewEvent(actor, {
+			type: "ROUND_STARTED",
+			eventId: "start-99",
+			at: AT,
+			round: 99,
+		});
+		expect(bogus.applied).toBe(false);
+		expect(actor.getSnapshot().context.inFlightRound).toBeUndefined();
+		sendReviewEvent(actor, { type: "ROUND_STARTED", eventId: "start-1", at: AT, round: 1 });
+		const second = sendReviewEvent(actor, {
+			type: "ROUND_STARTED",
+			eventId: "start-2",
+			at: AT,
+			round: 2,
+		});
+		expect(second.applied).toBe(false);
+		expect(actor.getSnapshot().context.inFlightRound).toBe(1);
+	});
+
+	test("F-14/F-15: snapshots violating cross-field bindings or the resolved cap are refused", () => {
+		const actor = driveToCap();
+		sendReviewEvent(actor, { type: "FIX_PUSHED", eventId: "fix-1", at: AT, headSha: HEAD_B });
+		sendReviewEvent(actor, {
+			type: "FINAL_SCORE",
+			eventId: "score-1",
+			at: AT,
+			headSha: HEAD_B,
+			score: 4,
+		});
+		const base = JSON.parse(snapshotReviewContinuum(actor)) as {
+			context: Record<string, unknown>;
+		};
+		const noScoreHead = structuredClone(base);
+		delete noScoreHead.context.scoreHeadSha;
+		expect(() => restoreReviewContinuum(JSON.stringify(noScoreHead))).toThrow(
+			"refusing to restore",
+		);
+		const overCap = structuredClone(base);
+		overCap.context.maxRounds = 9;
+		expect(() => restoreReviewContinuum(JSON.stringify(overCap))).toThrow("refusing to restore");
+		const sane = restoreReviewContinuum(JSON.stringify(base));
+		expect(sane.getSnapshot().context.finalScore).toBe(4);
+	});
+
 	test("the raw machine is directly drivable and its records are typed as exported", () => {
 		expect(REVIEW_CONTINUUM_VERSION).toBe("1.0.0");
 		const actor = createActor(reviewContinuumMachine, {

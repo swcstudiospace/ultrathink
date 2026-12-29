@@ -48,7 +48,7 @@
  * phantom round.
  */
 import { assign, createActor, setup, type Actor } from "xstate";
-import { resolveFixLoopMaxRoundsInput } from "./muse-fix-loop.ts";
+import { resolveFixLoopMaxRounds, resolveFixLoopMaxRoundsInput } from "./muse-fix-loop.ts";
 
 export const REVIEW_CONTINUUM_VERSION = "1.0.0";
 
@@ -152,6 +152,14 @@ export const reviewContinuumMachine = setup({
 		},
 	},
 	guards: {
+		// A start counts only for the next round in sequence and only
+		// when no round is in flight (F-9): a bogus start (round 99, a
+		// second start) is refused whole and can never overwrite the
+		// round actually being reviewed.
+		roundStartIsNext: ({ context, event }) =>
+			event.type === "ROUND_STARTED" &&
+			event.round === context.roundsUsed + 1 &&
+			context.inFlightRound === undefined,
 		// A completion counts only for the next round in sequence, and for
 		// the round in flight when one was started (F-4): an out-of-order
 		// or skipped completion is refused whole, never partially applied.
@@ -294,7 +302,7 @@ export const reviewContinuumMachine = setup({
 	states: {
 		reviewing: {
 			on: {
-				ROUND_STARTED: { actions: "recordRoundStarted" },
+				ROUND_STARTED: { guard: "roundStartIsNext", actions: "recordRoundStarted" },
 				CI_UPDATED: { guard: "ciForCurrentHead", actions: "recordCi" },
 				ROUND_COMPLETED: [
 					{
@@ -409,11 +417,14 @@ function isRecordedContext(
 	if (!isBoundedString(context.repo) || !isBoundedString(context.headSha)) return false;
 	if (typeof context.pr !== "number" || !Number.isInteger(context.pr) || context.pr <= 0)
 		return false;
+	// The cap is bound to the environment-resolved ceiling (F-15): a
+	// snapshot may not restore a cap the operator's own resolution
+	// (ULTRATHINK_REVIEW_MAX_ROUNDS or the code default) would not give.
 	if (
 		typeof context.maxRounds !== "number" ||
 		!Number.isSafeInteger(context.maxRounds) ||
 		context.maxRounds < 1 ||
-		context.maxRounds > 10_000
+		context.maxRounds > resolveFixLoopMaxRounds()
 	)
 		return false;
 	if (
@@ -481,6 +492,24 @@ function isRecordedContext(
 			context.handoff.reseatBy !== "main-seat")
 	)
 		return false;
+	// Cross-field bindings the chart itself always maintains (F-14): a
+	// captured score names its head; that head is never the return head;
+	// CI green names the head it was earned on; an escalation exists
+	// only at the cap with its return head recorded, and a handoff
+	// exists only behind an escalation.
+	if (context.finalScore !== null && context.scoreHeadSha === undefined) return false;
+	if (
+		context.scoreHeadSha !== undefined &&
+		context.returnHeadSha !== undefined &&
+		context.scoreHeadSha === context.returnHeadSha
+	)
+		return false;
+	if (context.ciGreen && context.ciHeadSha === undefined) return false;
+	if (context.escalation !== undefined) {
+		if (context.roundsUsed !== context.maxRounds) return false;
+		if (context.returnHeadSha === undefined) return false;
+	}
+	if (context.handoff !== undefined && context.escalation === undefined) return false;
 	return true;
 }
 
@@ -531,14 +560,13 @@ export function sendReviewEvent(
 	}
 	actor.send(event);
 	const after = actor.getSnapshot();
-	// Acceptance is judged on the whole observable effect (F-5), not on
-	// one action's bookkeeping: the event id recorded, the state value
-	// moved, or the recorded history grew - any one proves the chart took
-	// the event; none of them means it was refused.
-	const accepted =
-		after.context.appliedEventIds.includes(event.eventId) ||
-		String(after.value) !== String(before.value) ||
-		after.context.history.length !== before.context.history.length;
+	// Acceptance is exactly the recorded event id (F-5/F-10/F-13): every
+	// transition the machine defines records its event through
+	// markApplied, and a refused event runs no action at all, so the id
+	// is a complete and sound acceptance signal - no state/history
+	// heuristics that could false-positive a refusal. The conformance
+	// test drives every event type and asserts its id is recorded.
+	const accepted = after.context.appliedEventIds.includes(event.eventId);
 	if (!accepted) {
 		const reason =
 			event.type === "MERGE" && !after.context.ciGreen
