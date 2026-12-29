@@ -13,6 +13,10 @@ import {
 	writeMeta,
 } from "../../../src/host/grokbot.ts";
 import type { planPrompt } from "../../../src/host/plan.ts";
+import {
+	readSessionTransitions,
+	replaySessionStatus,
+} from "../../../src/host/session-transitions.ts";
 import { currentRequestContext } from "../obs/context.ts";
 import { recordJournalSessionPrompt } from "./prompt-store.ts";
 
@@ -286,9 +290,14 @@ export function sessionStatus(
 	if (!dir) return fail("not_found");
 	return guard((): JournalResult<SessionView> => {
 		const pending = listPending(dir).map(pendingView);
+		// W4 (ULTRATHINK-60): the recorded status is the transition
+		// ledger's replay; the meta is the pre-ledger backfill for
+		// sessions recorded before the ledger existed.
+		const status =
+			replaySessionStatus(readSessionTransitions(dir)) ?? readMeta(dir)?.status ?? "unknown";
 		return ok({
 			sessionId,
-			status: readMeta(dir)?.status ?? "unknown",
+			status,
 			pendingCount: pending.length,
 			pending,
 		});

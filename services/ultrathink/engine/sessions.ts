@@ -11,6 +11,11 @@
 import { type Dir, lstatSync, opendirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createLogger, failureLabel, type Logger } from "../obs/log.ts";
+import {
+	latestTransitionMs,
+	readSessionTransitions,
+	replaySessionStatus,
+} from "../../../src/host/session-transitions.ts";
 import { isFallbackGraph } from "../../../src/think/graph.ts";
 import { readJson } from "../../../src/shared.ts";
 import { isSessionId } from "./journal.ts";
@@ -327,12 +332,20 @@ function summarize(
 		const parsed = readJson(join(stateDir, "journal", id, "meta.json"));
 		const meta = isObject(parsed) ? parsed : undefined;
 		if (meta !== undefined) {
-			status = clientStatus(meta.status);
+			// W4 (ULTRATHINK-60): when a transition ledger exists, the
+			// session's status and its timestamp are the ledger's replay -
+			// recorded at transition time, never derived from file mtimes.
+			// The meta fields below are the pre-ledger backfill, kept for
+			// sessions recorded before the ledger existed and marked as
+			// such; the mtime is only that backfill's last resort.
+			const transitions = readSessionTransitions(join(stateDir, "journal", id));
+			status = clientStatus(replaySessionStatus(transitions) ?? meta.status);
 			mode = "client";
 			updatedAt =
-				typeof meta.updatedAt === "number" && Number.isFinite(meta.updatedAt)
+				latestTransitionMs(transitions) ??
+				(typeof meta.updatedAt === "number" && Number.isFinite(meta.updatedAt)
 					? meta.updatedAt
-					: sources.metaMtime;
+					: sources.metaMtime);
 			if (typeof meta.original === "string") metaOriginal = meta.original.slice(0, GOAL_SCAN_CHARS);
 			scopedTo = typeof meta.principal === "string" ? meta.principal : undefined;
 		}
