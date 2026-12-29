@@ -43,6 +43,7 @@ This module implements per-PR review continua, the phase and planning-session st
 - `services/ultrathink/mcp/tool-host.ts`
 - `src/claude/hook.ts`
 - `src/host/omp.ts`
+- `src/kb/build-node.ts`
 - `src/ship/muse-ci.ts`
 - `src/ship/review-node.ts`
 - `src/substrate/dataplane-continuum.ts`
