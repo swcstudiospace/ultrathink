@@ -49,12 +49,12 @@ Check any FSM matrix change against the hardcoded five-phase/four-attempt expect
 - `src/host/chat-handoff.ts`
 - `src/host/omp-phase.ts`
 - `src/host/plan.ts`
-- `src/host/view.ts`
 - `src/pstack/dispatcher.ts`
 - `src/pstack/envelope.ts`
 - `src/pstack/templates.ts`
 - `src/ship/cli.ts`
 - `src/swarm/drain-budget.ts`
+- `src/think/graph.ts`
 
 ## Files
 
