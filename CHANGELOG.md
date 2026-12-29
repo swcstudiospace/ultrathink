@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Planning keeps steering text. The filters that deleted sentences they read as steering are gone: goals, titles, questions, rationales and conclusions install, reach the selector and render exactly as the planner wrote them. Rationale sentences are still flagged on the record.
+- A plan is `invalid` only when there is no plan to use (no uplift, no graph, the boilerplate fallback, or no filled node). A node or step count outside the bounds, or a degraded stage, is now a warning.
+
 ### Added
 
 - Substrate data plane: with `ULTRATHINK_DATAPLANE=1`, plans, node progress, commits, tracker writes and the daily token budget are reported to Agent Substrate, a held or unverified node is flagged before it is started or closed, and `ultrathink dataplane` states acknowledgements, verdicts and approvals. Publishing a plan records its spec revision, recalled constraints, acceptance criteria and assumed answers; a follow-up prompt and each tracker row are recorded too. A hosted plan that reaches its run token ceiling asks an operator for more and continues when granted.
