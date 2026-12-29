@@ -79,6 +79,8 @@ Read only by the hosted service (`services/ultrathink`) at start. A bad value st
 
 | name | aliases | secret | kind | default | description |
 | --- | --- | --- | --- | --- | --- |
+| `ULTRATHINK_PROMPT_DB` | — | no | bool01 (disabled by 0) | — | Set to 0 to disable recording completed uplift sessions into the Substrate TimescaleDB prompt hypertables (W3, ULTRATHINK-163). Anything else, including unset, keeps recording on when a connection string resolves. |
+| `ULTRATHINK_PROMPT_PG_URL` | — | yes | string | — | Postgres connection string for the prompt hypertables. It wins over SUBSTRATE_PG_URL, which in turn wins over the SUBSTRATE_PG_URL line of /etc/substrate/substrate.env. |
 | `ULTRATHINK_PUBLIC_ORIGIN` | — | no | url | — | Public origin of the hosted service: https, or http for localhost and 127.0.0.1; scheme, host and port only. Required. |
 | `ULTRATHINK_OWNER_PASSWORD_HASH` | — | yes | string | — | Argon2 or bcrypt hash of the owner password, as Bun.password.hash makes it. Required. |
 | `ULTRATHINK_SESSION_SECRET` | — | yes | string | — | Session signing secret of at least 32 characters. Required. |
@@ -179,6 +181,7 @@ Settings for the five stack links: Substrate, Swarm, Realm, Decisions and Hindsi
 | `SUBSTRATE_URL` | — | no | url | — | Agent Substrate base URL. It wins over substrate.url in the config file. |
 | `ULTRATHINK_DATAPLANE` | — | no | bool1 | — | Set to 1 to report plan facts to Agent Substrate's data plane and ask it before starting or closing a node. Needs SUBSTRATE_URL or substrate.url. |
 | `SUBSTRATE_CAPTURE_TOOLS` | — | no | string | — | Set to 1, true, yes or on to report each MCP tool call to Agent Substrate as a tool.receipt (digests and argument key names only). Needs SUBSTRATE_URL. |
+| `ULTRATHINK_CONTINUUM_EVENTS` | — | no | bool01 (disabled by 0) | — | Set to 0 to disable publishing continuum transition events to the estate JetStream plane (W3, ULTRATHINK-163). Anything else, including unset, keeps publication on. |
 | `SUBSTRATE_TOKEN` | — | yes | string | — | Bearer sent to Agent Substrate. It wins over SUBSTRATE_TOKEN_FILE and the per-surface tokens directory. |
 | `SUBSTRATE_TOKEN_FILE` | — | no | path | — | File whose first line is the bearer when SUBSTRATE_TOKEN is empty. It wins over the per-surface tokens directory. |
 | `SUBSTRATE_TOKENS_DIR` | — | no | path | `/etc/substrate/tokens` | Directory of per-surface bearer files, read as DIR/SURFACE when neither SUBSTRATE_TOKEN nor SUBSTRATE_TOKEN_FILE gives one. The surface is the host name (claude-code, cursor, hermes, omp, muse, grok-build; prime-agent uses pi) and must match [a-z0-9][a-z0-9-]{0,63}. |
