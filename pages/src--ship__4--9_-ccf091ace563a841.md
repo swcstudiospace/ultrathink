@@ -56,6 +56,7 @@ This part of `src/ship` implements deep-encoded secret detection, per-stage enfo
 - `src/claude/state.ts`
 - `src/config.ts`
 - `src/config/ship.ts`
+- `src/continuum/actor-system.ts`
 - `src/continuum/cli.ts`
 - `src/github-app/webhook.ts`
 - `src/host/grokbot-cli.ts`
@@ -63,7 +64,6 @@ This part of `src/ship` implements deep-encoded secret detection, per-stage enfo
 - `src/host/omp-phase.ts`
 - `src/kb/cli.ts`
 - `src/kb/lifecycle.ts`
-- `src/review/muse-ember.ts`
 
 ## Files
 

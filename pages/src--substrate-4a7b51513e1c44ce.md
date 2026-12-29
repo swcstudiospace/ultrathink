@@ -1,50 +1,29 @@
-<!-- openwiki:v1 {"module":"src/substrate","sourcesHash":"c5007cbe39402959ff1de6cf2374bf70ae7763cf5b02614cc29e9ca02633e273","sourceSha":"576221551a42296649ed18c35072f6e06c8b0818","sources":["src/substrate/brief.ts","src/substrate/dataplane-cli.ts","src/substrate/dataplane-lifecycle.ts","src/substrate/dataplane-records.ts","src/substrate/dataplane.test-support.ts","src/substrate/dataplane.ts","src/substrate/inject.ts","src/substrate/surface.ts","src/substrate/tool-receipts.ts"]} -->
+<!-- openwiki:v1 {"module":"src/substrate","sourcesHash":"fd03e09506e700c121d0a93302af065c1f8f5cd70b8e171769bbf49b55488370","sourceSha":"dbcd2c93e10296b87bfa57845b8f5535084b3e5d","sources":["src/substrate/brief.ts","src/substrate/dataplane-cli.ts","src/substrate/dataplane-continuum.ts","src/substrate/dataplane-lifecycle.ts","src/substrate/dataplane-records.ts","src/substrate/dataplane.test-support.ts","src/substrate/dataplane.ts","src/substrate/inject.ts","src/substrate/surface.ts","src/substrate/tool-receipts.ts"]} -->
 # src/substrate
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module is the optional Agent Substrate client for briefs, events, plan data-plane reporting and gating, brief sanitisation, surface/token resolution, and tool receipts.
+This module is the optional Agent Substrate integration, covering brief retrieval, event and data-plane reporting, plan lifecycle checks, and sanitisation of substrate text before use.
 
 ## Interface
 
-- `src/substrate/brief.ts`: `resolveSubstrate`, `boundedLine`, `fetchBrief`, `emitEvent`, and types `SubstrateGatewayBinding`, `BriefInput`, `SubstrateTarget`, `BriefFailure`, `BriefResult`.
-- `src/substrate/surface.ts`: `isSurfaceName`, `SUBSTRATE_SURFACES`, `PRIME_AGENT_HOST`, `hostToSurface`, `hostToEventSurface`, `resolveSubstrateToken`.
-- `src/substrate/inject.ts`: `BRIEF_TRUNCATED_MARKER`, `sanitizeBrief`.
-- `src/substrate/dataplane.ts`: `createDataplane`, `factDigest`, `splitDigest`, `Dataplane`, `DataplaneOptions`, `Fact`.
-- `src/substrate/dataplane-records.ts`: `publishSpec`, `recordClosure`, `recordAssumptions`, `recordFollowUp`, `settleFollowUp`, `openSaga`, `FollowUp`.
-- `src/substrate/dataplane-lifecycle.ts`: `lifecycleContext`, `readPlanState`, `writePlanState`, `hostId`, `publishPlan`, `reportSpec`, `fenceRefusal`, `startNode`, `closeNode`, `changedLines`, `reportShellEffects`, `reportTrackerLookup`, `reportTrackerResults`, `trackTodos`, `reportToolEffects`, plus `PlanState`, `TodoItem`, `LifecycleContext`.
-- `src/substrate/dataplane-cli.ts`: `runDataplaneCommand`, `DataplaneCommandInput`. It calls `createDataplane`, `startNode`, `closeNode`, `hostId`, `writePlanState`.
-- `src/substrate/tool-receipts.ts`: `createReceiptSink`, `offerReceipt`, `ReceiptSink`, `DispatchedCall`.
-- `src/substrate/dataplane.test-support.ts`: `DATAPLANE_ENV`, `fakeSubstrate`, `FakeSubstrate`.
+Exported brief functions in `src/substrate/brief.ts` are `resolveSubstrate`, `boundedLine`, `fetchBrief`, and `emitEvent`, with types `SubstrateTarget`, `BriefInput`, `BriefResult`, `BriefFailure`, `EmitInput`, and `SubstrateGatewayBinding`. `fetchBrief` returns text, state, and optional failure, plane, and detail fields; `emitEvent` returns a boolean.
 
-Within the shown code, `src/substrate/dataplane-lifecycle.ts` calls the records functions from `src/substrate/dataplane-records.ts`, and both call `Dataplane` methods from `src/substrate/dataplane.ts`. No callers outside this module are shown.
+`src/substrate/dataplane.ts` exports `createDataplane`, `factDigest`, `splitDigest`, `Fact`, `Dataplane`, and `DataplaneOptions`. `Dataplane` provides `report`, `create`, `act`, `registerGraph`, `ceilingGrant`, `overlaps`, `dispatch`, `compare`, `drift`, `fence`, `constraintClosure`, and `evidenceClosure`. `src/substrate/dataplane-records.ts` exports `publishSpec`, `recordClosure`, `recordAssumptions`, `recordFollowUp`, `settleFollowUp`, and `openSaga`. `src/substrate/dataplane-lifecycle.ts` exports state helpers `readPlanState`, `writePlanState`, `hostId`, and `lifecycleContext`, plus `publishPlan`, `reportSpec`, `fenceRefusal`, `startNode`, `closeNode`, `changedLines`, `reportShellEffects`, `reportTrackerLookup`, `reportTrackerResults`, `trackTodos`, and `reportToolEffects`. `src/substrate/dataplane-continuum.ts` exports `recordContinuumTransition` and `createDataplaneTransitionSink`. `src/substrate/dataplane-cli.ts` exports `runDataplaneCommand`, returning `{code, text}`. `src/substrate/inject.ts` exports `sanitizeBrief` and `BRIEF_TRUNCATED_MARKER`. `src/substrate/surface.ts` exports `isSurfaceName`, `SUBSTRATE_SURFACES`, `PRIME_AGENT_HOST`, `hostToSurface`, `hostToEventSurface`, and `resolveSubstrateToken`. `src/substrate/tool-receipts.ts` exports `offerReceipt`, `createReceiptSink`, `ReceiptSink`, and `DispatchedCall`. `src/substrate/dataplane.test-support.ts` exports `fakeSubstrate`, `FakeSubstrate`, and `DATAPLANE_ENV` for tests.
 
 ## Contracts
 
-- `fetchBrief` returns `BriefResult` and does not reject in shown paths: gateway errors, disabled state, missing URL, refused URL, timeout, redirect refusal and HTTP status become `state: "none"` with a closed `BriefFailure` vocabulary, or a labelled `complete`/`degraded`/`snapshot` text. One 403 surface-mismatch retry occurs, only with at least 300 ms of a 1500 ms default budget left. Bodies are capped at 256 KiB, refusal bodies at 16 KiB.
-- `emitEvent` and `Dataplane.report` return `boolean`; `create`/`act` and queries return `{ok:true,result}|{ok:false,reason}`. `createDataplane` returns `undefined` unless `ULTRATHINK_DATAPLANE=1` and a substrate URL resolves. After 3 consecutive unanswered calls it suppresses requests for 30,000 ms.
-- `resolveSubstrate` returns `undefined` when `SUBSTRATE_DISABLED=1` or no URL is set; `SUBSTRATE_URL` overrides config URL. Requests use `redirect: "error"`. In `src/substrate/brief.ts`, `checkServiceUrl` is applied when a bearer is present; in `src/substrate/dataplane.ts` and `src/substrate/tool-receipts.ts` it is applied regardless.
-- `resolveSubstrateToken` tries `SUBSTRATE_TOKEN`, then `SUBSTRATE_TOKEN_FILE`, then per-surface files, validating surface names before joining paths, and returns `null` on unusable files. `hostToSurface` maps absent/unknown hosts to `claude-code` and `prime-agent` to `pi`; `hostToEventSurface` returns `undefined` for `prime-agent`.
-- `sanitizeBrief` strips C0/C1 controls except tab and newline, caps at `HANDOFF_MAX_CHARS`, avoids splitting a high surrogate, and appends `[brief truncated]`.
-- `runDataplaneCommand` never throws in shown code and returns exit `0`, `1`, or `2`; unknown, misspelt, repeated, missing-valued, and out-of-range flags become usage errors.
-- `readPlanState`/`writePlanState` ignore graph IDs failing `PLAN_ID`; `writePlanState` swallows filesystem errors. `changedLines` returns at most 100 pre-image ranges.
+In `src/substrate/brief.ts`, `resolveSubstrate` returns `undefined` when `SUBSTRATE_DISABLED=1` or no URL is present; environment URL takes precedence over config and trailing slashes are stripped. `fetchBrief` catches failures and returns `state:"none"` with reasons such as `disabled`, `no-url`, `timeout`, `unreachable`, `unauthorized`, `bad-request`, `http-<​status>`, `redirect refused`, `url refused: <​reason>`, or `surface-mismatch`. It retries only a recognised 403 surface-mismatch, once, without `surface`, and only with at least 300 ms remaining. Bodies are capped, truncated briefs are labelled degraded, and `boundedLine` collapses controls and whitespace to at most 160 characters. `emitEvent` returns `false` for disabled, missing, refused, aborted, or failed sends.
+
+In `src/substrate/dataplane.ts`, `createDataplane` returns `undefined` unless `ULTRATHINK_DATAPLANE=1`, a substrate target exists, and `checkServiceUrl` accepts the URL. Reports return booleans; queries return `{ok:true,result}` or `{ok:false,reason}`. After three unanswered calls it suppresses requests for 30,000 ms. `src/substrate/inject.ts` removes C0/C1 controls except tab and newline, caps output at `HANDOFF_MAX_CHARS`, appends the truncation marker within that cap, and avoids splitting a surrogate pair. `src/substrate/dataplane-cli.ts` rejects unknown, misplaced, repeated, or missing flag values with exit code 2; only `owner` may repeat. Lifecycle state in `src/substrate/dataplane-lifecycle.ts` is keyed by graph IDs matching its `PLAN_ID` pattern, unreadable state reads as `{}`, and writes merge patches.
 
 ## Connections
 
-- `src/substrate/brief.ts` depends on `../gateway/substrate.ts`, `../gateway/settings.ts`, `../gateway/types.ts`, `../net/body.ts`, `../net/safe-url.ts`, `../recall/plane.ts`.
-- `src/substrate/dataplane.ts` depends on `../net/body.ts`, `../net/safe-url.ts`, `../shared.ts`, `node:crypto`.
-- `src/substrate/dataplane-lifecycle.ts` depends on `../claude/atomic.ts`, `../redact.ts`, `../ship/run.ts`, `../shared.ts`, and types from `../hitl/types.ts`, `../ship/types.ts`, `../teach/types.ts`, `../track/types.ts`.
-- `src/substrate/dataplane-records.ts` depends on `../decisions/questions.ts` and types from `../hitl/types.ts`, `../teach/types.ts`, `../track/types.ts`.
-- `src/substrate/dataplane-cli.ts` depends on `../config.ts`, `../host/detect.ts`, `../host/paths.ts`.
-- `src/substrate/inject.ts` depends on `../host/display-limits.ts`; `src/substrate/tool-receipts.ts` depends on `../redact.ts`, `../net/safe-url.ts`.
+`src/substrate/brief.ts` depends on `../gateway/substrate.ts`, `../gateway/settings.ts`, `../gateway/types.ts`, `../net/body.ts`, `../net/safe-url.ts`, `../recall/plane.ts`, and local `src/substrate/surface.ts`. `src/substrate/dataplane.ts` reuses `resolveSubstrate`, token and surface helpers, `readBodyPrefix`, and `checkServiceUrl`. `src/substrate/dataplane-lifecycle.ts` uses records from `src/substrate/dataplane-records.ts`, atomic writes, secret redaction, git execution through `Run`/`defaultRun`, and plan, tracker, lesson, and clarification types. `src/substrate/dataplane-cli.ts` loads config, host, and state-directory helpers. `src/substrate/tool-receipts.ts` posts receipts to `/events` using the same target, token, surface, and URL helpers.
 
 ## Review notes
 
-- Check opt-in and disable precedence, URL policy application, and bearer handling whenever endpoint construction changes.
-- Check timeout composition with caller `AbortSignal`, retry budget, body caps, and failure classification in `fetchBrief` and `Dataplane`.
-- Check surface mapping, token precedence, and file-size limits in `src/substrate/surface.ts` against any new host or surface.
-- Check flag parsing, digest use, and exit codes in `src/substrate/dataplane-cli.ts`; check plan-state merging, git parsing, and HOLD/CLEAR logic in `src/substrate/dataplane-lifecycle.ts`.
-- Check caps and skips in `src/substrate/dataplane-records.ts` and receipt bounding, canonical JSON, and in-flight limits in `src/substrate/tool-receipts.ts`.
+Check changes to timeout composition, caller abort handling, redirect mode, body caps, and the single surface-mismatch retry in `src/substrate/brief.ts`. Verify token precedence, surface-name validation, and file-read failure behaviour in `src/substrate/surface.ts`. For data-plane changes, check fact action names and payload shapes, digest input serialisation, failure counting, and query field extraction. For lifecycle changes, check cited-path extraction, diff and rename handling, held-node calculation, and state-file merging.
 
 <!-- openwiki:generated -->
 
@@ -74,6 +53,7 @@ Within the shown code, `src/substrate/dataplane-lifecycle.ts` calls the records 
 
 - `src/substrate/brief.ts`
 - `src/substrate/dataplane-cli.ts`
+- `src/substrate/dataplane-continuum.ts`
 - `src/substrate/dataplane-lifecycle.ts`
 - `src/substrate/dataplane-records.ts`
 - `src/substrate/dataplane.test-support.ts`

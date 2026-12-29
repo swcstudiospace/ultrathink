@@ -1,52 +1,57 @@
-<!-- openwiki:v1 {"module":"src/wiki","sourcesHash":"e3e88e86af168a5950e502bbdb5f5bdd35fe8f6a2b0bd50899564baf1c443b1c","sourceSha":"ddeb3f168ee47d2ef5e76be7501935851c89d8b2","sources":["src/wiki/build.ts","src/wiki/cli.ts","src/wiki/context.ts","src/wiki/coverage.ts","src/wiki/events.ts","src/wiki/page.ts","src/wiki/plan.ts","src/wiki/query.ts","src/wiki/sanitize.ts"]} -->
+<!-- openwiki:v1 {"module":"src/wiki","sourcesHash":"619527352bae254df88f29a9e05199322e3f4f367c42de49bf0ace97ba0832dd","sourceSha":"dbcd2c93e10296b87bfa57845b8f5535084b3e5d","sources":["src/wiki/build.ts","src/wiki/cli.ts","src/wiki/context.ts","src/wiki/coverage.ts","src/wiki/events.ts","src/wiki/page.ts","src/wiki/plan.ts","src/wiki/query.ts","src/wiki/sanitize.ts"]} -->
 # src/wiki
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-`src/wiki` builds model-written Markdown pages from tracked source files and provides build, query, coverage, and review-context readers for those pages.
+This module builds Markdown wiki pages from tracked source files and serves them for build, query, coverage, and review-context use.
 
 ## Interface
 
-- `src/wiki/build.ts` exports `buildPagePrompt(module, read, fence?)` and `buildWiki(options)`; `src/wiki/cli.ts` `runWikiCli` calls `buildWiki`, and `parseWikiArgs` parses `--out`, `--repo`, `--max-pages`, `--model`, and `--dry-run`.
-- `src/wiki/plan.ts` exports `isWikiSource`, `listSourceFiles`, `planModules`, `sourcesHash`, and `importersByModule`, plus `SourceFile` and `WikiModule`; `buildWiki` calls these to plan pages and compute importers.
-- `src/wiki/page.ts` exports `pageFileName`, `renderPage`, `parsePageHeader`, `parsePage`, and `renderIndex`; build, context, and query code call them to write, split, and list pages.
-- `src/wiki/sanitize.ts` exports `inert`, `sanitizeBody`, `codeName`, and `textName`; build and page code apply them to bodies and names.
-- `src/wiki/query.ts` exports `parseQueryArgs`, `runQueryCli`, `loadWiki`, `repoNameOf`, `topicTerms`, `scorePage`, `specificTerms`, `sanitizeUntrusted`, `sanitizeField`, `relatedMatches`, and `sliceSafe`; `runQueryCli` dispatches `index`, `search`, `page`, `related`, `freshness`, `coverage`, and `consult`.
-- `src/wiki/context.ts` exports `wikiContextEnabled` and `loadWikiContext`; the latter takes a `Run` function, cwd, timeout, and changed files, and returns `{text?, pages, reason?}`.
-- `src/wiki/coverage.ts` exports `isSafeComponent`, `verdictFor`, `preferredEstateCheckout`, `defaultCacheDir`, `defaultReposRoot`, and `deriveCoverage`; `src/wiki/query.ts` calls `deriveCoverage` for `coverage`.
-- `src/wiki/events.ts` exports `endpointFromUrl`, `resolveEndpoint`, `sanitizeDetail`, `emitWikiEvent`, and `publish`; `src/wiki/query.ts` wraps `emitWikiEvent` with its own queueing wrapper.
+- `src/wiki/build.ts` exports `buildPagePrompt` and `buildWiki`; `buildWiki` is called by `runWikiCli` in `src/wiki/cli.ts`, and `buildPagePrompt` builds one fenced prompt from a `WikiModule`.
+- `src/wiki/cli.ts` exports `parseWikiArgs` and `runWikiCli`; `runWikiCli` calls `buildWiki` and `createMuseCompleter` unless `dryRun` is set.
+- `src/wiki/plan.ts` exports `SourceFile`, `WikiModule`, `isWikiSource`, `listSourceFiles`, `planModules`, `sourcesHash`, and `importersByModule`; `buildWiki` calls these to plan pages and compute importers.
+- `src/wiki/page.ts` exports `pageFileName`, `renderPage`, `parsePageHeader`, `parsePage`, and `renderIndex`; they are called by `src/wiki/build.ts`, `src/wiki/context.ts`, and `src/wiki/query.ts`.
+- `src/wiki/sanitize.ts` exports `inert`, `sanitizeBody`, `codeName`, and `textName`; they are called by `src/wiki/build.ts`, `src/wiki/page.ts`, `src/wiki/context.ts`, and `src/wiki/query.ts`.
+- `src/wiki/context.ts` exports `WikiContext`, `wikiContextEnabled`, and `loadWikiContext`; no caller is shown in the given sources.
+- `src/wiki/coverage.ts` exports `isSafeComponent`, `verdictFor`, `preferredEstateCheckout`, `defaultCacheDir`, `defaultReposRoot`, `deriveCoverage`, `CoverageVerdict`, and `CoverageTable`; `deriveCoverage` and `verdictFor` are called by `src/wiki/query.ts`.
+- `src/wiki/events.ts` exports `WikiEvent`, `Endpoint`, `endpointFromUrl`, `resolveEndpoint`, `sanitizeDetail`, `emitWikiEvent`, and `publish`; `emitWikiEvent` is wrapped and queued in `src/wiki/query.ts`.
+- `src/wiki/query.ts` exports `QueryArgs`, `parseQueryArgs`, `WikiPageData`, `WikiSnapshot`, `repoNameOf`, `loadWiki`, `topicTerms`, `scorePage`, `specificTerms`, `sanitizeUntrusted`, `sanitizeField`, `relatedMatches`, `sliceSafe`, and `runQueryCli`.
 
 ## Contracts
 
-- `buildWiki` rewrites a page only when `sourcesHash(module, PROMPT_VERSION)` differs from the parsed header, re-renders unchanged-hash pages when the computed importer section differs, deletes orphan `pages/*.md` files, and writes pages and `index.md` via write-to-`.tmp` then rename.
-- `buildWiki` caps a run by `maxPages`, orders stale modules by most recent `git log -300` path rank, records per-page failures with redacted messages truncated to 300 characters, defers remaining pages after 3 consecutive failures, and throws on an empty sanitized model body.
-- `src/wiki/cli.ts` returns 2 for argument errors, 3 when `buildWiki` throws, 1 when `report.failed` is non-empty, otherwise 0; a dry run substitutes a completer that throws if called and `buildWiki` returns before creating directories, deleting orphans, or writing refreshed pages.
-- `src/wiki/page.ts` `parsePageHeader` and `parsePage` return `null` unless the header prefix/suffix, JSON field types, provenance marker, and generated marker are present in order; `renderPage` JSON-escapes `>` in the header.
-- `src/wiki/plan.ts` `listSourceFiles` includes only `git ls-files -s -z` entries with mode `100644`/`100755` matching `isWikiSource`, skips files over 1,000,000 bytes, and hashes on-disk bytes; `planModules` groups by directory with 150,000-byte pages and 40,000-byte folding by default, slicing oversized files.
-- `src/wiki/context.ts` `loadWikiContext` catches all errors and returns `pages: []` with a `reason`; it fetches `refs/heads/openwiki`, caps changed files at 200, chooses at most 6 pages ordered by covered-file count then module, and truncates bodies to 6,000 characters.
-- `src/wiki/coverage.ts` `verdictFor` returns `no-wiki` without a wiki head, `unknown` without a main head, with non-string or unparseable dates, or when the wiki is more than one day ahead, `citable` within 7 days behind, else `stale`; `deriveCoverage` validates cached rows and reuses a cache younger than one hour unless `refresh` is set.
-- `src/wiki/events.ts` `emitWikiEvent` resolves to `null` when disabled, unconfigured, or on any publish failure, copies only allowlisted detail keys, and `publish` resolves to `null` on socket error, timeout, oversized buffer, or malformed acknowledgement.
-- `src/wiki/query.ts` `loadWiki` returns `null` when the `openwiki` ref is unreadable, forces verdict `unknown` when truncated or when a fetch failed, and `parseQueryArgs` returns `{error}` for unknown, duplicate, misplaced, or command-mismatched options.
+- `buildWiki` in `src/wiki/build.ts` rewrites a page only when `sourcesHash(module, PROMPT_VERSION)` differs from the parsed header, refreshes matching-hash pages when the re-rendered text differs, records orphans in `removed`, and writes pages and `index.md` through a `${path}.tmp` file followed by rename.
+- In `src/wiki/build.ts`, `dryRun` returns before creating directories, deleting orphans, or calling `complete`; non-dry runs stop scheduling after `maxPages` are written or after 3 consecutive failures, recording the rest in `deferred`, and a model reply that sanitizes to an empty body is treated as a failure.
+- `sliceText` and `sliceStart` in `src/wiki/build.ts` partition file text by character share, advancing to a nearby newline only within a bounded reach.
+- `parsePageHeader` and `parsePage` in `src/wiki/page.ts` return `null` when the header prefix, suffix, JSON fields, provenance marker, or generated marker do not match the expected shape.
+- `listSourceFiles` in `src/wiki/plan.ts` includes only git entries matching mode `100644` or `100755`, the source-extension pattern, and the exclusion pattern, and skips files absent on disk or larger than 1,000,000 bytes; `paginate` and `planModules` split by byte budgets.
+- `loadWikiContext` in `src/wiki/context.ts` catches errors and returns `{ pages: [], reason }` instead of throwing, limits changed files to 200, pages to 6, page text to 6000 characters, and used-by entries to 20.
+- `verdictFor` in `src/wiki/coverage.ts` returns `no-wiki`, `unknown`, `citable`, or `stale` from wiki and main head dates, returning `unknown` for missing main head, non-string dates, non-finite differences, or a wiki head more than one day ahead of main.
+- `runWikiCli` in `src/wiki/cli.ts` returns 2 for argument errors, 3 when `buildWiki` throws, 1 when the report has failures, and otherwise 0; `runQueryCli` in `src/wiki/query.ts` dispatches on the parsed command and returns the command handler's exit code.
 
 ## Connections
 
-- `src/wiki/build.ts` and `src/wiki/plan.ts` invoke `git` via `execFileSync`; `src/wiki/query.ts` and `src/wiki/context.ts` invoke `git` through injected or local runners, and `src/wiki/query.ts` prefixes commands with fixed `-c` overrides and a restricted `GIT_ALLOW_PROTOCOL`.
-- `src/wiki/build.ts` depends on `MuseCompleter` from `src/muse/complete.ts` and `redactSecrets` from `src/redact.ts`; `src/wiki/cli.ts` creates a completer with `createMuseCompleter`, using `tmpdir()` as cwd and a 10-minute timeout.
-- `src/wiki/coverage.ts` invokes `gh api graphql`, reads and writes `coverage.json` under `~/.local/share/openwiki` by default, and checks checkouts under `~/src/repos` by default.
-- `src/wiki/events.ts` opens TCP or TLS sockets to a NATS endpoint resolved from `OPENWIKI_NATS_*`, `SUBSTRATE_NATS_URL` in `/etc/substrate/substrate.env`, or returns `null` when neither resolves.
+- `src/wiki/build.ts` depends on Node `child_process`, `crypto`, `fs`, and `path`, plus `MuseCompleter` from `src/muse/complete.ts`, `redactSecrets` from `src/redact.ts`, and helpers from `src/wiki/page.ts`, `src/wiki/plan.ts`, and `src/wiki/sanitize.ts`.
+- `src/wiki/cli.ts` depends on `createMuseCompleter` from `src/muse/complete.ts` and `buildWiki` from `src/wiki/build.ts`.
+- `src/wiki/context.ts` depends on `Run` from `src/ship/types.ts`, `redactSecrets` from `src/redact.ts`, and `src/wiki/page.ts` and `src/wiki/sanitize.ts`.
+- `src/wiki/coverage.ts` invokes `gh` through Node `child_process` and reads and writes a JSON cache under the cache directory.
+- `src/wiki/events.ts` opens TCP or TLS sockets with Node `net` and `tls` and reads `/etc/substrate/substrate.env`.
+- `src/wiki/query.ts` invokes `git` through Node `child_process` and depends on `src/wiki/coverage.ts`, `src/wiki/events.ts`, and `src/wiki/page.ts`.
 
 ## Review notes
 
-- Check any prompt or slicing change in `src/wiki/build.ts` against `PROMPT_VERSION`, fence generation, `redactSecrets` ordering before `sanitizeBody`, and the refreshed-versus-stale branch.
-- Check changes to `src/wiki/plan.ts` regexes, byte limits, and pagination for their effect on `sourcesHash`, page keys, and `importersByModule` resolution suffixes.
-- Check changes to `src/wiki/sanitize.ts`, `sanitizeUntrusted`, `sanitizeField`, and `sectionList` in `src/wiki/query.ts` together, since page bodies, headers, and computed tails pass through different combinations of them.
-- Check exit-code and event-emission paths in `src/wiki/cli.ts` and `src/wiki/query.ts` for every command, including unavailable, miss, truncated, and stale-fetch cases.
-- Check `src/wiki/coverage.ts` cache validation, GraphQL pagination bounds, and checkout-name mapping when verdict or row-shape logic changes.
+- When `SYSTEM_PROMPT`, `PROMPT_VERSION`, slicing, redaction order, or sanitizer order in `src/wiki/build.ts` changes, check that stale detection, deferred reporting, and failure counts still align with the report fields.
+- When page rendering or parsing in `src/wiki/page.ts` changes, check round-tripping of the header JSON, provenance marker, generated marker, `## Used by`, and `## Files` sections, because `src/wiki/context.ts` and `src/wiki/query.ts` parse those shapes.
+- When sanitizers in `src/wiki/sanitize.ts` or `src/wiki/query.ts` change, check `sanitizeBody`, `sanitizeField`, `sanitizeUntrusted`, `codeName`, and `textName` together, since build, context, and query apply different combinations to bodies, headers, and structured fields.
+- When git invocation, ref discovery, deadlines, or page loading in `src/wiki/query.ts` changes, check `loadWiki` verdict computation, truncated-corpus handling, fetch-failure handling, and the exit codes returned by each command handler.
+- When cache validation or GraphQL pagination in `src/wiki/coverage.ts` changes, check `isValidRow`, `parseCache`, cursor advancement, page limits, and the one-hour cache age test.
+- When endpoint resolution or protocol handling in `src/wiki/events.ts` changes, check `resolveEndpoint` precedence, the allowlist in `emitWikiEvent`, timeout handling, and the buffer and ack parsing in `publish`.
 
 <!-- openwiki:generated -->
 
 ## Used by
 
+- `src/continuum/jetstream-sink.ts`
+- `src/kb/read-interface.ts`
 - `src/ship/muse-ci.ts`
 
 ## Files

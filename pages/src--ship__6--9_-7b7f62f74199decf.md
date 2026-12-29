@@ -49,6 +49,7 @@ This part imports from `src/continuum/policy.ts`, `src/continuum/session.ts`, `s
 - `src/claude/state.ts`
 - `src/config.ts`
 - `src/config/ship.ts`
+- `src/continuum/actor-system.ts`
 - `src/continuum/cli.ts`
 - `src/github-app/webhook.ts`
 - `src/host/grokbot-cli.ts`
@@ -56,7 +57,6 @@ This part imports from `src/continuum/policy.ts`, `src/continuum/session.ts`, `s
 - `src/host/omp-phase.ts`
 - `src/kb/cli.ts`
 - `src/kb/lifecycle.ts`
-- `src/review/muse-ember.ts`
 
 ## Files
 

@@ -56,9 +56,9 @@ This module provides atomic state-file persistence, cross-process locking, concu
 - `services/ultrathink/engine/headless.ts`
 - `services/ultrathink/engine/plan-view.ts`
 - `services/ultrathink/engine/plan.ts`
+- `services/ultrathink/engine/prompt-store.ts`
 - `services/ultrathink/engine/render.ts`
 - `services/ultrathink/obs/audit.ts`
-- `services/ultrathink/routes/router.ts`
 
 ## Files
 

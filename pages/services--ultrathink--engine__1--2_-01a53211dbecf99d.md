@@ -1,40 +1,44 @@
-<!-- openwiki:v1 {"module":"services/ultrathink/engine (1/2)","sourcesHash":"d19fe3b88d9a17896bdb520ef78fedac883e070ebf615e61a2374857d89a40d7","sourceSha":"d3fdb5691c6f8e127122b52f7f02ef83d3bfcc50","sources":["services/ultrathink/engine/breaker.ts","services/ultrathink/engine/budget-report.ts","services/ultrathink/engine/ceiling-request.ts","services/ultrathink/engine/graph-view.ts","services/ultrathink/engine/headless.ts","services/ultrathink/engine/journal.ts","services/ultrathink/engine/plan-view.ts","services/ultrathink/engine/plan.ts","services/ultrathink/engine/render.ts"]} -->
+<!-- openwiki:v1 {"module":"services/ultrathink/engine (1/2)","sourcesHash":"fc3cd1bac83c6a50077cf1ec75380f19440e8a6d147e58220e7424106064d50f","sourceSha":"dbcd2c93e10296b87bfa57845b8f5535084b3e5d","sources":["services/ultrathink/engine/breaker.ts","services/ultrathink/engine/budget-report.ts","services/ultrathink/engine/ceiling-request.ts","services/ultrathink/engine/graph-view.ts","services/ultrathink/engine/headless.ts","services/ultrathink/engine/journal.ts","services/ultrathink/engine/plan-view.ts","services/ultrathink/engine/plan.ts","services/ultrathink/engine/prompt-store.ts"]} -->
 # services/ultrathink/engine (1/2)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module runs hosted planning jobs, guards their model calls, and converts finished plan records into bounded views for callers.
+This part of the codebase runs planning jobs, guards upstream model calls, and derives bounded result views and budget reports from finished sessions.
 
 ## Interface
 
-- `services/ultrathink/engine/breaker.ts` exports `createCircuitBreaker`, `CircuitBreaker`, `CircuitBreakerOptions`, `BreakerState`, `Acquire`, `ReleaseOutcome`, and `HALF_OPEN_RETRY_MS`. `services/ultrathink/engine/headless.ts` calls `peek`, `tryAcquire`, `release`, and `snapshot` on an injected breaker.
-- `services/ultrathink/engine/headless.ts` exports `createHeadlessPlanner`, `HeadlessPlanner`, `HeadlessOptions`, `StartResult`, `ResultView`, `StartView`, `JobStatus`, `JobUsage`, `JobOutcome`, `PlannerCall`, and `UNPERSISTED_JOBS_MAX`. Its planner exposes `start`, `result`, `status`, optional `cancel` and `beginDrain`, `shutdown`, `upstream`, and `backendReady`.
-- `services/ultrathink/engine/journal.ts` exports `startPlan`, `listPendingRequests`, `showRequest`, `answerRequest`, `sessionStatus`, `isSessionId`, `cleanText`, `isolatedConfigEnv`, `fail`, and result and view types. `services/ultrathink/engine/headless.ts` reuses its validation, text cleaning, environment, and error helpers.
-- `services/ultrathink/engine/plan.ts` exports `createPlanBackend`, `PlanBackend`, `PlanBackendOptions`, `PlanCallHooks`, `PlanUsage`, `PlanErrorCode`, and `PlanCompleterError`, consumed by `services/ultrathink/engine/headless.ts`.
-- `services/ultrathink/engine/ceiling-request.ts` exports `requestCeiling` and `CeilingInput`; `services/ultrathink/engine/budget-report.ts` exports `reportDailyBudget`. Both are called from `services/ultrathink/engine/headless.ts`, and the former also calls the latter.
-- `services/ultrathink/engine/graph-view.ts` exports `buildGraphView`, `renderMermaid`, `renderTree`, `renderGraphBlock`, `fenced`, `GraphView`, and `GraphViewNode`. `services/ultrathink/engine/plan-view.ts` exports `serverPlanView`, `clientPlanView`, and `ServerJobSnapshot`; `services/ultrathink/engine/render.ts` exports `renderChatPlan`, `DEFAULT_MAX_CHARS`, and rendering types, used by the plan view.
+- `services/ultrathink/engine/breaker.ts` exports `createCircuitBreaker`, `HALF_OPEN_RETRY_MS`, and types `BreakerState`, `CircuitBreakerOptions`, `CircuitBreaker`, `Acquire`, `ReleaseOutcome`. `createHeadlessPlanner` in `services/ultrathink/engine/headless.ts` calls `peek`, `tryAcquire`, `release`, and `snapshot` on an injected breaker.
+- `services/ultrathink/engine/headless.ts` exports `createHeadlessPlanner`, `UNPERSISTED_JOBS_MAX`, and types including `HeadlessPlanner`, `HeadlessOptions`, `JobStatus`, `ResultView`, and `StartResult`. Its planner exposes `start`, `result`, `status`, optional `cancel` and `beginDrain`, `shutdown`, `upstream`, and `backendReady`.
+- `services/ultrathink/engine/plan.ts` exports `createPlanBackend`, `PlanCompleterError`, and types `PlanBackend`, `PlanErrorCode`, `PlanUsage`, and `PlanCallHooks`. `services/ultrathink/engine/headless.ts` calls `complete` behind ledger reservation and breaker admission.
+- `services/ultrathink/engine/journal.ts` exports `startPlan`, `listPendingRequests`, `showRequest`, `answerRequest`, `sessionStatus`, `isSessionId`, `cleanText`, `isolatedConfigEnv`, `fail`, and related result types.
+- `services/ultrathink/engine/graph-view.ts` exports `buildGraphView`, `renderMermaid`, `renderTree`, `fenced`, `renderGraphBlock`, and `GraphView` types. `services/ultrathink/engine/plan-view.ts` exports `serverPlanView` and `clientPlanView`, both using `buildGraphView`.
+- `services/ultrathink/engine/budget-report.ts` exports `reportDailyBudget`; `services/ultrathink/engine/ceiling-request.ts` exports `requestCeiling` and `CeilingInput`. Both are called from `services/ultrathink/engine/headless.ts`.
+- `services/ultrathink/engine/prompt-store.ts` exports `resolvePromptDbUrl`, `promptDbEnabled`, `createPromptStore`, `promptRecordFromSession`, and `recordJournalSessionPrompt`, called after completed journal sessions in `services/ultrathink/engine/journal.ts`.
 
 ## Contracts
 
-- `createCircuitBreaker` throws `RangeError` for non-positive or non-integer counts and durations, non-function `now` or `onTransition`, or `failureRate` outside `0..1`. In `closed` state it opens only on a failure when window failures reach `failureThreshold`, window size reaches `minCalls`, and the failure ratio reaches `failureRate`. `peek` does not change state or consume a probe; only `tryAcquire` moves `open` to `half_open` after `openMs`. Probe `success` clears counters and closes, `failure` increments counters and reopens, and `ignored` only frees the slot. Each `release` acts once, and releases whose generation no longer matches the current state are ignored.
-- `reportDailyBudget` returns `false` when `dailyTokenCeiling <​= 0` or no dataplane is created; otherwise it reports `max(0, ceiling - spentForDay(date))`. `requestCeiling` returns `undefined` for non-positive ceilings, missing dataplane, failed graph registration, failed budget report, failed creation, denied or terminal grant states, and non-retryable grant errors; granted tokens are passed to `ledger.extend` capped at the daily ceiling. Polling stops on abort or deadline.
-- `buildGraphView` returns `null` for missing, non-array, empty, or fallback graphs. It bounds read nodes and field sizes, deduplicates ids with generated replacements, drops unknown, self, and repeated dependencies, orders nodes topologically, filters back edges by position, and caps node, title, question, step, and conclusion lengths, setting `truncated` when caps cut material. Built nodes do not set `totEvidence`. It sets `branchBudgetExceeded` and `accountingLaundered` from record fields, stamps, and derived accounting as implemented.
-- `createHeadlessPlanner.start` rejects malformed session ids, non-string or over-limit prompts, disabled, closed, draining, or not-ready states before creating a job. A differing prompt hash for an existing visible session yields `session_conflict`; an invisible existing claim yields `not_found`. An open breaker is checked with `peek` before slot admission and again after waiting. Job persistence, run-row updates, ledger settlement, hooks, logging, spans, and grant reporting are wrapped so failures in several of those paths do not replace the primary job outcome.
-- `createPlanBackend.complete` acquires its semaphore, invokes `beforeSend` inside that acquisition, and releases the semaphore in `finally`. Errors are converted to `PlanCompleterError` with codes mapped from the classified failure.
+- `createCircuitBreaker` throws `RangeError` for non-positive safe-integer options, invalid `failureRate`, or non-function `now`/`onTransition`. Release functions are idempotent; stale-generation releases are ignored. `open` to `half_open` occurs only in `tryAcquire`; `peek` and `state` do not transition state.
+- In `services/ultrathink/engine/headless.ts`, an open breaker refusal at start returns `upstream_unavailable` before job creation. A refused model call becomes `BreakerRefusal` with status `424`. Jobs settle once; persist failures retain bounded in-memory jobs and evicted tombstones.
+- `services/ultrathink/engine/journal.ts` validates session ids against a UUID pattern, cleans control characters, rejects empty or over-limit prompts and answers, and maps filesystem or parse failures through `guard` to `engine_error`.
+- `services/ultrathink/engine/graph-view.ts` returns `null` for missing, empty, or fallback graphs. It deduplicates ids, drops unknown, self, and cyclic dependencies, caps nodes, text, steps, and joint input size, and never populates persisted `totEvidence` in the view.
+- `reportDailyBudget` returns `false` when the ceiling is not positive or no dataplane is created. `requestCeiling` polls until grant, denial, non-retryable failure, abort, or deadline, and caps any ledger extension at the daily ceiling.
+- `recordJournalSessionPrompt` in `services/ultrathink/engine/prompt-store.ts` catches failures and returns `false`; rows require an original prompt and finite record timestamp.
 
 ## Connections
 
-- `services/ultrathink/engine/headless.ts` depends on `Ledger` and ceiling error types, `Store`, fair-share admission, request context, logging, tracing, span types, atomic writes, and modules under `src/claude`, `src/host`, `src/config`, and related paths.
-- `services/ultrathink/engine/graph-view.ts` and `services/ultrathink/engine/render.ts` depend on session records and graph, pipeline, shape, and plan helpers from `src/claude`, `src/think`, and `src/track`.
-- `services/ultrathink/engine/budget-report.ts` and `services/ultrathink/engine/ceiling-request.ts` depend on `createDataplane` from the substrate module and on `Ledger` day and run spending methods.
-- `services/ultrathink/engine/plan.ts` depends on Claude and Grok completers, failure classification, failover chaining, route defaults, and completion reports.
+- `services/ultrathink/engine/headless.ts` depends on the store, ledger, fair-share admission, request context, logging, tracing, `planPrompt`, session state, and the job journal helpers.
+- `services/ultrathink/engine/plan.ts` depends on Claude and Grok completers, failure classification, failover chaining, and completion reports; child environment variables are filtered through its allowlist.
+- `services/ultrathink/engine/graph-view.ts` depends on graph sanitisation, topology, wave calculation, branch allocation, prompt accounting, and rationale splitting from `src/think`, `src/track`, and `src/claude`.
+- `services/ultrathink/engine/budget-report.ts` and `services/ultrathink/engine/ceiling-request.ts` depend on `createDataplane` and the ledger's daily and run spending methods.
+- `services/ultrathink/engine/prompt-store.ts` depends on Bun SQL, journal metadata, and session record files.
 
 ## Review notes
 
-- Check breaker changes against generation handling, stale closed and probe releases, `openedAt` updates, and the single `open` to `half_open` transition point.
-- Check graph changes for budget accounting before large allocations, id deduplication, dependency filtering, and agreement between stamp-derived, recorded, and derived accounting lines.
-- Check headless changes for ordering among claim checks, breaker checks, slot admission, abort handling, ledger reserve and settle or abandon paths, and persistence failure retention.
-- Check plan backend changes for the child environment allowlist, semaphore release, `beforeSend` execution, per-attempt usage reporting, and error-code mapping.
+- Check breaker changes against window trimming, `minCalls` and `failureRate` interaction, generation staleness, probe accounting, and the single `open` to `half_open` transition point.
+- Check headless changes for admission rechecks after queue waits, principal visibility, slot release on every refusal path, ledger settle versus abandon paths, and single settlement in `finalize`.
+- Check graph-view changes for cap ordering, duplicate-id handling, pair-half blanking, stamp-derived accounting, and divergence from the separate plan view logic it mirrors.
+- Check plan backend changes for `beforeSend` execution, per-attempt usage reporting, semaphore release, and error-code mapping.
+- Check journal and prompt-store changes for session-id validation, path construction from validated keys only, and failure paths that return result codes instead of throwing.
 
 <!-- openwiki:generated -->
 
@@ -59,4 +63,4 @@ This module runs hosted planning jobs, guards their model calls, and converts fi
 - `services/ultrathink/engine/journal.ts`
 - `services/ultrathink/engine/plan-view.ts`
 - `services/ultrathink/engine/plan.ts`
-- `services/ultrathink/engine/render.ts`
+- `services/ultrathink/engine/prompt-store.ts`

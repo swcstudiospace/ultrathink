@@ -59,9 +59,9 @@ This part adapts the shared planning engine to each host, resolves host-scoped s
 - `services/ultrathink/engine/headless.ts`
 - `services/ultrathink/engine/journal.ts`
 - `services/ultrathink/engine/plan-view.ts`
+- `services/ultrathink/engine/prompt-store.ts`
 - `services/ultrathink/stdio/main.ts`
 - `src/claude/hook.ts`
-- `src/claude/output.ts`
 
 ## Files
 
