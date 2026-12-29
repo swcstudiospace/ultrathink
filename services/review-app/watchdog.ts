@@ -188,16 +188,22 @@ export function recordReconcilerRun(
 	store: ReviewStore,
 	input: { at: Date; outcome: "ran" | "off" | "unregistered"; detail: string },
 ): void {
-	const entry = { at: input.at.toISOString(), outcome: input.outcome, detail: input.detail };
-	let history: unknown[] = [];
+	// Fail-open in itself, not only at its call sites (PR #709 F-5): run
+	// evidence never throws into the oneshot it describes.
 	try {
-		const raw = store.getNodeState("reconciler:runs");
-		const parsed: unknown = raw === null ? [] : JSON.parse(raw);
-		if (Array.isArray(parsed)) history = parsed;
+		const entry = { at: input.at.toISOString(), outcome: input.outcome, detail: input.detail };
+		let history: unknown[] = [];
+		try {
+			const raw = store.getNodeState("reconciler:runs");
+			const parsed: unknown = raw === null ? [] : JSON.parse(raw);
+			if (Array.isArray(parsed)) history = parsed;
+		} catch {
+			// A corrupt history restarts; the lastrun record below still lands.
+		}
+		history.push(entry);
+		store.setNodeState("reconciler:runs", JSON.stringify(history.slice(-RECONCILER_RUN_HISTORY)));
+		store.setNodeState("reconciler:lastrun", JSON.stringify(entry));
 	} catch {
-		// A corrupt history restarts; the lastrun record below still lands.
+		// The store could not take the evidence; the run's own report stands.
 	}
-	history.push(entry);
-	store.setNodeState("reconciler:runs", JSON.stringify(history.slice(-RECONCILER_RUN_HISTORY)));
-	store.setNodeState("reconciler:lastrun", JSON.stringify(entry));
 }
