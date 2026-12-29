@@ -41,10 +41,10 @@ import { evaluateGate, scanStore } from "./language-gate.ts";
 import { type KbFetch, type SyncAllKbResult, kbRepoSubdir, syncAllKb } from "./lifecycle.ts";
 
 /** The en-AU language code every submission pins (matches the fixed-English build). */
-export const REINGEST_LANGUAGE_CODE = "en-au";
+const REINGEST_LANGUAGE_CODE = "en-au";
 
 /** Projects the reviewer reads, regenerated first, in this order. */
-export const REVIEW_FEEDING_PROJECTS = ["substrate", "ultrathink"] as const;
+const REVIEW_FEEDING_PROJECTS = ["substrate", "ultrathink"] as const;
 
 /** Generation lifecycle states on the instance (BranchGenerationTaskStatus). */
 export type GenerationStatus =
@@ -235,7 +235,7 @@ export interface ProjectGateDecision {
 }
 
 /** Split a `org/name` project repo into its parts; null when malformed. */
-export function splitRepo(repo: string): { org: string; name: string } | null {
+function splitRepo(repo: string): { org: string; name: string } | null {
 	const parts = repo.split("/");
 	if (parts.length !== 2 || parts[0] === "" || parts[1] === undefined || parts[1] === "")
 		return null;
@@ -260,7 +260,7 @@ export function orderProjects(projects: ReingestProject[]): ReingestProject[] {
 }
 
 /** Per-project outcome recorded in the run manifest. */
-export interface ReingestProjectResult {
+interface ReingestProjectResult {
 	repo: string;
 	generation: GenerationStatus | "not-submitted";
 	syncedDocs?: number;
