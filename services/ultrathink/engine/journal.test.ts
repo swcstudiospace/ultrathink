@@ -277,7 +277,10 @@ describe("grok-bot journal service", () => {
 		const firstLine = readFileSync(ledgerPath, "utf8").split("\n")[0];
 		writeFileSync(ledgerPath, `${firstLine}\n`);
 		writeMeta(dir, { ...meta, status: "planned" });
-		expect(sessionStatus(opts(stateDir), { sessionId })).toMatchObject({ ok: true, data: { status: "planned" } });
+		expect(sessionStatus(opts(stateDir), { sessionId })).toMatchObject({
+			ok: true,
+			data: { status: "planned" },
+		});
 	});
 
 	test("makes zero outbound fetch calls across the whole loop", async () => {
