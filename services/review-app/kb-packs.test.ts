@@ -491,6 +491,35 @@ describe("createKbPackService", () => {
 		}
 	});
 
+	test("a write-back whose verdict never comes is tried once per backoff and given up after 24 h, also when ticks overlap", async () => {
+		const { store, dir } = tempStore();
+		try {
+			const h = harness(store, dir);
+			const minute = 60_000;
+			let at = NOW;
+			const tries: number[] = [];
+			h.deps.now = () => at;
+			h.deps.github.listIssueComments = async () => {
+				tries.push(at);
+				await Bun.sleep(1);
+				return [];
+			};
+			// Two ticks at once, as an overlapping timer or a second process makes them.
+			const services = [createKbPackService(h.deps), createKbPackService(h.deps)];
+			await services[0]?.runOnce();
+			record(store, kbCheckRun("verdict-1", "no kb marker in this check"));
+			for (let elapsed = 0; elapsed <= 72 * 60; elapsed += 5) {
+				at = NOW + elapsed * minute;
+				await Promise.all(services.map((service) => service.runOnce()));
+			}
+			expect(new Set(tries).size).toBe(tries.length);
+			expect(tries).toHaveLength(24 * 4);
+			expect(Math.max(...tries)).toBeLessThan(NOW + 24 * 60 * minute);
+		} finally {
+			store.close();
+		}
+	});
+
 	test("substrate down: the pack fails, retries on backoff, and never throws", async () => {
 		const { store, dir } = tempStore();
 		try {
