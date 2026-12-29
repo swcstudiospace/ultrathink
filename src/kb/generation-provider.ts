@@ -86,19 +86,19 @@ interface GenerationProviderBase {
 }
 
 /** The session route: Muse tokens via the loopback Muse CLI bridge. Spends no paid API credit. */
-export interface SessionGenerationProvider extends GenerationProviderBase {
+interface SessionGenerationProvider extends GenerationProviderBase {
 	kind: "session";
 	paid: false;
 }
 
 /** A configured subscription route (OpenAI-compatible). Spends no paid API credit. */
-export interface SubscriptionGenerationProvider extends GenerationProviderBase {
+interface SubscriptionGenerationProvider extends GenerationProviderBase {
 	kind: "subscription";
 	paid: false;
 }
 
 /** The paid api route: spends paid API credit, and is structurally excluded from ingestion. */
-export interface ApiGenerationProvider extends GenerationProviderBase {
+interface ApiGenerationProvider extends GenerationProviderBase {
 	kind: "api";
 	paid: true;
 }
