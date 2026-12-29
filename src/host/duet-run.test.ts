@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
 	appendFileSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
+	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { processIdentity } from "../swarm/lane.ts";
 import { UPLIFT_SYSTEM_PROMPT } from "../uplift/prompt.ts";
 import { ultrathinkCheckout } from "./duet-checkout.ts";
 import { main } from "./duet-cli.ts";
+import { launchWorker } from "./duet-detach.ts";
 import { createWriteThroughJournal, storedAnswers } from "./duet-journal.ts";
 import {
 	appendEvent,
@@ -27,6 +30,7 @@ import {
 	settled,
 	updateRun,
 } from "./duet-run.ts";
+import { processAlive } from "./grokbot.ts";
 
 let root: string;
 beforeEach(() => {
@@ -77,6 +81,71 @@ describe("duet run records", () => {
 		expect(readEvents(root, runId).map((event) => event.type)).toEqual(["status", "engine"]);
 	});
 
+	test("events that several processes append at once are all kept whole", async () => {
+		const { runId } = create();
+		const writer = join(root, "writer.ts");
+		writeFileSync(
+			writer,
+			`import { appendEvent } from ${JSON.stringify(join(import.meta.dir, "duet-run.ts"))};
+			for (let i = 0; i < 300; i++)
+				appendEvent(${JSON.stringify(root)}, "${runId}", { type: "engine", label: process.argv[2] + "-" + i });`,
+		);
+		const writers = ["a", "b", "c", "d"].map((name) =>
+			Bun.spawn([process.execPath, writer, name], { stderr: "inherit" }),
+		);
+		expect(await Promise.all(writers.map((process) => process.exited))).toEqual([0, 0, 0, 0]);
+		const labels = readEvents(root, runId).flatMap((event) =>
+			event.type === "engine" ? [event.label] : [],
+		);
+		expect(new Set(labels).size).toBe(1200);
+		expect(labels).toHaveLength(1200);
+		const lines = readFileSync(join(root, runId, "events.jsonl"), "utf8").split("\n");
+		expect(lines.filter(Boolean)).toHaveLength(1201);
+	});
+
+	test("a pid that another user's process has taken over is not the worker", () => {
+		const taken = spyOn(process, "kill").mockImplementation(() => {
+			throw Object.assign(new Error("not permitted"), { code: "EPERM" });
+		});
+		try {
+			const startTime = processIdentity(process.pid) as string;
+			expect(processAlive({ pid: process.pid, startTime })).toBe(true);
+			expect(processAlive({ pid: process.pid, startTime: "proc:1" })).toBe(false);
+		} finally {
+			taken.mockRestore();
+		}
+	});
+
+	test("a repeated cancel still stops a worker that outlived the first one", async () => {
+		const { runId } = create();
+		const stray = Bun.spawn(["sleep", "60"]);
+		const startTime = processIdentity(stray.pid) as string;
+		updateRun(root, runId, (run) => ({
+			...run,
+			status: "cancelled",
+			worker: { pid: stray.pid, startTime, run: "r" },
+		}));
+		const printed: string[] = [];
+		const print = async (text: string): Promise<void> => {
+			printed.push(text);
+		};
+		expect(await main(["cancel", runId], { root, env: {}, home: root, print })).toBe(0);
+		expect(JSON.parse(printed[0] as string)).toEqual({ runId, status: "cancelled", stopped: true });
+		await stray.exited;
+		expect(stray.signalCode).toBe("SIGTERM");
+	});
+
+	test("a worker that cannot be started is reported, not taken as launched", () => {
+		writeFileSync(join(root, "systemctl"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+		const launch = launchWorker({
+			home: join(root, "missing"),
+			runId: "duet-mj000000-00000000",
+			project: root,
+			env: { PATH: root },
+		});
+		expect(launch).toBeUndefined();
+	});
+
 	test("an unreadable run is listed as such instead of vanishing", () => {
 		const { runId } = create();
 		writeFileSync(join(root, runId, "run.json"), "{");
@@ -103,6 +172,41 @@ describe("duet write-through journal", () => {
 		expect(asked).toBe(2);
 		expect(await second.complete("graph", "same")).toBe("third");
 		expect(storedAnswers(root)).toBe(3);
+	});
+
+	test("equal requests in flight at once keep one stored answer each, and a resume asks for neither", async () => {
+		const slow = Promise.withResolvers<string>();
+		const replies = [slow.promise, Promise.resolve("quick")];
+		let asked = 0;
+		const model = () => replies[asked++] as Promise<string>;
+		const first = journal(model);
+		const both = [first.complete("graph", "same"), first.complete("graph", "same")];
+		await both[1];
+		slow.resolve("slow");
+		expect(await Promise.all(both)).toEqual(["slow", "quick"]);
+
+		const second = journal(model);
+		const again = [await second.complete("graph", "same"), await second.complete("graph", "same")];
+		expect(again.sort()).toEqual(["quick", "slow"]);
+		expect(asked).toBe(2);
+	});
+
+	test("a run that was taken away replays nothing more and counts no failed call", async () => {
+		await journal(async () => "stored").complete("s", "u");
+		const events: string[] = [];
+		const taken = createWriteThroughJournal({
+			dir: root,
+			complete: () => Promise.reject(new Error("asked")),
+			beforeCall: () => {
+				throw new Error("cancelled");
+			},
+			onDown: () => undefined,
+			onEvent: (event) => events.push(event.type),
+		});
+		await expect(taken.complete("s", "u")).rejects.toThrow("cancelled");
+		await expect(taken.complete("s", "new")).rejects.toThrow("cancelled");
+		expect(events).toEqual([]);
+		expect(taken.failures()).toEqual([]);
 	});
 
 	test("an answer is on disk before the planner gets it, with key shapes masked", async () => {
@@ -197,10 +301,16 @@ describe("the ultrathink checkout a run uses", () => {
 		expect(ultrathinkCheckout(inner)).toEqual({});
 	});
 
-	test("start refuses a checkout that is not on main unless told otherwise, and leaves no run", async () => {
-		const home = clone();
-		git(home, "checkout", "-q", "-b", "w5/other");
-		commit(home);
+	test("a checkout git cannot read is not taken for an installed copy", () => {
+		const home = join(root, "broken");
+		mkdirSync(home);
+		expect(ultrathinkCheckout(home)).toEqual({});
+		writeFileSync(join(home, ".git"), "gitdir: /nowhere\n");
+		expect(ultrathinkCheckout(home)).toEqual({ onMain: false });
+	});
+
+	/** Starts from `home` and returns what a refusal printed. */
+	async function refusal(home: string): Promise<string> {
 		const request = join(root, "request.txt");
 		writeFileSync(request, "Plan the storage migration.");
 		const runs = join(root, "runs");
@@ -214,7 +324,24 @@ describe("the ultrathink checkout a run uses", () => {
 			},
 		});
 		expect(code).toBe(1);
-		expect(printed.join()).toContain("w5/other, not main");
 		expect(readdirSync(root)).not.toContain("runs");
+		return printed.join();
+	}
+
+	test("start refuses a checkout that is not on main, and leaves no run", async () => {
+		const home = clone();
+		git(home, "checkout", "-q", "-b", "w5/other");
+		commit(home);
+		expect(await refusal(home)).toContain("w5/other, not main");
+	});
+
+	test("start refuses main with edits to tracked files; an untracked file is no edit", async () => {
+		const home = clone();
+		writeFileSync(join(home, "planner.ts"), "reviewed");
+		expect(ultrathinkCheckout(home).modified).toBe(false);
+		git(home, "add", "planner.ts");
+		commit(home);
+		writeFileSync(join(home, "planner.ts"), "edited");
+		expect(await refusal(home)).toContain("uncommitted changes");
 	});
 });

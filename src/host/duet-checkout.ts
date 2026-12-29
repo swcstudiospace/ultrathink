@@ -2,6 +2,8 @@
 // Copyright (C) 2026 SWC Studio
 /** Which commit a folder is on, and whether the ultrathink checkout that is about to run is really `main`. */
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 export interface Checkout {
 	commit?: string;
@@ -35,9 +37,9 @@ export function headOf(dir: string): Pick<Checkout, "commit" | "branch"> {
 /** A checkout counts as main on the branch itself, or on any commit `origin/main` already holds. */
 export function ultrathinkCheckout(root: string): Checkout {
 	// An installed copy inside some other repository must not be judged by that repository.
-	if (git(root, "rev-parse", "--show-prefix") !== "") return {};
-	const head = headOf(root);
-	if (!head.commit) return {};
+	const head = git(root, "rev-parse", "--show-prefix") === "" ? headOf(root) : {};
+	// A checkout that git cannot read (no git, another owner, a broken repository) is not taken for an installed copy.
+	if (!head.commit) return existsSync(join(root, ".git")) ? { onMain: false } : {};
 	return {
 		...head,
 		onMain:

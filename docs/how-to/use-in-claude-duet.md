@@ -7,7 +7,7 @@ Claude Duet runs in the cloud. It has no prompt hook, so nothing plans a request
 ## Set it up
 
 1. Have a connector in Duet that runs commands on the server as your own user.
-2. Keep `<clone>` on `main`. A start from any other branch is refused, because another agent's half-finished branch would otherwise do your planning. `--allow-off-main` overrides this for one run.
+2. Keep `<clone>` on `main`, without local edits. A start from any other branch, or from a checkout whose tracked files were changed, is refused, because another agent's half-finished work would otherwise do your planning. `--allow-off-main` overrides both for one run. Untracked files do not count.
 3. Sign in to the model CLI once on the server (`claude` or `muse`), as for the prompt hook.
 4. Save the skill [`skills/ultrathink-duet/SKILL.md`](../../skills/ultrathink-duet/SKILL.md) to your Claude account, so that Duet knows how to use the command.
 5. Optional: let your user's services run while you are logged out, with `loginctl enable-linger`. Check it with `loginctl show-user "$USER" --property=Linger`. Without it, systemd stops your background plans when your last login ends. They are then held, not lost.
@@ -27,12 +27,12 @@ Claude Duet runs in the cloud. It has no prompt hook, so nothing plans a request
 | `result` | The plan as text, followed by the answers you gave. With `--json`, one object that also has the paths of the spec and the session record. |
 | `answers` | Records your replies to the clarifying questions: `{"answers": {"q1": "..."}}`. |
 | `resume` | Goes on with a held run. |
-| `cancel` | Stops the worker and its model calls. A cancelled run cannot be resumed. |
+| `cancel` | Stops the worker and its model calls, by force if they have not ended after five seconds. A cancelled run cannot be resumed. If the answer says `"stopped": false`, run it again. |
 | `list` | Runs on this machine, newest first. `--open` leaves out the finished ones, and `--project` keeps one project's. |
 
-All of them print JSON, one object per line, except `result` without `--json`. Exit codes: 0 done, 1 refused or failed, 2 wrong usage, 3 no plan yet.
+All of them print JSON, one object per line, except `result` without `--json`. Exit codes: 0 done, 1 refused or failed, 2 wrong usage, 3 no plan yet. `status` exits 0 whatever state it reports, so read its `status` field.
 
-`--host` picks whose model route plans, as if that host's hook had fired: `--host claude-code` for the Claude CLI, `--host muse` for Muse. The engine, thinking and question settings saved for that host apply. Its planning switch does not: a run is started on purpose, so it plans even after `/ultrathink-off`. `ULTRATHINK_UPLIFT=0` still stops it. Omp cannot be named, because its planner uses the model of a live Omp session.
+`--host` picks whose model route plans, as if that host's hook had fired: `--host claude-code` for the Claude CLI, `--host muse` for Muse. The engine, thinking and question settings saved for that host apply. Its planning switch does not: a run is started on purpose, so it plans even after `/ultrathink-off`, and its `warnings` say so. `ULTRATHINK_UPLIFT=0` still stops it. Omp cannot be named, because its planner uses the model of a live Omp session.
 
 ## What a crash costs
 
@@ -42,7 +42,7 @@ Each model answer is written to disk before the planner sees it. `run.json` name
 |---|---|
 | `queued` | A background worker is about to start. After a minute without one, the run is held. |
 | `running` | A live process works on it. |
-| `held` | No worker, no plan yet. The `reason` says why: a kill, a missing login, a model that stopped answering. |
+| `held` | No worker, no plan yet. The `reason` says why: a kill, a missing login, a model that stopped answering, a background worker that could not start. |
 | `planned` | The plan is ready. |
 | `skipped` | ultrathink does not plan such a request, for example `raw: ...` or a plain `yes`. |
 | `failed` | The model answered, but its answers make no plan. |

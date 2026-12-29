@@ -78,6 +78,7 @@ export interface DuetRun {
 	ultrathink: Checkout;
 	allowOffMain: boolean;
 	launch?: { mode: LaunchMode; unit?: string };
+	/** The process that holds the run. A cancelled run keeps it, so a repeated `cancel` can still stop it. */
 	worker?: PendingOwner;
 	plan?: { statePath: string; specPath: string; warnings: string[] };
 }
@@ -293,6 +294,11 @@ export function claimRun(root: string, runId: string, ultrathink: Checkout): Due
 	return run;
 }
 
+/** Whether the worker that claimed the run still holds it. A cancel or a later claim ends that. */
+export function stillHeldBy(run: DuetRun, claimed: DuetRun): boolean {
+	return run.status === "running" && run.worker?.run === claimed.worker?.run;
+}
+
 /** Ends the worker's hold on the run. A run cancelled or taken over in the meantime keeps its newer state. */
 export function finishRun(
 	root: string,
@@ -300,7 +306,7 @@ export function finishRun(
 	outcome: Pick<DuetRun, "status" | "reason" | "plan">,
 ): DuetRun {
 	return updateRun(root, claimed.runId, (current) => {
-		if (current.worker?.run !== claimed.worker?.run) return current;
+		if (!stillHeldBy(current, claimed)) return current;
 		const { worker: _done, ...rest } = current;
 		return { ...rest, ...outcome };
 	});

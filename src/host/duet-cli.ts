@@ -5,20 +5,19 @@
  * as Claude Duet. The caller holds no state. Any session can read a run, answer its questions or resume it by its id.
  *
  * `result` prints the plan as text; everything else prints JSON, one object per line. Exit codes: 0 done, 1 refused or
- * failed, 2 wrong usage, 3 no plan yet.
+ * failed, 2 wrong usage, 3 no plan yet. `status` exits 0 whatever state it reports.
  */
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs, type ParseArgsConfig } from "node:util";
-import type { SessionRecord } from "../claude/state.ts";
+import { readControl, type SessionRecord } from "../claude/state.ts";
 import type { Clarification } from "../hitl/types.ts";
 import { redactSecrets, redactSecretShapes } from "../redact.ts";
 import { installChildReaper } from "../resilience/child.ts";
-import { sleep } from "../resilience/sleep.ts";
 import { errorMessage, isDirectory } from "../shared.ts";
 import { detectHost } from "./detect.ts";
 import { type Checkout, headOf, ultrathinkCheckout } from "./duet-checkout.ts";
-import { launchWorker, unitName } from "./duet-detach.ts";
+import { launchWorker, stopWorker, unitName } from "./duet-detach.ts";
 import { maskTokens, storedAnswers } from "./duet-journal.ts";
 import { workRun } from "./duet-plan.ts";
 import {
@@ -37,8 +36,8 @@ import {
 	settled,
 	updateRun,
 } from "./duet-run.ts";
-import { processAlive } from "./grokbot.ts";
 import { parseAnswersInput, recordAnswers } from "./grokbot-hitl.ts";
+import { resolveStateDir } from "./paths.ts";
 import { HOSTS, isHostId } from "./types.ts";
 
 const USAGE = `usage: ultrathink-duet <command>
@@ -54,8 +53,6 @@ const USAGE = `usage: ultrathink-duet <command>
   --detach     work in the background as the user unit ut-RUN, or as a detached process without systemd`;
 
 const EXIT = { ok: 0, refused: 1, usage: 2, notReady: 3 } as const;
-/** How long `cancel` waits for the worker to go before it reports it as still running. */
-const CANCEL_WAIT_MS = 5_000;
 
 /** Wrong arguments: the message is printed with exit code 2. */
 class UsageError extends Error {}
@@ -95,19 +92,28 @@ async function readInput(file: string | undefined, stdin: boolean | undefined): 
 		: readFileSync(resolve(file), "utf8");
 }
 
-/** The checkout to run, or a refusal: a plan must not depend on whatever branch someone left checked out here. */
+/** The checkout to run, or a refusal: a plan must not depend on whatever branch or edits someone left here. */
 function trustedCheckout(home: string, allowOffMain: boolean): Checkout {
 	const checkout = ultrathinkCheckout(home);
-	if (checkout.onMain === false && !allowOffMain)
+	if (allowOffMain) return checkout;
+	if (checkout.onMain === false)
 		throw new DuetError(
-			`this ultrathink checkout is on ${checkout.branch ?? checkout.commit}, not main; check out main, or pass --allow-off-main to use it as it is`,
+			`this ultrathink checkout is on ${checkout.branch ?? checkout.commit ?? "a commit git cannot read"}, not main; check out main, or pass --allow-off-main to use it as it is`,
+		);
+	if (checkout.modified)
+		throw new DuetError(
+			"this ultrathink checkout has uncommitted changes, so it is not what main holds; commit them, or pass --allow-off-main to use it as it is",
 		);
 	return checkout;
 }
 
 function checkoutWarnings(checkout: Checkout): string[] {
 	if (checkout.commit === undefined)
-		return ["this ultrathink copy has no git history, so its version is unknown"];
+		return [
+			checkout.onMain === false
+				? "git cannot read this ultrathink checkout, so its version is unknown"
+				: "this ultrathink copy has no git history, so its version is unknown",
+		];
 	return [
 		...(checkout.onMain ? [] : [`ultrathink runs from ${checkout.branch ?? "a commit"}, not main`]),
 		...(checkout.modified ? ["the ultrathink checkout has uncommitted changes"] : []),
@@ -181,6 +187,13 @@ function exitFor(run: DuetRun): number {
 	return run.status === "failed" || run.status === "cancelled" ? EXIT.refused : EXIT.notReady;
 }
 
+/** Holds a run whose worker will not come, with the cause. One that a worker has claimed meanwhile is left alone. */
+function holdQueued(root: string, runId: string, reason: string): DuetRun {
+	return updateRun(root, runId, (current) =>
+		current.status === "queued" ? { ...current, status: "held", reason } : current,
+	);
+}
+
 /** Works the run in this process, or hands it to a detached worker. */
 async function work(
 	context: Context,
@@ -190,15 +203,25 @@ async function work(
 	const { root, env, home, print } = context;
 	const { runId } = run;
 	const warnings = checkoutWarnings(options.checkout);
+	if (readControl(resolveStateDir({ ...env, ULTRATHINK_HOST: run.host })).enabled === false)
+		warnings.push(
+			`planning is switched off for ${run.host}; this run plans anyway, because it was started by name`,
+		);
 	if (options.detach) {
 		// A resumed run waits for its worker as a new one does, and keeps the owner's leave to run off main.
 		updateRun(root, runId, (current) => {
 			if (current.status !== "held" && current.status !== "queued")
 				throw new DuetError(`run ${runId} is ${current.status}`);
-			const { reason: _held, ...rest } = current;
+			const { reason: _held, launch: _last, ...rest } = current;
 			return { ...rest, status: "queued", allowOffMain: options.allowOffMain };
 		});
-		const { withheld, ...launch } = launchWorker({ home, runId, project: run.project.path, env });
+		const launched = launchWorker({ home, runId, project: run.project.path, env });
+		if (!launched) {
+			const held = holdQueued(root, runId, "the background worker could not be started");
+			await print(line(statusView(root, held)));
+			return exitFor(held);
+		}
+		const { withheld, ...launch } = launched;
 		updateRun(root, runId, (current) => ({ ...current, launch }));
 		if (withheld.length > 0)
 			warnings.push(`not passed to the background unit: ${withheld.join(", ")}`);
@@ -264,12 +287,22 @@ const resume: Command = async (args, context) => {
 		true,
 	);
 	const run = settled(readRun(context.root, runId));
-	if (run.status !== "held" && run.status !== "queued") {
+	const onItsWay = run.status === "queued" && run.launch !== undefined && flags.detach;
+	if ((run.status !== "held" && run.status !== "queued") || onItsWay) {
 		await context.print(line(statusView(context.root, run)));
 		return exitFor(run);
 	}
 	const allowOffMain = flags["allow-off-main"] ?? run.allowOffMain;
-	const checkout = trustedCheckout(context.home, allowOffMain);
+	let checkout: Checkout;
+	try {
+		if (!isDirectory(run.project.path))
+			throw new DuetError(`the project folder is gone: ${run.project.path}`);
+		checkout = trustedCheckout(context.home, allowOffMain);
+	} catch (error) {
+		// Nobody reads what a background worker prints, so the run itself has to say why it did not start.
+		holdQueued(context.root, runId, errorMessage(error));
+		throw error;
+	}
 	return await work(context, run, { detach: flags.detach ?? false, allowOffMain, checkout });
 };
 
@@ -334,22 +367,15 @@ const answers: Command = async (args, { root, print }) => {
 
 const cancel: Command = async (args, { root, print }) => {
 	const { runId } = parse(args, {}, true);
-	let worker: DuetRun["worker"];
 	const run = updateRun(root, runId, (current) => {
 		if (current.status === "cancelled") return current;
 		if (!isOpen(current)) throw new DuetError(`run ${runId} is already ${current.status}`);
 		// The worker loses the run here: whatever it still finishes is not recorded, and it starts no further call.
-		const { worker: holder, reason: _held, ...rest } = current;
-		worker = holder;
+		const { reason: _held, ...rest } = current;
 		return { ...rest, status: "cancelled" };
 	});
-	let stopped = true;
-	if (worker && processAlive(worker)) {
-		process.kill(worker.pid, "SIGTERM");
-		const deadline = Date.now() + CANCEL_WAIT_MS;
-		while (processAlive(worker) && Date.now() < deadline) await sleep(50);
-		stopped = !processAlive(worker);
-	}
+	const { worker } = run;
+	const stopped = worker === undefined || (await stopWorker(worker));
 	await print(
 		line({
 			runId,

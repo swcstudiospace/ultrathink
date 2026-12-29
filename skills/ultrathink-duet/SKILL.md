@@ -47,7 +47,7 @@ The file holds `{"answers": {"q1": "<answer>"}}`. Read `UT result <runId>` again
 
 ## Rules
 
-- If `start` refuses because the checkout is not on main, tell the user which branch it is on. Add `--allow-off-main` only when they say so, and do not switch the branch: another agent may be working on it.
+- If `start` refuses because the checkout is not on main or has uncommitted changes, tell the user which. Add `--allow-off-main` only when they say so. Do not switch the branch, and do not commit, stash or discard the changes: another agent may be working on them.
 - Pass on every entry of `warnings`.
 - `UT cancel <runId>` is final. Run it only when the user asks.
 - The plan makes no Linear, Notion or Plane rows, and it changes nothing in the project.

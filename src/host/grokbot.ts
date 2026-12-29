@@ -986,7 +986,8 @@ export function processAlive(owner: Pick<PendingOwner, "pid" | "startTime">): bo
 	try {
 		process.kill(owner.pid, 0);
 	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "EPERM";
+		// EPERM: the pid now belongs to another user's process, which the identity check below tells apart.
+		if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
 	}
 	if (isZombie(owner.pid)) return false;
 	if (owner.startTime === "") return true;

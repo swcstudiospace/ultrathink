@@ -33,6 +33,8 @@ let project: string;
 let model: string;
 let bin: string;
 let env: Record<string, string>;
+/** Workers a failed test may leave stopped or hanging. */
+const workers: number[] = [];
 
 function script(path: string, body: string): void {
 	writeFileSync(path, `#!/bin/sh\n${body}\n`);
@@ -86,7 +88,7 @@ function kill(pid: number): void {
 }
 
 afterEach(() => {
-	for (const { pid } of calls()) kill(pid);
+	for (const pid of [...workers.splice(0), ...calls().map((call) => call.pid)]) kill(pid);
 	rmSync(box, { recursive: true, force: true });
 });
 
@@ -127,6 +129,7 @@ async function startAndStall(answered: number) {
 		stdout: "pipe",
 		stderr: "inherit",
 	});
+	workers.push(worker.pid);
 	const first = await worker.stdout.getReader().read();
 	const { runId } = JSON.parse(new TextDecoder().decode(first.value).split("\n")[0] ?? "") as Line;
 	const dir = join(home, ".local/state/ultrathink-duet/runs", runId);
@@ -238,6 +241,30 @@ describe("ultrathink-duet: cancel", () => {
 	);
 });
 
+describe("ultrathink-duet: cancel of a worker that ignores SIGTERM", () => {
+	test(
+		"kills it together with its model calls",
+		async () => {
+			const { worker, runId } = await startAndStall(0);
+			// A stopped process keeps SIGTERM pending, as one that is stuck in a blocking call does.
+			worker.kill("SIGSTOP");
+			expect(cli(["cancel", runId]).lines[0]).toEqual({
+				runId,
+				status: "cancelled",
+				stopped: true,
+			});
+			await worker.exited;
+			expect(worker.signalCode).toBe("SIGKILL");
+			const [call] = calls();
+			await waitUntil(() => spawnSync("kill", ["-0", String(call?.pid)]).status !== 0, {
+				name: "the model call to end",
+			});
+			expect(statusOf(runId).modelCalls).toEqual({ answered: 0, interrupted: 1 });
+		},
+		TIMEOUT_MS,
+	);
+});
+
 describe("ultrathink-duet: a model that stops answering", () => {
 	test(
 		"holds the run with the cause, and resume finishes it from the stored answers",
@@ -340,9 +367,28 @@ describe("ultrathink-duet: --detach", () => {
 			expect(args).toContain(`--setenv=HOME=${home}`);
 			expect(args.join()).not.toContain("caller-only");
 			expect(statusOf(started.runId).launch).toEqual({ mode: "systemd", unit });
+
+			// Its worker is on the way: a second launch would only collide with the unit.
+			rmSync(argv);
+			expect(cli(["resume", started.runId, "--detach"])).toMatchObject({
+				code: 3,
+				lines: [{ status: "queued", launch: { mode: "systemd", unit } }],
+			});
+			expect(existsSync(argv)).toBe(false);
 		},
 		TIMEOUT_MS,
 	);
+
+	test("a background worker that has to refuse leaves the cause in the run", () => {
+		script(join(bin, "systemctl"), "exit 0");
+		script(join(bin, "systemd-run"), "exit 0");
+		const { runId } = start("--detach").lines[0] as Line;
+		rmSync(project, { recursive: true });
+		expect(cli(["resume", runId]).code).toBe(1);
+		const held = statusOf(runId);
+		expect(held.status).toBe("held");
+		expect(held.reason).toContain("project folder is gone");
+	});
 });
 
 describe("ultrathink-duet: refusals", () => {
@@ -352,6 +398,13 @@ describe("ultrathink-duet: refusals", () => {
 			expect(run).toMatchObject({ code: 0, lines: [{ status: "running" }, { status: "skipped" }] });
 		}
 		expect(calls()).toEqual([]);
+	});
+
+	test("a run plans with planning switched off for the host, and says so", () => {
+		const off = spawnSync(join(REPO, "bin", "ultrathink"), ["off"], { env, encoding: "utf8" });
+		expect(off.status).toBe(0);
+		const run = cli([...START, "--project", project], "yes");
+		expect(String(run.lines[0]?.warnings)).toContain("switched off for claude-code");
 	});
 
 	test("wrong usage exits 2, an unknown or malformed run id exits 1, and neither starts anything", () => {

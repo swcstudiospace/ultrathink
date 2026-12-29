@@ -7,7 +7,9 @@
  *
  * Answers are keyed like the grok-bot journal (`requestKey`: system prompt plus payload). The planner repeats a request
  * word for word when a reply was unusable, so each key holds a numbered series: the n-th answer a run takes for a key is
- * always the n-th answer stored for it. A failed call stores nothing and is asked again by the next run.
+ * always the n-th answer stored for it. The planner never has two equal requests in flight (every branch names its node
+ * and index), so the order they are stored in is the order they were made in. A failed call stores nothing and is asked
+ * again by the next run.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -64,7 +66,7 @@ export function createWriteThroughJournal(opts: {
 	dir: string;
 	/** The real engine; called only when no stored answer is left for a request. */
 	complete: ClaudeCompleter;
-	/** Checked before every model call: a cancelled run never starts another one. */
+	/** Called before every request, replayed or not. It throws once the run is no longer this worker's. */
 	beforeCall?: () => void;
 	/**
 	 * Called once when the model is taken to be down and the calls still running have ended. The caller aborts the plan:
@@ -104,7 +106,6 @@ export function createWriteThroughJournal(opts: {
 		const started = now();
 		running++;
 		try {
-			opts.beforeCall?.();
 			opts.onEvent?.({ type: "call-started", ...call });
 			const answer = maskTokens(await send());
 			writeFileAtomic(take(call.key), answer);
@@ -130,6 +131,7 @@ export function createWriteThroughJournal(opts: {
 	const complete: ClaudeCompleter = async (system, user, signal) => {
 		const { key, stage, nodeId } = describeRequest(system, user, now());
 		const call = { key, stage, ...(nodeId ? { nodeId } : {}) };
+		opts.beforeCall?.();
 		if (existsSync(answerPath(opts.dir, key, (taken.get(key) ?? 0) + 1))) {
 			opts.onEvent?.({ type: "call-replayed", ...call });
 			return readFileSync(take(key), "utf8");

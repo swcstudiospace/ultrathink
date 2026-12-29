@@ -25,6 +25,7 @@ import {
 	readRequest,
 	readRun,
 	runDir,
+	stillHeldBy,
 } from "./duet-run.ts";
 import { selectEngine } from "./engine.ts";
 import { checkRecord, decisionsJournalFetch, thinkingOff } from "./grokbot.ts";
@@ -101,9 +102,14 @@ async function planRun(root: string, run: DuetRun, options: WorkOptions): Promis
 			dir,
 			complete: engine.complete,
 			beforeCall: () => {
-				if (readRun(root, runId).worker?.run === run.worker?.run) return;
-				controller.abort();
-				throw new DuetError("the run was cancelled");
+				let ours = false;
+				try {
+					ours = stillHeldBy(readRun(root, runId), run);
+				} finally {
+					// A run whose folder was deleted ends like a cancelled one.
+					if (!ours) controller.abort();
+				}
+				if (!ours) throw new DuetError("the run was cancelled");
 			},
 			onDown: () => controller.abort(),
 			onEvent: (event) => appendEvent(root, runId, event),
