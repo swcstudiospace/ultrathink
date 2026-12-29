@@ -6,10 +6,16 @@
  * kill recovery, red CI at the cap, and the absent-originator handoff.
  */
 import { describe, expect, test } from "bun:test";
+import { createActor } from "xstate";
 import { FIX_LOOP_MAX_ROUNDS_DEFAULT, resolveFixLoopMaxRounds } from "./muse-fix-loop.ts";
 import {
 	createReviewContinuum,
 	restoreReviewContinuum,
+	REVIEW_CONTINUUM_VERSION,
+	type ReviewContinuumContext,
+	type ReviewEscalationRecord,
+	type ReviewHandoffRecord,
+	reviewContinuumMachine,
 	sendReviewEvent,
 	snapshotReviewContinuum,
 } from "./review-continuum.machine.ts";
@@ -161,6 +167,15 @@ describe("absent originator", () => {
 		expect(String(snap.value)).toBe("handoffRecorded");
 		expect(snap.context.handoff?.reason).toBe("originator_absent");
 		expect(snap.context.handoff?.reseatBy).toBe("main-seat");
+		// Nor can a push skip the re-seat from inside the handoff (F-1).
+		const pushFromHandoff = sendReviewEvent(actor, {
+			type: "FIX_PUSHED",
+			eventId: "fix-handoff",
+			at: AT,
+			headSha: HEAD_B,
+		});
+		expect(pushFromHandoff.applied).toBe(false);
+		expect(String(actor.getSnapshot().value)).toBe("handoffRecorded");
 		sendReviewEvent(actor, {
 			type: "RESEAT",
 			eventId: "reseat-1",
@@ -189,6 +204,93 @@ describe("absent originator", () => {
 		});
 		expect(goodScore.applied).toBe(true);
 		expect(actor.getSnapshot().context.finalScore).toBe(2);
+	});
+});
+
+describe("review round 1 regressions", () => {
+	test("F-6: green CI earned by the return head never authorises its replacement", () => {
+		const actor = createReviewContinuum({ repo: "o/r", pr: 7, headSha: HEAD_A });
+		sendReviewEvent(actor, {
+			type: "CI_UPDATED",
+			eventId: "ci-a",
+			at: AT,
+			headSha: HEAD_A,
+			green: true,
+		});
+		expect(actor.getSnapshot().context.ciGreen).toBe(true);
+		for (let round = 1; round <= 5; round++) failingRound(actor, round);
+		sendReviewEvent(actor, { type: "FIX_PUSHED", eventId: "fix-1", at: AT, headSha: HEAD_B });
+		expect(actor.getSnapshot().context.ciGreen).toBe(false);
+		sendReviewEvent(actor, {
+			type: "FINAL_SCORE",
+			eventId: "score-1",
+			at: AT,
+			headSha: HEAD_B,
+			score: 4,
+		});
+		const merge = sendReviewEvent(actor, { type: "MERGE", eventId: "merge-1", at: AT });
+		expect(merge.applied).toBe(false);
+		sendReviewEvent(actor, {
+			type: "CI_UPDATED",
+			eventId: "ci-b",
+			at: AT,
+			headSha: HEAD_B,
+			green: true,
+		});
+		const merge2 = sendReviewEvent(actor, { type: "MERGE", eventId: "merge-2", at: AT });
+		expect(merge2.applied).toBe(true);
+	});
+
+	test("F-2: a stale-head CI update is refused whole and its id stays reusable", () => {
+		const actor = createReviewContinuum({ repo: "o/r", pr: 7, headSha: HEAD_A });
+		const stale = sendReviewEvent(actor, {
+			type: "CI_UPDATED",
+			eventId: "ci-1",
+			at: AT,
+			headSha: HEAD_B,
+			green: true,
+		});
+		expect(stale.applied).toBe(false);
+		expect(actor.getSnapshot().context.ciGreen).toBe(false);
+		const retry = sendReviewEvent(actor, {
+			type: "CI_UPDATED",
+			eventId: "ci-1",
+			at: AT,
+			headSha: HEAD_A,
+			green: true,
+		});
+		expect(retry.applied).toBe(true);
+		expect(actor.getSnapshot().context.ciGreen).toBe(true);
+	});
+
+	test("F-4: an out-of-sequence completion is refused, never partially applied", () => {
+		const actor = createReviewContinuum({ repo: "o/r", pr: 7, headSha: HEAD_A });
+		const skipped = failingRound(actor, 3);
+		expect(skipped.applied).toBe(false);
+		expect(actor.getSnapshot().context.roundsUsed).toBe(0);
+		const huge = failingRound(actor, 99);
+		expect(huge.applied).toBe(false);
+		expect(String(actor.getSnapshot().value)).toBe("reviewing");
+	});
+
+	test("F-3: restoring a snapshot without a recorded context fails closed", () => {
+		expect(() => restoreReviewContinuum(JSON.stringify({ status: "active" }))).toThrow(
+			"refusing to restore",
+		);
+	});
+
+	test("the raw machine is directly drivable and its records are typed as exported", () => {
+		expect(REVIEW_CONTINUUM_VERSION).toBe("1.0.0");
+		const actor = createActor(reviewContinuumMachine, {
+			input: { repo: "o/r", pr: 7, headSha: HEAD_A },
+		});
+		actor.start();
+		const context: ReviewContinuumContext = actor.getSnapshot().context;
+		expect(context.maxRounds).toBe(5);
+		const escalation: ReviewEscalationRecord | undefined = context.escalation;
+		const handoff: ReviewHandoffRecord | undefined = context.handoff;
+		expect(escalation).toBeUndefined();
+		expect(handoff).toBeUndefined();
 	});
 });
 

@@ -95,6 +95,8 @@ export interface ReviewContinuumContext {
 	/** The head the final score was captured for. */
 	scoreHeadSha?: string;
 	ciGreen: boolean;
+	/** The head `ciGreen` describes; a head change clears both (F-6). */
+	ciHeadSha?: string;
 	originatorPresent: boolean;
 	addressedTo?: string;
 	findingsCount: number;
@@ -150,15 +152,35 @@ export const reviewContinuumMachine = setup({
 		},
 	},
 	guards: {
-		passed: ({ event }) => event.type === "ROUND_COMPLETED" && event.passed,
+		// A completion counts only for the next round in sequence, and for
+		// the round in flight when one was started (F-4): an out-of-order
+		// or skipped completion is refused whole, never partially applied.
+		roundIsNext: ({ context, event }) =>
+			event.type === "ROUND_COMPLETED" &&
+			event.round === context.roundsUsed + 1 &&
+			(context.inFlightRound === undefined || context.inFlightRound === event.round),
+		passed: ({ context, event }) =>
+			event.type === "ROUND_COMPLETED" &&
+			event.passed &&
+			event.round === context.roundsUsed + 1 &&
+			(context.inFlightRound === undefined || context.inFlightRound === event.round),
 		isCapRound: ({ context, event }) =>
-			event.type === "ROUND_COMPLETED" && !event.passed && event.round >= context.maxRounds,
+			event.type === "ROUND_COMPLETED" &&
+			!event.passed &&
+			event.round >= context.maxRounds &&
+			event.round === context.roundsUsed + 1 &&
+			(context.inFlightRound === undefined || context.inFlightRound === event.round),
+		ciForCurrentHead: ({ context, event }) =>
+			event.type === "CI_UPDATED" && event.headSha === context.headSha,
 		scoreHeadIsCurrentNonReturn: ({ context, event }) =>
 			event.type === "FINAL_SCORE" &&
 			event.headSha === context.headSha &&
 			event.headSha !== context.returnHeadSha,
 		ciGreenForScoredHead: ({ context }) =>
-			context.ciGreen && context.finalScore !== null && context.scoreHeadSha === context.headSha,
+			context.ciGreen &&
+			context.ciHeadSha === context.headSha &&
+			context.finalScore !== null &&
+			context.scoreHeadSha === context.headSha,
 		originatorIsPresent: ({ context }) => context.originatorPresent,
 	},
 	actions: {
@@ -225,12 +247,24 @@ export const reviewContinuumMachine = setup({
 		})),
 		recordFixPushed: assign(({ context, event }) => ({
 			...markApplied(context, event),
-			...(event.type === "FIX_PUSHED" ? { headSha: event.headSha } : {}),
+			// A new head inherits nothing from the old one (F-6): CI green
+			// and any captured score were earned by the previous head and
+			// are cleared, so the merge guard can only ever judge the
+			// head that actually earned them.
+			...(event.type === "FIX_PUSHED"
+				? {
+						headSha: event.headSha,
+						ciGreen: false,
+						ciHeadSha: undefined,
+						finalScore: null,
+						scoreHeadSha: undefined,
+					}
+				: {}),
 		})),
 		recordCi: assign(({ context, event }) => ({
 			...markApplied(context, event),
 			...(event.type === "CI_UPDATED"
-				? { ciGreen: event.headSha === context.headSha ? event.green : context.ciGreen }
+				? { ciGreen: event.green, ciHeadSha: event.headSha }
 				: {}),
 		})),
 		recordFinalScore: assign(({ context, event }) => ({
@@ -263,7 +297,7 @@ export const reviewContinuumMachine = setup({
 		reviewing: {
 			on: {
 				ROUND_STARTED: { actions: "recordRoundStarted" },
-				CI_UPDATED: { actions: "recordCi" },
+				CI_UPDATED: { guard: "ciForCurrentHead", actions: "recordCi" },
 				ROUND_COMPLETED: [
 					{
 						guard: "passed",
@@ -275,13 +309,13 @@ export const reviewContinuumMachine = setup({
 						target: "escalated",
 						actions: "prepareEscalation",
 					},
-					{ actions: "recordRoundCompleted" },
+					{ guard: "roundIsNext", actions: "recordRoundCompleted" },
 				],
 			},
 		},
 		passedReview: {
 			on: {
-				CI_UPDATED: { actions: "recordCi" },
+				CI_UPDATED: { guard: "ciForCurrentHead", actions: "recordCi" },
 				FINAL_SCORE: {
 					guard: "scoreHeadIsCurrentNonReturn",
 					target: "scoreRecorded",
@@ -301,9 +335,11 @@ export const reviewContinuumMachine = setup({
 			},
 		},
 		handoffRecorded: {
+			// No FIX_PUSHED here (F-1): a handoff leaves only through the
+			// recorded RESEAT, exactly as the escalated guard requires a
+			// present originator - the re-seat is never skippable.
 			on: {
 				RESEAT: { target: "awaitingFix", actions: "recordReseat" },
-				FIX_PUSHED: { target: "finalScoring", actions: "recordFixPushed" },
 			},
 		},
 		awaitingFix: {
@@ -313,7 +349,7 @@ export const reviewContinuumMachine = setup({
 		},
 		finalScoring: {
 			on: {
-				CI_UPDATED: { actions: "recordCi" },
+				CI_UPDATED: { guard: "ciForCurrentHead", actions: "recordCi" },
 				FINAL_SCORE: {
 					guard: "scoreHeadIsCurrentNonReturn",
 					target: "scoreRecorded",
@@ -323,7 +359,7 @@ export const reviewContinuumMachine = setup({
 		},
 		scoreRecorded: {
 			on: {
-				CI_UPDATED: { actions: "recordCi" },
+				CI_UPDATED: { guard: "ciForCurrentHead", actions: "recordCi" },
 				MERGE: { guard: "ciGreenForScoredHead", target: "merged", actions: "recordMerge" },
 			},
 		},
@@ -352,13 +388,37 @@ export function snapshotReviewContinuum(actor: ReviewContinuumActor): string {
 	return JSON.stringify(actor.getPersistedSnapshot());
 }
 
-/** Restores an actor from `snapshotReviewContinuum` output; recorded state is exactly as snapshotted. */
+/**
+ * Restores an actor from `snapshotReviewContinuum` output; recorded state
+ * is exactly as snapshotted. Fails closed (F-3): a snapshot whose recorded
+ * context is missing or lacks the PR identity is refused outright, so a
+ * corrupt or legacy snapshot can never silently restart the chart under
+ * an empty identity - the dummy input the options type requires is only
+ * ever a formality behind a validated snapshot context.
+ */
 export function restoreReviewContinuum(snapshot: string): ReviewContinuumActor {
+	const parsed: unknown = JSON.parse(snapshot);
+	const context =
+		typeof parsed === "object" && parsed !== null
+			? (parsed as { context?: Partial<ReviewContinuumContext> }).context
+			: undefined;
+	if (
+		context === undefined ||
+		typeof context.repo !== "string" ||
+		context.repo.length === 0 ||
+		typeof context.pr !== "number" ||
+		!Number.isInteger(context.pr) ||
+		context.pr <= 0 ||
+		typeof context.headSha !== "string" ||
+		context.headSha.length === 0 ||
+		!Array.isArray(context.appliedEventIds)
+	) {
+		throw new Error("review continuum snapshot lacks a recorded context; refusing to restore");
+	}
 	const actor = createActor(reviewContinuumMachine, {
-		snapshot: JSON.parse(snapshot),
-		// The restored snapshot carries the real context; the input is
-		// present only because the machine's options type requires one.
-		input: { repo: "", pr: 0, headSha: "" },
+		// Validated above as a persisted snapshot of this machine.
+		snapshot: parsed as never,
+		input: { repo: context.repo, pr: context.pr, headSha: context.headSha },
 	});
 	actor.start();
 	return actor;
@@ -385,7 +445,15 @@ export function sendReviewEvent(
 	}
 	actor.send(event);
 	const after = actor.getSnapshot();
-	if (!after.context.appliedEventIds.includes(event.eventId)) {
+	// Acceptance is judged on the whole observable effect (F-5), not on
+	// one action's bookkeeping: the event id recorded, the state value
+	// moved, or the recorded history grew - any one proves the chart took
+	// the event; none of them means it was refused.
+	const accepted =
+		after.context.appliedEventIds.includes(event.eventId) ||
+		String(after.value) !== String(before.value) ||
+		after.context.history.length !== before.context.history.length;
+	if (!accepted) {
 		const reason =
 			event.type === "MERGE" && !after.context.ciGreen
 				? "red_ci: automerge requires all-green CI for the scored head"
