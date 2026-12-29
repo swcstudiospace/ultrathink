@@ -78,7 +78,6 @@ interface ActorLike {
 
 interface KernelModule {
 	phaseStateMachine: unknown;
-	KERNEL_VERSION: string;
 	PHASE_MACHINE_VERSION: string;
 	createActor: (
 		machine: unknown,
@@ -133,6 +132,9 @@ interface AdapterConfig {
 	publishScript: string;
 }
 
+/** The estate kernel version (SPEC) that ledger rows carry beside the machine version. */
+const KERNEL_VERSION = "1.0.0";
+
 let kernel: KernelModule | undefined;
 const registeredGraphs = new Set<string>();
 
@@ -147,13 +149,19 @@ function readConfig(): AdapterConfig {
 	};
 }
 
-// Loaded only when the mirror is on: xstate is an optional dependency and the adapter is off by default.
+// Loaded only when the mirror is on, so the phase loop does not pay for XState while the adapter is off.
 function loadKernel(): KernelModule {
 	if (kernel) return kernel;
 	const req = createRequire(import.meta.url);
-	const index = req("./continuum/index.ts") as Omit<KernelModule, "createActor">;
-	const xstate = req("xstate") as Pick<KernelModule, "createActor">;
-	kernel = { ...index, createActor: xstate.createActor };
+	const machine = req("../continuum/kernel/phase-state.machine.ts") as Omit<
+		KernelModule,
+		"createActor"
+	>;
+	const xstate = req("../continuum/kernel/xstate/xstate.esm.js") as Pick<
+		KernelModule,
+		"createActor"
+	>;
+	kernel = { ...machine, createActor: xstate.createActor };
 	return kernel;
 }
 
@@ -211,7 +219,7 @@ function ensureGraph(cfg: AdapterConfig, graphId: string): void {
 	if (!existing.length) {
 		sql(
 			cfg,
-			`INSERT INTO continuum_graphs (graph_id, title, owner, kernel_version, machine_version, created_at) VALUES ('${esc(graphId)}', '${esc(`ultrathink ${graphId}`)}', 'ultrathink', '${esc(k.KERNEL_VERSION)}', '${esc(k.PHASE_MACHINE_VERSION)}', '${now()}')`,
+			`INSERT INTO continuum_graphs (graph_id, title, owner, kernel_version, machine_version, created_at) VALUES ('${esc(graphId)}', '${esc(`ultrathink ${graphId}`)}', 'ultrathink', '${esc(KERNEL_VERSION)}', '${esc(k.PHASE_MACHINE_VERSION)}', '${now()}')`,
 		);
 	}
 	registeredGraphs.add(graphId);
@@ -237,7 +245,7 @@ function persistSnapshot(cfg: AdapterConfig, actor: ActorLike, nodeId: string): 
 	// The new row is written before older ones go, so a failure in between never loses the node.
 	sql(
 		cfg,
-		`INSERT INTO continuum_snapshots (node_id, graph_id, state, gate_question, hold_reason, hold_origin, snapshot, kernel_version, saved_at) VALUES ('${esc(nodeId)}', '${esc(graphOf(nodeId))}', '${esc(String(snap.value))}', '${esc(ctx.gateQuestion ?? "")}', '${esc(ctx.holdReason ?? "")}', '${esc(ctx.holdOrigin ?? "")}', '${esc(JSON.stringify(actor.getPersistedSnapshot()))}', '${esc(`${k.KERNEL_VERSION}/${k.PHASE_MACHINE_VERSION}`)}', '${savedAt}')`,
+		`INSERT INTO continuum_snapshots (node_id, graph_id, state, gate_question, hold_reason, hold_origin, snapshot, kernel_version, saved_at) VALUES ('${esc(nodeId)}', '${esc(graphOf(nodeId))}', '${esc(String(snap.value))}', '${esc(ctx.gateQuestion ?? "")}', '${esc(ctx.holdReason ?? "")}', '${esc(ctx.holdOrigin ?? "")}', '${esc(JSON.stringify(actor.getPersistedSnapshot()))}', '${esc(`${KERNEL_VERSION}/${k.PHASE_MACHINE_VERSION}`)}', '${savedAt}')`,
 	);
 	sql(
 		cfg,

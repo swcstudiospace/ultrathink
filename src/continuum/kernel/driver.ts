@@ -5,7 +5,7 @@
  * The host driver over the phase machine: one actor per continuum node, fed events in order. Hosts call this instead of
  * XState, so XState stays inside this package (ADR 0028).
  */
-import { createActor } from "xstate";
+import { createActor } from "./xstate/xstate.esm.js";
 import {
 	type PhaseEvent,
 	phaseStateMachine,

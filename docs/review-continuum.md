@@ -25,9 +25,9 @@ wave-1 proposed (Muse) - recurrence: F-1 is still raised 3 reviews after it firs
 ## Working a wave (Muse or Duet)
 
 Run from an Ultrathink checkout of the default branch, with `gh` signed in, and work the
-PR in a separate worktree or clone. Run `bun install --frozen-lockfile` in that checkout
-first: the review continuum needs `xstate`. Never run `bin/ultrathink-wave` from the PR's own
-tree: a PR can change the script, and it would run with your credentials.
+PR in a separate worktree or clone. The checkout needs no `bun install`. Never run
+`bin/ultrathink-wave` from the PR's own tree: a PR can change the script, and it would run
+with your credentials.
 
 ```bash
 bin/ultrathink-wave list --surface duet --owner <org>

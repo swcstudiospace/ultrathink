@@ -36,7 +36,7 @@
  * 1.0.0 behaviour is otherwise unchanged; the Delta test suite passes
  * unmodified against this version.
  */
-import { assign, setup } from "xstate";
+import { assign, setup } from "./xstate/xstate.esm.js";
 
 export const PHASE_MACHINE_VERSION = "1.1.0";
 

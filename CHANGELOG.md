@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The phase-loop mirror uses the one kernel phase machine; its second copy is gone. The swarm queue, lease, reservation and drain-budget modules, which nothing imported, are removed.
 - Planning keeps steering text. The filters that deleted sentences they read as steering are gone: goals, titles, questions, rationales and conclusions install, reach the selector and render exactly as the planner wrote them. Rationale sentences are still flagged on the record.
 - A plan is `invalid` only when there is no plan to use (no uplift, no graph, the boilerplate fallback, or no filled node). A node or step count outside the bounds, or a degraded stage, is now a warning.
 
@@ -20,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Entry points: `ultrathink-kb`, `ultrathink-kb-ping` and `ultrathink-wave` failed with "Cannot find package 'xstate'" wherever `bun install` had not run. XState 5.33.5 is now vendored, so every launcher, hook and service starts without installed packages.
 - Planning: `claude.budgetMs` now defaults to one hour instead of 15 minutes, which cut high-effort native plans off and left fallback nodes. A budget that runs out is now named in the record instead of "Ultrathink planning was cancelled".
 - Failover: a probe rejected for its request (such as HTTP 400) no longer keeps every later call on that candidate, so a recovered primary is tried again.
 - Flow evaluation: a timeout, network error or server error is no longer repeated as a repair, so it stays within `decisions.timeoutMs` and one retry.

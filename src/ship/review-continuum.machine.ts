@@ -47,7 +47,7 @@
  * a round that was started but never completed counts for nothing - no
  * phantom round.
  */
-import { assign, createActor, setup, type Actor } from "xstate";
+import { assign, createActor, setup, type Actor } from "../continuum/kernel/xstate/xstate.esm.js";
 import { resolveFixLoopMaxRounds, resolveFixLoopMaxRoundsInput } from "./muse-fix-loop.ts";
 
 export const REVIEW_CONTINUUM_VERSION = "1.0.0";
