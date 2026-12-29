@@ -62,7 +62,7 @@ interface Position {
 	node?: string;
 }
 
-export interface ActorTransition {
+interface ActorTransition {
 	actor_id: string;
 	seq: number;
 	at: string;
@@ -71,7 +71,7 @@ export interface ActorTransition {
 	to: Position;
 }
 
-export interface Divergence {
+interface Divergence {
 	actor_id: string;
 	event: string;
 	authority: string;
