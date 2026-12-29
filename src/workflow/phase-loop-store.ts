@@ -4,6 +4,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
 	closeSync,
+	existsSync,
 	fsyncSync,
 	mkdirSync,
 	openSync,
@@ -14,6 +15,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { withLockMutation } from "../claude/atomic.ts";
+import { openRunLog, readRunLog, RunLogError, runLogPath } from "../continuum/run-log.ts";
 import { corruptCopies, fsyncDirectory, setAsideCorrupt } from "../durable-file.ts";
 import { isDecisionProvenance, type DecisionProvenance } from "../decisions/provenance.ts";
 import {
@@ -27,6 +29,14 @@ import {
 import { isCursor, isCursorEntry } from "./cursor.ts";
 import { refusalCodeForMessage } from "./gates.ts";
 import {
+	foldPhaseLoopLog,
+	type PhaseLoopLogEntry,
+	type PhaseLoopLogEvent,
+	type PhaseLoopStep,
+	recordChange,
+	recordStanding,
+} from "./phase-loop-log.ts";
+import {
 	type AttemptDelta,
 	type AuditRecord,
 	type ClosedBy,
@@ -36,6 +46,7 @@ import {
 	type PhaseLoopState,
 	type PhaseName,
 	type RuntimeRepair,
+	deriveLifecycle,
 	isVisitedPhaseSequence,
 } from "./phase-loop.ts";
 
@@ -158,13 +169,17 @@ export interface PhaseLoopStore {
 	load(runtimeId: string): LoadOutcome;
 	/** Commits the record before returning. Throws when the write fails. */
 	save(runtimeId: string, record: PhaseLoopRecord): void;
-	/** The SHA-256 hex digest of the current record file, or undefined when it is absent. */
+	/** The SHA-256 hex digest of the current record, or undefined when it is absent. */
 	digest?(runtimeId: string): string | undefined;
-	/** Atomically commits only when the current record still has the expected digest; a mismatch returns false. */
+	/**
+	 * Atomically commits only when the current record still has the expected digest; a mismatch returns false.
+	 * `step` says what the change was. A store with a log writes it there before the record.
+	 */
 	saveIfUnchanged?(
 		runtimeId: string,
 		record: PhaseLoopRecord,
 		expectedDigest: string | undefined,
+		step?: PhaseLoopStep,
 	): boolean;
 	/**
 	 * Guarded append-only audit path: appends one entry to the stored record's
@@ -173,6 +188,8 @@ export interface PhaseLoopStore {
 	 * fresh record or overwrites a quarantined one.
 	 */
 	appendAuditLog?(runtimeId: string, input: AuditLogInput): AuditLogEntry;
+	/** The record as its log alone gives it, or undefined without a log. Throws when the log does not fold. */
+	rebuild?(runtimeId: string): PhaseLoopRecord | undefined;
 }
 
 /**
@@ -195,8 +212,9 @@ export function appendAuditLogToRecord(
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
-/** How many times a blind save retries a held per-record guard before giving up. */
+/** How many times a write retries a held per-record guard, 5 ms apart, before giving up. */
 const SAVE_LOCK_ATTEMPTS = 50;
+const WAIT_WORD = new Int32Array(new SharedArrayBuffer(4));
 const LIFECYCLES: Record<string, true> = {
 	ready: true,
 	discussing: true,
@@ -688,23 +706,32 @@ function parseRecord(text: string, runtimeId: string): PhaseLoopRecord | undefin
 	return { ...value, humanItems: value.humanItems ?? [] };
 }
 
-/** The SHA-256 of the record file's exact bytes, or undefined when the file is absent. */
-function digestOfRecord(path: string): string | undefined {
+/** The text of the record file, or undefined when the file is absent. */
+function readRecordText(path: string): string | undefined {
 	try {
-		return createHash("sha256").update(readFileSync(path, "utf8")).digest("hex");
+		return readFileSync(path, "utf8");
 	} catch (error) {
 		if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
 		throw error;
 	}
 }
 
+/** The SHA-256 of a record file's text, or undefined for an absent file. */
+function digestOfText(text: string | undefined): string | undefined {
+	return text === undefined ? undefined : createHash("sha256").update(text).digest("hex");
+}
+
+function recordText(record: PhaseLoopRecord): string {
+	return `${JSON.stringify(record)}\n`;
+}
+
 /** Atomically replaces one record file with the next record. */
-function writeRecord(stateDir: string, target: string, record: PhaseLoopRecord): void {
+function writeRecord(stateDir: string, target: string, text: string): void {
 	const temp = `${target}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
 	try {
 		const fd = openSync(temp, "wx", FILE_MODE);
 		try {
-			writeFileSync(fd, `${JSON.stringify(record)}\n`);
+			writeFileSync(fd, text);
 			fsyncSync(fd);
 		} finally {
 			closeSync(fd);
@@ -732,30 +759,138 @@ function outcomeWithoutRecord(path: string): LoadOutcome {
 	return { status: "quarantined", quarantinedAs: latest };
 }
 
+/** The record the log holds, checked like one read from disk. */
+function foldedRecord(runtimeId: string, entries: readonly PhaseLoopLogEntry[]): PhaseLoopRecord {
+	const text = JSON.stringify(foldPhaseLoopLog(runtimeId, entries));
+	const record = text === undefined ? undefined : parseRecord(text, runtimeId);
+	if (record === undefined)
+		throw new RunLogError(runtimeId, "the log does not lead to a phase record");
+	return record;
+}
+
+/** How long a commit waits for another holder of the log. It has the record's guard, so only a dying writer holds it. */
+const LOG_WAIT_MS = 2_000;
+
 /**
- * One JSON record per runtime id under stateDir. A save writes a temp file in the same
- * directory, fsyncs it, renames it over the record, and fsyncs the directory, so a reader sees
- * the old record or the new one. A filesystem without directory fsync makes save throw.
+ * Commits one change: the log entry first, then the record file. The caller holds the record's guard. Without a step
+ * the record is taken as it is: a log that exists adopts it, and none is started.
+ */
+function commit(
+	stateDir: string,
+	runtimeId: string,
+	record: PhaseLoopRecord,
+	step?: PhaseLoopStep,
+): void {
+	const target = join(stateDir, recordName(runtimeId));
+	const text = recordText(record);
+	const digest = digestOfText(text) as string;
+	if (step !== undefined || existsSync(runLogPath(stateDir, runtimeId))) {
+		const log = openRunLog<PhaseLoopLogEvent>(stateDir, runtimeId, { waitMs: LOG_WAIT_MS });
+		try {
+			const append = (name: string, event: PhaseLoopLogEvent): void => {
+				log.append(`${log.entries.length + 1}/${name}`, event);
+			};
+			// The change is taken from what the file will hold, which has no undefined fields.
+			const next = JSON.parse(text) as PhaseLoopRecord;
+			if (step === undefined) append("adopt", { kind: "adopt", record: next, digest });
+			else {
+				const current = readRecordText(target);
+				const before = digestOfText(current);
+				const standing = recordStanding(log.entries, before);
+				let base: PhaseLoopRecord | undefined;
+				if (standing === "behind") base = foldedRecord(runtimeId, log.entries);
+				else if (current !== undefined && before !== undefined) {
+					base = parseRecord(current, runtimeId);
+					if (base === undefined) throw new Error(`phase record for ${runtimeId} is corrupt`);
+					if (standing !== "current")
+						append("adopt", { kind: "adopt", record: base, digest: before });
+				}
+				const change = recordChange(base, next);
+				append(step.event, { kind: "step", ...step, change, before: before ?? null, digest });
+			}
+		} finally {
+			log.close();
+		}
+	}
+	writeRecord(stateDir, target, text);
+}
+
+/**
+ * One JSON record per runtime id under stateDir, and beside it the append-only log of every change
+ * (`phase-loop-log.ts`). A transition is in the log before the record is replaced, so a commit that is cut off in
+ * between is not lost: the next load reads it from the log. The log also gives the record back when the file is gone.
+ * A record that another writer put in place (an older release, an operator) is read as it is and adopted by the next
+ * commit.
+ *
+ * A save writes a temp file in the same directory, fsyncs it, renames it over the record, and
+ * fsyncs the directory, so a reader sees the old record or the new one. A filesystem without
+ * directory fsync makes save throw.
  * Reads address the record by exact name, so a temp file left by a crash is never read.
  *
  * An unparseable or wrong-shape record is renamed to `<record>.corrupt-<timestamp>-<random>`
  * and reported as quarantined, so it is never silently overwritten. The block is sticky: while
  * a quarantined copy exists and no record is present, every load of that id reports the same
  * copy. A valid record written over the record name, or removal of the copy by an operator,
- * ends it. A missing record with no copy is absent. Any other read failure throws, so a
+ * ends it. A missing record with no copy is read from the log, and is absent when there is none. A log that fails
+ * its checks quarantines the loop too, whatever the record says. Any other read failure throws, so a
  * permissions error cannot restart the loop from empty.
  */
 export function fileStore(stateDir: string, fs: PhaseLoopFs = defaultFs): PhaseLoopStore {
+	const entriesOf = (runtimeId: string): readonly PhaseLoopLogEntry[] =>
+		readRunLog<PhaseLoopLogEvent>(stateDir, runtimeId);
+
+	/** The digest a commit must expect: of the record file, or of the record the log holds when the file is behind. */
+	const currentDigest = (runtimeId: string): string | undefined => {
+		const digest = digestOfText(readRecordText(join(stateDir, recordName(runtimeId))));
+		let entries: readonly PhaseLoopLogEntry[];
+		try {
+			entries = entriesOf(runtimeId);
+		} catch (error) {
+			// The load that goes with this digest reports the damaged log.
+			if (error instanceof RunLogError) return digest;
+			throw error;
+		}
+		return recordStanding(entries, digest) === "behind" ? entries.at(-1)?.event.digest : digest;
+	};
+
+	/** Runs `write` under the record's guard, waiting a moment for another holder. Undefined when it stays held. */
+	const guarded = <T>(runtimeId: string, write: () => T): T | undefined => {
+		mkdirSync(stateDir, { recursive: true, mode: DIR_MODE });
+		const target = join(stateDir, recordName(runtimeId));
+		for (let attempt = 0; attempt < SAVE_LOCK_ATTEMPTS; attempt++) {
+			// The guard is keyed by the record file, so sessions writing different records never block each
+			// other. It is non-reentrant, so `write` never calls back into the store.
+			const wrote = withLockMutation(target, write);
+			if (wrote !== undefined) return wrote;
+			Atomics.wait(WAIT_WORD, 0, 0, 5);
+		}
+		return undefined;
+	};
+
 	return {
 		load(runtimeId): LoadOutcome {
 			const path = join(stateDir, recordName(runtimeId));
-			let text: string;
-			try {
-				text = readFileSync(path, "utf8");
-			} catch (error) {
-				if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-				return outcomeWithoutRecord(path);
+			const text = readRecordText(path);
+			if (text === undefined) {
+				const outcome = outcomeWithoutRecord(path);
+				if (outcome.status === "quarantined") return outcome;
 			}
+			try {
+				const entries = entriesOf(runtimeId);
+				if (recordStanding(entries, digestOfText(text)) === "behind") {
+					return {
+						status: "found",
+						record: migrateRecordToV3(foldedRecord(runtimeId, entries)),
+					};
+				}
+			} catch (error) {
+				if (!(error instanceof RunLogError)) throw error;
+				return {
+					status: "quarantined",
+					quarantinedAs: error.setAside ?? runLogPath(stateDir, runtimeId),
+				};
+			}
+			if (text === undefined) return { status: "absent" };
 			const record = parseRecord(text, runtimeId);
 			// Dual-read: v1 (or unversioned) records load, but callers only ever see
 			// the v3-migrated in-memory copy. The file itself is left untouched here;
@@ -770,65 +905,57 @@ export function fileStore(stateDir: string, fs: PhaseLoopFs = defaultFs): PhaseL
 			}
 		},
 		save(runtimeId, record) {
-			mkdirSync(stateDir, { recursive: true, mode: DIR_MODE });
-			const target = join(stateDir, recordName(runtimeId));
-			// The guard is keyed by the record file, so sessions writing different records
-			// never block each other. The callback never calls back into the store: the
-			// guard is non-reentrant, so a nested store call would fail its own lock.
-			const guard = new Int32Array(new SharedArrayBuffer(4));
-			for (let attempt = 0; attempt < SAVE_LOCK_ATTEMPTS; attempt++) {
-				const wrote = withLockMutation(target, () => {
-					writeRecord(stateDir, target, record);
-					return true;
-				});
-				if (wrote === true) return;
-				Atomics.wait(guard, 0, 0, 5);
-			}
-			throw new Error(`phase record for ${runtimeId} is locked; save not recorded`);
-		},
-		digest(runtimeId) {
-			return digestOfRecord(join(stateDir, recordName(runtimeId)));
-		},
-		saveIfUnchanged(runtimeId, record, expectedDigest) {
-			mkdirSync(stateDir, { recursive: true, mode: DIR_MODE });
-			const target = join(stateDir, recordName(runtimeId));
-			// Per-record read-modify-write: the digest check and the write hold the same
-			// record-keyed guard, so a concurrent writer to this record loses CAS and
-			// retries on the fresh row instead of silently overwriting it. Writers to
-			// other records hold other guards and never wait here. The mutation callback
-			// never calls back into the store: the guard is non-reentrant.
-			const wrote = withLockMutation(target, () => {
-				if (digestOfRecord(target) !== expectedDigest) return false;
-				writeRecord(stateDir, target, record);
+			const saved = guarded(runtimeId, () => {
+				commit(stateDir, runtimeId, record);
 				return true;
 			});
-			return wrote === true;
+			if (saved === undefined) {
+				throw new Error(`phase record for ${runtimeId} is locked; save not recorded`);
+			}
+		},
+		digest: currentDigest,
+		saveIfUnchanged(runtimeId, record, expectedDigest, step) {
+			// The digest check and the write hold one guard, so a concurrent writer to this record loses CAS and
+			// retries on the fresh row instead of silently overwriting it.
+			const saved = guarded(runtimeId, () => {
+				if (currentDigest(runtimeId) !== expectedDigest) return false;
+				commit(stateDir, runtimeId, record, step);
+				return true;
+			});
+			return saved === true;
 		},
 		appendAuditLog(runtimeId, input) {
-			mkdirSync(stateDir, { recursive: true, mode: DIR_MODE });
-			const target = join(stateDir, recordName(runtimeId));
-			// Guarded read-modify-write under the same per-record guard: the load,
-			// append-only check, and write hold together, so a concurrent append
-			// cannot interleave and lose an entry. Absent/corrupt records throw
-			// instead of starting fresh or overwriting a quarantined file.
-			const guard = new Int32Array(new SharedArrayBuffer(4));
-			for (let attempt = 0; attempt < SAVE_LOCK_ATTEMPTS; attempt++) {
-				let appended: AuditLogEntry | undefined;
-				const wrote = withLockMutation(target, () => {
-					const text = readFileSync(target, "utf8");
-					const stored = parseRecord(text, runtimeId);
-					if (stored === undefined) {
-						throw new Error(`phase record for ${runtimeId} is corrupt; audit append refused`);
-					}
-					const next = appendAuditLogToRecord(migrateRecordToV3(stored), input);
-					writeRecord(stateDir, target, next);
-					appended = next.auditLog?.at(-1);
-					return true;
+			// The load, append-only check and write hold one guard, so a concurrent append cannot interleave and lose
+			// an entry. Absent and corrupt records throw instead of starting fresh or overwriting a quarantined file.
+			const appended = guarded(runtimeId, () => {
+				const text = readFileSync(join(stateDir, recordName(runtimeId)), "utf8");
+				const entries = entriesOf(runtimeId);
+				const stored =
+					recordStanding(entries, digestOfText(text)) === "behind"
+						? foldedRecord(runtimeId, entries)
+						: parseRecord(text, runtimeId);
+				if (stored === undefined) {
+					throw new Error(`phase record for ${runtimeId} is corrupt; audit append refused`);
+				}
+				const next = appendAuditLogToRecord(migrateRecordToV3(stored), input);
+				const lifecycle = deriveLifecycle(stored, stored.checkpoint);
+				commit(stateDir, runtimeId, next, {
+					event: "audit-log",
+					moves: [],
+					from: lifecycle,
+					to: lifecycle,
+					accepted: true,
 				});
-				if (wrote === true && appended !== undefined) return appended;
-				Atomics.wait(guard, 0, 0, 5);
+				return next.auditLog?.at(-1);
+			});
+			if (appended === undefined) {
+				throw new Error(`phase record for ${runtimeId} is locked; audit append not recorded`);
 			}
-			throw new Error(`phase record for ${runtimeId} is locked; audit append not recorded`);
+			return appended;
+		},
+		rebuild(runtimeId) {
+			const entries = entriesOf(runtimeId);
+			return entries.length === 0 ? undefined : migrateRecordToV3(foldedRecord(runtimeId, entries));
 		},
 	};
 }

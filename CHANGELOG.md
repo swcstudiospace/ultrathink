@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The GSD phase loop is driven by an XState statechart, and every transition is written to an append-only log before the phase record. A commit that is cut off is not lost, a missing record is rebuilt from the log, and the history no longer stops at 50 entries. The loop contract and existing records are unchanged. See `docs/fsm-harness.md`.
 - The CI review and fix loop is driven by the review statechart and saves every round in the verdict comment. A killed job is picked up by the next run without repeating a finished round or a push. See `docs/review-continuum.md`.
 - The phase-loop mirror uses the one kernel phase machine; its second copy is gone. The swarm queue, lease, reservation and drain-budget modules, which nothing imported, are removed.
 - Planning keeps steering text. The filters that deleted sentences they read as steering are gone: goals, titles, questions, rationales and conclusions install, reach the selector and render exactly as the planner wrote them. Rationale sentences are still flagged on the record.

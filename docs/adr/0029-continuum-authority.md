@@ -48,6 +48,6 @@ on the existing tests.
 ## Consequences
 
 - `xstate` must load without `node_modules` wherever an entry point needs it.
-- The loop contract other projects read changes with the phase loop (phase 216). That step waits for
-  an owner decision.
+- The loop contract other projects read did not have to change for the phase loop (phase 216): the
+  statechart accepts every row of it. A later change to the contract waits for an owner decision.
 - The round cap of 5 (ULTRATHINK-162) replaces the no-round-cap statement in ADR-0028.
