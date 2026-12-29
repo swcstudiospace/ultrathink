@@ -54,6 +54,8 @@ This module generates, validates, orders, formats, answers, and optionally synch
 - `src/host/grokbot-hitl.ts`
 - `src/host/grokbot.ts`
 - `src/review/cascade.ts`
+- `src/substrate/dataplane-lifecycle.ts`
+- `src/substrate/dataplane-records.ts`
 - `src/track/plan.ts`
 - `src/track/publication-manifest.ts`
 - `src/track/types.ts`
