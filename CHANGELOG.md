@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Claude Duet: an uplift reply the planner cannot use is asked for once more, and never stored. A second one holds the run. Before, the run planned every node on the fallback spec and then ended as failed.
 - Entry points: `ultrathink-kb`, `ultrathink-kb-ping` and `ultrathink-wave` failed with "Cannot find package 'xstate'" wherever `bun install` had not run. XState 5.33.5 is now vendored, so every launcher, hook and service starts without installed packages.
 - Review host: a review or fix that the worker has finished is stored until its job leaves dispatch. A job that is retried or picked up after a kill publishes that result instead of paying for the model call again.
 - Review host: a knowledge-base write-back or work order that keeps failing is given up 24 hours after its first attempt. Claiming it again used to restart that clock, and a retry in progress could be claimed a second time, so some ran for days.

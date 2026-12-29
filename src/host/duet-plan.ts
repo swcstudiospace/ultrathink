@@ -13,6 +13,7 @@ import { type ControlState, readControl, type SessionRecord } from "../claude/st
 import { claudeConfigPaths, loadConfig, type UltrathinkConfig } from "../config.ts";
 import { redactSecrets } from "../redact.ts";
 import { errorMessage } from "../shared.ts";
+import { runUplift } from "../uplift/run.ts";
 import type { Checkout } from "./duet-checkout.ts";
 import { createWriteThroughJournal, maskTokens } from "./duet-journal.ts";
 import {
@@ -56,8 +57,17 @@ function withoutPlan(response: PlanResponse, failures: readonly string[]): Outco
 	// (no login, an engine error, a cancelled call) can be gone by the next resume.
 	if (!response.modelResolution && reason !== "engine-error") return { status: "skipped", reason };
 	if (failures.length > 0)
-		return { status: "held", reason: `the model stopped answering: ${failures.at(-1)}` };
+		return { status: "held", reason: `no usable answer from the model: ${failures.at(-1)}` };
 	return { status: "held", reason: response.summary ?? reason };
+}
+
+/**
+ * Holds an uplift reply to the planner's own gate before it is stored. The planner would turn a reply it cannot use into
+ * the fallback spec and go on to plan every node, and that run could only end as failed.
+ */
+async function unusableUplift(original: string, answer: string): Promise<string | undefined> {
+	const checked = await runUplift({ original, complete: async () => answer });
+	return checked.source === "llm" ? undefined : (checked.fallbackReason ?? checked.source);
 }
 
 /** Judges the saved record. A shortfall that a missing model answer explains holds the run; any other is final. */
@@ -94,6 +104,7 @@ async function planRun(root: string, run: DuetRun, options: WorkOptions): Promis
 	const hostStateDir = resolveStateDir(env);
 	const controller = new AbortController();
 	let failures: () => readonly string[] = () => [];
+	const request = readRequest(root, runId);
 	const select: typeof selectEngine = async (...args) => {
 		const engine = await (options.selectEngine ?? selectEngine)(...args);
 		if ("skipped" in engine) return engine;
@@ -101,6 +112,8 @@ async function planRun(root: string, run: DuetRun, options: WorkOptions): Promis
 		const journal = createWriteThroughJournal({
 			dir,
 			complete: engine.complete,
+			reject: async (stage, answer) =>
+				stage === "uplift" ? await unusableUplift(request, answer) : undefined,
 			beforeCall: () => {
 				let ours = false;
 				try {
@@ -121,7 +134,7 @@ async function planRun(root: string, run: DuetRun, options: WorkOptions): Promis
 		{
 			host: run.host,
 			session_id: runId,
-			prompt: readRequest(root, runId),
+			prompt: request,
 			cwd: run.project.path,
 		},
 		env,

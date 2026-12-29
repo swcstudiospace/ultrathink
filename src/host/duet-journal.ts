@@ -66,6 +66,11 @@ export function createWriteThroughJournal(opts: {
 	dir: string;
 	/** The real engine; called only when no stored answer is left for a request. */
 	complete: ClaudeCompleter;
+	/**
+	 * Why the planner could not use an answer; undefined accepts it. A rejected answer is never stored, so no resume
+	 * can replay it. It is asked for once more, and a second rejection counts as a failed call.
+	 */
+	reject?: (stage: Stage, answer: string) => Promise<string | undefined>;
 	/** Called before every request, replayed or not. It throws once the run is no longer this worker's. */
 	beforeCall?: () => void;
 	/**
@@ -103,11 +108,22 @@ export function createWriteThroughJournal(opts: {
 		call: Pick<CallEvent, "key" | "stage" | "nodeId">,
 		send: () => Promise<string>,
 	): Promise<string> => {
-		const started = now();
+		let started = now();
 		running++;
 		try {
 			opts.onEvent?.({ type: "call-started", ...call });
-			const answer = maskTokens(await send());
+			let answer = maskTokens(await send());
+			let why = await opts.reject?.(call.stage, answer);
+			if (why) {
+				const cause = `the ${call.stage} reply was rejected: ${why}`;
+				opts.onEvent?.({ type: "call-failed", ...call, ms: now() - started, cause });
+				opts.beforeCall?.();
+				started = now();
+				opts.onEvent?.({ type: "call-started", ...call });
+				answer = maskTokens(await send());
+				why = await opts.reject?.(call.stage, answer);
+				if (why) throw new Error(`the ${call.stage} reply was rejected twice: ${why}`);
+			}
 			writeFileAtomic(take(call.key), answer);
 			opts.onEvent?.({ type: "call-stored", ...call, ms: now() - started });
 			failedInARow = 0;
