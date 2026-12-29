@@ -37,10 +37,10 @@ describe("parseRepoConfig", () => {
 			modeCeiling: "check",
 			requiredChecks: ["Ultrathink / Confidence Score"],
 		});
-		// 9 rounds fits the default server ceiling of 10 but not a tighter operator ceiling of 3.
-		expect(parseRepoConfig(JSON.stringify({ maxRounds: 9 })).maxRounds).toBe(9);
+		// 4 rounds fits the default server ceiling of 5 but not a tighter operator ceiling of 3.
+		expect(parseRepoConfig(JSON.stringify({ maxRounds: 4 })).maxRounds).toBe(4);
 		const tight: ServerBudgets = { ...SERVER_BUDGET_DEFAULTS, maxRounds: 3 };
-		expect(() => parseRepoConfig(JSON.stringify({ maxRounds: 9 }), tight)).toThrow(RepoConfigError);
+		expect(() => parseRepoConfig(JSON.stringify({ maxRounds: 4 }), tight)).toThrow(RepoConfigError);
 		expect(() => parseRepoConfig(JSON.stringify({ surprise: true }))).toThrow("unknown key");
 		expect(() => parseRepoConfig("not json")).toThrow(RepoConfigError);
 	});

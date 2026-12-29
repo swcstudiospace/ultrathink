@@ -10,7 +10,7 @@
  * hard-capped at FIX_LOOP_MAX_ROUNDS rounds (owner directive, 2026-12-28,
  * superseding the no-cap directive of 2026-12-08 after uncapped runs hit the
  * usage limit). The cap mirrors the manual fix lane's round bound: the same env
- * (ULTRATHINK_REVIEW_MAX_ROUNDS) and the same default (10, SERVER_BUDGET_DEFAULTS
+ * (ULTRATHINK_REVIEW_MAX_ROUNDS) and the same default (5, SERVER_BUDGET_DEFAULTS
  * in services/review-app/repo-config.ts); the manual lane counts its rounds
  * cumulatively per PR from branch history, and so does this cap: the
  * CI driver seeds priorRounds from the review ledger's cumulative
@@ -485,14 +485,14 @@ type MuseFixLoopEvent =
 /** The fix loop's hard round-cap env - the same variable the manual fix lane budgets by. */
 export const FIX_LOOP_MAX_ROUNDS_ENV = "ULTRATHINK_REVIEW_MAX_ROUNDS";
 /** The cap's default: the manual fix lane's bound (SERVER_BUDGET_DEFAULTS.maxRounds). */
-export const FIX_LOOP_MAX_ROUNDS_DEFAULT = 10;
+export const FIX_LOOP_MAX_ROUNDS_DEFAULT = 5;
 
 /**
  * Resolves the hard round cap: ULTRATHINK_REVIEW_MAX_ROUNDS when it names
- * a positive integer, the manual lane's default of 10 when unset or
+ * a positive integer, the manual lane's default of 5 when unset or
  * blank. A present-but-malformed value throws, fail-closed, matching
  * the manual lane (parseBudgetEnv/parseBudget): a typo such as
- * "10abc" must fail loud instead of silently tightening the cap to 10.
+ * "10abc" must fail loud instead of silently tightening the cap to 5.
  */
 export function resolveFixLoopMaxRounds(
 	env: Record<string, string | undefined> = process.env,

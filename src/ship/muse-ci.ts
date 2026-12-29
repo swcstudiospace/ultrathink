@@ -183,7 +183,7 @@ export interface MuseCiInput {
 	config?: ShipConfig;
 	/**
 	 * Hard round cap for the fix loop (default: resolveFixLoopMaxRounds(),
-	 * i.e. ULTRATHINK_REVIEW_MAX_ROUNDS or 10). Injected explicitly so
+	 * i.e. ULTRATHINK_REVIEW_MAX_ROUNDS or 5). Injected explicitly so
 	 * callers/tests never mutate process.env to raise it.
 	 */
 	maxRounds?: number;
