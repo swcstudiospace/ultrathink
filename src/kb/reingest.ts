@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * reingest.ts — the all-English re-ingestion driver (ULTRATHINK-165, Wave 5).
+ * reingest.ts - the all-English re-ingestion driver (ULTRATHINK-165, Wave 5).
  *
  * Regenerates the whole knowledge base through the fixed-English
  * OpenDeepWiki build and swaps the result in only when every project
@@ -11,9 +11,9 @@
  *      `generation-provider.ts`). Resolution is fail-closed and excludes
  *      the paid api route, so a misconfigured run stops before any
  *      generation spend.
- *   2. For every project in the manifest — review-feeding projects first
+ *   2. For every project in the manifest - review-feeding projects first
  *      (substrate, then ultrathink, the two the reviewer reads), the rest
- *      in manifest order — make sure the repository is submitted to the
+ *      in manifest order - make sure the repository is submitted to the
  *      generator instance with its language pinned to en-AU, then poll
  *      the branch generation status until it completes or fails.
  *   3. Sync every completed project from the instance into a BESIDE
@@ -22,8 +22,8 @@
  *   4. Run the language gate over the beside store, per project.
  *   5. Swap only on a FULL pass: the current store is renamed to the
  *      retained previous directory and the beside store takes its place,
- *      with the run manifest written into it. Any failure — a failed
- *      generation, a failed sync, a gate miss — leaves the live store
+ *      with the run manifest written into it. Any failure - a failed
+ *      generation, a failed sync, a gate miss - leaves the live store
  *      byte-untouched and reports the failures by name.
  *
  * Every effect (instance HTTP, sync, gate, filesystem swap, sleeping) is
@@ -338,7 +338,7 @@ const defaultSleep = (ms: number): Promise<void> =>
 	new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Run the full re-ingestion. Never throws for a per-project failure —
+ * Run the full re-ingestion. Never throws for a per-project failure -
  * failures land in the manifest and `swapped` stays false. Throws only
  * for run-level misconfiguration (provider resolution, malformed
  * manifest entries), before any generation is triggered.
@@ -554,9 +554,9 @@ export async function runReingest(
 			join(options.storeDir, "reingest-manifest.json"),
 			`${JSON.stringify(manifest, null, 2)}\n`,
 		);
-		log(`reingest: swapped — the regenerated store is live at ${options.storeDir}`);
+		log(`reingest: swapped - the regenerated store is live at ${options.storeDir}`);
 	} else {
-		log(`reingest: no swap — ${failures.length} failure(s); the live store is untouched`);
+		log(`reingest: no swap - ${failures.length} failure(s); the live store is untouched`);
 	}
 	return manifest;
 }
