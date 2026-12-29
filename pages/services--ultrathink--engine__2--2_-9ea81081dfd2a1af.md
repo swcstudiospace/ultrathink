@@ -1,36 +1,37 @@
-<!-- openwiki:v1 {"module":"services/ultrathink/engine (2/2)","sourcesHash":"db2986c7507be794afb07fce2eac935e06816318eddaad9506c54a017f66bcc0","sourceSha":"4eac4139f95e17ebbc2bbbf2c97cf30e7dc359f2","sources":["services/ultrathink/engine/retention.ts","services/ultrathink/engine/sessions.ts","services/ultrathink/engine/text.ts"]} -->
+<!-- openwiki:v1 {"module":"services/ultrathink/engine (2/2)","sourcesHash":"cb14323a98dba46ecc5e15687def2932b65e2b8fd20e05af036a2158a03b1bc6","sourceSha":"3ddf5085b2915fb047011666b10783f2e987fd13","sources":["services/ultrathink/engine/render.ts","services/ultrathink/engine/retention.ts","services/ultrathink/engine/sessions.ts","services/ultrathink/engine/text.ts"]} -->
 # services/ultrathink/engine (2/2)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase lists sessions stored in a connector's state directory and periodically deletes old session files, journals, and plan records from that directory.
+This part renders finished plans for chat, lists stored sessions, sweeps expired state, and sanitises untrusted text for those outputs.
 
 ## Interface
 
-- `services/ultrathink/engine/retention.ts` exports `SweepOptions`, `SweepResult`, `SweeperOptions`, `Sweeper`, `nextNamesBatch`, `sweepStateDir`, and `createSweeper`. `sweepStateDir` performs one deletion pass; `createSweeper` periodically invokes a caller-supplied sweep function and exposes `start()` and `runNow()`. No caller of these functions is shown in the given source.
-- `services/ultrathink/engine/sessions.ts` exports `SessionSummary`, `SessionCaller`, `GOAL_MAX_CHARS`, `sessionVisibleTo`, `listSessions`, and `newestPlannedSessionId`. `listSessions` returns visible session summaries; `newestPlannedSessionId` returns the first visible summary with status `planned` encountered by its newest-first walk.
-- `services/ultrathink/engine/text.ts` exports `oneLine`, used by `services/ultrathink/engine/sessions.ts` to produce bounded one-line goals.
+`services/ultrathink/engine/render.ts` exports `ChatQuestion`, `RenderOptions`, `RenderedPlan`, `DEFAULT_MAX_CHARS` (`brief: 40_000`, `full: 80_000`), and `renderChatPlan(record, options)`, which builds the chat text, a `truncated` flag, and unanswered questions with defaults and `blocking` flags.
+
+`services/ultrathink/engine/retention.ts` exports `SweepOptions`, `SweepResult`, `SweeperOptions`, `Sweeper`, `nextNamesBatch(dir, max, logger)`, `sweepStateDir(options)`, and `createSweeper(options)` with `start()` returning an idempotent stop function and `runNow()`.
+
+`services/ultrathink/engine/sessions.ts` exports `SessionSummary`, `SessionCaller`, `GOAL_MAX_CHARS` (`120`), `sessionVisibleTo(stateDir, id, caller)`, `listSessions(stateDir, options)`, and `newestPlannedSessionId(stateDir, logger, caller)`.
+
+`services/ultrathink/engine/text.ts` exports `oneLine(value, max?)`; `render.ts` and `sessions.ts` call it for identifiers, goals, questions, node fields, and answers.
 
 ## Contracts
 
-- `sweepStateDir` throws `TypeError` for a blank `stateDir` and `RangeError` for a negative or non-finite `retentionDays`, or a non-integer `maxEntries` below 1. When `retentionDays` is 0, it returns `disabled: true` without sweeping. It computes cutoffs from the injected or default clock, truncated file times, and a stuck-journal cutoff four retention windows old.
-- The sweep only considers names accepted by `isSessionId`, files or directories identified by `lstat`, and JSON objects of at most 1 MiB. Jobs with status `running` are retained at any age; other jobs are aged by a finite numeric `updatedAt`, otherwise by file modification time. Sessions consist of `<​id>.json` plus an optional `<​id>.xml`, with the XML removed before its record. Finished client journals use statuses `planned`, `invalid`, or `skipped`; other or missing statuses are treated as unfinished and retained until the stuck cutoff. A journal directory's device and inode are rechecked immediately before recursive removal.
-- `nextNamesBatch` retains open directory scans between calls, keyed by path and checked against device and inode. It returns at most the requested number of names, returns `[]` for `ENOENT`, and returns `undefined` after logging other directory-read failures.
-- `createSweeper` throws for a non-function sweep or a non-positive or non-finite interval. Its `start()` returns the existing stop function while already running; that stop function is idempotent. `runNow()` returns `undefined` if a run is active or if the sweep or result callback throws; thrown values are passed to `onError`, and exceptions from `onError` are swallowed.
-- `listSessions` clamps `limit` to 1–20, defaults to 5, examines at most 1,000 candidates, and returns `[]` if its outer operation throws. A session is summarized only when a valid job or journal supplies a status; a plan record alone is omitted. An absent caller or `owner: true` sees all sessions; otherwise the session's principal must equal `caller.principal`. Sessions naming no principal are therefore hidden from non-owner principal callers.
-- In session summaries, oversized plan records produce `nodeCount: null` and `hasGraph: null`; readable records without a usable graph produce `0` and `false`. Goals are limited to 120 characters. `oneLine` replaces control characters with spaces, collapses whitespace, trims, and truncates longer text with an ellipsis without splitting a surrogate pair.
+In `services/ultrathink/engine/render.ts`, `renderChatPlan` floors and clamps `maxChars` at zero, strips `<​ORIGINAL>`, `<​GRAPH_OF_THOUGHT>`, `<​CLARIFICATIONS>`, tracker blocks/attributes/URLs, and a single outer XML wrapper from the specification, and indents multi-line node conclusions and thinking. Output is assembled from required units (header, request, specification, questions) before optional diagram and Graph of Thought wave units; when over budget it first shortens the specification to 55% of `maxChars`, then drops whole optional units, appends a truncation note, and finally hard-slices to `maxChars`. A closing sentence mentioning the wave tree is used only when the diagram unit is kept. Empty or fallback graphs produce no wave units.
+
+In `services/ultrathink/engine/retention.ts`, `sweepStateDir` throws `TypeError` for a blank `stateDir` and `RangeError` for negative/non-finite `retentionDays` or non-integer/`&​lt;1` `maxEntries`; `retentionDays: 0` returns `disabled: true` without reading. Otherwise per-entry failures increment `errors` and the walk continues. Entries are `lstat`ed, only session-id names are considered, directory batches are capped (default `5000`), and JSON files over `1 MiB` or not parsing to an object are skipped. `running` jobs are kept at any age; journals whose `meta.json` status is not `planned`/`invalid`/`skipped` are kept until `4×` the retention window; a session record and its `.xml`, and a job and its answers directory, are deleted companion-first. `createSweeper` throws for a non-function `sweep` or non-positive/non-finite `intervalMs`, routes run errors to `onError`, suppresses overlapping `runNow()` calls, and does not run at construction.
+
+In `services/ultrathink/engine/sessions.ts`, `listSessions` clamps `limit` to `1..20` (default `5`), caps candidates at `min(200, limit*4)` and examined sessions at `1000`, and returns `[]` on outer failure; `newestPlannedSessionId` returns `undefined` on failure. A session is listed only when a valid job or journal supplies status; a plan record alone only contributes goal, `nodeCount`, and `hasGraph`. Oversized plan records (&​gt;`1 MiB`) yield `nodeCount: null` and `hasGraph: null`. Visibility: an undefined caller or `owner: true` sees all; otherwise the session's named principal must equal `caller.principal`, and sessions naming no principal are hidden.
+
+In `services/ultrathink/engine/text.ts`, `oneLine` replaces control characters with spaces, collapses whitespace, trims, and truncates to `max` UTF-16 units with `…`, backing off a trailing high surrogate.
 
 ## Connections
 
-- `services/ultrathink/engine/retention.ts` depends on Node filesystem and path APIs, `platformTimers` from `src/shared.ts`, logging from `services/ultrathink/obs/log.ts`, and `isSessionId` from `services/ultrathink/engine/journal.ts`.
-- `services/ultrathink/engine/sessions.ts` depends on Node filesystem and path APIs, the same logger and `isSessionId`, `readJson` from `src/shared.ts`, transition replay functions from `src/host/session-transitions.ts`, `isFallbackGraph` from `src/think/graph.ts`, and `oneLine` from `services/ultrathink/engine/text.ts`.
+`services/ultrathink/engine/render.ts` depends on `SessionRecord`, `Clarification`, `ThoughtNode`, graph helpers (`dependencyLevels`, `isFallbackGraph`, `topoSort`), and sibling `graph-view.ts` and `text.ts`. `services/ultrathink/engine/retention.ts` uses `node:fs`/`node:path`, `platformTimers`, `../obs/log.ts`, `jobAnswersDir` from `headless.ts`, and `isSessionId` from `journal.ts`, maintaining module-level open-directory scans keyed by path and invalidated by device/inode change. `services/ultrathink/engine/sessions.ts` uses `node:fs`/`node:path`, `../obs/log.ts`, session-transition replay helpers, `isFallbackGraph`, `readJson`, `isSessionId`, and `oneLine`.
 
 ## Review notes
 
-- Check that status sets and principal-visibility rules stay consistent between retention and listing, especially unfinished journal statuses and unnamed principals.
-- Check deletion ordering and revalidation: session XML is deleted before its JSON record, while journals receive a device/inode recheck before recursive deletion but job and session files do not receive an equivalent recheck after inspection.
-- Check changes to directory caps, retained scan state, file-size limits, and clock or `updatedAt` handling, since these affect both bounded work and which entries survive.
-- Check ledger-versus-metadata precedence in client summaries, the distinction between `null` and zero/false graph fields, and any change to goal truncation or sanitisation.
+Check truncation ordering and whole-unit dropping in `render.ts` when adding sections, and that new untrusted fields go through `oneLine` or `fenced`/`indent`. In `retention.ts`, verify any new deletion path keeps the `lstat`/session-id/companion-first ordering and increments `skipped` versus `errors` consistently. In `sessions.ts`, check principal scoping in both `summarize` and `sessionVisibleTo` together, and preserve the `null` versus `0`/`false` distinction for unread records.
 
 <!-- openwiki:generated -->
 
@@ -47,6 +48,7 @@ This part of the codebase lists sessions stored in a connector's state directory
 
 ## Files
 
+- `services/ultrathink/engine/render.ts`
 - `services/ultrathink/engine/retention.ts`
 - `services/ultrathink/engine/sessions.ts`
 - `services/ultrathink/engine/text.ts`

@@ -57,12 +57,12 @@ Check that changes to `src/claude/complete.ts` keep the scrub list, auth branchi
 - `services/ultrathink/chaos/pipeline/drive.ts`
 - `services/ultrathink/chaos/pipeline/provider.ts`
 - `services/ultrathink/engine/graph-view.ts`
+- `services/ultrathink/engine/headless-resume.worker.ts`
 - `services/ultrathink/engine/headless.ts`
 - `services/ultrathink/engine/plan-view.ts`
 - `services/ultrathink/engine/plan.ts`
 - `services/ultrathink/engine/prompt-store.ts`
 - `services/ultrathink/engine/render.ts`
-- `services/ultrathink/obs/audit.ts`
 
 ## Files
 

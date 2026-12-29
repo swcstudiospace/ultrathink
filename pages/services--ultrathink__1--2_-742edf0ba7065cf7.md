@@ -52,6 +52,7 @@ This part of `services/ultrathink` implements the hosted service's authenticatio
 - `services/ultrathink/chaos/inprocess.ts`
 - `services/ultrathink/engine/budget-report.ts`
 - `services/ultrathink/engine/ceiling-request.ts`
+- `services/ultrathink/engine/headless-resume.worker.ts`
 - `services/ultrathink/engine/headless.ts`
 - `services/ultrathink/oauth/oauth.ts`
 - `services/ultrathink/routes/router.ts`

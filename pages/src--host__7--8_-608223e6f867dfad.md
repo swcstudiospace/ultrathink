@@ -1,47 +1,43 @@
-<!-- openwiki:v1 {"module":"src/host (7/8)","sourcesHash":"aba680955ae06ee9c00f6ae80b1b177f46174178069b151ec099d247dfb8e203","sourceSha":"156ba13d9dda34e9c215a985ec885c3b9a64b957","sources":["src/host/omp.ts","src/host/paths.ts","src/host/plan-store.ts","src/host/plan.ts","src/host/progress.ts","src/host/session-transitions.ts","src/host/types.ts"]} -->
+<!-- openwiki:v1 {"module":"src/host (7/8)","sourcesHash":"3cab6d1d0cbd25699f1ebaf6d6751752a7ce3b2396c84b8c00ff0a740c2d91d5","sourceSha":"3ddf5085b2915fb047011666b10783f2e987fd13","sources":["src/host/omp.ts","src/host/paths.ts","src/host/plan-store.ts","src/host/plan.ts","src/host/progress.ts","src/host/session-transitions.ts","src/host/types.ts"]} -->
 # src/host (7/8)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase adapts shared planning, state storage, progress reporting, and session history to supported hosts, including the Omp extension wiring in the second part of `src/host/omp.ts`.
+This part of `src/host` wires the shared planning pipeline into the Omp extension and provides host state paths, durable plan storage, progress events, and the session transition ledger.
 
 ## Interface
 
-- `src/host/types.ts` exports `HOSTS`, the `HostId` union, and `isHostId(value)` for runtime host validation.
-- `src/host/paths.ts` exports `isPlanningPath`, `stateDirForHost`, `resolveStateDirDetail`, `resolveStateDir`, and `StateDirDetail`; `src/host/plan.ts` calls `resolveStateDir` when no state directory is supplied.
-- `src/host/plan-store.ts` exports `StoredPlan`, `planKey`, `savePlan`, `loadPlan`, and `claimPlan`; the seen part of `src/host/omp.ts` calls `planKey`, `savePlan`, `loadPlan`, and `claimPlan` for released-plan recovery.
-- `src/host/plan.ts` exports `PlanRequest`, `PlanResponse`, `PlanOptions`, `wouldSkipPlanning`, and `planPrompt`; the seen part of `src/host/omp.ts` calls `wouldSkipPlanning` before starting a replacement flight.
-- `src/host/progress.ts` exports `StageName`, `ProgressEvent`, `ProgressSink`, `createFdProgressSink`, and `parseProgressLine`.
-- `src/host/session-transitions.ts` exports `LedgerSessionStatus`, `PendingQuestion`, `SessionTransition`, `SESSION_TRANSITIONS_FILE`, `readSessionTransitions`, `replaySessionStatus`, `latestTransitionMs`, and `appendSessionTransition`.
-- The seen part of `src/host/omp.ts` ends with `export default createOmpExtension()` and registers host event handlers and `ultrathink-*`, `ultrathink-ui`, `ultrathink-recall`, `ultrathink-skills`, and `ultrathink-swarm` commands.
+- `src/host/omp.ts` (part 2 only): default-exports `createOmpExtension()`. Seen internals register `pi.on` handlers for `session_start`, `session_switch`, `session_shutdown`, `agent_start`/`agent_end`/`turn_end`, `tool_execution_*`, `turn_start`, `tool_result`, and `before_agent_start`, plus commands `ultrathink-<​verb>`, `ultrathink-ui`, `ultrathink-recall`, `ultrathink-skills`, and `ultrathink-swarm` through `createOmpCommandPort`.
+- `src/host/paths.ts`: `isPlanningPath`, `stateDirForHost`, `resolveStateDirDetail`, `resolveStateDir`, and `StateDirDetail`.
+- `src/host/plan-store.ts`: `StoredPlan`, `planKey`, `savePlan`, `loadPlan`, and `claimPlan`; used by the Omp flight code for re-delivery.
+- `src/host/plan.ts`: `PlanRequest`, `PlanResponse`, `PlanOptions`, `wouldSkipPlanning`, and `planPrompt`, which delegate to `runPromptSubmit`.
+- `src/host/progress.ts`: `StageName`, `ProgressEvent`, `ProgressSink`, `createFdProgressSink`, and `parseProgressLine`.
+- `src/host/session-transitions.ts`: `LedgerSessionStatus`, `PendingQuestion`, `SessionTransition`, `SESSION_TRANSITIONS_FILE`, `readSessionTransitions`, `replaySessionStatus`, `latestTransitionMs`, and `appendSessionTransition`.
+- `src/host/types.ts`: `HOSTS`, `HostId`, and `isHostId`.
 
 ## Contracts
 
-- `src/host/paths.ts` accepts `ULTRATHINK_STATE_DIR` only when the trimmed value is absolute, resolves inside the home directory, is not the home directory itself, and is not a planning path; otherwise it returns the host fallback and records `empty`, `relative`, `outside-home`, `home-directory`, or `planning-path` in `StateDirDetail.rejected`.
-- `src/host/plan-store.ts` hashes `{sessionId, submission, prompt, cwd}` into plan keys, rejects non-url-safe keys on save, writes records atomically via a unique temp file plus rename under `<​stateDir>/plans/`, requires `planId` and `planHash` together and matching `planGateHash(text)`, and validates the same identity on load. `claimPlan` deletes the record and returns `claimed`, `lost`, or `unwritable`; pruning removes parseable records older than 24 hours, scans at most 200 entries, and removes orphan temp files only when the writer pid is dead and the file is at least 60 seconds old.
-- `src/host/plan.ts` returns `{context: "", skipped}` for disabled, child, parent-session, cron, empty, command, trivial, aborted, unresolved, and engine-error paths; deterministic skip checks run before engine selection. `planPrompt` clears the turn carrier after a skip except when the turn was cancelled or `invalidHost` was set.
-- `src/host/progress.ts` only creates an fd sink for `ULTRATHINK_PROGRESS_FD` values that are integers at least 3, retries partial and `EAGAIN` writes up to 100 stalls, counts refused lines in `dropped`, and `parseProgressLine` rejects lines without a known type, finite `at`, or the required fields for that type.
-- `src/host/session-transitions.ts` appends under `withFileLock`, derives `seq` and `from` from existing valid entries, terminates a torn tail before appending, projects gated questions to declared fields, validates status and phase enums plus timestamp and positive integer `seq` on read, inserts a `meta-recovery` entry when the journal meta is ahead of the ledger, and returns `false` instead of throwing when an append fails.
-- In the seen part of `src/host/omp.ts`, insight UI work is owned by an `InsightLifetime`; stale, disposed, aborted, switched, or shut-down lifetimes publish nothing. Dashboard refresh publishes only the latest sequence, text fallbacks are clamped to 24 rows and 120 columns, display-only insight, recall, activity, and swarm-card messages use `triggerTurn: false`, gated plan delivery deduplicates by released text or plan hash, aside delivery is attempted once per flight, automatic planner relaunches stop at three, and stored-plan recovery is refused for keys already delivered in-process or records older than the instance start.
+- `src/host/paths.ts`: `ULTRATHINK_STATE_DIR` is accepted only if non-empty, absolute, resolved inside the home directory, not the home directory itself, and not a planning path; otherwise it returns the host default with `rejected.reason` of `empty`, `relative`, `outside-home`, `home-directory`, or `planning-path`.
+- `src/host/plan-store.ts`: `savePlan` rejects non-url-safe keys and requires `planId`/`planHash` together, matching `planGateHash(text)` and `plan-<​hash[0:12]>`. Writes use a temp file then rename, prune records older than 24h scanning at most 200 entries, and remove orphan temps only for dead pids older than 60s. `loadPlan` returns `absent` or `unreadable` instead of throwing for missing or malformed records; `claimPlan` deletes and returns `claimed`, `lost`, or `unwritable`.
+- `src/host/plan.ts`: skips, cancellation, and errors become `{context: ""}` with a `skipped` reason; deterministic prechecks run before engine selection. `wouldSkipPlanning` is read-only, treats an armed skip-once as plannable, and returns `false` on any failure. `planPrompt` clears the session carrier on skip except for cancelled turns and `invalidHost`; an unknown host yields an `unresolved`/`unsupported-host` `ModelResolution`.
+- `src/host/omp.ts`: insight lifetimes are owned by `insightCurrent` (active, undisposed, unaborted); `teardownInsight` is idempotent. Session-scoped senders suppress output after shutdown or session-id change. Dashboard refresh publishes only the latest `refreshSeq`. Fallback text is clamped to 24 rows and 120 columns. `gateDelivery` deduplicates released plans by text/hash, maps `failed_or_cancelled` to a notice unless deliberately skipped, `partial_failure` to an advisory, and `waiting_for_plan` to no delivery. Flight retry is capped at 3 relaunches within `maxRunMs`; deferred flights deliver one aside.
+- `src/host/progress.ts`: `createFdProgressSink` accepts only a numeric fd `>= 3`, never throws, retries `EAGAIN` with at most 100 stalls, and counts dropped lines. `parseProgressLine` returns `undefined` unless the type, finite `at`, and per-type required fields validate.
+- `src/host/session-transitions.ts`: appends run under `withFileLock`, derive `seq`/`from` from the prior tail, terminate a torn final line first, project `questions` to declared fields, insert a `meta-recovery` entry when meta is ahead, and return `false` rather than throw. Reads skip malformed lines and rebuild entries from known fields only.
 
 ## Connections
 
-- `src/host/paths.ts` depends on `src/host/detect.ts`, `src/host/types.ts`, `node:os`, and `node:path`.
-- `src/host/plan-store.ts` depends on `src/host/completion-gate.ts` for `planGateHash`, `src/claude/atomic.ts` for `errorCode`, `node:crypto`, `node:fs`, and `node:path`.
-- `src/host/plan.ts` depends on configuration, Claude hook and state modules, uplift detection, substrate brief fetching, MCP and tracker gateways, `src/host/carrier.ts`, `src/host/detect.ts`, `src/host/engine.ts`, `src/host/paths.ts`, `src/host/view.ts`, and workflow correlation helpers.
-- `src/host/progress.ts` depends on `src/host/engine.ts` and `src/host/activity-notice.ts` types and `node:fs`.
-- `src/host/session-transitions.ts` depends on `src/claude/atomic.ts`, `node:fs`, and `node:path`.
-- The seen part of `src/host/omp.ts` calls insight, recall, swarm, phase, session-record, completion-gate, and plan-store helpers supplied by the wider module and host runtime.
+- `src/host/plan.ts` depends on `src/config.ts`, `src/claude/hook.ts`, `src/claude/state.ts`, `src/host/engine.ts`, `src/host/carrier.ts`, `src/host/view.ts`, and trackers via `src/track/gateway.ts`.
+- `src/host/plan-store.ts` depends on Node `fs`/`crypto`, `errorCode` from `src/claude/atomic.ts`, and `planGateHash` from `src/host/completion-gate.ts`.
+- `src/host/paths.ts` depends on `detectHost` from `src/host/detect.ts` and `HostId` from `src/host/types.ts`.
+- `src/host/session-transitions.ts` depends on `withFileLock` from `src/claude/atomic.ts`.
+- `src/host/omp.ts` fragment calls `readInsightSnapshot`, `createInsightDashboard`, `CompletionGate`, `flightConfig`, the plan starter, swarm lane helpers, recall helpers, and phase helpers, none defined in the shown fragment.
 
 ## Review notes
 
-- Check host additions against `HOSTS`, `stateDirForHost`, detection, and every dispatch site consistently.
-- Check state-directory changes against home containment, planning-path rejection, and rejection-reason reporting.
-- Check plan-store changes against key-to-filename safety, paired plan identity validation, atomic rename, claim deletion, and prune limits.
-- Check planning changes for skip ordering before engine selection, abort handling, carrier clearing on non-cancelled skips, and preservation of `modelResolution` on post-selection failures.
-- Check progress changes for required-field validation per event type and for fd-sink failure counting without throwing.
-- Check ledger changes for lock scope, `seq` and `from` derivation, torn-line handling, field projection, and meta-recovery ordering.
-- In `src/host/omp.ts`, check lifetime ownership on session switch and shutdown, stale-send suppression after awaits, one-aside and one-inline delivery, retry bounds, and fallback row and column limits.
+- Check stale-session suppression on every new await-then-send path, single-delivery invariants for inline versus aside plans, and that retry/relaunch cannot resurrect cancelled or superseded flights.
+- Check that `planId`/`planHash` are never persisted apart, appended to plan text, or trusted from disk without rehashing.
+- Check changes to state-dir resolution against home containment and planning-path exclusion, and to ledger validation against forged lines steering replay.
+- Check UI delivery uses `triggerTurn: false` for display paths and that new commands still route through the version-floored command port.
 
 <!-- openwiki:generated -->
 
