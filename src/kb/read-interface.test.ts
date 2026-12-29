@@ -3,7 +3,7 @@
 /**
  * The KB read interface (ULTRATHINK-163): ranking rides the existing
  * query path, freshness is surfaced in the result shape (fresh /
- * stale / missing), and the surface is read-only — all against a
+ * stale / missing), and the surface is read-only, all against a
  * fake loader; no real wiki in tests.
  */
 import { describe, expect, test } from "bun:test";

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * actor-system.ts — the Substrate foundations layer for Ultrathink's
+ * actor-system.ts, the Substrate foundations layer for Ultrathink's
  * continuum machines (Ultrathink Continuum Upgrade W3, ULTRATHINK-163).
  *
  * Before this module the estate's XState machines were each driven by
@@ -10,7 +10,7 @@
  * actor plus `sendReviewEvent`, and the planning-session chart is driven
  * inside the grokbot host. This layer is the one place hosts spawn
  * continuum actors and send events through, so every applied transition
- * is observed in exactly one shape — {@link ContinuumTransitionRecord} —
+ * is observed in exactly one shape, {@link ContinuumTransitionRecord},
  * and fanned out to the transition sinks (JetStream flow, Databend
  * ledger via the #703 data plane, or any injected sink) by one code
  * path. A refused event emits nothing: the record exists only for
@@ -24,7 +24,7 @@
  *
  * Sink failures never reach the caller: emission is tracked so a host
  * (or a test) can `flush()` before exit, and a sink that throws is
- * swallowed — a continuum transition must not fail because its ledger
+ * swallowed, a continuum transition must not fail because its ledger
  * or flow leg is down, exactly as the wiki event publisher and the
  * data plane client already behave.
  */
@@ -48,7 +48,7 @@ export const CONTINUUM_ACTOR_SYSTEM_VERSION = "1.0.0";
 /**
  * One applied continuum transition, as every sink receives it. `from` /
  * `to` are the machine's own state names; `contextRefs` carries bounded
- * identifying references (repo, PR number, head sha, node title) — never
+ * identifying references (repo, PR number, head sha, node title), never
  * payloads, prompts or credentials.
  */
 export interface ContinuumTransitionRecord {

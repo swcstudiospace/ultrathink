@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * read-interface.ts — the KB read interface (Ultrathink Continuum
+ * read-interface.ts, the KB read interface (Ultrathink Continuum
  * Upgrade W3, ULTRATHINK-163).
  *
  * The KB's query path already exists (`src/wiki/query.ts`: load a
  * repo's wiki snapshot, rank its pages against a topic). What TREX
  * (W6) and the Omp UI (W7) need is a stable, read-only surface over
  * it that neither reaches into the query module's internals nor
- * restates its ranking — this module is that surface: the thinnest
+ * restates its ranking, this module is that surface: the thinnest
  * adapter over `loadWiki` + `topicTerms`/`scorePage`, with the one
  * addition consumers cannot derive for themselves after the fact,
  * freshness: every result carries the snapshot's provenance (wiki
@@ -17,7 +17,7 @@
  * what it is reading is, in the result shape itself.
  *
  * Read-only by construction: the adapter exposes no write, sync or
- * generation path, and none is planned on this interface — KB writes
+ * generation path, and none is planned on this interface, KB writes
  * stay with the lifecycle module. Consumers pin
  * `KB_READ_INTERFACE_VERSION`; the result shape changes only with a
  * version bump.
@@ -117,7 +117,7 @@ function freshnessOf(snapshot: WikiSnapshot | null): KbFreshness {
 
 /**
  * Queries one repo's KB for a topic. Never throws for a missing or
- * unreadable wiki — that is a `missing` freshness with no hits, the
+ * unreadable wiki, that is a `missing` freshness with no hits, the
  * same answer the query path itself gives. The excerpt is passed
  * through the query path's untrusted-content sanitiser, as every
  * other KB consumer does: wiki text is model-written and untrusted.

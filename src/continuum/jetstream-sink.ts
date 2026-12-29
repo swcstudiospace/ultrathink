@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * jetstream-sink.ts — continuum transition events on the estate NATS
+ * jetstream-sink.ts, continuum transition events on the estate NATS
  * JetStream plane (Ultrathink Continuum Upgrade W3, ULTRATHINK-163).
  *
  * The estate plane had exactly one publisher before this module: the

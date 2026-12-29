@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * provider-registry.ts — the one registry of the review/ingest
+ * provider-registry.ts, the one registry of the review/ingest
  * providers (Ultrathink Continuum Upgrade W3, ULTRATHINK-163).
  *
- * Before this module, what a provider is — its route, credential,
- * default model, endpoint and place in the review hierarchy — was
+ * Before this module, what a provider is, its route, credential,
+ * default model, endpoint and place in the review hierarchy, was
  * restated in every module that touched it: the hierarchy carried its
  * own leg list and signal sources, the API providers their own model
  * defaults, the OpenRouter legs theirs. This registry is the single
@@ -16,14 +16,14 @@
  * same entries instead of inventing their own provider lists.
  *
  * Consumers pin the interface version: `PROVIDER_REGISTRY_VERSION`
- * is the contract — an entry's shape changes only with a version
+ * is the contract, an entry's shape changes only with a version
  * bump, and {@link providerRegistryEntry} fails closed on an unknown
  * id rather than guessing.
  *
  * Scope: the registry describes providers; it does not resolve
  * credentials or build transports. Credential *presence* rules with
  * real resolution behind them (the Muse OAuth token, the stored
- * OpenRouter key, Qwen's stored login) stay in their owning modules —
+ * OpenRouter key, Qwen's stored login) stay in their owning modules,
  * the registry names the env vars and files those rules read.
  */
 import { MUSE_OAUTH_TOKEN_ENV } from "../muse/complete.ts";
@@ -96,7 +96,7 @@ const entry = (e: Omit<ProviderRegistryEntry, "interfaceVersion">): ProviderRegi
 
 /**
  * The registry, in hierarchy order. Every value is sourced from the
- * owning module's constants — this array is the consolidation, not a
+ * owning module's constants, this array is the consolidation, not a
  * second copy.
  */
 export const PROVIDER_REGISTRY: readonly ProviderRegistryEntry[] = [

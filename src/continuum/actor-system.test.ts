@@ -2,7 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * The actor system (ULTRATHINK-163): both wrapped machines emit the
- * one transition record shape through the one door — applied events
+ * one transition record shape through the one door, applied events
  * only, refused events silent, sink failures swallowed.
  */
 import { describe, expect, test } from "bun:test";

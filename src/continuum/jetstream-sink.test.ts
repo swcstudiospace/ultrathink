@@ -2,7 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * The JetStream transition sink (ULTRATHINK-163): subject + payload
- * shape, the kill switch, and the fail-closed no-endpoint posture —
+ * shape, the kill switch, and the fail-closed no-endpoint posture,
  * all through a fake publisher; no test touches the live plane.
  */
 import { describe, expect, test } from "bun:test";

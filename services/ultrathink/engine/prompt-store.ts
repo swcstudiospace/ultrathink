@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * prompt-store.ts — completed uplift sessions recorded into the
+ * prompt-store.ts, completed uplift sessions recorded into the
  * Substrate TimescaleDB prompt hypertables (Ultrathink Continuum
  * Upgrade W3, ULTRATHINK-163; schema in
  * `services/ultrathink/migrations/0001_prompt_hypertables.sql`).
@@ -9,7 +9,7 @@
  * The engine's sessions lived only in journal files before this
  * module: originals in `meta.json`, spec + graph in the session
  * record. This store appends one row per completed session (verdict
- * planned / invalid / skipped — a `needs-model` session is not
+ * planned / invalid / skipped, a `needs-model` session is not
  * complete and is never recorded) to `ultrathink.prompt_records`,
  * append-only: the writer only INSERTs, and a replayed insert is
  * `ON CONFLICT DO NOTHING`, so the same completion recorded twice is
@@ -18,7 +18,7 @@
  *
  * Posture, matching the codebase's other best-effort recorders (the
  * wiki event publisher, the data plane client): recording never
- * throws and never fails a plan — a missing database, a refused
+ * throws and never fails a plan, a missing database, a refused
  * connection or a bad row leaves the session unrecorded and the
  * engine's answer unchanged. The kill switch is
  * `ULTRATHINK_PROMPT_DB=0`; otherwise recording is ON for the engine
@@ -28,7 +28,7 @@
  *   SUBSTRATE_PG_URL           (process env)
  *   SUBSTRATE_PG_URL           read from /etc/substrate/substrate.env
  *                              (direct read only, silently skipped
- *                              when unreadable — the wiki events
+ *                              when unreadable, the wiki events
  *                              endpoint pattern)
  *
  * The SQL seam (`PromptStoreDb`) is injectable so tests run against a
@@ -94,7 +94,7 @@ function substrateEnvValue(text: string, name: string): string | undefined {
 /**
  * Resolves the prompt database connection string, first hit wins (see
  * the module header). `readFile` is a test seam for the substrate env
- * file read. Returns undefined when nothing resolves — recording is
+ * file read. Returns undefined when nothing resolves, recording is
  * then off, silently, like every other unconfigured estate leg.
  */
 export function resolvePromptDbUrl(
@@ -207,8 +207,8 @@ export function promptRecordFromSession(input: {
  * Records one completed journal session from its on-disk journal +
  * session record (the engine's completion hook). Never throws and
  * never blocks the caller for long: it resolves to whether the row
- * landed, and every failure mode — no store, no record file, an
- * unreadable record — is a quiet `false`.
+ * landed, and every failure mode, no store, no record file, an
+ * unreadable record, is a quiet `false`.
  */
 export async function recordJournalSessionPrompt(input: {
 	stateDir: string;

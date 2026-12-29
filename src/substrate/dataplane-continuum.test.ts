@@ -3,7 +3,7 @@
 /**
  * The ledger writer for continuum transitions (ULTRATHINK-163): one
  * append-only fact per transition through the #703 Dataplane
- * interface, against a fake Dataplane — no live plane in tests.
+ * interface, against a fake Dataplane, no live plane in tests.
  */
 import { describe, expect, test } from "bun:test";
 import type { ContinuumTransitionRecord } from "../continuum/actor-system.ts";

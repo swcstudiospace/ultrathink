@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * dataplane-continuum.ts — continuum transition records in the ledger,
+ * dataplane-continuum.ts, continuum transition records in the ledger,
  * through the #703 data plane (Ultrathink Continuum Upgrade W3,
  * ULTRATHINK-163).
  *
  * PR #703 gave the plugin its data plane client (`dataplane.ts`): the
  * ledger facts a host reports about a plan, posted to Agent Substrate's
- * `/events` as append-only facts — the same writer every CF-ULTRATHINK
+ * `/events` as append-only facts, the same writer every CF-ULTRATHINK
  * fact uses. This module is the thinnest extension of that path for
  * continuum machines: one new fact action,
  * `ultrathink.continuum.transition`, reported per applied transition

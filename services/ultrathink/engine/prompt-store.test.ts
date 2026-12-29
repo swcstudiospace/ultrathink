@@ -3,7 +3,7 @@
 /**
  * The prompt store (ULTRATHINK-163): URL resolution order, the kill
  * switch, row building from a session record, and the never-throws
- * recording discipline — all against a fake database seam; no live
+ * recording discipline, all against a fake database seam; no live
  * database in tests.
  */
 import { describe, expect, test } from "bun:test";

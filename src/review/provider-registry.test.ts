@@ -2,7 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * The provider registry (ULTRATHINK-163): the single source agrees
- * with the modules it consolidates — leg order, signal sources,
+ * with the modules it consolidates, leg order, signal sources,
  * credential envs and model defaults are the owning modules' own
  * constants, and unknown ids fail closed.
  */

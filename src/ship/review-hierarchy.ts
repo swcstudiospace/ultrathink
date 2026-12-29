@@ -57,7 +57,7 @@ import { GREPTILE_MAX_SCORE, type ReviewResult, type Run, type ShipConfig } from
 
 /**
  * The chain, in replacement order: each leg runs only when every earlier leg failed or was skipped.
- * Derived from the provider registry (W3, ULTRATHINK-163) — the registry is the single source for
+ * Derived from the provider registry (W3, ULTRATHINK-163), the registry is the single source for
  * which providers exist and in what order they replace each other.
  */
 const REVIEW_HIERARCHY_LEGS = reviewHierarchyOrder();
