@@ -44,6 +44,7 @@ ultrathink plans every non-trivial prompt into a spec and a Graph of Thought bef
 - [Realm](integration/realm.md): the read-only Realm seam, what it does and does not give you under Omp, and what ultrathink asks of Realm.
 - [Runbook: the hosted connector](ops/runbook-ultrathink.md): operate the hosted server, including the connector inventory, the log fields and the smoke checks (section 13).
 - [Evidence: connector commands and graph views](ops/evidence-connector-commands.md): what was run for the command surface, the graph views, the stdio server and the plugin bundle, and what was not.
+- [Continuum runs](continuum-runs.md): the runtime for work that must survive a crash: nodes, effects, the run log and how a run resumes.
 - [Tracking](tracking.md): the rows ultrathink creates in Notion and Linear, and when.
 - [Ship](ship.md): the done check, pull request, review loop and merge gate.
 - [Troubleshooting](troubleshooting.md): symptoms, causes and fixes.
