@@ -795,7 +795,10 @@ export function storeAnswer(
 
 export interface PlanCheck {
 	ok: boolean;
+	/** Why there is no plan to use; empty exactly when `ok`. */
 	errors: string[];
+	/** Shortfalls of a usable plan (shape outside the node or step bounds, degraded stages). Never reject. */
+	warnings: string[];
 	root?: string;
 	nodes: number;
 	stepsPerNode: Record<string, number>;
@@ -820,11 +823,18 @@ export function thinkingOff(
 	}
 }
 
+/**
+ * Judges whether a record holds a plan. Only the absence of one rejects: a failed
+ * uplift, no graph, the boilerplate fallback graph, or no filled node. A plan that
+ * exists is used whatever its shape, with the shortfalls listed as warnings, so
+ * wording a planner chose (steering included) can never invalidate it.
+ */
 export function checkRecord(
 	record: SessionRecord,
 	options: { thinkOff?: boolean } = {},
 ): PlanCheck {
 	const errors: string[] = [];
+	const warnings: string[] = [];
 	const nodes: ThoughtNode[] = record.graph?.nodes ?? [];
 	const stepsPerNode: Record<string, number> = {};
 	for (const node of nodes) stepsPerNode[node.id] = nodeStepTitles(node).length;
@@ -832,18 +842,28 @@ export function checkRecord(
 	const degraded = record.degraded ?? [];
 	const graphFree = options.thinkOff === true && nodes.length === 0;
 	if (record.result.source !== "llm") errors.push(`uplift source is ${record.result.source}`);
-	if (degraded.length > 0) errors.push(`degraded stages: ${degraded.join(", ")}`);
-	if (!graphFree && (nodes.length < MIN_NODES || nodes.length > MAX_NODES))
-		errors.push(`graph has ${nodes.length} nodes`);
-	if (!graphFree)
+	if (!graphFree) {
+		if (nodes.length === 0) errors.push("graph has 0 nodes");
+		else if (record.graph && isFallbackGraph(record.graph))
+			errors.push("graph is the fallback boilerplate");
+		else if (nodes.every((node) => node.degraded)) errors.push("no graph node was filled");
+	}
+	// Degraded stages explain a rejection; on a usable plan they are a warning.
+	if (degraded.length > 0)
+		(errors.length > 0 ? errors : warnings).push(`degraded stages: ${degraded.join(", ")}`);
+	if (!graphFree && nodes.length > 0) {
+		if (nodes.length < MIN_NODES || nodes.length > MAX_NODES)
+			warnings.push(`graph has ${nodes.length} nodes`);
 		for (const [id, n] of Object.entries(stepsPerNode))
-			if (n < MIN_STEPS || n > MAX_STEPS) errors.push(`${id} has ${n} steps`);
+			if (n < MIN_STEPS || n > MAX_STEPS) warnings.push(`${id} has ${n} steps`);
+	}
 	const root = record.result.root;
 	const band = DENSITY_BAND[root];
 	const belowBand = !!band && totalSteps < band[0];
 	return {
 		ok: errors.length === 0,
 		errors,
+		warnings,
 		root,
 		nodes: nodes.length,
 		stepsPerNode,
