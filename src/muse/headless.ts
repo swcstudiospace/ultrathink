@@ -37,8 +37,10 @@ const readProc: ProcessReader = (pid) => {
 function isOneStepExec(argv: readonly string[]): boolean {
 	// Muse reads nothing after `--` as an option.
 	const end = argv.indexOf("--");
-	const args = argv.slice(1, end === -1 ? undefined : end);
-	if (!args.includes("exec")) return false;
+	const options = argv.slice(1, end === -1 ? undefined : end);
+	const exec = options.indexOf("exec");
+	if (exec === -1) return false;
+	const args = options.slice(exec + 1);
 	return args.some(
 		(arg, i) =>
 			arg === "--max-model-steps=1" || (arg === "--max-model-steps" && args[i + 1] === "1"),

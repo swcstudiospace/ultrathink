@@ -102,19 +102,21 @@ describe.skipIf(!existsSync("/proc/self/cmdline"))("the hook entry under a real 
 });
 
 describe("resolveMuseBin", () => {
-	test("a name PATH cannot resolve falls back to the per-user install", () => {
+	test("the default name falls back to an executable per-user install, and nothing else does", () => {
 		const home = mkdtempSync(join(tmpdir(), "ultrathink-muse-bin-"));
 		try {
 			const bin = join(home, ".local", "bin");
 			mkdirSync(bin, { recursive: true });
-			writeFileSync(join(bin, "muse-test-bin"), "#!/bin/sh\n", { mode: 0o755 });
-			const env = { PATH: "/usr/bin:/bin", HOME: home };
-			expect(resolveMuseBin("muse-test-bin", env)).toBe(join(bin, "muse-test-bin"));
-			expect(resolveMuseBin("sh", env)).toBe("sh");
+			// A PATH with no `muse` on it, as a service has.
+			const env = { PATH: join(home, "empty"), HOME: home };
+			writeFileSync(join(bin, "muse"), "", { mode: 0o644 });
+			expect(resolveMuseBin("muse", env)).toBe("muse");
+			rmSync(join(bin, "muse"));
+			writeFileSync(join(bin, "muse"), "#!/bin/sh\n", { mode: 0o755 });
+			expect(resolveMuseBin("muse", env)).toBe(join(bin, "muse"));
+			writeFileSync(join(bin, "muse-custom"), "#!/bin/sh\n", { mode: 0o755 });
+			expect(resolveMuseBin("muse-custom", env)).toBe("muse-custom");
 			expect(resolveMuseBin("/opt/muse", env)).toBe("/opt/muse");
-			expect(resolveMuseBin("muse-absent-bin", env)).toBe("muse-absent-bin");
-			writeFileSync(join(bin, "muse-stale-bin"), "", { mode: 0o644 });
-			expect(resolveMuseBin("muse-stale-bin", env)).toBe("muse-stale-bin");
 		} finally {
 			rmSync(home, { recursive: true, force: true });
 		}

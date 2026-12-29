@@ -228,7 +228,8 @@ export function parseMuseJsonl(
  * binary name that PATH cannot resolve falls back to `~/.local/bin`, where the Muse installer puts it.
  */
 export function resolveMuseBin(bin: string, env: Record<string, string | undefined>): string {
-	if (bin.includes("/") || Bun.which(bin, { PATH: env.PATH ?? "" })) return bin;
+	// Only the default name falls back: a configured `muse.bin` means exactly what it says.
+	if (bin !== DEFAULT_MUSE_CONFIG.bin || Bun.which(bin, { PATH: env.PATH ?? "" })) return bin;
 	// `which` answers only for an executable file, so a stale or unreadable entry leaves the bare name to fail as before.
 	return Bun.which(bin, { PATH: join(env.HOME || homedir(), ".local", "bin") }) ?? bin;
 }
