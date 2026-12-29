@@ -50,6 +50,7 @@ This part of `src/ship` implements deep-encoded secret detection, per-stage enfo
 - `services/review-app/escalation.ts`
 - `services/review-app/fix-pipeline.ts`
 - `services/review-app/review-nodes.ts`
+- `services/review-app/watchdog.ts`
 - `src/claude/hook.ts`
 - `src/claude/origin-seal.ts`
 - `src/claude/output.ts`
@@ -63,7 +64,6 @@ This part of `src/ship` implements deep-encoded secret detection, per-stage enfo
 - `src/host/omp-lanes.ts`
 - `src/host/omp-phase.ts`
 - `src/kb/cli.ts`
-- `src/kb/lifecycle.ts`
 
 ## Files
 
