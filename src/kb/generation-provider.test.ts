@@ -170,7 +170,7 @@ describe("generation provider resolution", () => {
 		const adhoc = resolveGenerationProvider({ [GENERATION_PROVIDER_ENV]: "api" }, "adhoc");
 		// @ts-expect-error the paid api provider is not an IngestGenerationProvider
 		const notIngest: IngestGenerationProvider = adhoc;
-		expect(notIngest.kind).toBe("api");
+		expect(notIngest.kind as string).toBe("api");
 	});
 
 	test("endpoint and model overrides apply to the session route", () => {
