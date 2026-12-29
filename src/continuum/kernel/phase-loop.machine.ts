@@ -40,14 +40,16 @@ export interface PhaseLoopFacts {
 interface PhaseLoopContext {
 	/** Ids of the open HTIL entries. */
 	open: readonly string[];
-	/** The latest result of each recorded audit. */
-	audits: Readonly<Record<string, Verdict>>;
+	/** The recorded audits. Recording an id again replaces its result. */
+	audits: readonly { readonly id: string; readonly result: Verdict }[];
 }
 
 /** Whether the audits fail the loop: at least one failed and none passed. */
 function failing(audits: PhaseLoopContext["audits"]): boolean {
-	const results = Object.values(audits);
-	return results.includes("fail") && !results.includes("pass");
+	return (
+		audits.some((audit) => audit.result === "fail") &&
+		!audits.some((audit) => audit.result === "pass")
+	);
 }
 
 const phaseLoopSetup = setup({
@@ -74,7 +76,12 @@ const phaseLoopSetup = setup({
 		stay: () => undefined,
 		noteAudit: assign(({ context, event }) =>
 			event.type === "RECORD_AUDIT"
-				? { audits: { ...context.audits, [event.id]: event.result } }
+				? {
+						audits: [
+							...context.audits.filter((audit) => audit.id !== event.id),
+							{ id: event.id, result: event.result },
+						],
+					}
 				: {},
 		),
 	},
@@ -88,7 +95,7 @@ const itemMoves = {
 
 const phaseLoopMachine = phaseLoopSetup.createMachine({
 	id: "phase-loop",
-	context: { open: [], audits: {} },
+	context: { open: [], audits: [] },
 	initial: "live",
 	states: {
 		live: {
@@ -190,7 +197,7 @@ export interface PhaseLoopChart {
 function restore({ phaseOrder, humanItems, audits = [], cleanedUpAt }: PhaseLoopFacts) {
 	const context: PhaseLoopContext = {
 		open: humanItems.filter((item) => item.state === "open").map((item) => item.id),
-		audits: Object.fromEntries(audits.map((audit) => [audit.id, audit.result])),
+		audits: audits.map(({ id, result }) => ({ id, result })),
 	};
 	const last = phaseOrder.at(-1);
 	if (cleanedUpAt !== undefined)

@@ -180,6 +180,18 @@ describe("phase loop statechart", () => {
 		expect(chart.lifecycle()).toBe("ready");
 	});
 
+	test("counts every audit of a record, also two with one id, until the id is recorded again", () => {
+		const twice = [PASS, { id: PASS.id, result: "fail" }] as const;
+		const chart = createPhaseLoopChart({
+			phaseOrder: WALK.slice(0, 4),
+			humanItems: [],
+			audits: twice,
+		});
+		expect(chart.lifecycle()).toBe("verifying");
+		chart.send({ type: "RECORD_AUDIT", id: PASS.id, result: "fail" });
+		expect(chart.lifecycle()).toBe("blocked");
+	});
+
 	test("does not close over an open question", () => {
 		const chart = createPhaseLoopChart({ phaseOrder: WALK.slice(0, 4), humanItems: [OPEN] });
 		expect(chart.send({ type: "CONFIRM_SHIP" })).toBe(false);

@@ -173,6 +173,22 @@ describe("phase loop log", () => {
 		expectRebuilt();
 	});
 
+	test("a recorded refusal and a second checkpoint of a paused loop fold too", () => {
+		attempt("Discuss");
+		checkpointPhaseLoop(store(), ID, "pause", at());
+		checkpointPhaseLoop(store(), ID, "kill", at());
+		expectRebuilt();
+		attempt("Execute", ID, true);
+		expect(stored().checkpoint).toBeUndefined();
+		expect(steps()).toEqual([
+			"attempt(Discuss) true discussing",
+			"checkpoint true paused",
+			"checkpoint true paused",
+			"attempt(Execute) false discussing",
+		]);
+		expectRebuilt();
+	});
+
 	test("an attempt that is refused and not recorded writes neither file", () => {
 		attempt("Discuss");
 		const before = [recordPath(), runLogPath(dir, ID)].map((path) => readFileSync(path));
