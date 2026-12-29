@@ -173,6 +173,43 @@ describe("generation provider resolution", () => {
 		expect(notIngest.kind as string).toBe("api");
 	});
 
+	test("the whole 127.0.0.0/8 range counts as loopback for the session route", () => {
+		const provider = resolveGenerationProvider(
+			{ [GENERATION_ENDPOINT_ENV]: "http://127.0.0.2:3013/v1" },
+			"ingest",
+		);
+		expect(provider.endpoint).toBe("http://127.0.0.2:3013/v1");
+	});
+
+	test("a remote endpoint over plaintext http fails closed (https outside loopback)", () => {
+		expectProviderError(
+			() =>
+				resolveGenerationProvider(
+					{
+						[GENERATION_PROVIDER_ENV]: "subscription",
+						[GENERATION_ENDPOINT_ENV]: "http://subscription.example/v1",
+						[GENERATION_MODEL_ENV]: "m",
+					},
+					"ingest",
+				),
+			"endpoint-invalid",
+		);
+	});
+
+	test("the session route never reports an API key (its route takes none)", () => {
+		const provider = resolveGenerationProvider(
+			{ [GENERATION_API_KEY_ENV]: "sk-test-value" },
+			"ingest",
+		);
+		expect(provider.kind).toBe("session");
+		expect(provider.apiKeyPresent).toBe(false);
+	});
+
+	test("the entry lookup tolerates case and surrounding whitespace", () => {
+		expect(generationProviderEntry(" Session ").id).toBe("session");
+		expect(generationProviderEntry("API").id).toBe("api");
+	});
+
 	test("endpoint and model overrides apply to the session route", () => {
 		const provider = resolveGenerationProvider(
 			{

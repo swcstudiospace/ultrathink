@@ -174,7 +174,8 @@ export function generationProviderEntries(): readonly GenerationProviderEntry[] 
 
 /** The entry for one kind, or a fail-closed error on an unknown id (never a guess). */
 export function generationProviderEntry(id: string): GenerationProviderEntry {
-	const entry = ENTRIES.find((e) => e.id === id);
+	const normalized = id.trim().toLowerCase();
+	const entry = ENTRIES.find((e) => e.id === normalized);
 	if (entry === undefined) {
 		throw new GenerationProviderError(
 			"unknown-provider",
@@ -208,12 +209,21 @@ function parseEndpoint(endpoint: string, kind: GenerationProviderKind): URL {
 		);
 	}
 	if (url.username !== "" || url.password !== "") {
-		// The endpoint is stored in the resolved provider, emitted verbatim
-		// into the OpenDeepWiki config and interpolated into error messages;
+		// The endpoint is stored in the resolved provider, emitted into
+		// the OpenDeepWiki config and interpolated into error messages;
 		// embedded credentials would leak through all three.
 		throw new GenerationProviderError(
 			"endpoint-invalid",
 			`KB generation endpoint for provider "${kind}" must not embed credentials (userinfo)`,
+		);
+	}
+	if (url.protocol === "http:" && !isLoopback(url)) {
+		// Plaintext http is a loopback-only allowance (the session
+		// bridge); a remote endpoint would carry the route's API key in
+		// the clear.
+		throw new GenerationProviderError(
+			"endpoint-invalid",
+			`KB generation endpoint for provider "${kind}" must use https outside loopback`,
 		);
 	}
 	return url;
@@ -221,7 +231,12 @@ function parseEndpoint(endpoint: string, kind: GenerationProviderKind): URL {
 
 function isLoopback(url: URL): boolean {
 	const host = url.hostname.toLowerCase();
-	return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+	return (
+		host === "localhost" ||
+		host === "::1" ||
+		host === "[::1]" ||
+		/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+	);
 }
 
 /**
@@ -251,7 +266,10 @@ export function resolveGenerationProvider(
 
 	const endpointOverride = readEnv(env, GENERATION_ENDPOINT_ENV);
 	const modelOverride = readEnv(env, GENERATION_MODEL_ENV);
-	const apiKeyPresent = readEnv(env, GENERATION_API_KEY_ENV) !== undefined;
+	// The session route never takes an API key (the bridge has no auth),
+	// so key presence is only meaningful - and only reported - for the
+	// routes that name a key variable.
+	const apiKeyPresent = kind !== "session" && readEnv(env, GENERATION_API_KEY_ENV) !== undefined;
 
 	let endpoint: string;
 	let model: string;
@@ -265,6 +283,9 @@ export function resolveGenerationProvider(
 					`the session generation route is the loopback Muse CLI bridge; endpoint "${endpoint}" is not loopback`,
 				);
 			}
+			// Store the parsed, normalized href, not the raw override:
+			// what was validated is exactly what gets emitted.
+			endpoint = url.href;
 			model = modelOverride ?? SESSION_GENERATION_MODEL;
 			break;
 		}
@@ -275,8 +296,7 @@ export function resolveGenerationProvider(
 					`the subscription generation route has no built-in endpoint; set ${GENERATION_ENDPOINT_ENV}`,
 				);
 			}
-			endpoint = endpointOverride;
-			parseEndpoint(endpoint, kind);
+			endpoint = parseEndpoint(endpointOverride, kind).href;
 			if (modelOverride === undefined) {
 				throw new GenerationProviderError(
 					"model-unconfigured",
@@ -287,8 +307,7 @@ export function resolveGenerationProvider(
 			break;
 		}
 		case "api": {
-			endpoint = endpointOverride ?? API_GENERATION_ENDPOINT;
-			parseEndpoint(endpoint, kind);
+			endpoint = parseEndpoint(endpointOverride ?? API_GENERATION_ENDPOINT, kind).href;
 			model = modelOverride ?? API_GENERATION_MODEL;
 			break;
 		}
