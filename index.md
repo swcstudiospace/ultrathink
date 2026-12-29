@@ -8,7 +8,7 @@
 - [clients](pages/clients-8f4d9088121acfab.md): This module provides file-based drivers, a transport client, and a minimal answerer for running Ultrathink planning sessions from the Muse client.
 - [conformance](pages/conformance-6c1d6cedf276ea3f.md): This module defines a shared conformance suite and per-host subjects that check each host exposes its declared commands through a common interface.
 - [core](pages/core-0d45f5fd462b8c70.md): This module defines capability resolution for commands and the host-agnostic port interfaces through which core interacts with its environment.
-- [deploy](pages/deploy-b7bd55c11b781b0c.md): This part of the codebase contains the deploy, release, TLS, backup, snapshot, restore, and drift-checking shell tooling for the ultrathink services.
+- [deploy](pages/deploy-b7bd55c11b781b0c.md): This module contains the deployment, disaster-recovery, TLS, backup, snapshot, restore, and release scripts for the ultrathink services.
 - [docs](pages/docs-46b42b4229cd7a39.md): This module provides paired SQL forward and rollback migrations that create and drop four provenance and ledger tables under `docs/data/migrations/`.
 - [hooks](pages/hooks-a9fa9fda98d7712c.md): This module contains the host-invoked hook entrypoints and test helpers that translate stdin envelopes into session updates, plan requests, or stdout hook re...
 - [hosts](pages/hosts-4f8a2cc398d86642.md): This part adapts the shared ultrathink planner to Cursor, Hermes, and Prime Agent, injecting plan context into each host without implementing planning in the...
