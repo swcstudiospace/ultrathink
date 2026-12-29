@@ -144,6 +144,44 @@ describe("session transition ledger (ULTRATHINK-59)", () => {
 		expect(replaySessionStatus(entries)).toBe("planned");
 	});
 
+	test("a meta left ahead by a failed append is recovered into the chain (PR #708 F-13)", () => {
+		const dir = freshDir();
+		appendSessionTransition(dir, { to: "needs-model", event: "run-started", at: new Date(1000) });
+		// The plan-checked append failed after its meta write landed:
+		// the meta records planned, stamped after the ledger tail.
+		writeFileSync(
+			join(dir, "meta.json"),
+			`${JSON.stringify({ sessionId: "s", status: "planned", updatedAt: 2000 })}\n`,
+		);
+		// The next run's first append records the recovery before its own
+		// entry, so the from-chain never skips the planned transition.
+		appendSessionTransition(dir, { to: "needs-model", event: "run-started", at: new Date(3000) });
+		const entries = readSessionTransitions(dir);
+		expect(entries.map((e) => e.event)).toEqual(["run-started", "meta-recovery", "run-started"]);
+		expect(entries.map((e) => e.seq)).toEqual([1, 2, 3]);
+		expect(entries[1]?.from).toBe("needs-model");
+		expect(entries[1]?.to).toBe("planned");
+		expect(entries[1]?.evidence).toContain("recovered");
+		expect(entries[2]?.from).toBe("planned");
+		// And when the incoming entry itself records the meta's status
+		// (the healthy sequence), no recovery entry is written.
+		const dir2 = freshDir();
+		appendSessionTransition(dir2, { to: "needs-model", event: "run-started", at: new Date(1000) });
+		writeFileSync(
+			join(dir2, "meta.json"),
+			`${JSON.stringify({ sessionId: "s", status: "planned", updatedAt: 2000 })}\n`,
+		);
+		appendSessionTransition(dir2, {
+			to: "planned",
+			event: "plan-checked",
+			at: new Date(2000),
+		});
+		expect(readSessionTransitions(dir2).map((e) => e.event)).toEqual([
+			"run-started",
+			"plan-checked",
+		]);
+	});
+
 	test("gated questions are projected to their declared fields at write time (PR #708 F-5)", () => {
 		const dir = freshDir();
 		const wide = {

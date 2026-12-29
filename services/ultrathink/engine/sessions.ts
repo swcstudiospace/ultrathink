@@ -355,7 +355,8 @@ function summarize(
 				replayed !== undefined &&
 				metaMs !== undefined &&
 				ledgerMs !== undefined &&
-				metaMs > ledgerMs;
+				metaMs >= ledgerMs &&
+				meta.status !== replayed;
 			status = clientStatus(metaNewer ? meta.status : (replayed ?? meta.status));
 			mode = "client";
 			updatedAt = metaNewer ? metaMs : (ledgerMs ?? metaMs ?? sources.metaMtime);

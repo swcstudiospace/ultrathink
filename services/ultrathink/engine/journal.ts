@@ -307,7 +307,8 @@ export function sessionStatus(
 			replayed !== undefined &&
 			meta?.updatedAt !== undefined &&
 			ledgerMs !== undefined &&
-			meta.updatedAt > ledgerMs;
+			meta.updatedAt >= ledgerMs &&
+			meta.status !== replayed;
 		const status = metaNewer ? (meta?.status ?? replayed) : (replayed ?? meta?.status ?? "unknown");
 		return ok({
 			sessionId,

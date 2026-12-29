@@ -36,6 +36,11 @@
  *     only, so nothing extra a line carries reaches a consumer.
  *   - Gated questions are projected to their declared fields at write
  *     time; a pending request's other fields never reach the ledger.
+ *   - When a best-effort append failed after its meta write landed, the
+ *     meta stands ahead of the ledger: the next append first records a
+ *     `meta-recovery` entry carrying that status (its evidence names
+ *     the recovery), so the from-chain never silently skips the
+ *     transition the run actually made.
  *
  * Appends are best-effort by design - a ledger failure never fails a
  * plan - and reads fail open: a missing or partly malformed ledger
@@ -157,6 +162,27 @@ function validateEntry(parsed: unknown): SessionTransition | null {
 	};
 }
 
+/**
+ * The journal meta's recorded status and timestamp, read directly (the
+ * ledger module cannot import the journal's own reader without a cycle).
+ * Only the two fields the recovery rule needs, validated to the same
+ * shapes the ledger itself accepts; anything else is no meta.
+ */
+function readMetaStatus(
+	dir: string,
+): { status: LedgerSessionStatus; updatedAt: number } | undefined {
+	try {
+		const parsed: unknown = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"));
+		if (typeof parsed !== "object" || parsed === null) return undefined;
+		const meta = parsed as { status?: unknown; updatedAt?: unknown };
+		if (typeof meta.status !== "string" || !STATUSES.has(meta.status)) return undefined;
+		if (typeof meta.updatedAt !== "number" || !Number.isFinite(meta.updatedAt)) return undefined;
+		return { status: meta.status as LedgerSessionStatus, updatedAt: meta.updatedAt };
+	} catch {
+		return undefined;
+	}
+}
+
 /** Parses ledger text into its valid entries; malformed lines are skipped. */
 function parseLedger(text: string): SessionTransition[] {
 	const entries: SessionTransition[] = [];
@@ -230,7 +256,34 @@ export function appendSessionTransition(
 					// No ledger yet: this append starts it.
 				}
 				const prior = parseLedger(raw);
-				const last = prior.at(-1);
+				const lines: SessionTransition[] = [];
+				let last = prior.at(-1);
+				// F-13 recovery: a failed append after its meta write left
+				// the meta ahead of this ledger (newer-or-equal recorded
+				// timestamp, a different status than both the ledger tail
+				// and the incoming entry). Record that transition first,
+				// as a recovery, so the chain stays continuous.
+				if (last !== undefined) {
+					const meta = readMetaStatus(dir);
+					if (
+						meta !== undefined &&
+						meta.updatedAt >= Date.parse(last.at) &&
+						meta.status !== last.to &&
+						meta.status !== input.to
+					) {
+						const recovery: SessionTransition = {
+							seq: last.seq + 1,
+							at: new Date(meta.updatedAt).toISOString(),
+							from: last.to,
+							to: meta.status,
+							phase: phaseFor("meta-recovery", meta.status),
+							event: "meta-recovery",
+							evidence: "status recovered from the journal meta after a failed append",
+						};
+						lines.push(recovery);
+						last = recovery;
+					}
+				}
 				const entry: SessionTransition = {
 					seq: (last?.seq ?? 0) + 1,
 					at: (input.at ?? new Date()).toISOString(),
@@ -247,10 +300,15 @@ export function appendSessionTransition(
 							}
 						: {}),
 				};
+				lines.push(entry);
 				// A torn final line has no terminator: give it one, so the
 				// fragment stays a skipped line and this entry lands intact.
 				const prefix = raw.length > 0 && !raw.endsWith("\n") ? "\n" : "";
-				appendFileSync(path, `${prefix}${JSON.stringify(entry)}\n`, "utf8");
+				appendFileSync(
+					path,
+					`${prefix}${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
+					"utf8",
+				);
 				return true;
 			},
 			{ timeoutMs: 30_000, onTimeout: "throw" },

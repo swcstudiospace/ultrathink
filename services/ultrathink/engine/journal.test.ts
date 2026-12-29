@@ -283,6 +283,32 @@ describe("grok-bot journal service", () => {
 		});
 	});
 
+	test("the failed-append recovery also fires at an equal millisecond (PR #708 F-14)", async () => {
+		const stateDir = newState();
+		const sessionId = randomUUID();
+		const plan = await drivePlan(opts(stateDir), sessionId);
+		expect(plan.status).toBe("planned");
+		const dir = journalDir(stateDir, sessionId);
+		const meta = readMeta(dir);
+		if (!meta) throw new Error("meta missing");
+		const { readFileSync } = await import("node:fs");
+		const ledgerPath = join(dir, "transitions.jsonl");
+		const firstLine = readFileSync(ledgerPath, "utf8").split("\n")[0] ?? "";
+		writeFileSync(ledgerPath, `${firstLine}\n`);
+		const tailMs = Date.parse((JSON.parse(firstLine) as { at: string }).at);
+		// The meta carries the newer status at the SAME recorded
+		// millisecond as the truncated ledger's tail: the statuses
+		// differ, so the meta is the recovery record.
+		writeFileSync(
+			join(dir, "meta.json"),
+			`${JSON.stringify({ ...meta, status: "planned", updatedAt: tailMs }, null, 2)}\n`,
+		);
+		expect(sessionStatus(opts(stateDir), { sessionId })).toMatchObject({
+			ok: true,
+			data: { status: "planned" },
+		});
+	});
+
 	test("makes zero outbound fetch calls across the whole loop", async () => {
 		const realFetch = globalThis.fetch;
 		const urls: string[] = [];
