@@ -115,7 +115,10 @@ export const PROVIDER_REGISTRY: readonly ProviderRegistryEntry[] = [
 		route: "api",
 		capabilities: { review: true, ingest: false, textOnly: false },
 		credential: { env: [CLAUDE_API_KEY_ENV] },
-		model: { defaultModel: CLAUDE_REVIEW_API_DEFAULT_MODEL, envOverride: CLAUDE_REVIEW_API_MODEL_ENV },
+		model: {
+			defaultModel: CLAUDE_REVIEW_API_DEFAULT_MODEL,
+			envOverride: CLAUDE_REVIEW_API_MODEL_ENV,
+		},
 		endpoint: CLAUDE_API_URL,
 		hierarchy: { order: 1, signalSource: "claude-api" },
 	}),
@@ -162,7 +165,9 @@ export function providerRegistryEntry(id: ReviewProviderId): ProviderRegistryEnt
 
 /** The review hierarchy's leg order, derived from the registry (single source). */
 export function reviewHierarchyOrder(): readonly ReviewProviderId[] {
-	return [...PROVIDER_REGISTRY].sort((a, b) => a.hierarchy.order - b.hierarchy.order).map((e) => e.id);
+	return [...PROVIDER_REGISTRY]
+		.sort((a, b) => a.hierarchy.order - b.hierarchy.order)
+		.map((e) => e.id);
 }
 
 /** The signal source a winning provider stamps on its result, from the registry. */

@@ -24,7 +24,9 @@ function fakeDb(fail = false) {
 			if (fail) throw new Error("db down");
 			rows.push(row);
 		},
-		close() {},
+		close() {
+			return undefined;
+		},
 	};
 	return { db, rows };
 }
@@ -34,7 +36,12 @@ const RECORD = {
 	at: Date.parse("2026-12-29T00:00:00.000Z"),
 	engine: "claude:claude-sonnet-5-5",
 	host: "grokbot",
-	result: { xml: "<ULTRATHINK_SPEC/>", original: "make it so", root: "ULTRATHINK_SPEC", source: "llm" },
+	result: {
+		xml: "<ULTRATHINK_SPEC/>",
+		original: "make it so",
+		root: "ULTRATHINK_SPEC",
+		source: "llm",
+	},
 	graph: { nodes: [{ id: "n1" }] },
 } as unknown as SessionRecord;
 
@@ -43,11 +50,16 @@ describe("resolvePromptDbUrl", () => {
 		const readFile = () => "SUBSTRATE_PG_URL=postgres://file/db\n";
 		expect(
 			resolvePromptDbUrl(
-				{ ULTRATHINK_PROMPT_PG_URL: "postgres://dedicated/db", SUBSTRATE_PG_URL: "postgres://env/db" },
+				{
+					ULTRATHINK_PROMPT_PG_URL: "postgres://dedicated/db",
+					SUBSTRATE_PG_URL: "postgres://env/db",
+				},
 				readFile,
 			),
 		).toBe("postgres://dedicated/db");
-		expect(resolvePromptDbUrl({ SUBSTRATE_PG_URL: "postgres://env/db" }, readFile)).toBe("postgres://env/db");
+		expect(resolvePromptDbUrl({ SUBSTRATE_PG_URL: "postgres://env/db" }, readFile)).toBe(
+			"postgres://env/db",
+		);
 		expect(resolvePromptDbUrl({}, readFile)).toBe("postgres://file/db");
 	});
 
@@ -60,12 +72,14 @@ describe("resolvePromptDbUrl", () => {
 	});
 
 	test("quoted values in the substrate env file are unquoted", () => {
-		expect(resolvePromptDbUrl({}, () => 'export SUBSTRATE_PG_URL="postgres://q/db"\n')).toBe("postgres://q/db");
+		expect(resolvePromptDbUrl({}, () => 'export SUBSTRATE_PG_URL="postgres://q/db"\n')).toBe(
+			"postgres://q/db",
+		);
 	});
 });
 
 describe("promptDbEnabled / createPromptStore", () => {
-	test("the kill switch is exact \"0\"; anything else stays on", () => {
+	test('the kill switch is exact "0"; anything else stays on', () => {
 		expect(promptDbEnabled({ ULTRATHINK_PROMPT_DB: "0" })).toBe(false);
 		expect(promptDbEnabled({ ULTRATHINK_PROMPT_DB: "1" })).toBe(true);
 		expect(promptDbEnabled({})).toBe(true);
@@ -74,9 +88,7 @@ describe("promptDbEnabled / createPromptStore", () => {
 	test("disabled or unresolvable means no store", () => {
 		const { db } = fakeDb();
 		expect(createPromptStore({ ULTRATHINK_PROMPT_DB: "0" }, db)).toBeUndefined();
-		expect(
-			createPromptStore({}, undefined),
-		).toBeUndefined();
+		expect(createPromptStore({}, undefined)).toBeUndefined();
 	});
 });
 
@@ -104,10 +116,16 @@ describe("promptRecordFromSession", () => {
 
 	test("falls back to the record's own original; no original anywhere is no row", () => {
 		expect(
-			promptRecordFromSession({ sessionId: "s", verdict: "invalid", record: RECORD, source: "backfill" })
-				?.originalPrompt,
+			promptRecordFromSession({
+				sessionId: "s",
+				verdict: "invalid",
+				record: RECORD,
+				source: "backfill",
+			})?.originalPrompt,
 		).toBe("make it so");
-		expect(promptRecordFromSession({ sessionId: "s", verdict: "invalid", source: "engine" })).toBeUndefined();
+		expect(
+			promptRecordFromSession({ sessionId: "s", verdict: "invalid", source: "engine" }),
+		).toBeUndefined();
 	});
 });
 

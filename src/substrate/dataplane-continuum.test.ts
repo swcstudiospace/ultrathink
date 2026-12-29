@@ -56,7 +56,10 @@ describe("recordContinuumTransition", () => {
 
 	test("an instance id outside the token shape is sent as its digest", async () => {
 		const { dataplane, facts } = fakeDataplane();
-		await recordContinuumTransition(dataplane, { ...RECORD, instanceId: "weird id with spaces ###" });
+		await recordContinuumTransition(dataplane, {
+			...RECORD,
+			instanceId: "weird id with spaces ###",
+		});
 		const graphId = facts[0]?.graphId ?? "";
 		expect(graphId).toMatch(/^[0-9a-f]{32}$/);
 	});

@@ -30,7 +30,13 @@ import { QWEN_REVIEW_MODEL } from "./qwen.ts";
 
 describe("PROVIDER_REGISTRY", () => {
 	test("covers exactly the five established providers, each pinned to the registry version", () => {
-		expect(PROVIDER_REGISTRY.map((e) => e.id)).toEqual(["muse", "claude", "qwen", "deepseek", "openrouter"]);
+		expect(PROVIDER_REGISTRY.map((e) => e.id)).toEqual([
+			"muse",
+			"claude",
+			"qwen",
+			"deepseek",
+			"openrouter",
+		]);
 		for (const e of PROVIDER_REGISTRY) expect(e.interfaceVersion).toBe(PROVIDER_REGISTRY_VERSION);
 	});
 

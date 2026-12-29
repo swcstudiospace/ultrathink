@@ -60,7 +60,11 @@ describe("queryKb", () => {
 		);
 		expect(result.interfaceVersion).toBe(KB_READ_INTERFACE_VERSION);
 		expect(result.repo).toBe("claude-ultrathink");
-		expect(result.freshness).toMatchObject({ status: "fresh", verdict: "fresh", staleFetch: false });
+		expect(result.freshness).toMatchObject({
+			status: "fresh",
+			verdict: "fresh",
+			staleFetch: false,
+		});
 		expect(result.hits.length).toBeGreaterThan(0);
 		expect(result.hits[0]?.file).toBe("ship.md");
 		expect(result.hits[0]?.sources).toEqual(["src/ship/review-continuum.machine.ts"]);
@@ -78,7 +82,11 @@ describe("queryKb", () => {
 			{ repoDir: "/repo", topic: "review" },
 			{ loadWiki: load(snapshot({ staleFetch: true, fetchError: "boom" })) },
 		);
-		expect(stale.freshness).toMatchObject({ status: "stale", staleFetch: true, fetchError: "boom" });
+		expect(stale.freshness).toMatchObject({
+			status: "stale",
+			staleFetch: true,
+			fetchError: "boom",
+		});
 		const behind = await queryKb(
 			{ repoDir: "/repo", topic: "review" },
 			{ loadWiki: load(snapshot({ verdict: "stale" })) },
@@ -99,9 +107,15 @@ describe("queryKb", () => {
 				raw: "",
 			})),
 		});
-		const capped = await queryKb({ repoDir: "/repo", topic: "review", limit: 1000 }, { loadWiki: load(many) });
+		const capped = await queryKb(
+			{ repoDir: "/repo", topic: "review", limit: 1000 },
+			{ loadWiki: load(many) },
+		);
 		expect(capped.hits.length).toBe(KB_READ_MAX_HITS);
-		const two = await queryKb({ repoDir: "/repo", topic: "review", limit: 2 }, { loadWiki: load(many) });
+		const two = await queryKb(
+			{ repoDir: "/repo", topic: "review", limit: 2 },
+			{ loadWiki: load(many) },
+		);
 		expect(two.hits.length).toBe(2);
 	});
 });

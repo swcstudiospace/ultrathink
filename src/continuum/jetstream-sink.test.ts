@@ -39,7 +39,9 @@ function capture() {
 
 describe("continuumTransitionSubject", () => {
 	test("one subject per machine, unsafe chars folded", () => {
-		expect(continuumTransitionSubject("review-continuum")).toBe("continuum.transition.review-continuum");
+		expect(continuumTransitionSubject("review-continuum")).toBe(
+			"continuum.transition.review-continuum",
+		);
 		expect(continuumTransitionSubject("phase.state")).toBe("continuum.transition.phase-state");
 		expect(continuumTransitionSubject("")).toBe("continuum.transition.unknown");
 	});

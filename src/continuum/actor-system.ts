@@ -115,7 +115,9 @@ export interface ContinuumActorSystem {
 }
 
 /** Creates the actor system over the given sinks (possibly none). */
-export function createContinuumActorSystem(sinks: readonly TransitionSink[] = []): ContinuumActorSystem {
+export function createContinuumActorSystem(
+	sinks: readonly TransitionSink[] = [],
+): ContinuumActorSystem {
 	const pending = new Set<Promise<void>>();
 	const emit = (record: ContinuumTransitionRecord): void => {
 		for (const sink of sinks) {

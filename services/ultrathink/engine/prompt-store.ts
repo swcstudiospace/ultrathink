@@ -151,10 +151,12 @@ export function createPromptStore(
 	db?: PromptStoreDb,
 ): PromptStore | undefined {
 	if (!promptDbEnabled(env)) return undefined;
-	const resolved = db ?? (() => {
-		const url = resolvePromptDbUrl(env);
-		return url === undefined ? undefined : createBunPromptStoreDb(url);
-	})();
+	const resolved =
+		db ??
+		(() => {
+			const url = resolvePromptDbUrl(env);
+			return url === undefined ? undefined : createBunPromptStoreDb(url);
+		})();
 	if (resolved === undefined) return undefined;
 	return {
 		async record(row) {
@@ -184,7 +186,10 @@ export function promptRecordFromSession(input: {
 	const at = input.record?.at;
 	return {
 		sessionId: input.sessionId,
-		createdAt: typeof at === "number" && Number.isFinite(at) ? new Date(at).toISOString() : new Date().toISOString(),
+		createdAt:
+			typeof at === "number" && Number.isFinite(at)
+				? new Date(at).toISOString()
+				: new Date().toISOString(),
 		originalPrompt: original,
 		...(input.record?.result.xml ? { upliftedSpec: input.record.result.xml } : {}),
 		...(input.record?.graph !== undefined ? { graphPayload: input.record.graph } : {}),

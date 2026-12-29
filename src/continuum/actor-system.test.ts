@@ -77,12 +77,16 @@ describe("review continuum through the actor system (the proof consumer)", () =>
 			score: 3,
 		});
 		expect(duplicate).toMatchObject({ applied: false, duplicate: true });
-		expect(review.send({ type: "FIX_PUSHED", eventId: "fix-1", at: AT, headSha: HEAD_B }).applied).toBe(true);
 		expect(
-			review.send({ type: "FINAL_SCORE", eventId: "score-1", at: AT, headSha: HEAD_B, score: 4 }).applied,
+			review.send({ type: "FIX_PUSHED", eventId: "fix-1", at: AT, headSha: HEAD_B }).applied,
 		).toBe(true);
 		expect(
-			review.send({ type: "CI_UPDATED", eventId: "ci-1", at: AT, headSha: HEAD_B, green: true }).applied,
+			review.send({ type: "FINAL_SCORE", eventId: "score-1", at: AT, headSha: HEAD_B, score: 4 })
+				.applied,
+		).toBe(true);
+		expect(
+			review.send({ type: "CI_UPDATED", eventId: "ci-1", at: AT, headSha: HEAD_B, green: true })
+				.applied,
 		).toBe(true);
 		expect(review.send({ type: "MERGE", eventId: "merge-1", at: AT }).applied).toBe(true);
 		await system.flush();
