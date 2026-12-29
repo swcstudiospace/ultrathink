@@ -69,9 +69,8 @@ export const API_GENERATION_MODEL = "ark-code-latest";
 /** The language every generation provider is pinned to (owner Q1 ruling: en-AU, one consistent locale). */
 const GENERATION_LANGUAGE = "en-au";
 
-/** A resolved generation provider: everything OpenDeepWiki's AI config needs, minus any credential value. */
-export interface GenerationProvider {
-	kind: GenerationProviderKind;
+/** Fields every resolved generation provider carries: everything OpenDeepWiki's AI config needs, minus any credential value. */
+interface GenerationProviderBase {
 	/** Display name for UIs and records; no consumer restates it. */
 	label: string;
 	/** OpenAI-compatible base URL the generator calls. */
@@ -80,13 +79,39 @@ export interface GenerationProvider {
 	catalogModel: string;
 	/** Model for the content generation pass. */
 	contentModel: string;
-	/** True when the route spends paid API credit. Ingestion excludes paid routes (see the ingest resolver). */
-	paid: boolean;
 	/** Whether an API key is configured for this provider (presence only - never the value). */
 	apiKeyPresent: boolean;
 	/** The env var the generator instance reads its API key from, when the route needs one. */
 	apiKeyEnv?: string;
 }
+
+/** The session route: Muse tokens via the loopback Muse CLI bridge. Spends no paid API credit. */
+export interface SessionGenerationProvider extends GenerationProviderBase {
+	kind: "session";
+	paid: false;
+}
+
+/** A configured subscription route (OpenAI-compatible). Spends no paid API credit. */
+export interface SubscriptionGenerationProvider extends GenerationProviderBase {
+	kind: "subscription";
+	paid: false;
+}
+
+/** The paid api route: spends paid API credit, and is structurally excluded from ingestion. */
+export interface ApiGenerationProvider extends GenerationProviderBase {
+	kind: "api";
+	paid: true;
+}
+
+/**
+ * A resolved generation provider, discriminated by `kind`: because each
+ * member's `kind` is a distinct literal, `Exclude` can omit a member for
+ * real (a single interface with a union `kind` field would defeat it).
+ */
+export type GenerationProvider =
+	| SessionGenerationProvider
+	| SubscriptionGenerationProvider
+	| ApiGenerationProvider;
 
 /** A provider the ingestion path may use: the paid `api` kind is omitted at the type level, not just by convention. */
 export type IngestGenerationProvider = Exclude<GenerationProvider, { kind: "api" }>;
@@ -184,6 +209,15 @@ function parseEndpoint(endpoint: string, kind: GenerationProviderKind): URL {
 			`KB generation endpoint for provider "${kind}" must be http(s), got ${url.protocol}`,
 		);
 	}
+	if (url.username !== "" || url.password !== "") {
+		// The endpoint is stored in the resolved provider, emitted verbatim
+		// into the OpenDeepWiki config and interpolated into error messages;
+		// embedded credentials would leak through all three.
+		throw new GenerationProviderError(
+			"endpoint-invalid",
+			`KB generation endpoint for provider "${kind}" must not embed credentials (userinfo)`,
+		);
+	}
 	return url;
 }
 
@@ -223,7 +257,6 @@ export function resolveGenerationProvider(
 
 	let endpoint: string;
 	let model: string;
-	let paid = false;
 	switch (kind) {
 		case "session": {
 			endpoint = endpointOverride ?? SESSION_GENERATION_ENDPOINT;
@@ -259,21 +292,26 @@ export function resolveGenerationProvider(
 			endpoint = endpointOverride ?? API_GENERATION_ENDPOINT;
 			parseEndpoint(endpoint, kind);
 			model = modelOverride ?? API_GENERATION_MODEL;
-			paid = true;
 			break;
 		}
 	}
 
-	return {
-		kind,
+	const base: GenerationProviderBase = {
 		label: entry.label,
 		endpoint,
 		catalogModel: model,
 		contentModel: model,
-		paid,
 		apiKeyPresent,
 		...(kind === "session" ? {} : { apiKeyEnv: GENERATION_API_KEY_ENV }),
 	};
+	switch (kind) {
+		case "session":
+			return { ...base, kind, paid: false };
+		case "subscription":
+			return { ...base, kind, paid: false };
+		case "api":
+			return { ...base, kind, paid: true };
+	}
 }
 
 /**
@@ -294,7 +332,7 @@ export function resolveIngestGenerationProvider(
 			"the paid api generation route cannot resolve for ingestion",
 		);
 	}
-	return provider as IngestGenerationProvider;
+	return provider;
 }
 
 /** The partial OpenDeepWiki appsettings block a resolved provider produces (AI + WikiGenerator sections). */

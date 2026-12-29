@@ -10,6 +10,7 @@ import {
 	GENERATION_PROVIDER_ENV,
 	GenerationProviderError,
 	type GenerationProviderErrorCode,
+	type IngestGenerationProvider,
 	SESSION_GENERATION_ENDPOINT,
 	SESSION_GENERATION_MODEL,
 	generationProviderEntries,
@@ -137,6 +138,39 @@ describe("generation provider resolution", () => {
 				),
 			"endpoint-invalid",
 		);
+	});
+
+	test("an endpoint embedding credentials (userinfo) fails closed on every route", () => {
+		expectProviderError(
+			() =>
+				resolveGenerationProvider(
+					{ [GENERATION_ENDPOINT_ENV]: "http://user:secret@127.0.0.1:3013/v1" },
+					"ingest",
+				),
+			"endpoint-invalid",
+		);
+		expectProviderError(
+			() =>
+				resolveGenerationProvider(
+					{
+						[GENERATION_PROVIDER_ENV]: "subscription",
+						[GENERATION_ENDPOINT_ENV]: "https://user:secret@subscription.example/v1",
+						[GENERATION_MODEL_ENV]: "m",
+					},
+					"ingest",
+				),
+			"endpoint-invalid",
+		);
+	});
+
+	test("the ingest return type omits the api kind at compile time", () => {
+		const provider = resolveIngestGenerationProvider(NO_ENV);
+		const kinds: IngestGenerationProvider["kind"][] = [provider.kind];
+		expect(kinds).toEqual(["session"]);
+		const adhoc = resolveGenerationProvider({ [GENERATION_PROVIDER_ENV]: "api" }, "adhoc");
+		// @ts-expect-error the paid api provider is not an IngestGenerationProvider
+		const notIngest: IngestGenerationProvider = adhoc;
+		expect(notIngest.kind).toBe("api");
 	});
 
 	test("endpoint and model overrides apply to the session route", () => {
