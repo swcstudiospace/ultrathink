@@ -22,6 +22,7 @@ import {
 } from "./repo-config.ts";
 import { retryHoldMs } from "./scheduler.ts";
 import type { ReviewStore } from "./store.ts";
+import { recordProposedNodeForHead } from "./watchdog.ts";
 import type { ReviewJob } from "./types.ts";
 
 /** Lease length for one ingestion claim; a crashed claim becomes claimable again after this. */
@@ -234,7 +235,17 @@ export function createIngestionService(deps: IngestionDeps): {
 							at,
 							"reconciler",
 						);
-						if (result.created) summary.enqueued += 1;
+						if (result.created) {
+							summary.enqueued += 1;
+							// W4 (ULTRATHINK-63): the enqueued head also gets
+							// its proposed node, before any review starts.
+							recordProposedNodeForHead(deps.store, {
+								repo: repo.fullName,
+								pr: pr.number,
+								headSha: pr.headSha,
+								at: new Date(at),
+							});
+						}
 					}
 				}
 			}
