@@ -1668,6 +1668,7 @@ export async function runPromptSubmit(
 	};
 	return runResumablePlanning({
 		stateDir: deps.stateDir,
+		sessionId,
 		prompt: decision.text,
 		history,
 		context: conversationOf(skill, history),

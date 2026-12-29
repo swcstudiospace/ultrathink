@@ -8,7 +8,7 @@
  *
  * What keeps an old answer out of a new plan:
  * - A run belongs to one prompt, directory, host, engine and model, skill, configuration and point in the
- *   conversation.
+ *   conversation, and to one session once there is a conversation.
  * - Inside a run an answer is found by the exact system prompt and payload it was given for. A release that words a
  *   prompt differently asks again.
  * - Answers are kept as the model wrote them, and the running code parses them again.
@@ -33,6 +33,8 @@ type Completer = (system: string, user: string, signal?: AbortSignal) => Promise
 /** Raise it when a stored answer means something else than before. */
 const FORMAT = 1;
 const NODE = "plan";
+/** How much of the recent turns names a run: what stays in view when up to three resent prompts push older turns out. */
+const CONVERSATION_CHARS = 1500;
 /** An unfinished run older than this is removed: the work it planned has moved on. */
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /** After this many starts without a new answer the stored ones are the likely reason it stops, so it begins again. */
@@ -43,6 +45,7 @@ const BUSY_WAIT_MS = 50;
 
 interface ResumablePlanning<T> {
 	stateDir: string;
+	sessionId: string;
 	prompt: string;
 	/** The recent turns of the session, as `transcript.ts` renders them. */
 	history: string;
@@ -110,11 +113,15 @@ export function planningRunsDir(stateDir: string): string {
 }
 
 function planningRunId({
+	sessionId,
 	prompt,
 	history,
 	scope,
-}: Pick<ResumablePlanning<unknown>, "prompt" | "history" | "scope">): string {
-	return digest([FORMAT, prompt, conversationEnd(history, prompt), ...scope]);
+}: Pick<ResumablePlanning<unknown>, "sessionId" | "prompt" | "history" | "scope">): string {
+	const conversation = conversationEnd(history, prompt);
+	// The first prompt of a session means the same in the next one. After that only this session knows what was said.
+	const session = conversation === "" ? null : sessionId;
+	return digest([FORMAT, prompt, conversation, session, ...scope]);
 }
 
 /**
@@ -129,7 +136,7 @@ function conversationEnd(history: string, prompt: string): string {
 		if (leftover === undefined) break;
 		turns = turns.slice(0, -leftover.length).trimEnd();
 	}
-	return turns.split("\n\n").slice(-2).join("\n\n").slice(-1000);
+	return turns.slice(-CONVERSATION_CHARS);
 }
 
 function savedAnswers(

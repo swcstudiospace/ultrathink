@@ -166,6 +166,26 @@ describe("which answers are reused", () => {
 		expect(new Set(bill.paid()).size).toBe(bill.paid().length);
 	});
 
+	test("another session continues a first prompt, but not one that followed a conversation", async () => {
+		const input = { session_id: "s2" };
+		expect((await replan({ input }))[0]).not.toBe("uplift");
+
+		const deps = { conversation: () => "User: use Redis\n\nAssistant: noted" };
+		const already = bill.paid().length;
+		const flight = new AbortController();
+		const model = fakeModel(bill, async (position) => {
+			if (position === 5) {
+				flight.abort();
+				throw Object.assign(new Error("stopped"), { name: "AbortError" });
+			}
+		});
+		await planOnce(root, "hook", model, { deps: { ...deps, signal: flight.signal } }).catch(
+			() => undefined,
+		);
+		await planOnce(root, "hook", fakeModel(bill), { input, deps });
+		expect(bill.paid().slice(already)[4]).toBe("uplift");
+	});
+
 	test("answers older than a day are removed unused", async () => {
 		await stopAt(10);
 		const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
@@ -263,6 +283,7 @@ describe("runResumablePlanning", () => {
 	const go = (plan: Plan, complete?: (system: string, user: string) => Promise<string>) =>
 		runResumablePlanning({
 			stateDir: root,
+			sessionId: "s1",
 			prompt: "p",
 			history: "",
 			context: "",

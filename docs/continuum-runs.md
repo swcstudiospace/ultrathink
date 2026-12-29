@@ -88,13 +88,13 @@ relaunch) runs the planner from the top, and every question that was answered is
 asked. Because the answers are the same, so are the graph and its id, and rows already in the tracker are adopted.
 
 Unfinished runs are in `<state directory>/planning-runs/`. A finished plan removes its run. The
-session is not part of what names a run, so a prompt can also be finished from a new session. These rules keep an old
+first prompt of a session can also be finished from a new session. These rules keep an old
 answer out of a new plan:
 
 | Changed | What happens |
 |---|---|
 | Prompt, directory, host, engine or model, skill, configuration | Another run, so nothing is reused |
-| The conversation before the prompt | Another run. The unanswered prompt itself in the transcript does not count |
+| The last 1,500 characters of the conversation before the prompt, or the session once there is one | Another run. The unanswered prompt itself in the transcript does not count |
 | A prompt template, in a new release | The question no longer matches, so it is asked again |
 | The code that reads an answer | The answer is kept as the model wrote it and is read again |
 | A day has passed since the last answer | The run is removed |
