@@ -217,13 +217,6 @@ function questionOf({ id: _id, jobId, ...request }: WorkerRequest): WorkerQuesti
 	};
 }
 
-/** Why a call did not give what it was asked for, or undefined when it did. */
-function callError(outcome: ReviewPipelineOutcome | FixPipelineOutcome): string | undefined {
-	if (outcome.status === "rejected") return outcome.reason;
-	if (outcome.status !== "failed") return undefined;
-	return "failureClass" in outcome ? `${outcome.failureClass}: ${outcome.error}` : outcome.error;
-}
-
 /** Counts recorded model/transport calls across every job for one PR (failures included). */
 function countPrInvocations(store: ReviewStore, job: ReviewJob): number {
 	let count = 0;
@@ -333,8 +326,8 @@ export function createDispatchService(deps: DispatchDeps): {
 
 	/**
 	 * The worker's answer to `request`: the stored one when an earlier attempt at this job already has it, otherwise a
-	 * new call, stored with its audit event before anything acts on it. A failed fix is not stored, because the retry
-	 * that follows it is meant to ask again.
+	 * new call, stored with its audit event before anything acts on it. A failed call is not stored, so a job that is
+	 * tried again after one asks again.
 	 */
 	async function askWorker<T extends ReviewPipelineOutcome | FixPipelineOutcome>(
 		request: WorkerRequest,
@@ -348,21 +341,28 @@ export function createDispatchService(deps: DispatchDeps): {
 			deps.store.appendJobEvent(jobId, "dispatch.result_reused", phase, at);
 			return stored as T;
 		}
-		const record = ({ kind, detail }: { kind: string; detail: string }): void =>
+		const recordFailure = (error: string): void => {
+			const { kind, detail } = modelInvocation(phase, error);
 			deps.store.appendJobEvent(jobId, kind, detail, at);
+		};
 		let outcome: T;
 		try {
 			outcome = await send();
 		} catch (error) {
-			record(modelInvocation(phase, failureDetail(error)));
+			recordFailure(failureDetail(error));
 			throw error;
 		}
-		const event = modelInvocation(phase, callError(outcome));
-		if (phase === "fix" && outcome.status === "failed") record(event);
-		else {
+		if (outcome.status !== "failed") {
+			const event = modelInvocation(
+				phase,
+				outcome.status === "rejected" ? outcome.reason : undefined,
+			);
+			deps.store.saveWorkerResult(question, { outcome, now: at, event });
+		} else if (!("failureClass" in outcome)) {
+			recordFailure(outcome.error);
+		} else if (outcome.failureClass !== "empty_diff") {
 			// The empty-diff skip ran no model, so it uses up no budget.
-			const free = "failureClass" in outcome && outcome.failureClass === "empty_diff";
-			deps.store.saveWorkerResult(question, { outcome, now: at, ...(free ? {} : { event }) });
+			recordFailure(`${outcome.failureClass}: ${outcome.error}`);
 		}
 		return outcome;
 	}

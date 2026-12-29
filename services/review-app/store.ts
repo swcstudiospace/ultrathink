@@ -89,10 +89,6 @@ CREATE TABLE IF NOT EXISTS worker_results (
 	created_at INTEGER NOT NULL,
 	PRIMARY KEY (job_id, phase)
 );
-CREATE TRIGGER IF NOT EXISTS worker_results_end_with_dispatch
-	AFTER UPDATE OF state ON review_jobs
-	WHEN NEW.state NOT IN ('reviewing', 'leased')
-	BEGIN DELETE FROM worker_results WHERE job_id = NEW.id; END;
 CREATE TABLE IF NOT EXISTS manifest_states (
 	state_hash TEXT PRIMARY KEY,
 	expires_at INTEGER NOT NULL,
@@ -617,7 +613,7 @@ export interface ReviewStore {
 	 */
 	saveWorkerResult(
 		question: WorkerQuestion,
-		input: { outcome: unknown; now: number; event?: { kind: string; detail: string } },
+		input: { outcome: unknown; now: number; event: { kind: string; detail: string } },
 	): void;
 	/** The stored result for exactly this question, or undefined when the worker has to be asked. */
 	getWorkerResult(question: WorkerQuestion): unknown;
@@ -955,6 +951,11 @@ function createStore(db: Database): ReviewStore {
 		`INSERT OR REPLACE INTO worker_results (job_id, phase, input_digest, outcome, created_at)
 		 SELECT id, ?, ?, ?, ? FROM review_jobs WHERE id = ? AND state IN ('reviewing', 'leased')`,
 	);
+	/** Run after every change that can take a job out of dispatch; the table holds at most one job's rows for each PR. */
+	const dropSettledResults = db.query(
+		`DELETE FROM worker_results
+		 WHERE job_id IN (SELECT id FROM review_jobs WHERE state NOT IN ('reviewing', 'leased'))`,
+	);
 	const selectWorkerResult = db.query<{ outcome: string }, [string, string, string]>(
 		"SELECT outcome FROM worker_results WHERE job_id = ? AND phase = ? AND input_digest = ?",
 	);
@@ -964,8 +965,9 @@ function createStore(db: Database): ReviewStore {
 		insertEvent.run(jobId, seq, kind, detail, now);
 	}
 
-	function writeTransition(jobId: string, state: JobState, opts: TransitionOptions) {
-		return transitionJobRow.run(
+	/** Moves the job and appends its audit event; false when there is no such job. */
+	function writeTransition(jobId: string, state: JobState, opts: TransitionOptions): boolean {
+		const { changes } = transitionJobRow.run(
 			state,
 			opts.terminalReason ?? null,
 			opts.heldUntil ?? null,
@@ -973,6 +975,10 @@ function createStore(db: Database): ReviewStore {
 			opts.now,
 			jobId,
 		);
+		if (changes !== 1) return false;
+		dropSettledResults.run();
+		appendEvent(jobId, opts.eventKind, opts.eventDetail, opts.now);
+		return true;
 	}
 
 	function claim(
@@ -1004,6 +1010,7 @@ function createStore(db: Database): ReviewStore {
 		const existing = selectJobByKey.get(job.repoId, job.prNumber, job.headSha, round);
 		if (existing) return { jobId: existing.id, created: false };
 		supersedeActive.run(now, job.repoId, job.prNumber);
+		dropSettledResults.run();
 		const jobId = randomUUID();
 		insertJob.run(
 			jobId,
@@ -1437,8 +1444,9 @@ function createStore(db: Database): ReviewStore {
 					opts.now,
 					jobId,
 				);
-				if (result.changes === 1)
-					appendEvent(jobId, opts.eventKind ?? "review.completed", opts.eventDetail, opts.now);
+				if (result.changes !== 1) return;
+				dropSettledResults.run();
+				appendEvent(jobId, opts.eventKind ?? "review.completed", opts.eventDetail, opts.now);
 			}).immediate();
 		},
 		requeueAwaitingCi(headSha, now): number {
@@ -1459,10 +1467,7 @@ function createStore(db: Database): ReviewStore {
 			return heartbeatJobRow.run(now + leaseMs, now, jobId, owner, attempts ?? null).changes === 1;
 		},
 		transitionJob(jobId, state, opts): void {
-			db.transaction(() => {
-				const result = writeTransition(jobId, state, opts);
-				if (result.changes === 1) appendEvent(jobId, opts.eventKind, opts.eventDetail, opts.now);
-			}).immediate();
+			db.transaction(() => writeTransition(jobId, state, opts)).immediate();
 		},
 		transitionJobIf(jobId, condition, state, opts): boolean {
 			return db
@@ -1475,10 +1480,7 @@ function createStore(db: Database): ReviewStore {
 					if (condition.attempts !== undefined && row.attempts !== condition.attempts) {
 						return false;
 					}
-					const result = writeTransition(jobId, state, opts);
-					if (result.changes !== 1) return false;
-					appendEvent(jobId, opts.eventKind, opts.eventDetail, opts.now);
-					return true;
+					return writeTransition(jobId, state, opts);
 				})
 				.immediate();
 		},
@@ -1495,7 +1497,7 @@ function createStore(db: Database): ReviewStore {
 		},
 		saveWorkerResult({ jobId, phase, inputDigest }, { outcome, now, event }): void {
 			db.transaction(() => {
-				if (event) appendEvent(jobId, event.kind, event.detail, now);
+				appendEvent(jobId, event.kind, event.detail, now);
 				upsertWorkerResult.run(phase, inputDigest, JSON.stringify(outcome), now, jobId);
 			}).immediate();
 		},

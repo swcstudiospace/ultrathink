@@ -20,7 +20,7 @@ const BASE = "def4567";
 const GATE = "Check and test";
 
 /** A call to something outside the dispatcher, in the order a run makes them. */
-export type Step = "review" | "publish" | "fix" | "push";
+export type Step = "review" | "report" | "publish" | "fix" | "push";
 
 /** Everything done outside the dispatcher, one step a line. It outlives any process, as a pushed commit does. */
 export class Ledger {
@@ -130,12 +130,20 @@ interface Scenario {
 	/** What the required check on the head says. */
 	gate?: "success" | "failure";
 	fixOutcome?: FixPipelineOutcome;
+	reviewFailure?: Extract<ReviewPipelineOutcome, { status: "failed" }>;
 	limits?: Partial<DispatchDeps["config"]>;
 }
 
 /** The dispatcher on the store in `dir`, with one verified pull request to review and fix. */
 export function openDispatch(dir: string, scenario: Scenario) {
-	const { now, before, gate = "success", fixOutcome = PATCHED, limits = {} } = scenario;
+	const {
+		now,
+		before,
+		gate = "success",
+		fixOutcome = PATCHED,
+		reviewFailure,
+		limits = {},
+	} = scenario;
 	const ledger = new Ledger(dir);
 	const store = openReviewStore(join(dir, "review.sqlite"));
 	const { jobId, created } = store.enqueueJob(
@@ -207,7 +215,7 @@ export function openDispatch(dir: string, scenario: Scenario) {
 		github: github as GitHubClient,
 		publisher: {
 			startCheck: async () => 55,
-			failCheck: async () => 55,
+			failCheck: () => step("report", 55),
 			publishScored: () => step("publish", { checkRunId: 55, reviewId: 77 }),
 		},
 		now: () => now,
@@ -218,7 +226,7 @@ export function openDispatch(dir: string, scenario: Scenario) {
 				// The fake checkout owns nothing to remove.
 			},
 		}),
-		dispatch: () => step("review", reviewOutcome()),
+		dispatch: () => step("review", reviewFailure ?? reviewOutcome()),
 		dispatchFix: () => step("fix", fixOutcome),
 	});
 	return { store, service, jobId, ledger };

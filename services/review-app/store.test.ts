@@ -419,13 +419,15 @@ describe("review store", () => {
 				heldUntil: null,
 			});
 			const question = { jobId: "job-1", phase: "review", inputDigest: "digest" } as const;
-			s.saveWorkerResult(question, { outcome: { score: 5 }, now: 2100 });
+			const event = { kind: "model.invocation", detail: "{}" };
+			s.saveWorkerResult(question, { outcome: { score: 5 }, now: 2100, event });
 			expect(s.getWorkerResult(question)).toEqual({ score: 5 });
 			s.completeReviewJob("job-1", { score: 5, now: 2200, eventDetail: "t" });
 			expect(s.getWorkerResult(question)).toBeUndefined();
 			expect(s.listJobEvents("job-1").map(({ kind }) => kind)).toEqual([
 				"loop.queued",
 				"lease.acquired",
+				"model.invocation",
 				"review.completed",
 			]);
 		} finally {

@@ -92,6 +92,16 @@ describe("a review job that is tried again", () => {
 		expect(steps.filter((step) => step === "review")).toHaveLength(2);
 	});
 
+	test("asks for the review again when the first one failed and that could not be reported", async () => {
+		await failAt("report", {
+			reviewFailure: { status: "failed", failureClass: "transport_error", error: "429" },
+		});
+		const { summary, steps, calls } = await attempt({ now: LATER });
+		expect(summary).toMatchObject({ published: 1 });
+		expect(steps).toEqual(["review", "review", "publish", "fix", "push"]);
+		expect(calls).toBe(3);
+	});
+
 	test("asks for a fix again after one that failed", async () => {
 		const failed = await attempt({
 			now: 1000,
@@ -121,6 +131,6 @@ describe("a review job that is tried again", () => {
 		const limits = { maxInvocationsPerPr: 2 };
 		const { handoffs, steps } = await attempt({ now: 1000, limits });
 		expect(handoffs).toEqual(["HANDOFF_BUDGET"]);
-		expect(steps).toEqual(["review", "publish", "fix"]);
+		expect(steps).toEqual(["review", "publish", "fix", "report"]);
 	});
 });

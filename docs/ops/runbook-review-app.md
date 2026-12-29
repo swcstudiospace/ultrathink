@@ -218,7 +218,7 @@ A finished worker result is stored in `worker_results` until its job leaves
 dispatch. A retried job, or one reclaimed after a kill, uses it and records
 `dispatch.result_reused` instead of a second `model.invocation`. The worker is
 asked again when its input changed (diff, files, checks, calibration ledger or
-model), and after a fix call that failed.
+model), and after a call that failed.
 
 KB write-backs and work orders that fail are tried every 15 minutes until
 24 hours after the first attempt (`created_at` of the emission row). `updated_at`
