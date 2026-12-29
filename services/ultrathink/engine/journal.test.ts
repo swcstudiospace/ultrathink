@@ -243,15 +243,41 @@ describe("grok-bot journal service", () => {
 		const plan = await drivePlan(opts(stateDir), sessionId);
 		expect(plan.status).toBe("planned");
 		// A stale or rewritten meta cannot move the reported status: the
-		// ledger's replay is the record.
+		// ledger's replay is the record. (The rewrite is stamped with an
+		// old recorded updatedAt, written directly because writeMeta
+		// always stamps now - a NEWER meta is the failed-append case,
+		// covered by the next test.)
 		const dir = journalDir(stateDir, sessionId);
 		const meta = readMeta(dir);
 		if (!meta) throw new Error("meta missing");
-		writeMeta(dir, { ...meta, status: "needs-model" });
+		writeFileSync(
+			join(dir, "meta.json"),
+			`${JSON.stringify({ ...meta, status: "needs-model", updatedAt: 1 }, null, 2)}\n`,
+		);
 		expect(sessionStatus(opts(stateDir), { sessionId })).toEqual({
 			ok: true,
 			data: { sessionId, status: "planned", pendingCount: 0, pending: [] },
 		});
+	});
+
+	test("a meta newer than the ledger tail wins: the failed-append recovery (ULTRATHINK-60, PR #708 F-3/F-6)", async () => {
+		const stateDir = newState();
+		const sessionId = randomUUID();
+		const plan = await drivePlan(opts(stateDir), sessionId);
+		expect(plan.status).toBe("planned");
+		const dir = journalDir(stateDir, sessionId);
+		const meta = readMeta(dir);
+		if (!meta) throw new Error("meta missing");
+		// Simulate the final transition's append having failed after its
+		// meta write landed: the ledger keeps only its first entry
+		// (run-started, to needs-model) while the meta records planned,
+		// stamped now - later than the truncated ledger's tail.
+		const { readFileSync } = await import("node:fs");
+		const ledgerPath = join(dir, "transitions.jsonl");
+		const firstLine = readFileSync(ledgerPath, "utf8").split("\n")[0];
+		writeFileSync(ledgerPath, `${firstLine}\n`);
+		writeMeta(dir, { ...meta, status: "planned" });
+		expect(sessionStatus(opts(stateDir), { sessionId })).toMatchObject({ ok: true, data: { status: "planned" } });
 	});
 
 	test("makes zero outbound fetch calls across the whole loop", async () => {

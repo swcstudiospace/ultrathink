@@ -339,13 +339,26 @@ function summarize(
 			// sessions recorded before the ledger existed and marked as
 			// such; the mtime is only that backfill's last resort.
 			const transitions = readSessionTransitions(join(stateDir, "journal", id));
-			status = clientStatus(replaySessionStatus(transitions) ?? meta.status);
-			mode = "client";
-			updatedAt =
-				latestTransitionMs(transitions) ??
-				(typeof meta.updatedAt === "number" && Number.isFinite(meta.updatedAt)
+			const replayed = replaySessionStatus(transitions);
+			const ledgerMs = latestTransitionMs(transitions);
+			const metaMs =
+				typeof meta.updatedAt === "number" && Number.isFinite(meta.updatedAt)
 					? meta.updatedAt
-					: sources.metaMtime);
+					: undefined;
+			// One exception, from the PR #708 review: ledger appends are
+			// best-effort, so a failed append after its meta write landed
+			// leaves the meta NEWER than the ledger's tail. That
+			// disagreement is detectable from the recorded timestamps
+			// alone, and the newer record wins; the ledger resumes
+			// authority from its next successful append.
+			const metaNewer =
+				replayed !== undefined &&
+				metaMs !== undefined &&
+				ledgerMs !== undefined &&
+				metaMs > ledgerMs;
+			status = clientStatus(metaNewer ? meta.status : (replayed ?? meta.status));
+			mode = "client";
+			updatedAt = metaNewer ? metaMs : (ledgerMs ?? metaMs ?? sources.metaMtime);
 			if (typeof meta.original === "string") metaOriginal = meta.original.slice(0, GOAL_SCAN_CHARS);
 			scopedTo = typeof meta.principal === "string" ? meta.principal : undefined;
 		}

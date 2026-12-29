@@ -19,14 +19,33 @@
  *
  * The client protocol does not change (ULTRATHINK-58 scope): the ledger is
  * the server's record of the answer/plan cycle, written beside the meta
- * writes that already happen at the same points. Appends are best-effort
- * by design - a ledger failure never fails a plan - and reads fail open:
- * a missing or partly malformed ledger replays what it can, and callers
- * fall back to the meta for pre-ledger sessions (the marked backfill in
- * sessions.ts). No transition is ever rewritten or removed.
+ * writes that already happen at the same points.
+ *
+ * Integrity discipline (hardened in the PR #708 review rounds):
+ *   - Appends run under the journal's file lock (the same `withFileLock`
+ *     discipline the session record uses), so concurrent runs for one
+ *     session cannot interleave a read-derive-append and break the
+ *     seq / from-chain.
+ *   - An append after a torn final line first terminates that line, so
+ *     the fragment stays a skipped line of its own and the new entry
+ *     lands intact instead of concatenating onto the fragment.
+ *   - Reads validate every field of an entry - status and phase enums,
+ *     a parseable timestamp, a positive integer seq - and skip lines
+ *     that fail, exactly like torn ones: a forged or corrupt line can
+ *     never steer a replay. Entries are rebuilt from the known fields
+ *     only, so nothing extra a line carries reaches a consumer.
+ *   - Gated questions are projected to their declared fields at write
+ *     time; a pending request's other fields never reach the ledger.
+ *
+ * Appends are best-effort by design - a ledger failure never fails a
+ * plan - and reads fail open: a missing or partly malformed ledger
+ * replays what it can, and callers fall back to the meta for pre-ledger
+ * sessions (the marked backfill in sessions.ts). No transition is ever
+ * rewritten or removed.
  */
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { withFileLock } from "../claude/atomic.ts";
 
 /** The journal statuses a client-driven session can stand in (journal.ts's union). */
 export type LedgerSessionStatus = "needs-model" | "planned" | "invalid" | "skipped";
@@ -65,6 +84,9 @@ export interface SessionTransition {
 
 export const SESSION_TRANSITIONS_FILE = "transitions.jsonl";
 
+const STATUSES: ReadonlySet<string> = new Set(["needs-model", "planned", "invalid", "skipped"]);
+const PHASES: ReadonlySet<string> = new Set(["proposed", "active", "gated", "held", "landed"]);
+
 /**
  * The continuum phase a transition leaves the session in. The phase is a
  * property of the event, not only of the status: a run that has started
@@ -85,37 +107,82 @@ function phaseFor(event: string, to: LedgerSessionStatus): SessionPhase {
 	}
 }
 
-/** Reads a journal directory's ledger; a missing file is an empty ledger, malformed lines are skipped. */
-export function readSessionTransitions(dir: string): SessionTransition[] {
-	const path = join(dir, SESSION_TRANSITIONS_FILE);
-	if (!existsSync(path)) return [];
-	let text: string;
-	try {
-		text = readFileSync(path, "utf8");
-	} catch {
-		return [];
+/** Projects one pending request to the question fields the ledger declares. */
+function projectQuestion(raw: unknown): PendingQuestion | null {
+	if (typeof raw !== "object" || raw === null) return null;
+	const q = raw as Record<string, unknown>;
+	if (typeof q.key !== "string" || typeof q.stage !== "string") return null;
+	return {
+		key: q.key,
+		stage: q.stage,
+		...(typeof q.nodeId === "string" ? { nodeId: q.nodeId } : {}),
+		...(typeof q.nodeKind === "string" ? { nodeKind: q.nodeKind } : {}),
+		...(typeof q.nodeTitle === "string" ? { nodeTitle: q.nodeTitle } : {}),
+	};
+}
+
+/**
+ * Validates one parsed line into a ledger entry, or returns null: every
+ * field must carry its declared shape - the status and phase enums, a
+ * parseable timestamp, a positive integer seq - and the entry is rebuilt
+ * from the known fields only.
+ */
+function validateEntry(parsed: unknown): SessionTransition | null {
+	if (typeof parsed !== "object" || parsed === null) return null;
+	const raw = parsed as Record<string, unknown>;
+	if (typeof raw.seq !== "number" || !Number.isInteger(raw.seq) || raw.seq < 1) return null;
+	if (typeof raw.at !== "string" || !Number.isFinite(Date.parse(raw.at))) return null;
+	if (raw.from !== null && (typeof raw.from !== "string" || !STATUSES.has(raw.from))) return null;
+	if (typeof raw.to !== "string" || !STATUSES.has(raw.to)) return null;
+	if (typeof raw.phase !== "string" || !PHASES.has(raw.phase)) return null;
+	if (typeof raw.event !== "string" || raw.event.length === 0) return null;
+	const questions: PendingQuestion[] = [];
+	if (raw.questions !== undefined) {
+		if (!Array.isArray(raw.questions)) return null;
+		for (const q of raw.questions) {
+			const projected = projectQuestion(q);
+			if (projected === null) return null;
+			questions.push(projected);
+		}
 	}
+	return {
+		seq: raw.seq,
+		at: raw.at,
+		from: raw.from as LedgerSessionStatus | null,
+		to: raw.to as LedgerSessionStatus,
+		phase: raw.phase as SessionPhase,
+		event: raw.event,
+		...(typeof raw.evidence === "string" ? { evidence: raw.evidence } : {}),
+		...(raw.questions !== undefined ? { questions } : {}),
+	};
+}
+
+/** Parses ledger text into its valid entries; malformed lines are skipped. */
+function parseLedger(text: string): SessionTransition[] {
 	const entries: SessionTransition[] = [];
 	for (const line of text.split("\n")) {
 		const trimmed = line.trim();
 		if (trimmed.length === 0) continue;
 		try {
-			const parsed = JSON.parse(trimmed) as SessionTransition;
-			if (
-				typeof parsed === "object" &&
-				parsed !== null &&
-				typeof parsed.seq === "number" &&
-				typeof parsed.to === "string" &&
-				typeof parsed.event === "string"
-			) {
-				entries.push(parsed);
-			}
+			const entry = validateEntry(JSON.parse(trimmed));
+			if (entry !== null) entries.push(entry);
 		} catch {
 			// A torn final line (a crash mid-append) is skipped, never fatal:
 			// the entries before it still replay.
 		}
 	}
 	return entries;
+}
+
+/** Reads a journal directory's ledger; a missing file is an empty ledger, malformed lines are skipped. */
+export function readSessionTransitions(dir: string): SessionTransition[] {
+	const path = join(dir, SESSION_TRANSITIONS_FILE);
+	if (!existsSync(path)) return [];
+	try {
+		return parseLedger(readFileSync(path, "utf8"));
+	} catch {
+		return [];
+	}
 }
 
 /** The status replaying the ledger reproduces: the last entry's `to`, or undefined for an empty ledger. */
@@ -134,10 +201,12 @@ export function latestTransitionMs(entries: readonly SessionTransition[]): numbe
 }
 
 /**
- * Appends one transition to a session journal directory's ledger, deriving
- * `seq` and `from` from the entries already recorded. Best-effort: returns
- * false instead of throwing when the append cannot be made, so a plan is
- * never failed by its own record.
+ * Appends one transition to a session journal directory's ledger, under
+ * the journal's file lock, deriving `seq` and `from` from the entries
+ * already recorded. A torn tail is terminated first so the new entry
+ * lands on its own line. Best-effort: returns false instead of throwing
+ * when the append cannot be made (including a lock that stays held), so
+ * a plan is never failed by its own record.
  */
 export function appendSessionTransition(
 	dir: string,
@@ -145,24 +214,47 @@ export function appendSessionTransition(
 		to: LedgerSessionStatus;
 		event: string;
 		evidence?: string;
-		questions?: PendingQuestion[];
+		questions?: readonly PendingQuestion[];
 		at?: Date;
 	},
 ): boolean {
 	try {
-		const prior = readSessionTransitions(dir);
-		const entry: SessionTransition = {
-			seq: prior.length + 1,
-			at: (input.at ?? new Date()).toISOString(),
-			from: prior.at(-1)?.to ?? null,
-			to: input.to,
-			phase: phaseFor(input.event, input.to),
-			event: input.event,
-			...(input.evidence !== undefined ? { evidence: input.evidence } : {}),
-			...(input.questions !== undefined ? { questions: input.questions } : {}),
-		};
-		appendFileSync(join(dir, SESSION_TRANSITIONS_FILE), `${JSON.stringify(entry)}\n`, "utf8");
-		return true;
+		const path = join(dir, SESSION_TRANSITIONS_FILE);
+		return withFileLock(
+			path,
+			(): boolean => {
+				let raw = "";
+				try {
+					raw = readFileSync(path, "utf8");
+				} catch {
+					// No ledger yet: this append starts it.
+				}
+				const prior = parseLedger(raw);
+				const last = prior.at(-1);
+				const entry: SessionTransition = {
+					seq: (last?.seq ?? 0) + 1,
+					at: (input.at ?? new Date()).toISOString(),
+					from: last?.to ?? null,
+					to: input.to,
+					phase: phaseFor(input.event, input.to),
+					event: input.event,
+					...(input.evidence !== undefined ? { evidence: input.evidence } : {}),
+					...(input.questions !== undefined
+						? {
+								questions: input.questions
+									.map((q) => projectQuestion(q))
+									.filter((q): q is PendingQuestion => q !== null),
+							}
+						: {}),
+				};
+				// A torn final line has no terminator: give it one, so the
+				// fragment stays a skipped line and this entry lands intact.
+				const prefix = raw.length > 0 && !raw.endsWith("\n") ? "\n" : "";
+				appendFileSync(path, `${prefix}${JSON.stringify(entry)}\n`, "utf8");
+				return true;
+			},
+			{ timeoutMs: 30_000, onTimeout: "throw" },
+		);
 	} catch {
 		return false;
 	}

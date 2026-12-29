@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -103,6 +103,68 @@ describe("session transition ledger (ULTRATHINK-59)", () => {
 		const entries = readSessionTransitions(dir);
 		expect(entries).toHaveLength(1);
 		expect(replaySessionStatus(entries)).toBe("needs-model");
+	});
+
+	test("a forged line that fails validation is skipped like a torn one (PR #708 F-2/F-7)", () => {
+		const dir = freshDir();
+		appendSessionTransition(dir, { to: "needs-model", event: "run-started", at: new Date(1000) });
+		// A hand-written line claiming an arbitrary status with a far-future
+		// timestamp: not a status the enum knows, so it can never steer a replay.
+		appendFileSync(
+			join(dir, SESSION_TRANSITIONS_FILE),
+			`${JSON.stringify({ seq: 999, at: "2999-01-01T00:00:00.000Z", from: null, to: "approved", phase: "landed", event: "plan-checked" })}\n`,
+		);
+		// A parseable line missing its phase is likewise not an entry.
+		appendFileSync(
+			join(dir, SESSION_TRANSITIONS_FILE),
+			`${JSON.stringify({ seq: 1000, at: "2999-01-01T00:00:00.000Z", from: null, to: "planned", event: "plan-checked" })}\n`,
+		);
+		const entries = readSessionTransitions(dir);
+		expect(entries).toHaveLength(1);
+		expect(replaySessionStatus(entries)).toBe("needs-model");
+		expect(latestTransitionMs(entries)).toBe(1000);
+	});
+
+	test("an append after a torn final line lands intact on its own line (PR #708 F-1)", () => {
+		const dir = freshDir();
+		appendSessionTransition(dir, { to: "needs-model", event: "run-started", at: new Date(1000) });
+		// A crash mid-append leaves a fragment with no terminator.
+		appendFileSync(join(dir, SESSION_TRANSITIONS_FILE), '{"seq":2,"to":"planned');
+		expect(
+			appendSessionTransition(dir, {
+				to: "planned",
+				event: "plan-checked",
+				evidence: "plan record x",
+				at: new Date(2000),
+			}),
+		).toBe(true);
+		const entries = readSessionTransitions(dir);
+		expect(entries.map((e) => e.seq)).toEqual([1, 2]);
+		expect(entries.at(-1)?.from).toBe("needs-model");
+		expect(replaySessionStatus(entries)).toBe("planned");
+	});
+
+	test("gated questions are projected to their declared fields at write time (PR #708 F-5)", () => {
+		const dir = freshDir();
+		const wide = {
+			key: "k".repeat(32),
+			stage: "graph",
+			nodeId: "n1",
+			prompt: "the full prompt text must not reach the ledger",
+			answer: "nor an answer",
+		};
+		appendSessionTransition(dir, {
+			to: "needs-model",
+			event: "model-requested",
+			questions: [wide as never],
+			at: new Date(1000),
+		});
+		const raw = readFileSync(join(dir, SESSION_TRANSITIONS_FILE), "utf8");
+		expect(raw).not.toContain("the full prompt text");
+		expect(raw).not.toContain("nor an answer");
+		expect(readSessionTransitions(dir)[0]?.questions).toEqual([
+			{ key: "k".repeat(32), stage: "graph", nodeId: "n1" },
+		]);
 	});
 
 	test("appending to an unwritable directory reports false instead of throwing", () => {

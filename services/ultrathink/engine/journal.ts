@@ -14,6 +14,7 @@ import {
 } from "../../../src/host/grokbot.ts";
 import type { planPrompt } from "../../../src/host/plan.ts";
 import {
+	latestTransitionMs,
 	readSessionTransitions,
 	replaySessionStatus,
 } from "../../../src/host/session-transitions.ts";
@@ -292,9 +293,22 @@ export function sessionStatus(
 		const pending = listPending(dir).map(pendingView);
 		// W4 (ULTRATHINK-60): the recorded status is the transition
 		// ledger's replay; the meta is the pre-ledger backfill for
-		// sessions recorded before the ledger existed.
-		const status =
-			replaySessionStatus(readSessionTransitions(dir)) ?? readMeta(dir)?.status ?? "unknown";
+		// sessions recorded before the ledger existed. One exception,
+		// from the PR #708 review: ledger appends are best-effort, so a
+		// failed append after its meta write landed leaves the meta
+		// NEWER than the ledger's tail - detectable from the recorded
+		// timestamps alone, and the newer record wins (sessions.ts
+		// applies the same rule to the listing).
+		const transitions = readSessionTransitions(dir);
+		const replayed = replaySessionStatus(transitions);
+		const meta = readMeta(dir);
+		const ledgerMs = latestTransitionMs(transitions);
+		const metaNewer =
+			replayed !== undefined &&
+			meta?.updatedAt !== undefined &&
+			ledgerMs !== undefined &&
+			meta.updatedAt > ledgerMs;
+		const status = metaNewer ? (meta?.status ?? replayed) : (replayed ?? meta?.status ?? "unknown");
 		return ok({
 			sessionId,
 			status,
