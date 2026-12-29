@@ -62,10 +62,11 @@ export interface JetStreamTransitionSinkOptions {
 
 /**
  * The JetStream transition sink. Resolves its endpoint via the wiki
- * publisher's resolver on first use and reuses it for the sink's life
- * (a rotated substrate env file value is picked up by new sinks);
- * while no endpoint resolves it keeps re-resolving per record, so a
- * plane that comes up later is still found. When no endpoint
+ * publisher's resolver and reuses it for up to a minute (the TTL
+ * bounds both the per-record file read and how stale a rotated
+ * substrate env value can be); while no endpoint resolves it keeps
+ * re-resolving per record, so a plane that comes up later is still
+ * found. When no endpoint
  * resolves, records are dropped silently (the wiki publisher's
  * fail-closed posture: never publish to an unauthenticated guess).
  */
@@ -75,6 +76,7 @@ export function createJetStreamTransitionSink(
 	const env = options.env ?? process.env;
 	const publishFn = options.publishFn ?? publish;
 	let resolved: Endpoint | undefined;
+	let resolvedAt = 0;
 	return {
 		name: "jetstream",
 		async recordTransition(record) {
@@ -82,11 +84,14 @@ export function createJetStreamTransitionSink(
 			let endpoint: Endpoint | null;
 			if (options.endpoint !== undefined) {
 				endpoint = options.endpoint;
-			} else if (resolved !== undefined) {
+			} else if (resolved !== undefined && Date.now() - resolvedAt < 60_000) {
 				endpoint = resolved;
 			} else {
 				endpoint = resolveEndpoint(env);
-				if (endpoint !== null) resolved = endpoint;
+				if (endpoint !== null) {
+					resolved = endpoint;
+					resolvedAt = Date.now();
+				}
 			}
 			if (endpoint === null) return;
 			await publishFn(

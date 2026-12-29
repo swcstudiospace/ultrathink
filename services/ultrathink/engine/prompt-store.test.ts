@@ -14,6 +14,7 @@ import {
 	type PromptStoreDb,
 	promptDbEnabled,
 	promptRecordFromSession,
+	recordJournalSessionPrompt,
 	resolvePromptDbUrl,
 } from "./prompt-store.ts";
 
@@ -148,6 +149,19 @@ describe("promptRecordFromSession timestamps", () => {
 				source: "engine",
 			}),
 		).toBeUndefined();
+	});
+});
+
+describe("recordJournalSessionPrompt", () => {
+	test("a malformed connection string resolves false, never throws (F-30)", async () => {
+		await expect(
+			recordJournalSessionPrompt({
+				stateDir: "/nonexistent",
+				sessionId: "s",
+				verdict: "planned",
+				env: { ULTRATHINK_PROMPT_PG_URL: "://not a url" },
+			}),
+		).resolves.toBe(false);
 	});
 });
 

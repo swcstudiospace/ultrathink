@@ -187,7 +187,7 @@ export function promptRecordFromSession(input: {
 	record?: SessionRecord;
 	source: "engine" | "backfill";
 }): PromptRecordRow | undefined {
-	const original = input.original ?? input.record?.result.original;
+	const original = input.original ?? input.record?.result?.original;
 	if (original === undefined || original === "") return undefined;
 	const at = input.record?.at;
 	if (typeof at !== "number" || !Number.isFinite(at)) return undefined;
@@ -195,7 +195,7 @@ export function promptRecordFromSession(input: {
 		sessionId: input.sessionId,
 		createdAt: new Date(at).toISOString(),
 		originalPrompt: original,
-		...(input.record?.result.xml ? { upliftedSpec: input.record.result.xml } : {}),
+		...(input.record?.result?.xml ? { upliftedSpec: input.record.result.xml } : {}),
 		...(input.record?.graph !== undefined ? { graphPayload: input.record.graph } : {}),
 		verdict: input.verdict,
 		...(input.record?.host ? { host: input.record.host } : {}),
@@ -228,9 +228,14 @@ function defaultPromptStore(env: Record<string, string | undefined>): PromptStor
 	const url = resolvePromptDbUrl(env);
 	if (url === undefined) return undefined;
 	if (sharedStore === undefined || sharedStoreUrl !== url) {
-		sharedStore?.close();
-		sharedStore = createPromptStore(env, createBunPromptStoreDb(url));
-		sharedStoreUrl = url;
+		try {
+			const built = createPromptStore(env, createBunPromptStoreDb(url));
+			sharedStore?.close();
+			sharedStore = built;
+			sharedStoreUrl = url;
+		} catch {
+			return undefined;
+		}
 	}
 	return sharedStore;
 }
