@@ -81,6 +81,30 @@ queues nothing.
   maintainer, posted while no surface holds the PR.
 - The `muse:no-fix` label stops both the CI fixer and new waves.
 
+## When a review job is killed
+
+The CI fix loop writes each finished round into the verdict comment before it fixes anything, and
+names each fix commit there just before it pushes it. While the loop runs, the comment says so and
+carries a hidden `muse-fix-loop-record` block next to the findings ledger. The final verdict has none.
+
+The next run on the pull request reads the record and goes on:
+
+| The PR is now on | The next run |
+|---|---|
+| the head of the last saved round | does not review it again; it makes the fix that is missing |
+| the fix commit named in the record | reviews it as the next round; nothing is pushed twice |
+| any other commit | starts a new review, and the rounds already spent count against the cap |
+
+- A round that was still being reviewed counts for nothing and is reviewed again.
+- The record can never pass a pull request. A saved round that would pass is reviewed again, and one
+  that does not match the ledger is ignored.
+- When a round cannot be saved after three tries, the loop stops there and the next run continues.
+- A maintainer's waiver posted after the job died is applied when the round is restored.
+
+The loop itself is a statechart (`src/ship/review-run.machine.ts`). The rounds, the pass and the round
+cap are decided by the pull request's own chart (`src/ship/review-continuum.machine.ts`), and
+`src/ship/fix-loop-rules.ts` holds the other rules.
+
 ## Settings (reviewer workflow environment)
 
 | Variable | Default | Effect |

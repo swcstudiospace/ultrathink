@@ -1324,3 +1324,107 @@ describe("runMuseFixLoop continuum record (ULTRATHINK-53)", () => {
 		expect(outcome.status).toBe("passed");
 	});
 });
+
+describe("runMuseFixLoop saves and resumes", () => {
+	const shas = ["h1", "h2", "h3", "h4"];
+	/** Three findings, one fixed a round, so the fourth round passes. */
+	function scripted(extra: Partial<Parameters<typeof runMuseFixLoop>[0]> = {}) {
+		const events: string[] = [];
+		const reviewOf = (headSha: string) => {
+			const left = shas.length - 1 - shas.indexOf(headSha);
+			const bodies = Array.from({ length: left }, (_, i) => `src/x.ts: finding ${i}`);
+			return completed(left === 0 ? 5 : 2, bodies, headSha);
+		};
+		const input: Parameters<typeof runMuseFixLoop>[0] = {
+			run: () => ({ exitCode: 1, stdout: "", stderr: "" }),
+			cwd: "/repo",
+			initial: reviewOf("h1"),
+			headSha: "h1",
+			now: () => 7,
+			review: async (headSha) => {
+				events.push(`review ${headSha}`);
+				return reviewOf(headSha);
+			},
+			fix: async (_findings, headSha, round) => {
+				events.push(`fix ${round}`);
+				const next = shas[shas.indexOf(headSha) + 1] as string;
+				return { ok: true, headSha: next, committed: true };
+			},
+			passes: (result) => result.score === 5,
+			save: async (rounds) => {
+				events.push(`save ${rounds.map(({ headSha }) => headSha).join(",")}`);
+			},
+			...extra,
+		};
+		return { input, events, reviewOf };
+	}
+
+	test("a round is saved before anything follows from it", async () => {
+		const { input, events } = scripted();
+		await runMuseFixLoop(input);
+		expect(events).toEqual([
+			"save h1",
+			"fix 1",
+			"review h2",
+			"save h1,h2",
+			"fix 2",
+			"review h3",
+			"save h1,h2,h3",
+			"fix 3",
+			"review h4",
+			"save h1,h2,h3,h4",
+		]);
+	});
+
+	test("resumed after any round, it ends as the run that nobody killed", async () => {
+		const whole = await runMuseFixLoop(scripted().input);
+		for (const done of [1, 2, 3]) {
+			const { reviewOf } = scripted();
+			const rounds = shas.slice(0, done).map((headSha) => ({ headSha, result: reviewOf(headSha) }));
+			const next = shas[done] as string;
+			const { input } = scripted({ resumed: rounds, initial: reviewOf(next), headSha: next });
+			expect(await runMuseFixLoop(input)).toEqual(whole);
+		}
+	});
+
+	test("resumed rounds count against the cap and against a fix that returns to one of them", async () => {
+		const { reviewOf } = scripted();
+		const resumed = [{ headSha: "h1", result: reviewOf("h1") }];
+		const at = { resumed, initial: reviewOf("h2"), headSha: "h2" };
+		const capped = await runMuseFixLoop(scripted({ ...at, maxRounds: 3, priorRounds: 1 }).input);
+		expect(capped).toMatchObject({ status: "needs-fixes", capped: true });
+		expect(capped.rounds).toHaveLength(2);
+		const cycling = await runMuseFixLoop(
+			scripted({ ...at, fix: async () => ({ ok: true, headSha: "h1", committed: true }) }).input,
+		);
+		expect(cycling.reason).toContain("already-reviewed head h1");
+	});
+
+	test("nothing is fixed on a round that could not be saved, but an ending stands", async () => {
+		const failing = async () => {
+			throw new Error("gh is down");
+		};
+		const { input, events, reviewOf } = scripted({ save: failing });
+		const outcome = await runMuseFixLoop(input);
+		expect(outcome).toMatchObject({ status: "needs-fixes", unsaved: true });
+		expect(outcome.reason).toBe(
+			"round 1 could not be saved, so nothing was built on it: gh is down",
+		);
+		expect(events).toEqual([]);
+		const passing = scripted({ save: failing, initial: reviewOf("h4"), headSha: "h4" });
+		expect(await runMuseFixLoop(passing.input)).toMatchObject({ status: "passed" });
+	});
+
+	test("an error of the fixer, the reviewer or the stop rule reaches the caller as it is", async () => {
+		const boom = new Error("boom");
+		const fail = async () => {
+			throw boom;
+		};
+		const stop = () => {
+			throw boom;
+		};
+		for (const broken of [{ fix: fail }, { review: fail }, { stop }]) {
+			await expect(runMuseFixLoop(scripted(broken).input)).rejects.toBe(boom);
+		}
+	});
+});

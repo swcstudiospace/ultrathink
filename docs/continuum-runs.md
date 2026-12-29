@@ -2,7 +2,10 @@
 
 A continuum run is a graph of work that survives being killed. Every step is on disk before it takes
 effect, so running it again picks up where it stopped. This is the runtime of ADR-0029. Planning
-(phase 212) and the review loop (phase 214) move onto it next; nothing uses it yet.
+(phase 212) moves onto it next; nothing uses it yet.
+
+The CI review loop follows the same rules with its own store: a CI runner's disk goes with the job, so
+its rounds are kept in the pull request. See [Review continuum](review-continuum.md#when-a-review-job-is-killed).
 
 ## Use it
 
