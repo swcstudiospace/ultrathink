@@ -87,6 +87,8 @@ export interface ResultView {
 	/** Seconds a poller should wait before asking again; present while running. */
 	pollAfterSec?: number;
 	error?: string;
+	/** Rationale sentences flagged (never removed) by the install filter, with their reasons; present when any node of the plan carries flags. */
+	flaggedSentences?: Array<{ nodeId: string; sentence: string; reasons: string[] }>;
 }
 
 export interface StartView {

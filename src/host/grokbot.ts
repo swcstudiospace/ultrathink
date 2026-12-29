@@ -129,6 +129,10 @@ export interface JournalMeta {
 	cwd?: string;
 	transcriptPath?: string;
 	status?: "needs-model" | "planned" | "skipped" | "invalid";
+	/** checkRecord's itemised errors for an invalid verdict, so the client result view names the failure instead of only the generic invalid_plan line. */
+	checkErrors?: string[];
+	/** Per-node counted steps from the same check, kept beside checkErrors for diagnosis. */
+	checkStepsPerNode?: Record<string, number>;
 	deepened?: boolean;
 	updatedAt?: number;
 	/** Principal of the hosted service request that started the session; absent for sessions started without one. */
@@ -1110,7 +1114,17 @@ export async function runGrokbotPlan(input: GrokbotPlanInput): Promise<GrokbotPl
 	const record = JSON.parse(readFileSync(response.statePath, "utf8")) as SessionRecord;
 	const check = checkRecord(record, { thinkOff: thinkingOff(stateDir, input.cwd, env) });
 	const status = check.ok ? "planned" : "invalid";
-	writeMeta(dir, { ...readMeta(dir), sessionId: input.sessionId, status });
+	writeMeta(dir, {
+		...readMeta(dir),
+		sessionId: input.sessionId,
+		status,
+		// An invalid verdict persists its checkRecord errors so the client
+		// result view can name them; a planned verdict clears any errors a
+		// previous run of this session recorded.
+		...(check.ok
+			? { checkErrors: undefined, checkStepsPerNode: undefined }
+			: { checkErrors: check.errors, checkStepsPerNode: check.stepsPerNode }),
+	});
 	return { status, ...base, response, check };
 }
 
