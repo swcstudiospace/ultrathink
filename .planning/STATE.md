@@ -2,20 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v1.42
 milestone_name: KB incremental upgrade and Greptile-parity review
-current_phase: 188
-current_phase_name: Stack landing A (uplift PRs)
+current_phase: 191
+current_phase_name: KB merge trigger
 status: executing
-stopped_at: Phase 188 stopped at the Muse Review gate on PR #503 (driver 0/5, non-convergent ledger); awaiting owner ruling or driver/ledger re-adjudication fix
-last_updated: "2026-12-16T21:23:00.000Z"
-last_activity: 2026-12-17
-last_activity_desc: Phase 188 landing loop stopped at the PR #503 review gate; state write-back recorded
+stopped_at: Phase 191 T1-T4 landed; SC1-SC3 live probe evidence and H3 host enablement remain (owner runbook)
+last_updated: "2026-12-29T13:25:00.000Z"
+last_activity: 2026-12-30
+last_activity_desc: Phases 188-190 closed by owner decision with the gate shortfall on record
 state_head: 3b74d3b2bae2d86fcd918c09886edc998c2d3504
 progress:
   total_phases: 9
-  completed_phases: 1
+  completed_phases: 4
   total_plans: 2
   completed_plans: 1
-  percent: 11
+  percent: 44
 ---
 
 # Project State
@@ -25,14 +25,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-27)
 
 **Core value:** Every non-trivial prompt is planned by the TypeScript ultrathink engine - on the model the session actually uses - then tracked in Notion and Linear before the agent does the work.
-**Current focus:** Phase 188 - Stack landing A (uplift PRs), stopped at the Muse Review gate on PR #503: driver-computed 0/5, non-convergent finding ledger, awaiting an owner ruling or a driver/ledger re-adjudication fix. PR #505 prepped (single shadow-1.json conflict) and blocked behind #503.
+**Current focus:** Phase 191 - KB merge trigger. T1-T4 are on main; SC1-SC3 live probe evidence and H3 host enablement (Mac Mini deploy, KB_PING_SECRET custody) are owner-runbook work.
 
 ## Current Position
 
-Phase: 188 (Stack landing A (uplift PRs)) - EXECUTING, stopped at the review gate
-Plan: 1 of 1 in Phase 188 (milestone progress above counts planned phases so far: 1 of 2 plans complete - Phase 187 done, Phase 188 in progress; Phases 189-195 not yet planned)
-Status: Phase 188 in progress, stopped at the review gate. PR #503 open at head b5b69c5d, MERGEABLE/BLOCKED, 17 checks SUCCESS, Muse Review FAILURE, driver 0/5, 30 ledger-open findings (see ROADMAP Phase 188 status). PR #505 blocked behind #503. Phases 189-195 not started. (Previous: Phase 187 GSD drift repair complete, merged PR #511 at 3b74d3b2, 2026-12-14; Phase 187 close recorded by PR #514.)
-Last activity: 2026-12-17 - Phase 188 landing loop stopped at the PR #503 review gate; state write-back recorded
+Phase: 191 (KB merge trigger) - landed on main, host evidence outstanding
+Plan: counts above cover planned phases only (Phase 187 done; the Phase 188 plan stopped partial and was closed by owner decision)
+Status: Phases 188-190 closed 2026-12-30 by owner decision, accepting that their PRs merged 2026-12-20 short of 5/5 and all-green CI (ROADMAP landing verdict audit). Phase 191 open. Phases 192-195 not started.
+Last activity: 2026-12-30 - Phases 188-190 closed by owner decision
 Separate workstream (not a v1.42 phase): pi-model-router core build in progress in worktree .wt/ut-router on branch feat/model-router-core, PR #536 open - in progress, no results recorded here.
 
 ## Graph Association (GSD phases to Ultrathink graphId) - Tab6a complete for v1.23
@@ -690,3 +690,8 @@ In-flight fix PRs at record time: **#516** (fix(ship): format bot fix-loop commi
 - Phase 191 T4 (applyGeneration publish): verified wired for real on main - the unwired drain from PR #519's merge was replaced by the real `generations.ts` binding in commit d2cbcf13, on main via PR #617 (merged 2026-12-27). Evidence: `drainPingsIfWired` binds the real `applyGeneration`/`readGenerationPointer`; daemon `runOnce` drains through it; real-stack integration test publishes the pinged merge SHA and advances the pointer; ping suites 64/64, full `src/kb/` suite 414/414, run 2026-12-28 in the W4.1 clone. This PR corrects the stale T4 GATE FLAG header in `src/kb/ping-consumer.test.ts` and carries this write-back; it changes no production code.
 - Remainders: Phase 191 SC1-SC3 live probe evidence + H3 host enablement (Mac Mini deploy, KB_PING_SECRET custody) remain owner-runbook work; Phase 191 DESIGN.md is not in repo history (n6/n7 contracts carry the design). PR #620 (folder-local KB page landing) is a separate item: driver 4.5/5, sole blocker F-4, handled by the same lane under its own fix.
 
+## Run record 2026-12-30 (close of Phases 188-190)
+
+- Owner decision: close Phases 188, 189 and 190, accepting that PRs #503 and #505-#509 merged without both a 5/5 on the merged head and all-green CI. No verdict is re-scored and no 5/5 is claimed.
+- Updated with this record: ROADMAP checkboxes and phase notes, this file, and the Plane items ULTRATHINK-101/176, 98/177 and 99/178.
+- Unchanged: Phase 191 stays open (SC1-SC3 host probe evidence and H3 enablement).
