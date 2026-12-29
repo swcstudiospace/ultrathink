@@ -2786,7 +2786,10 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 	// Flag-and-keep: the winner's suspect sentences stay in the installed
 	// text verbatim; their flags ride on the node so the plan record
 	// names exactly what was flagged and why.
-	const rationaleFlags = flagRationaleSentences(fill.thinking);
+	// Flag what actually installed (in non-selector mode the pair pass
+	// may have reshaped the text), so a flag never names a sentence the
+	// record does not carry.
+	const rationaleFlags = flagRationaleSentences(node.thinking ?? "");
 	node.rationaleFlags = rationaleFlags.length > 0 ? rationaleFlags : undefined;
 	node.branches = fill.branches.map((branch) => {
 		const [, c] = sanitizeNodePair(branch.fill.thinking, branch.fill.conclusion);
@@ -3473,7 +3476,15 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 			// instead of dropping them); merge its flags beside the
 			// install filter's so the record names them too.
 			const pairFlags = (cleaned[i] as { pairFlags?: RationaleFlag[] } | undefined)?.pairFlags;
-			if (pairFlags?.length) node.rationaleFlags = [...(node.rationaleFlags ?? []), ...pairFlags];
+			if (pairFlags?.length) {
+				const merged = [...(node.rationaleFlags ?? [])];
+				for (const pf of pairFlags) {
+					const existing = merged.find((f) => f.sentence === pf.sentence);
+					if (existing) existing.reasons = [...new Set([...existing.reasons, ...pf.reasons])];
+					else merged.push(pf);
+				}
+				node.rationaleFlags = merged;
+			}
 			// F-28: sweep emptied the sole conclusion segment -> degrade like applyFill (clear evidence, record failed/cause) instead of returning empty with degraded unset.
 			if (!node.degraded && hadConclusion && !(node.conclusion ?? "").trim()) {
 				node.thinking = "";

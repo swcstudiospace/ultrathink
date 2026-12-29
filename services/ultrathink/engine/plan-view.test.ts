@@ -67,6 +67,11 @@ describe("clientPlanView invalid surfacing (invalid_plan fix)", () => {
 							{ sentence: "No reasons at all." },
 						],
 					},
+					null,
+					{
+						id: 9,
+						rationaleFlags: [{ sentence: "Wrong node entirely.", reasons: ["lens"] }],
+					},
 				],
 			},
 		};

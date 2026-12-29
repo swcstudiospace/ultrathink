@@ -44,7 +44,8 @@ function flaggedSentencesOf(
 	record: SessionRecord,
 ): Array<{ nodeId: string; sentence: string; reasons: string[] }> {
 	const flagged: Array<{ nodeId: string; sentence: string; reasons: string[] }> = [];
-	for (const node of record.graph?.nodes ?? [])
+	for (const node of record.graph?.nodes ?? []) {
+		if (!node || typeof node !== "object" || typeof node.id !== "string") continue;
 		for (const flag of node.rationaleFlags ?? []) {
 			// The record is a stored artefact: trust nothing about its
 			// shape beyond what validates (a corrupt or hand-edited
@@ -55,6 +56,7 @@ function flaggedSentencesOf(
 				: [];
 			flagged.push({ nodeId: node.id, sentence: flag.sentence, reasons });
 		}
+	}
 	return flagged;
 }
 
