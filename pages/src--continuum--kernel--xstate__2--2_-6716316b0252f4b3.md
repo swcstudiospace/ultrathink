@@ -44,6 +44,7 @@ Defined and exported here: `SimulatedClock`, `assertEvent`, `createMachine`, `ge
 - `src/continuum/kernel/planning-driver.ts`
 - `src/continuum/kernel/planning-session.machine.ts`
 - `src/ship/review-continuum.machine.ts`
+- `src/ship/review-run.machine.ts`
 
 ## Files
 
