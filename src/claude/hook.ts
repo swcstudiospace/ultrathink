@@ -149,7 +149,7 @@ import { verifyDigestOrRefuse } from "../pstack/contract.ts";
 import type { WorkbookRegistry } from "../pstack/workbook.ts";
 import type { PhaseDispatchRecord, PhaseType } from "../pstack/outcome.ts";
 import { JEV_PLAN_SKIP, planGate } from "./plan-gate.ts";
-import { runResumablePlanning } from "./resumable-planning.ts";
+import { type AnswerStore, runResumablePlanning } from "./resumable-planning.ts";
 import { shipApplies } from "../ship/policy.ts";
 import {
 	clearSkipOnce,
@@ -209,6 +209,8 @@ export interface HookDeps {
 	 */
 	modelResolution?: ModelResolution;
 	stateDir: string;
+	/** Where the model answers of an unfinished plan are kept, for a host that owns their lifetime. */
+	answers?: AnswerStore;
 	/** Lock policy of the plan save and the tracker checkpoints. Absent: `HOOK_LOCK` (this pipeline runs in a hook process: 15 s, then one logged unlocked write); the Omp extension passes `OMP_LOCK` (2 s) so it never freezes the TUI. */
 	stateLock?: LockOptions;
 	/**
@@ -1668,6 +1670,7 @@ export async function runPromptSubmit(
 	};
 	return runResumablePlanning({
 		stateDir: deps.stateDir,
+		...(deps.answers ? { answers: deps.answers } : {}),
 		sessionId,
 		prompt: decision.text,
 		history,

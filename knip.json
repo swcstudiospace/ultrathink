@@ -16,6 +16,7 @@
 		"scripts/cursor-plugin.ts",
 		"services/ultrathink/server.ts",
 		"services/ultrathink/obs/audit-verify.worker.ts",
+		"services/ultrathink/engine/headless-resume.worker.ts",
 		"src/claude/atomic.worker.ts",
 		"src/claude/atomic.recovery.worker.ts",
 		"src/continuum/graph-run.worker.ts",

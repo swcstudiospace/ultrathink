@@ -28,6 +28,8 @@ function statusLine(status: JobStatus, error?: string): string {
 	switch (status) {
 		case "running":
 			return "The plan is still being prepared. Call ultrathink_result again with the same sessionId; no other work is needed meanwhile.";
+		case "held":
+			return "The service stopped while it was planning, so the plan is held. Call ultrathink_uplift again with the same sessionId and the same request, verbatim: it continues from the answers it already has. Then call ultrathink_result.";
 		case "failed":
 			return `Planning failed (${error ?? "engine_error"}). Tell the user, and offer to try again with a new sessionId.`;
 		case "invalid":

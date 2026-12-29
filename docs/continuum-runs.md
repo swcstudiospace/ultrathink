@@ -109,6 +109,19 @@ run, so sending the prompt again completes it.
 
 Lookups, the knowledge base and Jev checks are not stored. They run again.
 
+### The hosted planner
+
+`services/ultrathink` plans through the same code, with these differences:
+
+| | Hooks and omp | Hosted planner |
+|---|---|---|
+| Where the answers are | `<state directory>/planning-runs/`, shared | `jobs/<sessionId>.answers/`, one directory for each session |
+| Who can reuse them | A new session too, for its first prompt | Only the same session with the same request, for the principal that began it or an owner |
+| When they go | A finished plan, or a day | The job ends or is cancelled, or the retention period of the job ends |
+| An answer with secret-shaped text in it | Stored | Not stored. A resumed plan asks for it again |
+
+A plan whose service stopped has the status `held`. Send the same request with the same `sessionId` to resume it.
+
 ## How it is built
 
 `run-log.ts` writes and checks the file. `run-journal.ts` says what the entries mean: it folds them through

@@ -216,7 +216,7 @@ describe("listSessions", () => {
 		const state = tmp();
 		const ids: Record<string, string> = {};
 		let offset = 0;
-		for (const status of ["running", "planned", "failed", "invalid", "skipped"]) {
+		for (const status of ["running", "planned", "failed", "invalid", "skipped", "held"]) {
 			ids[status] = randomUUID();
 			writeJob(state, ids[status], status, NOW - offset++);
 		}
@@ -227,6 +227,7 @@ describe("listSessions", () => {
 			"failed",
 			"invalid",
 			"skipped",
+			"held",
 		]);
 		expect(list.every((s) => s.mode === "server")).toBe(true);
 	});

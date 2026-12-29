@@ -158,9 +158,9 @@ export const CONNECTOR_TOOL_DEFINITIONS: readonly ToolDefinition[] = [
 	},
 	{
 		name: CANCEL_TOOL,
-		title: "Cancel a running server plan",
+		title: "Cancel a server plan",
 		description:
-			"Stops a plan that ultrathink_uplift started and that is still running, frees its place for the next plan and leaves the session failed with the error aborted. Call it with the sessionId when the user abandons a plan or asks to stop it. A session that is unknown, already finished or not yours answers not_found. Only server planning has plans to cancel.",
+			"Stops a plan that ultrathink_uplift started and that is still running or held, frees its place for the next plan and leaves the session failed with the error aborted. Call it with the sessionId when the user abandons a plan or asks to stop it. A session that is unknown, already finished or not yours answers not_found. Only server planning has plans to cancel.",
 		inputSchema: {
 			type: "object",
 			properties: {

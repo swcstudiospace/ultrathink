@@ -315,6 +315,28 @@ describe("ultrathink_result", () => {
 		expect(client.finished).toEqual([]);
 	});
 
+	test("a held plan is reported once a resume finishes it", async () => {
+		let status: ResultView["status"] = "held";
+		const { host, finished } = setup({
+			planner: stubPlanner(true, (sessionId) => serverView(sessionId, { status })),
+		});
+		const sessionId = randomUUID();
+		await host.call("ultrathink_result", { sessionId });
+		host.recordOutcome({
+			sessionId,
+			status,
+			error: "interrupted",
+			calls: 3,
+			inputTokens: 1,
+			outputTokens: 1,
+			ms: 1,
+		});
+		expect(finished).toEqual([]);
+		status = "planned";
+		await host.call("ultrathink_result", { sessionId });
+		expect(finished).toHaveLength(1);
+	});
+
 	test("a planner refusal is a refusal", async () => {
 		const planner = stubPlanner(true);
 		planner.result = async () => ({
