@@ -109,9 +109,7 @@ export interface ApiGenerationProvider extends GenerationProviderBase {
  * real (a single interface with a union `kind` field would defeat it).
  */
 export type GenerationProvider =
-	| SessionGenerationProvider
-	| SubscriptionGenerationProvider
-	| ApiGenerationProvider;
+	SessionGenerationProvider | SubscriptionGenerationProvider | ApiGenerationProvider;
 
 /** A provider the ingestion path may use: the paid `api` kind is omitted at the type level, not just by convention. */
 export type IngestGenerationProvider = Exclude<GenerationProvider, { kind: "api" }>;
