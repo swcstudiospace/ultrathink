@@ -21,7 +21,7 @@ const MAX_REPLY_BYTES = 256 * 1024;
 type Empty = Record<string, never>;
 
 /** The payload of every fact a host reports, by ledger action. */
-export interface FactPayloads {
+interface FactPayloads {
 	"ultrathink.plan.revision": { revision: number };
 	"ultrathink.plan.delegate": { to: string };
 	"ultrathink.plan.paths": { paths: readonly string[] };
@@ -56,7 +56,7 @@ export interface FactPayloads {
 	"ultrathink.constraint.recall_failed": { why: string };
 }
 
-export type FactAction = keyof FactPayloads;
+type FactAction = keyof FactPayloads;
 
 export type Fact = {
 	[A in FactAction]: {
@@ -70,41 +70,41 @@ export type Fact = {
 }[FactAction];
 
 /** A query the server answered, or why it could not be asked or was refused. */
-export type Answer<T> = { ok: true; result: T } | { ok: false; reason: string };
+type Answer<T> = { ok: true; result: T } | { ok: false; reason: string };
 
-export interface DispatchAnswer {
+interface DispatchAnswer {
 	allowed: boolean;
 	wave?: number;
 	basis: string;
 }
 
-export interface DriftAnswer {
+interface DriftAnswer {
 	blocked: boolean;
 	status: string;
 	drift?: string;
 }
 
-export interface FenceAnswer {
+interface FenceAnswer {
 	allowed: boolean;
 	fence: number;
 }
 
 /** A record as a create or action reply names it. */
-export interface RecordAnswer {
+interface RecordAnswer {
 	key: string;
 	state: string;
 }
 
-export interface OverlapAnswer {
+interface OverlapAnswer {
 	overlaps: readonly { key: string; state: string; paths: readonly string[] }[];
 }
 
-export interface GrantAnswer {
+interface GrantAnswer {
 	state: string;
 	tokens: number;
 }
 
-export interface ClosureAnswer {
+interface ClosureAnswer {
 	closable: boolean;
 	open: readonly { key: string; state: string }[];
 	recallFailures?: number;

@@ -64,7 +64,7 @@ function oneOf<T extends string>(flags: Flags, name: string, values: readonly T[
 }
 
 /** The fact a reporting verb states, or undefined for a verb that states none. */
-export function factOf(
+function factOf(
 	verb: string,
 	flags: Flags,
 	readFile: (path: string) => string = (path) => readFileSync(path, "utf8"),

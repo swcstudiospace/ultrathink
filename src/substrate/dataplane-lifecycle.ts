@@ -128,7 +128,7 @@ function git(context: LifecycleContext, argv: string[]): string | undefined {
 	}
 }
 
-export function headCommit(context: LifecycleContext): string | undefined {
+function headCommit(context: LifecycleContext): string | undefined {
 	const head = git(context, ["rev-parse", "HEAD"])?.trim();
 	return head !== undefined && COMMIT.test(head) ? head : undefined;
 }
@@ -145,7 +145,7 @@ function withinPayload(paths: readonly string[]): string[] {
 }
 
 /** The files each node's issue and sub-issues cite. */
-export function citedPaths(plan: TrackPlan): Map<string, string[]> {
+function citedPaths(plan: TrackPlan): Map<string, string[]> {
 	const byNode = new Map<string, Set<string>>();
 	for (const entry of [...plan.linearIssues, ...plan.linearSubIssues]) {
 		for (const match of `${entry.title}\n${entry.description}`.match(CITED_PATH) ?? []) {
@@ -161,7 +161,7 @@ export function citedPaths(plan: TrackPlan): Map<string, string[]> {
  * Reports which cited files changed since the plan's commit and asks for the comparison, so drift can be judged.
  * False when the head did not move or cannot be read.
  */
-export async function reportRepoDiff(context: LifecycleContext, graphId: string): Promise<boolean> {
+async function reportRepoDiff(context: LifecycleContext, graphId: string): Promise<boolean> {
 	const { baseCommit, repo, cited } = readPlanState(context.stateDir, graphId);
 	const head = headCommit(context);
 	if (baseCommit === undefined || head === undefined || head === baseCommit) return false;

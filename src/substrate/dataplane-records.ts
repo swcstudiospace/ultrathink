@@ -26,7 +26,7 @@ const inRepo = (repo: string | undefined): { repo?: string } =>
 	repo === undefined ? {} : { repo };
 
 /** The last node nothing depends on: the plan's criteria and recalled constraints are settled when it closes. */
-export function closingNode(plan: TrackPlan): string | undefined {
+function closingNode(plan: TrackPlan): string | undefined {
 	const needed = new Set(Object.values(plan.dependencies ?? {}).flat());
 	return plan.linearIssues.filter((issue) => !needed.has(issue.nodeId)).at(-1)?.nodeId;
 }
