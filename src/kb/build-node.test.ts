@@ -95,15 +95,46 @@ describe("per-repo build node (ULTRATHINK-64/65/66)", () => {
 		expect(skip?.to).toBe("active");
 	});
 
-	test("an illegal lifecycle claim is refused by the kernel fold, not recorded", () => {
+	test("a park or a success against a not-yet-active node is still recorded (PR #710 F-1/F-6)", () => {
+		const dir = kbDir();
+		// Park with no prior run start: the recorder brings the node to
+		// active first, so the HOLD lands instead of being silently refused.
+		noteBuildParked(dir, T0, "parked after 5 consecutive failures: endpoint down");
+		expect(buildNodePhase(readBuildNode(dir)!)).toBe("held");
+		// A success against the held node resumes it, then lands.
+		noteBuildSuccess(dir, T1, SHA);
+		const record = readBuildNode(dir)!;
+		expect(buildNodePhase(record)).toBe("landed");
+		expect(record.transitions.map((t) => t.event)).toContain("RESUME");
+	});
+
+	test("freshness takes the failure count from the recorded evidence (PR #710 F-3)", () => {
+		const dir = kbDir();
+		noteBuildRunStart(dir, T0);
+		// The daemon's counter can restart (its state file reset) while
+		// the node record persists: the latest recorded count wins.
+		noteBuildFailure(dir, T1, { error: "endpoint down", consecutiveFailures: 4 });
+		noteBuildFailure(dir, T2, { error: "endpoint down", consecutiveFailures: 1 });
+		expect(buildFreshness(dir).consecutiveFailures).toBe(1);
+	});
+
+	test("a second success after a landed cycle opens the next cycle and lands it", () => {
 		const dir = kbDir();
 		// Success with no run start still lands (the recorder opens the
-		// node first), but a second success on a landed node is refused:
-		// landed is terminal within its cycle.
+		// node first); a landed node is terminal in its cycle, so the
+		// next success re-proposes the node and lands the new cycle -
+		// the daemon's own shape across two builds.
 		noteBuildSuccess(dir, T0, SHA);
 		const before = readBuildNode(dir)!.transitions.length;
 		noteBuildSuccess(dir, T1, SHA);
-		expect(readBuildNode(dir)!.transitions.length).toBe(before);
-		expect(buildNodePhase(readBuildNode(dir)!)).toBe("landed");
+		const record = readBuildNode(dir)!;
+		expect(record.transitions.length).toBe(before + 3);
+		expect(record.transitions.slice(before).map((t) => t.event)).toEqual([
+			"proposed",
+			"ACTIVATE",
+			"LAND",
+		]);
+		expect(buildNodePhase(record)).toBe("landed");
+		expect(buildFreshness(dir).lastLanded).toEqual({ buildSha: SHA, at: T1 });
 	});
 });

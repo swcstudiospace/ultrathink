@@ -12,8 +12,11 @@
  *   active --HOLD--> held                   (the park: failure count and
  *                                            last error ride the hold)
  *   held --RESUME--> active                 (the kick / unpark)
- *   landed --proposed--> proposed -> active (the next cycle re-proposes
- *                                            the node in the same record)
+ *
+ * A landed node is terminal in the kernel, so the next build cycle is a
+ * NEW proposal of the same per-repo node, recorded as a `proposed`
+ * domain record in the same file (not the kernel REPROPOSE event, which
+ * returns a held node to proposed): the fold restarts at each one.
  *
  * Lifecycle transitions are folded through the kernel phase machine
  * (`createPhaseNode`), exactly as review nodes are; run outcomes that
@@ -26,8 +29,9 @@
  * never the lock - so freshness answers with the daemon stopped, naming
  * the last landed run (its build SHA and time) from the records alone.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { writeFileAtomic } from "../claude/atomic.ts";
 import { createPhaseNode, type PhaseNode, type PhaseState } from "../continuum/kernel/driver.ts";
 import type { PhaseEvent } from "../continuum/kernel/phase-state.machine.ts";
 
@@ -84,6 +88,9 @@ export function readBuildNode(dir: string): BuildNodeRecord | null {
 			if (typeof t?.at !== "string" || typeof t?.actor !== "string" || typeof t?.event !== "string")
 				return null;
 			if (t.to !== undefined && !PHASES.includes(t.to)) return null;
+			if (t.from !== undefined && !PHASES.includes(t.from)) return null;
+			if (t.note !== undefined && typeof t.note !== "string") return null;
+			if (t.evidence !== undefined && typeof t.evidence !== "string") return null;
 		}
 		return { version: 1, transitions: parsed.transitions as BuildTransition[] };
 	} catch {
@@ -94,7 +101,12 @@ export function readBuildNode(dir: string): BuildNodeRecord | null {
 function writeBuildNode(dir: string, record: BuildNodeRecord): void {
 	const path = buildNodePath(dir);
 	mkdirSync(dirname(path), { recursive: true });
-	writeFileSync(path, `${JSON.stringify(record, null, "\t")}\n`);
+	// Atomic rename, never a truncating write: a crash mid-write leaves
+	// the previous record whole (PR #710 F-2/F-9). The daemon is the
+	// record's single writer by design - one daemon holds the KB dir's
+	// lock and its runs are single-flight - so the read-modify-write
+	// cycle has exactly one participant.
+	writeFileAtomic(path, `${JSON.stringify(record, null, "\t")}\n`);
 }
 
 const LIFECYCLE: ReadonlySet<string> = new Set([
@@ -196,6 +208,31 @@ function appendDomain(
 	writeBuildNode(dir, record);
 }
 
+/**
+ * Brings a record's node to `active`, whatever it currently stands in:
+ * an empty record opens (proposed -> active), a landed node starts its
+ * next cycle, a held node resumes (a build outcome recorded against a
+ * parked node means the run happened, so the park is lifted by it).
+ * Used by the success and park recorders so their lifecycle event is
+ * never silently refused by the kernel fold (PR #710 F-1/F-6).
+ */
+function ensureActive(dir: string, record: BuildNodeRecord, at: string): void {
+	if (record.transitions.length === 0) {
+		appendProposed(dir, record, at);
+		appendLifecycle(dir, record, { type: "ACTIVATE", at }, {});
+		return;
+	}
+	const phase = buildNodePhase(record);
+	if (phase === "landed") {
+		appendProposed(dir, record, at);
+		appendLifecycle(dir, record, { type: "ACTIVATE", at }, {});
+	} else if (phase === "proposed") {
+		appendLifecycle(dir, record, { type: "ACTIVATE", at }, {});
+	} else if (phase === "held") {
+		appendLifecycle(dir, record, { type: "RESUME", at }, {});
+	}
+}
+
 function loadOrCreate(dir: string): BuildNodeRecord {
 	return readBuildNode(dir) ?? { version: 1, transitions: [] };
 }
@@ -231,10 +268,7 @@ export function noteBuildRunStart(dir: string, at: string): void {
 export function noteBuildSuccess(dir: string, at: string, buildSha: string): void {
 	try {
 		const record = loadOrCreate(dir);
-		if (record.transitions.length === 0) {
-			appendProposed(dir, record, at);
-			appendLifecycle(dir, record, { type: "ACTIVATE", at }, {});
-		}
+		ensureActive(dir, record, at);
 		appendLifecycle(
 			dir,
 			record,
@@ -270,6 +304,7 @@ export function noteBuildFailure(
 export function noteBuildParked(dir: string, at: string, reason: string): void {
 	try {
 		const record = loadOrCreate(dir);
+		ensureActive(dir, record, at);
 		appendLifecycle(dir, record, { type: "HOLD", at, reason }, { note: reason });
 	} catch {
 		// Best-effort, as above.
@@ -334,7 +369,12 @@ export function buildFreshness(dir: string): BuildFreshness {
 			lastError = null;
 			parkReason = null;
 		} else if (t.event === "run-failed") {
-			consecutiveFailures += 1;
+			// The daemon's own count rides the failure's evidence
+			// ("N consecutive failure(s): ...") and is the accounting of
+			// record (PR #710 F-3); counting events is the fallback for
+			// records written without one.
+			const recorded = /^(\d+) consecutive failure/.exec(t.evidence ?? "");
+			consecutiveFailures = recorded ? Number(recorded[1]) : consecutiveFailures + 1;
 			lastError = t.evidence ?? null;
 		} else if (t.event === "HOLD") {
 			parkReason = t.note ?? t.evidence ?? null;

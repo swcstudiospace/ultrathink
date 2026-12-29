@@ -750,7 +750,8 @@ export class Daemon {
 	/** Manual kick: unparks when parked, coalesces when a run is in flight, else runs soon. */
 	kick(trigger = "kick"): void {
 		const state = readDaemonState(this.dir) ?? initialDaemonState(this.now);
-		if (state.parked) {
+		const wasParked = state.parked;
+		if (wasParked) {
 			state.parked = false;
 			state.consecutiveFailures = 0;
 			state.parkedReason = "";
@@ -758,14 +759,17 @@ export class Daemon {
 			state.nextRunAt = this.now().toISOString();
 			state.updatedAt = this.now().toISOString();
 			writeDaemonState(this.dir, state);
-			noteBuildUnparked(this.dir, this.now().toISOString());
 			this.log({ event: "unparked", dir: this.dir, trigger });
 		}
 		if (this.inFlight) {
 			this.pending = "trigger";
-			return;
+		} else {
+			this.defer();
 		}
-		this.defer();
+		// The node's RESUME is recorded once the kick is fully applied -
+		// state written, follow-up scheduled - so the node never claims
+		// an unpark the daemon did not complete (PR #710 F-7).
+		if (wasParked) noteBuildUnparked(this.dir, this.now().toISOString());
 	}
 
 	/**
