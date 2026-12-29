@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * Adversarial exit set for the Code Review continuum (ULTRATHINK-162):
+ * cap-5 default, escalation as an entry action, event replay, mid-round
+ * kill recovery, red CI at the cap, and the absent-originator handoff.
+ */
+import { describe, expect, test } from "bun:test";
+import { FIX_LOOP_MAX_ROUNDS_DEFAULT, resolveFixLoopMaxRounds } from "./muse-fix-loop.ts";
+import {
+	createReviewContinuum,
+	restoreReviewContinuum,
+	sendReviewEvent,
+	snapshotReviewContinuum,
+} from "./review-continuum.machine.ts";
+
+const AT = "2026-12-29T00:00:00.000Z";
+const HEAD_A = "a".repeat(40);
+const HEAD_B = "b".repeat(40);
+
+function failingRound(actor: Parameters<typeof sendReviewEvent>[0], round: number, extra = {}) {
+	return sendReviewEvent(actor, {
+		type: "ROUND_COMPLETED",
+		eventId: `round-${round}`,
+		at: AT,
+		round,
+		passed: false,
+		score: 3,
+		findingsCount: 2,
+		addressedTo: "origin-session",
+		originatorPresent: true,
+		...extra,
+	});
+}
+
+function driveToCap() {
+	const actor = createReviewContinuum({ repo: "o/r", pr: 7, headSha: HEAD_A });
+	for (let round = 1; round <= 5; round++) failingRound(actor, round);
+	return actor;
+}
+
+describe("cap 10 -> 5", () => {
+	test("the fix-loop code default is 5 and the resolver returns it with no env", () => {
+		expect(FIX_LOOP_MAX_ROUNDS_DEFAULT).toBe(5);
+		expect(resolveFixLoopMaxRounds({})).toBe(5);
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "9" })).toBe(9);
+	});
+
+	test("the chart resolves its cap from the same default", () => {
+		const actor = createReviewContinuum({ repo: "o/r", pr: 7, headSha: HEAD_A });
+		expect(actor.getSnapshot().context.maxRounds).toBe(5);
+	});
+
+	test("four failing rounds do not escalate; the fifth enters escalated with the bundle stamped on entry", () => {
+		const actor = createReviewContinuum({ repo: "o/r", pr: 7, headSha: HEAD_A });
+		for (let round = 1; round <= 4; round++) failingRound(actor, round);
+		expect(String(actor.getSnapshot().value)).toBe("reviewing");
+		expect(actor.getSnapshot().context.escalation).toBeUndefined();
+		failingRound(actor, 5);
+		const snap = actor.getSnapshot();
+		expect(String(snap.value)).toBe("escalated");
+		expect(snap.context.roundsUsed).toBe(5);
+		expect(snap.context.returnHeadSha).toBe(HEAD_A);
+		expect(snap.context.escalation?.findingsCount).toBe(2);
+		expect(snap.context.escalation?.score).toBe(3);
+		expect(snap.context.escalation?.addressedTo).toBe("origin-session");
+		expect(snap.context.escalation?.originatorPresent).toBe(true);
+		expect(snap.context.escalation?.scorePath).toContain("findings-return");
+	});
+});
+
+describe("event replay", () => {
+	test("a duplicated transition event does not double-advance the round count", () => {
+		const actor = createReviewContinuum({ repo: "o/r", pr: 7, headSha: HEAD_A });
+		const first = failingRound(actor, 1);
+		expect(first.applied).toBe(true);
+		const replay = failingRound(actor, 1);
+		expect(replay.applied).toBe(false);
+		expect(replay.applied === false && replay.duplicate).toBe(true);
+		expect(actor.getSnapshot().context.roundsUsed).toBe(1);
+		expect(String(actor.getSnapshot().value)).toBe("reviewing");
+	});
+});
+
+describe("mid-round kill", () => {
+	test("a process dying mid-round restores exactly: no phantom round, the round completes once", () => {
+		const actor = createReviewContinuum({ repo: "o/r", pr: 7, headSha: HEAD_A });
+		sendReviewEvent(actor, { type: "ROUND_STARTED", eventId: "start-1", at: AT, round: 1 });
+		const restored = restoreReviewContinuum(snapshotReviewContinuum(actor));
+		const snap = restored.getSnapshot();
+		expect(snap.context.inFlightRound).toBe(1);
+		expect(snap.context.roundsUsed).toBe(0);
+		const done = failingRound(restored, 1);
+		expect(done.applied).toBe(true);
+		expect(restored.getSnapshot().context.roundsUsed).toBe(1);
+		const replay = failingRound(restored, 1);
+		expect(replay.applied).toBe(false);
+		expect(restored.getSnapshot().context.roundsUsed).toBe(1);
+	});
+});
+
+describe("red CI at cap", () => {
+	test("escalation fires, the score is captured, and red CI still blocks the merge", () => {
+		const actor = driveToCap();
+		expect(String(actor.getSnapshot().value)).toBe("escalated");
+		sendReviewEvent(actor, { type: "FIX_PUSHED", eventId: "fix-1", at: AT, headSha: HEAD_B });
+		sendReviewEvent(actor, {
+			type: "FINAL_SCORE",
+			eventId: "score-1",
+			at: AT,
+			headSha: HEAD_B,
+			score: 4,
+		});
+		expect(String(actor.getSnapshot().value)).toBe("scoreRecorded");
+		sendReviewEvent(actor, {
+			type: "CI_UPDATED",
+			eventId: "ci-1",
+			at: AT,
+			headSha: HEAD_B,
+			green: false,
+		});
+		const merge = sendReviewEvent(actor, { type: "MERGE", eventId: "merge-1", at: AT });
+		expect(merge.applied).toBe(false);
+		expect((merge as { reason?: string }).reason).toContain("red_ci");
+		expect(String(actor.getSnapshot().value)).toBe("scoreRecorded");
+		sendReviewEvent(actor, {
+			type: "CI_UPDATED",
+			eventId: "ci-2",
+			at: AT,
+			headSha: HEAD_B,
+			green: true,
+		});
+		const merge2 = sendReviewEvent(actor, { type: "MERGE", eventId: "merge-2", at: AT });
+		expect(merge2.applied).toBe(true);
+		expect(String(actor.getSnapshot().value)).toBe("merged");
+		expect(actor.getSnapshot().context.finalScore).toBe(4);
+	});
+});
+
+describe("absent originator", () => {
+	test("the handoff is recorded for main-seat re-seating; no silent stall, and the return head cannot score", () => {
+		const actor = createReviewContinuum({ repo: "o/r", pr: 7, headSha: HEAD_A });
+		for (let round = 1; round <= 5; round++)
+			failingRound(actor, round, { originatorPresent: false });
+		expect(String(actor.getSnapshot().value)).toBe("escalated");
+		// A fix push cannot proceed while no originator is seated.
+		const push = sendReviewEvent(actor, {
+			type: "FIX_PUSHED",
+			eventId: "fix-x",
+			at: AT,
+			headSha: HEAD_B,
+		});
+		expect(push.applied).toBe(false);
+		const absent = sendReviewEvent(actor, {
+			type: "ORIGINATOR_ABSENT",
+			eventId: "absent-1",
+			at: AT,
+		});
+		expect(absent.applied).toBe(true);
+		const snap = actor.getSnapshot();
+		expect(String(snap.value)).toBe("handoffRecorded");
+		expect(snap.context.handoff?.reason).toBe("originator_absent");
+		expect(snap.context.handoff?.reseatBy).toBe("main-seat");
+		sendReviewEvent(actor, {
+			type: "RESEAT",
+			eventId: "reseat-1",
+			at: AT,
+			addressedTo: "reseated-session",
+		});
+		expect(String(actor.getSnapshot().value)).toBe("awaitingFix");
+		sendReviewEvent(actor, { type: "FIX_PUSHED", eventId: "fix-1", at: AT, headSha: HEAD_B });
+		expect(String(actor.getSnapshot().value)).toBe("finalScoring");
+		// The return head (HEAD_A) can never supply the final score.
+		const badScore = sendReviewEvent(actor, {
+			type: "FINAL_SCORE",
+			eventId: "score-bad",
+			at: AT,
+			headSha: HEAD_A,
+			score: 5,
+		});
+		expect(badScore.applied).toBe(false);
+		expect(actor.getSnapshot().context.finalScore).toBeNull();
+		const goodScore = sendReviewEvent(actor, {
+			type: "FINAL_SCORE",
+			eventId: "score-good",
+			at: AT,
+			headSha: HEAD_B,
+			score: 2,
+		});
+		expect(goodScore.applied).toBe(true);
+		expect(actor.getSnapshot().context.finalScore).toBe(2);
+	});
+});
+
+describe("passing path", () => {
+	test("a passing round still needs a captured score and green CI to merge", () => {
+		const actor = createReviewContinuum({ repo: "o/r", pr: 7, headSha: HEAD_A });
+		sendReviewEvent(actor, {
+			type: "ROUND_COMPLETED",
+			eventId: "round-1",
+			at: AT,
+			round: 1,
+			passed: true,
+			score: 5,
+		});
+		expect(String(actor.getSnapshot().value)).toBe("passedReview");
+		sendReviewEvent(actor, {
+			type: "FINAL_SCORE",
+			eventId: "score-1",
+			at: AT,
+			headSha: HEAD_A,
+			score: 5,
+		});
+		sendReviewEvent(actor, {
+			type: "CI_UPDATED",
+			eventId: "ci-1",
+			at: AT,
+			headSha: HEAD_A,
+			green: true,
+		});
+		const merge = sendReviewEvent(actor, { type: "MERGE", eventId: "merge-1", at: AT });
+		expect(merge.applied).toBe(true);
+		expect(String(actor.getSnapshot().value)).toBe("merged");
+	});
+});

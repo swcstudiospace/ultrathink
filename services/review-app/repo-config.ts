@@ -14,7 +14,7 @@ export const REPO_CONFIG_PATH = ".ultrathink/review.json";
 
 /**
  * Server budget ceilings (Phase 178 defaults). The control plane loads them from
- * `ULTRATHINK_REVIEW_MAX_ROUNDS` (10), `ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_PR` (100) and
+ * `ULTRATHINK_REVIEW_MAX_ROUNDS` (5), `ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_PR` (100) and
  * `ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_DAY` (500) in `config.ts`; a repo config may only
  * tighten below them, never loosen above them.
  */
@@ -25,7 +25,7 @@ export interface ServerBudgets {
 }
 
 export const SERVER_BUDGET_DEFAULTS: ServerBudgets = {
-	maxRounds: 10,
+	maxRounds: 5,
 	maxInvocationsPerPr: 100,
 	maxInvocationsPerDay: 500,
 };

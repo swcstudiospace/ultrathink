@@ -144,7 +144,7 @@ describe("BYO credential lanes", () => {
 describe("server budget keys", () => {
 	test("budgets default to 10/100/500 and accept operator values", () => {
 		const defaults = loadReviewConfig({ ULTRATHINK_REVIEW_STATE_DIR: stateDir() });
-		expect(defaults.maxRounds).toBe(10);
+		expect(defaults.maxRounds).toBe(5);
 		expect(defaults.maxInvocationsPerPr).toBe(100);
 		expect(defaults.maxInvocationsPerDay).toBe(500);
 		const custom = loadReviewConfig({

@@ -1179,20 +1179,20 @@ describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
 		// The wiki contract names both as exports of this module: other lanes
 		// and tests read the cap's variable name and default from here.
 		expect(FIX_LOOP_MAX_ROUNDS_ENV).toBe("ULTRATHINK_REVIEW_MAX_ROUNDS");
-		expect(FIX_LOOP_MAX_ROUNDS_DEFAULT).toBe(10);
+		expect(FIX_LOOP_MAX_ROUNDS_DEFAULT).toBe(5);
 		expect(resolveFixLoopMaxRounds({})).toBe(FIX_LOOP_MAX_ROUNDS_DEFAULT);
 	});
 
-	test("resolveFixLoopMaxRounds mirrors the manual lane: env wins, default 10, malformed throws", () => {
-		expect(resolveFixLoopMaxRounds({})).toBe(10);
-		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "" })).toBe(10);
-		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "  " })).toBe(10);
+	test("resolveFixLoopMaxRounds mirrors the manual lane: env wins, default 5, malformed throws", () => {
+		expect(resolveFixLoopMaxRounds({})).toBe(5);
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "" })).toBe(5);
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "  " })).toBe(5);
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "4" })).toBe(4);
 		// Well-formed spellings the manual lane accepts keep working.
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: " 4 " })).toBe(4);
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "010" })).toBe(10);
 		// Present-but-malformed fails loud like the manual lane (no silent
-		// fallback to 10, no partial parseInt reads).
+		// fallback to the default, no partial parseInt reads).
 		for (const bad of [
 			"0",
 			"-2",
