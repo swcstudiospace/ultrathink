@@ -41,6 +41,7 @@ This part of the codebase implements the `/ultrathink-*` control surface, decide
 - `services/ultrathink/chaos/pipeline/oracle.ts`
 - `src/claude/hook.ts`
 - `src/claude/plan-gate.ts`
+- `src/claude/resumable-planning.ts`
 - `src/claude/state.ts`
 - `src/grok/complete.ts`
 - `src/hitl/format.ts`
@@ -56,7 +57,6 @@ This part of the codebase implements the `/ultrathink-*` control surface, decide
 - `src/muse/complete.ts`
 - `src/test.helpers.ts`
 - `src/think/double-uplift.ts`
-- `src/think/graph.ts`
 
 ## Files
 

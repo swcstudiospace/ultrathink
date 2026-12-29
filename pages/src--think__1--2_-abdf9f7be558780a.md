@@ -50,6 +50,7 @@ This part of the codebase transforms thought-graph data into normalized graphs, 
 - `services/ultrathink/ui/fixtures.ts`
 - `src/claude/hook.ts`
 - `src/claude/output.ts`
+- `src/claude/resumable-planning.worker.ts`
 - `src/claude/state.ts`
 - `src/config.ts`
 - `src/config/think.ts`
@@ -61,7 +62,6 @@ This part of the codebase transforms thought-graph data into normalized graphs, 
 - `src/host/omp.ts`
 - `src/host/view.ts`
 - `src/track/create.ts`
-- `src/track/gateway.ts`
 
 ## Files
 

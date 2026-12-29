@@ -41,6 +41,7 @@ This module decides what text gets planned from skill and slash-command prompts,
 - `services/ultrathink/chaos/pipeline/oracle.ts`
 - `src/claude/hook.ts`
 - `src/claude/plan-gate.ts`
+- `src/claude/resumable-planning.ts`
 - `src/claude/state.ts`
 - `src/grok/complete.ts`
 - `src/hitl/format.ts`
@@ -56,7 +57,6 @@ This module decides what text gets planned from skill and slash-command prompts,
 - `src/muse/complete.ts`
 - `src/test.helpers.ts`
 - `src/think/double-uplift.ts`
-- `src/think/graph.ts`
 
 ## Files
 
