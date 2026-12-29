@@ -13,9 +13,11 @@
  *      generation spend.
  *   2. For every project in the manifest - review-feeding projects first
  *      (substrate, then ultrathink, the two the reviewer reads), the rest
- *      in manifest order - make sure the repository is submitted to the
- *      generator instance with its language pinned to en-AU, then poll
- *      the branch generation status until it completes or fails.
+ *      in manifest order - make sure generation is running on the
+ *      generator instance under the en-AU pin (a fresh submission, or a
+ *      regeneration request for a repository the instance already holds),
+ *      then poll the repository processing status until it completes or
+ *      fails.
  *   3. Sync every completed project from the instance into a BESIDE
  *      store (`<store>.next` by default) with the lifecycle sync, so the
  *      live store is never written during generation.
@@ -46,15 +48,21 @@ const REINGEST_LANGUAGE_CODE = "en-au";
 /** Projects the reviewer reads, regenerated first, in this order. */
 const REVIEW_FEEDING_PROJECTS = ["substrate", "ultrathink"] as const;
 
-/** Generation lifecycle states on the instance (BranchGenerationTaskStatus). */
+/** Processing states on the instance (RepositoryStatus). */
 export type GenerationStatus =
 	"pending" | "processing" | "completed" | "failed" | "cancelled" | "unknown";
 
-/** One repository as the instance's list endpoint reports it. */
+/**
+ * One repository as the instance's list endpoint reports it. The list
+ * item carries the repository-level processing status only (the
+ * instance's processing worker flips it pending, processing, completed,
+ * failed as it works through the repository's branches); there is no
+ * per-branch status on the list surface.
+ */
 export interface InstanceRepository {
 	org: string;
 	name: string;
-	branches: { branch: string; status: GenerationStatus }[];
+	status: GenerationStatus;
 }
 
 /** The repository submission the instance accepts (RepositorySubmitRequest). */
@@ -67,10 +75,12 @@ export interface RepositorySubmission {
 	isPublic: boolean;
 }
 
-/** The generator-instance seam: list, submit. Everything else is polling the list. */
+/** The generator-instance seam: list, submit, regenerate. Everything else is polling the list. */
 export interface InstanceClient {
 	listRepositories(): Promise<InstanceRepository[]>;
 	submitRepository(submission: RepositorySubmission): Promise<void>;
+	/** Ask the instance to regenerate a repository it already holds (only valid from completed/failed). */
+	regenerateRepository(orgName: string, repoName: string): Promise<void>;
 }
 
 /** A fetch wide enough for POST bodies (the lifecycle KbFetch is GET-shaped). */
@@ -138,33 +148,22 @@ export function parseInstanceRepository(raw: unknown): InstanceRepository | null
 	const org = pickString(record, "orgName", "OrgName", "org", "Org");
 	const name = pickString(record, "repoName", "RepoName", "name", "Name");
 	if (org === "" || name === "") return null;
-	const rawBranches = pick(record, "branches", "Branches");
-	const branches: InstanceRepository["branches"] = [];
-	if (Array.isArray(rawBranches)) {
-		for (const rawBranch of rawBranches) {
-			const branch = asRecord(rawBranch);
-			if (branch === null) continue;
-			const branchName = pickString(branch, "branchName", "BranchName", "branch", "Branch");
-			// A nameless branch entry names nothing; never guess it is the
-			// requested branch (a guessed match once let an unrelated
-			// branch's status stand in for the pinned one).
-			if (branchName === "") continue;
-			branches.push({
-				branch: branchName,
-				status: parseGenerationStatus(
-					pick(branch, "generationStatus", "GenerationStatus", "status", "Status"),
-				),
-			});
-		}
-	}
-	return { org, name, branches };
+	// The item's StatusName (a string) wins when present; otherwise the
+	// numeric Status enum is read.
+	const named = pick(record, "statusName", "StatusName");
+	const status = parseGenerationStatus(
+		typeof named === "string" ? named : pick(record, "status", "Status"),
+	);
+	return { org, name, status };
 }
 
 /**
  * The real instance client over the instance's HTTP API. Reads go to
- * `GET /api/v1/repositories/list`; submissions to
- * `POST /api/v1/repositories/submit`. A bearer token is sent only when
- * one is configured (the W5 test instance runs without one).
+ * `GET /api/v1/repositories/list` (paged: the bare route 400s on this
+ * build, the page parameters are required in practice); submissions to
+ * `POST /api/v1/repositories/submit`; regeneration of a held repository
+ * to `POST /api/v1/repositories/regenerate`. A bearer token is sent
+ * only when one is configured (the W5 test instance runs without one).
  */
 export function createInstanceClient(deps: {
 	fetch: ReingestFetch;
@@ -176,7 +175,9 @@ export function createInstanceClient(deps: {
 		deps.token !== undefined && deps.token !== "" ? { authorization: `Bearer ${deps.token}` } : {};
 	return {
 		async listRepositories(): Promise<InstanceRepository[]> {
-			const response = await deps.fetch(`${base}/api/v1/repositories/list`, { headers: headers() });
+			const response = await deps.fetch(`${base}/api/v1/repositories/list?page=1&pageSize=200`, {
+				headers: headers(),
+			});
 			const text = await response.text();
 			if (response.status < 200 || response.status >= 300) {
 				throw new Error(`repository list failed (HTTP ${response.status}): ${text.slice(0, 200)}`);
@@ -216,6 +217,19 @@ export function createInstanceClient(deps: {
 			if (response.status < 200 || response.status >= 300) {
 				throw new Error(
 					`repository submit failed for ${submission.orgName}/${submission.repoName} (HTTP ${response.status}): ${text.slice(0, 200)}`,
+				);
+			}
+		},
+		async regenerateRepository(orgName: string, repoName: string): Promise<void> {
+			const response = await deps.fetch(`${base}/api/v1/repositories/regenerate`, {
+				method: "POST",
+				headers: { ...headers(), "content-type": "application/json" },
+				body: JSON.stringify({ Owner: orgName, Repo: repoName }),
+			});
+			const text = await response.text();
+			if (response.status < 200 || response.status >= 300) {
+				throw new Error(
+					`repository regenerate failed for ${orgName}/${repoName} (HTTP ${response.status}): ${text.slice(0, 200)}`,
 				);
 			}
 		},
@@ -402,7 +416,8 @@ export async function runReingest(
 		results.set(repo, { repo, generation: "not-submitted", ...results.get(repo), ...patch });
 	};
 
-	// 2. Submit what is missing, then poll each branch to a terminal state.
+	// 2. Trigger generation where it is not already running, then poll
+	// each repository to a terminal state.
 	const listed = await deps.instance.listRepositories();
 	const findRepo = (repos: InstanceRepository[], repo: string): InstanceRepository | undefined => {
 		const parts = splitRepo(repo);
@@ -413,39 +428,42 @@ export async function runReingest(
 				candidate.name.toLowerCase() === parts.name.toLowerCase(),
 		);
 	};
-	// Only the requested branch's own status ever counts: an unrelated
-	// branch's state must not stand in for the pinned branch.
-	const branchStatus = (repo: InstanceRepository | undefined, branch: string): GenerationStatus => {
-		if (repo === undefined) return "unknown";
-		const match = repo.branches.find((candidate) => candidate.branch === branch);
-		return match?.status ?? "unknown";
-	};
+	const repoStatus = (repo: InstanceRepository | undefined): GenerationStatus =>
+		repo?.status ?? "unknown";
 
-	// Submit every project that is not already generating. A repo that
-	// merely exists on the instance - completed under an older language
-	// pin, failed, or cancelled - is resubmitted so this run's en-AU pin
-	// is what actually generates; submission is the generation trigger.
-	const submitted = new Set<string>();
+	// Trigger generation for every project that is not already
+	// generating. A repository the instance does not hold is submitted
+	// fresh; one it already holds - completed under an older language
+	// pin, failed, or cancelled - is regenerated through the regenerate
+	// endpoint (a duplicate submission is an error on the instance), so
+	// this run's en-AU configuration is what actually generates.
+	const triggered = new Set<string>();
 	const submitFailed = new Set<string>();
 	for (const project of ordered) {
 		const parts = splitRepo(project.repo) as { org: string; name: string };
 		const branch = project.branch ?? "main";
-		const current = branchStatus(findRepo(listed, project.repo), branch);
+		const existing = findRepo(listed, project.repo);
+		const current = repoStatus(existing);
 		if (current === "pending" || current === "processing") {
 			log(`reingest: ${project.repo} generation already ${current}; polling it`);
 			continue;
 		}
 		try {
-			await deps.instance.submitRepository({
-				gitUrl: project.gitUrl,
-				branchName: branch,
-				orgName: parts.org,
-				repoName: parts.name,
-				languageCode: REINGEST_LANGUAGE_CODE,
-				isPublic: project.isPublic ?? true,
-			});
-			submitted.add(project.repo);
-			log(`reingest: submitted ${project.repo} (${REINGEST_LANGUAGE_CODE})`);
+			if (existing === undefined) {
+				await deps.instance.submitRepository({
+					gitUrl: project.gitUrl,
+					branchName: branch,
+					orgName: parts.org,
+					repoName: parts.name,
+					languageCode: REINGEST_LANGUAGE_CODE,
+					isPublic: project.isPublic ?? true,
+				});
+				log(`reingest: submitted ${project.repo} (${REINGEST_LANGUAGE_CODE})`);
+			} else {
+				await deps.instance.regenerateRepository(parts.org, parts.name);
+				log(`reingest: regeneration requested for ${project.repo}`);
+			}
+			triggered.add(project.repo);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 			submitFailed.add(project.repo);
@@ -457,17 +475,16 @@ export async function runReingest(
 
 	for (const project of ordered) {
 		if (submitFailed.has(project.repo)) continue;
-		const branch = project.branch ?? "main";
 		const deadline = Date.now() + timeoutMs;
-		// A project this run submitted must show completion on two
+		// A project this run triggered must show completion on two
 		// consecutive polls: the first read can still be the previous
 		// generation's completed status before the new task registers.
-		const requiredCompletedReads = submitted.has(project.repo) ? 2 : 1;
+		const requiredCompletedReads = triggered.has(project.repo) ? 2 : 1;
 		let completedReads = 0;
 		let status: GenerationStatus = "unknown";
 		for (;;) {
 			const repos = await deps.instance.listRepositories();
-			status = branchStatus(findRepo(repos, project.repo), branch);
+			status = repoStatus(findRepo(repos, project.repo));
 			if (status === "failed" || status === "cancelled") break;
 			if (status === "completed") {
 				completedReads += 1;

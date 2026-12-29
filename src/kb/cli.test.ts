@@ -569,19 +569,13 @@ describe("runKbCli reingest", () => {
 			calls.push({ url, method: init?.method ?? "GET" });
 			if (url.endsWith("/api/v1/repositories/submit"))
 				return { status: 200, text: async () => "{}" };
-			if (url.endsWith("/api/v1/repositories/list")) {
+			if (url.includes("/api/v1/repositories/list")) {
 				listCalls += 1;
 				if (listCalls === 1) return { status: 200, text: async () => "[]" };
 				return {
 					status: 200,
 					text: async () =>
-						JSON.stringify([
-							{
-								orgName: "acme",
-								repoName: "widgets",
-								branches: [{ branchName: "main", generationStatus: "Completed" }],
-							},
-						]),
+						JSON.stringify([{ orgName: "acme", repoName: "widgets", statusName: "Completed" }]),
 				};
 			}
 			if (url.endsWith("/catalog")) return { status: 200, text: async () => CATALOG };

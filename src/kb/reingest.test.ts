@@ -26,13 +26,14 @@ const PROJECTS: ReingestProject[] = [
 function repoWithStatus(
 	org: string,
 	name: string,
-	status: InstanceRepository["branches"][0]["status"],
+	status: InstanceRepository["status"],
 ): InstanceRepository {
-	return { org, name, branches: [{ branch: "main", status }] };
+	return { org, name, status };
 }
 
 class FakeInstance implements InstanceClient {
 	submitted: RepositorySubmission[] = [];
+	regenerated: { orgName: string; repoName: string }[] = [];
 	private lists: InstanceRepository[][];
 	private call = 0;
 	constructor(lists: InstanceRepository[][]) {
@@ -45,6 +46,9 @@ class FakeInstance implements InstanceClient {
 	}
 	async submitRepository(submission: RepositorySubmission): Promise<void> {
 		this.submitted.push(submission);
+	}
+	async regenerateRepository(orgName: string, repoName: string): Promise<void> {
+		this.regenerated.push({ orgName, repoName });
 	}
 }
 
@@ -149,24 +153,13 @@ describe("status and list parsing", () => {
 			parseInstanceRepository({
 				OrgName: "swcstudiospace",
 				RepoName: "substrate",
-				Branches: [{ BranchName: "main", GenerationStatus: 2 }],
+				Status: 2,
+				StatusName: "Completed",
 			}),
-		).toEqual({
-			org: "swcstudiospace",
-			name: "substrate",
-			branches: [{ branch: "main", status: "completed" }],
-		});
+		).toEqual({ org: "swcstudiospace", name: "substrate", status: "completed" });
 		expect(
-			parseInstanceRepository({
-				orgName: "swcstudiospace",
-				repoName: "ultrathink",
-				branches: [{ branchName: "main", generationStatus: "Processing" }],
-			}),
-		).toEqual({
-			org: "swcstudiospace",
-			name: "ultrathink",
-			branches: [{ branch: "main", status: "processing" }],
-		});
+			parseInstanceRepository({ orgName: "swcstudiospace", repoName: "ultrathink", status: 1 }),
+		).toEqual({ org: "swcstudiospace", name: "ultrathink", status: "processing" });
 		expect(parseInstanceRepository({ nope: true })).toBeNull();
 	});
 });
@@ -205,13 +198,14 @@ describe("runReingest", () => {
 		expect(manifest.swapped).toBe(true);
 	});
 
-	test("a completed repo is resubmitted so the en-AU pin regenerates it", async () => {
+	test("a completed repo is regenerated (never re-submitted) so the en-AU pin applies", async () => {
 		const instance = new FakeInstance([
 			ALL_COMPLETED[1] as InstanceRepository[],
 			ALL_COMPLETED[1] as InstanceRepository[],
 		]);
 		const manifest = await runReingest(baseDeps({ instance }), OPTIONS);
-		expect(instance.submitted.length).toBe(4);
+		expect(instance.submitted).toEqual([]);
+		expect(instance.regenerated.length).toBe(4);
 		expect(manifest.swapped).toBe(true);
 	});
 
@@ -315,24 +309,18 @@ describe("runReingest review fixes", () => {
 		expect(parseGenerationStatus("Cancelled")).toBe("cancelled");
 	});
 
-	test("a nameless branch entry is skipped, never guessed as the pinned branch", () => {
-		const parsed = parseInstanceRepository({
-			orgName: "acme",
-			repoName: "widgets",
-			branches: [{ generationStatus: "Completed" }, { branchName: "dev", generationStatus: 0 }],
-		});
-		expect(parsed?.branches).toEqual([{ branch: "dev", status: "pending" }]);
+	test("a list item without a status reads as unknown, never as completed", () => {
+		const parsed = parseInstanceRepository({ orgName: "acme", repoName: "widgets" });
+		expect(parsed?.status).toBe("unknown");
 	});
 
-	test("an unrelated branch's completion does not count for the pinned branch", async () => {
+	test("a repo absent from the list never reads as completed", async () => {
 		const project: ReingestProject = {
 			repo: "acme/widgets",
 			gitUrl: "https://github.com/acme/widgets",
 			branch: "main",
 		};
-		const lists: InstanceRepository[][] = [
-			[{ org: "acme", name: "widgets", branches: [{ branch: "dev", status: "completed" }] }],
-		];
+		const lists: InstanceRepository[][] = [[]];
 		const manifest = await runReingest(baseDeps({ instance: new FakeInstance(lists) }), {
 			...OPTIONS,
 			projects: [project],
