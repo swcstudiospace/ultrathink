@@ -169,7 +169,13 @@ describe("which answers are reused", () => {
 	test("answers older than a day are removed unused", async () => {
 		await stopAt(10);
 		const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
-		utimesSync(onlyRun(), old, old);
+		const run = onlyRun();
+		utimesSync(run, old, old);
+		for (let i = 0; i < 250; i++) {
+			const other = join(planningRunsDir(stateDirOf(root)), `other-${i}.log`);
+			writeFileSync(other, "");
+			utimesSync(other, old, old);
+		}
 		await planOnce(root, "hook", fakeModel(bill));
 		expect(bill.paid()[9]).toBe("uplift");
 		expect(runs()).toEqual([]);

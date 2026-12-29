@@ -35,7 +35,6 @@ const FORMAT = 1;
 const NODE = "plan";
 /** An unfinished run older than this is removed: the work it planned has moved on. */
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
-const PRUNE_LIMIT = 200;
 /** After this many starts without a new answer the stored ones are the likely reason it stops, so it begins again. */
 const MAX_IDLE_STARTS = 2;
 /** A cancelled plan of the same prompt needs a moment to let go of its run. */
@@ -211,7 +210,7 @@ function discard(dir: string, runId: string): void {
 /** Removes what crashed runs left behind, set-aside copies included, once it is too old to continue. */
 function pruneRuns(dir: string): void {
 	if (!existsSync(dir)) return;
-	for (const name of readdirSync(dir).slice(0, PRUNE_LIMIT)) {
+	for (const name of readdirSync(dir)) {
 		const path = join(dir, name);
 		const written = statSync(path, { throwIfNoEntry: false })?.mtimeMs;
 		if (written !== undefined && Date.now() - written > MAX_AGE_MS) rmSync(path, { force: true });
