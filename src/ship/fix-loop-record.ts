@@ -6,8 +6,9 @@
  * before each push; the final verdict carries none. A run that finds one knows the run before it was killed, and
  * {@link resumePoint} says where to go on.
  *
- * Anyone who can edit the comment can edit the record, so it can never pass a PR: a round is restored only to be
- * fixed further, and a round that would pass is reviewed again (muse-ci.ts).
+ * Anyone who can edit the comment can edit the record. So it holds no finding text of its own, only ids of findings
+ * in the ledger, and it can never pass a PR: a round is restored only to be fixed further, and a round that would
+ * pass is reviewed again (muse-ci.ts).
  */
 import { gunzipSync, gzipSync } from "node:zlib";
 import { isRecord } from "../shared.ts";
@@ -21,7 +22,6 @@ const VERSION = 1;
 /** Encoded size, so that the comment still has room for the ledger, the trace and the verdict. */
 const BLOCK_LIMIT = 8_000;
 const INFLATE_LIMIT = 1_000_000;
-const INLINE_BODY_LIMIT = 300;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const BLOCK_PATTERN = new RegExp(
 	`<!-- ${FIX_LOOP_RECORD_MARKER}v${VERSION} ([A-Za-z0-9+/=]+) -->`,
@@ -41,9 +41,6 @@ const STAGE_STATUSES: ReadonlySet<unknown> = new Set<StageRun["status"]>([
 	"failed",
 ]);
 
-/** A finding's ledger id, or the comment itself when no finding holds it. */
-type SavedComment = string | Pick<ReviewComment, "body" | "path" | "line" | "severity" | "kind">;
-
 interface SavedRound {
 	headSha: string;
 	status: ReviewResult["status"];
@@ -52,7 +49,8 @@ interface SavedRound {
 	at: number;
 	model?: string;
 	signalSource?: string;
-	comments: SavedComment[];
+	/** Ledger ids of the findings the round raised. */
+	findings: string[];
 }
 
 interface SavedLoop {
@@ -78,12 +76,6 @@ function encode(loop: SavedLoop): string {
 	return gzipSync(JSON.stringify(loop)).toString("base64");
 }
 
-function saveComment(comment: ReviewComment): SavedComment {
-	if (comment.findingId) return comment.findingId;
-	const { path, line, severity, kind } = comment;
-	return { body: comment.body.slice(0, INLINE_BODY_LIMIT), path, line, severity, kind };
-}
-
 /** The hidden block that carries the record. */
 export function fixLoopRecordBlock(input: { repo: string; pr: number } & FixLoopRecord): string {
 	let loop: SavedLoop = {
@@ -98,18 +90,14 @@ export function fixLoopRecordBlock(input: { repo: string; pr: number } & FixLoop
 			at: result.at,
 			model: result.model,
 			signalSource: result.signalSource,
-			comments: result.comments.map(saveComment),
+			findings: result.comments.flatMap(({ findingId }) => findingId ?? []),
 		})),
 		stages: input.stages.map(({ stage, status }) => ({ stage, status })),
 		push: input.push,
 	};
-	// Older rounds only serve the report, so they go first and are still counted. A latest round that is too big by
-	// itself keeps its place but not its findings, and is reviewed again.
+	// Older rounds only serve the report, so they go first. They are still counted.
 	while (encode(loop).length > BLOCK_LIMIT && loop.rounds.length > 1) {
 		loop = { ...loop, before: loop.before + 1, rounds: loop.rounds.slice(1) };
-	}
-	if (encode(loop).length > BLOCK_LIMIT) {
-		loop = { ...loop, rounds: loop.rounds.map((round) => ({ ...round, comments: [] })) };
 	}
 	return `<!-- ${FIX_LOOP_RECORD_MARKER}v${VERSION} ${encode(loop)} -->`;
 }
@@ -119,8 +107,8 @@ const isCount = (value: unknown): value is number =>
 const isSha = (value: unknown): value is string => typeof value === "string" && SHA.test(value);
 const isScore = (value: unknown): value is number =>
 	typeof value === "number" && value >= 0 && value <= 5;
-const isOptional = (value: unknown, type: "string" | "number"): boolean =>
-	value === undefined || typeof value === type;
+const isOptionalText = (value: unknown): boolean =>
+	value === undefined || typeof value === "string";
 
 function isDriverScore(value: unknown): value is DriverScore {
 	return (
@@ -136,18 +124,6 @@ function isDriverScore(value: unknown): value is DriverScore {
 	);
 }
 
-function isComment(value: unknown): value is SavedComment {
-	return (
-		typeof value === "string" ||
-		(isRecord(value) &&
-			typeof value.body === "string" &&
-			isOptional(value.path, "string") &&
-			isOptional(value.line, "number") &&
-			isOptional(value.severity, "string") &&
-			isOptional(value.kind, "string"))
-	);
-}
-
 function isRound(value: unknown): value is SavedRound {
 	return (
 		isRecord(value) &&
@@ -156,10 +132,10 @@ function isRound(value: unknown): value is SavedRound {
 		(value.score === null || isScore(value.score)) &&
 		(value.driverScore === undefined || isDriverScore(value.driverScore)) &&
 		isCount(value.at) &&
-		isOptional(value.model, "string") &&
-		isOptional(value.signalSource, "string") &&
-		Array.isArray(value.comments) &&
-		value.comments.every(isComment)
+		isOptionalText(value.model) &&
+		isOptionalText(value.signalSource) &&
+		Array.isArray(value.findings) &&
+		value.findings.every((id) => typeof id === "string")
 	);
 }
 
@@ -180,18 +156,17 @@ function isLoop(value: unknown): value is SavedLoop {
 	);
 }
 
-function restoreComment(saved: SavedComment, findings: ReadonlyMap<string, Finding>) {
-	if (typeof saved !== "string") return saved;
-	const finding = findings.get(saved);
-	if (!finding) throw new Error(`the ledger has no finding ${saved}`);
+function commentOf(id: string, findings: ReadonlyMap<string, Finding>): ReviewComment {
+	const finding = findings.get(id);
+	if (!finding) throw new Error(`the ledger has no finding ${id}`);
 	const { body, severity, kind, location } = finding;
 	return {
 		body,
 		severity,
 		kind,
-		findingId: saved,
+		findingId: id,
 		// Named by its id, so reconciling the round again finds this record and raises no second one.
-		priorId: saved,
+		priorId: id,
 		...(location ? { path: location.path } : {}),
 		...(location?.lineStart === undefined ? {} : { line: location.lineStart }),
 	};
@@ -215,13 +190,19 @@ export function parseFixLoopRecord(body: string, ledger: FindingLedger): FixLoop
 			before: loop.before,
 			stages: loop.stages,
 			...(loop.push === undefined ? {} : { push: loop.push }),
-			rounds: loop.rounds.map(({ headSha, comments, ...round }) => ({
-				headSha,
+			// Field by field: a field the driver never writes must not reach the merge gate's rules.
+			rounds: loop.rounds.map((round) => ({
+				headSha: round.headSha,
 				result: {
 					source: "cli",
-					...round,
-					headSha,
-					comments: comments.map((comment) => restoreComment(comment, findings)),
+					status: round.status,
+					score: round.score,
+					headSha: round.headSha,
+					at: round.at,
+					comments: round.findings.map((id) => commentOf(id, findings)),
+					...(round.driverScore ? { driverScore: round.driverScore } : {}),
+					...(round.model ? { model: round.model } : {}),
+					...(round.signalSource ? { signalSource: round.signalSource } : {}),
 				},
 			})),
 		};

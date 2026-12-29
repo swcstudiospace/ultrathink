@@ -40,14 +40,13 @@ function newWorld(bad: number): { dir: string; world: World } {
 }
 
 /** Runs the driver as one CI job. Undefined when the job was killed. */
-async function job(dir: string, killAt = "", env = {}): Promise<Outcome | undefined> {
-	const child = Bun.spawn([process.execPath, WORKER, dir, killAt], {
+function job(dir: string, killAt = "", env = {}): Outcome | undefined {
+	const child = Bun.spawnSync([process.execPath, WORKER, dir, killAt], {
 		env: { ...ENV, ...env },
-		stdout: "pipe",
-		stderr: "pipe",
+		stdout: "ignore",
+		timeout: 60_000,
 	});
-	const stderr = await new Response(child.stderr).text();
-	await child.exited;
+	const stderr = child.stderr.toString();
 	if (killAt) {
 		expect({ killAt, signal: child.signalCode, stderr }).toMatchObject({ signal: "SIGKILL" });
 		return undefined;
@@ -91,9 +90,9 @@ const STEPS = [
 ];
 
 describe("a killed review job", () => {
-	test("left alone, fixes one finding a round and saves each round before the next begins", async () => {
+	test("left alone, fixes one finding a round and saves each round before the next begins", () => {
 		const { dir, world } = newWorld(2);
-		const outcome = await job(dir);
+		const outcome = job(dir);
 		expect(outcome?.status).toBe("armed");
 		expect(outcome?.rounds.map(({ score }) => score)).toEqual([3, 3, 5]);
 		expect(logged(world).map((line) => line.split(" ")[0])).toEqual(
@@ -103,42 +102,38 @@ describe("a killed review job", () => {
 	});
 
 	/** What a run nobody kills makes of the same pull request. */
-	let undisturbed: Promise<Outcome | undefined> | undefined;
+	let undisturbed: Outcome | undefined;
 
-	test.concurrent.each(STEPS)(
-		"killed right after %s, goes on without repeating a round or a push",
-		async (step) => {
-			undisturbed ??= job(newWorld(2).dir);
-			const expected = await undisturbed;
+	test.each(STEPS)("killed right after %s, goes on without repeating a round or a push", (step) => {
+		undisturbed ??= job(newWorld(2).dir);
 
-			const { dir, world } = newWorld(2);
-			await job(dir, `${step} after`);
-			const before = logged(world);
-			const saved = savedHeads(world);
-			const outcome = await job(dir);
+		const { dir, world } = newWorld(2);
+		job(dir, `${step} after`);
+		const before = logged(world);
+		const saved = savedHeads(world);
+		const outcome = job(dir);
 
-			const after = logged(world);
-			for (const head of saved) {
-				expect(after.slice(before.length)).not.toContain(`review ${head}`);
-			}
-			const pushes = after.filter((line) => line.startsWith("push "));
-			expect(new Set(pushes).size).toBe(pushes.length);
-			expect(fixCommits(world)).toEqual([
-				"ship: address muse review findings (round 1)",
-				"ship: address muse review findings (round 2)",
-			]);
-			expect(outcome?.status).toBe("armed");
-			// Once the last round is over the record is gone, and what is left is a review of a finished head.
-			if (step !== "comment 6") expect(outcome).toEqual(expected as Outcome);
-			expect(readFileSync(world.comment, "utf8")).not.toContain(FIX_LOOP_RECORD_MARKER);
-		},
-	);
+		const after = logged(world);
+		for (const head of saved) {
+			expect(after.slice(before.length)).not.toContain(`review ${head}`);
+		}
+		const pushes = after.filter((line) => line.startsWith("push "));
+		expect(new Set(pushes).size).toBe(pushes.length);
+		expect(fixCommits(world)).toEqual([
+			"ship: address muse review findings (round 1)",
+			"ship: address muse review findings (round 2)",
+		]);
+		expect(outcome?.status).toBe("armed");
+		// Once the last round is over the record is gone, and what is left is a review of a finished head.
+		if (step !== "comment 6") expect(outcome).toEqual(undisturbed as Outcome);
+		expect(readFileSync(world.comment, "utf8")).not.toContain(FIX_LOOP_RECORD_MARKER);
+	});
 
-	test("counts its rounds against the cap", async () => {
+	test("counts its rounds against the cap", () => {
 		const { dir, world } = newWorld(3);
 		const env = { MAX_ROUNDS: "2" };
-		await job(dir, "push 1 after", env);
-		const outcome = await job(dir, "", env);
+		job(dir, "push 1 after", env);
+		const outcome = job(dir, "", env);
 		expect(outcome?.rounds).toHaveLength(2);
 		expect(count(logged(world), "review")).toBe(2);
 		expect(count(logged(world), "push")).toBe(1);
@@ -146,9 +141,9 @@ describe("a killed review job", () => {
 		expect(readFileSync(world.comment, "utf8")).toContain("Round cap reached (2/2)");
 	});
 
-	test("does not go on when someone else has pushed, but still counts its rounds", async () => {
+	test("does not go on when someone else has pushed, but still counts its rounds", () => {
 		const { dir, world } = newWorld(3);
-		await job(dir, "fix 2 before");
+		job(dir, "fix 2 before");
 		const seed = join(dir, "seed");
 		git(seed, "pull", "--quiet", "--ff-only", world.remote, "feat/x");
 		writeFileSync(join(seed, "other.ts"), "export {};\n");
@@ -158,7 +153,7 @@ describe("a killed review job", () => {
 		const head = headOf(world);
 		const seen = logged(world).length;
 
-		const outcome = await job(dir, "", { MAX_ROUNDS: "3" });
+		const outcome = job(dir, "", { MAX_ROUNDS: "3" });
 
 		expect(logged(world)[seen]).toBe(`review ${head}`);
 		expect(outcome?.rounds).toHaveLength(1);
