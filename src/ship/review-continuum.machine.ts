@@ -263,9 +263,7 @@ export const reviewContinuumMachine = setup({
 		})),
 		recordCi: assign(({ context, event }) => ({
 			...markApplied(context, event),
-			...(event.type === "CI_UPDATED"
-				? { ciGreen: event.green, ciHeadSha: event.headSha }
-				: {}),
+			...(event.type === "CI_UPDATED" ? { ciGreen: event.green, ciHeadSha: event.headSha } : {}),
 		})),
 		recordFinalScore: assign(({ context, event }) => ({
 			...markApplied(context, event),
@@ -388,6 +386,104 @@ export function snapshotReviewContinuum(actor: ReviewContinuumActor): string {
 	return JSON.stringify(actor.getPersistedSnapshot());
 }
 
+function isBoundedString(value: unknown, max = 256): value is string {
+	return typeof value === "string" && value.length > 0 && value.length <= max;
+}
+
+function isScoreOrNull(value: unknown): value is number | null {
+	return value === null || (typeof value === "number" && Number.isFinite(value));
+}
+
+/**
+ * The full recorded-context shape a snapshot must carry to be restored
+ * (F-3/F-7): identity, round accounting within its own cap, score and CI
+ * bindings, and the applied-id/history ledgers - every field the chart
+ * itself can write, in range. Anything else is not a snapshot this
+ * module produced, and restoring it would let unchecked JSON set the
+ * chart's state directly.
+ */
+function isRecordedContext(
+	context: Partial<ReviewContinuumContext> | undefined,
+): context is ReviewContinuumContext {
+	if (context === undefined) return false;
+	if (!isBoundedString(context.repo) || !isBoundedString(context.headSha)) return false;
+	if (typeof context.pr !== "number" || !Number.isInteger(context.pr) || context.pr <= 0)
+		return false;
+	if (
+		typeof context.maxRounds !== "number" ||
+		!Number.isSafeInteger(context.maxRounds) ||
+		context.maxRounds < 1 ||
+		context.maxRounds > 10_000
+	)
+		return false;
+	if (
+		typeof context.roundsUsed !== "number" ||
+		!Number.isSafeInteger(context.roundsUsed) ||
+		context.roundsUsed < 0 ||
+		context.roundsUsed > context.maxRounds
+	)
+		return false;
+	if (
+		context.inFlightRound !== undefined &&
+		(typeof context.inFlightRound !== "number" ||
+			!Number.isSafeInteger(context.inFlightRound) ||
+			context.inFlightRound < 1)
+	)
+		return false;
+	if (!isScoreOrNull(context.lastScore) || !isScoreOrNull(context.finalScore)) return false;
+	if (context.scoreHeadSha !== undefined && !isBoundedString(context.scoreHeadSha)) return false;
+	if (context.returnHeadSha !== undefined && !isBoundedString(context.returnHeadSha)) return false;
+	if (typeof context.ciGreen !== "boolean") return false;
+	if (context.ciHeadSha !== undefined && !isBoundedString(context.ciHeadSha)) return false;
+	if (typeof context.originatorPresent !== "boolean") return false;
+	if (context.addressedTo !== undefined && !isBoundedString(context.addressedTo)) return false;
+	if (
+		typeof context.findingsCount !== "number" ||
+		!Number.isSafeInteger(context.findingsCount) ||
+		context.findingsCount < 0
+	)
+		return false;
+	if (
+		!Array.isArray(context.appliedEventIds) ||
+		context.appliedEventIds.length > 4096 ||
+		!context.appliedEventIds.every((id) => isBoundedString(id))
+	)
+		return false;
+	if (
+		!Array.isArray(context.history) ||
+		context.history.length > 4096 ||
+		!context.history.every(
+			(entry) =>
+				typeof entry === "object" &&
+				entry !== null &&
+				isBoundedString((entry as { at?: unknown }).at) &&
+				isBoundedString((entry as { event?: unknown }).event),
+		)
+	)
+		return false;
+	if (
+		context.escalation !== undefined &&
+		(typeof context.escalation !== "object" ||
+			context.escalation === null ||
+			!isBoundedString(context.escalation.at) ||
+			!isScoreOrNull(context.escalation.score) ||
+			context.escalation.roundsUsed !== context.roundsUsed ||
+			context.escalation.maxRounds !== context.maxRounds ||
+			!isBoundedString(context.escalation.scorePath, 512))
+	)
+		return false;
+	if (
+		context.handoff !== undefined &&
+		(typeof context.handoff !== "object" ||
+			context.handoff === null ||
+			!isBoundedString(context.handoff.at) ||
+			context.handoff.reason !== "originator_absent" ||
+			context.handoff.reseatBy !== "main-seat")
+	)
+		return false;
+	return true;
+}
+
 /**
  * Restores an actor from `snapshotReviewContinuum` output; recorded state
  * is exactly as snapshotted. Fails closed (F-3): a snapshot whose recorded
@@ -402,17 +498,7 @@ export function restoreReviewContinuum(snapshot: string): ReviewContinuumActor {
 		typeof parsed === "object" && parsed !== null
 			? (parsed as { context?: Partial<ReviewContinuumContext> }).context
 			: undefined;
-	if (
-		context === undefined ||
-		typeof context.repo !== "string" ||
-		context.repo.length === 0 ||
-		typeof context.pr !== "number" ||
-		!Number.isInteger(context.pr) ||
-		context.pr <= 0 ||
-		typeof context.headSha !== "string" ||
-		context.headSha.length === 0 ||
-		!Array.isArray(context.appliedEventIds)
-	) {
+	if (!isRecordedContext(context)) {
 		throw new Error("review continuum snapshot lacks a recorded context; refusing to restore");
 	}
 	const actor = createActor(reviewContinuumMachine, {

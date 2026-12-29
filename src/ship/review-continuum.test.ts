@@ -279,6 +279,18 @@ describe("review round 1 regressions", () => {
 		);
 	});
 
+	test("F-7: a snapshot with tampered round accounting is refused, not restored", () => {
+		const actor = createReviewContinuum({ repo: "o/r", pr: 7, headSha: HEAD_A });
+		const parsed = JSON.parse(snapshotReviewContinuum(actor)) as {
+			context: Record<string, unknown>;
+		};
+		parsed.context.roundsUsed = 99;
+		expect(() => restoreReviewContinuum(JSON.stringify(parsed))).toThrow("refusing to restore");
+		parsed.context.roundsUsed = 0;
+		parsed.context.appliedEventIds = [42];
+		expect(() => restoreReviewContinuum(JSON.stringify(parsed))).toThrow("refusing to restore");
+	});
+
 	test("the raw machine is directly drivable and its records are typed as exported", () => {
 		expect(REVIEW_CONTINUUM_VERSION).toBe("1.0.0");
 		const actor = createActor(reviewContinuumMachine, {
