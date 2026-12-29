@@ -695,3 +695,11 @@ In-flight fix PRs at record time: **#516** (fix(ship): format bot fix-loop commi
 - Owner decision: close Phases 188, 189 and 190, accepting that PRs #503 and #505-#509 merged without both a 5/5 on the merged head and all-green CI. No verdict is re-scored and no 5/5 is claimed.
 - Updated with this record: ROADMAP checkboxes and phase notes, this file, and the Plane items ULTRATHINK-101/176, 98/177 and 99/178.
 - Unchanged: Phase 191 stays open (SC1-SC3 host probe evidence and H3 enablement).
+
+## Run record 2026-12-30 (v1.45 Continuum authority)
+
+- Phases 210 to 217 are merged to main: ultrathink PRs #717 to #724, the Duet bridge in gsd-pstack PR #290.
+- Merged with every CI check green except the Muse review, which the owner said to skip.
+- Not live: the web and review services need a deploy, and CI reviews use the continuum only once the pinned driver ref moves.
+- The loop contract other projects read did not change.
+
