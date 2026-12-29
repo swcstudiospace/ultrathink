@@ -48,6 +48,8 @@ Each model answer is written to disk before the planner sees it. `run.json` name
 | `failed` | The model answered, but its answers make no plan. |
 | `cancelled` | Stopped by you. |
 
+An uplift reply the planner cannot use is asked for once more. A second one holds the run, and no unusable reply is stored, so `resume` asks afresh.
+
 A model that stops answering holds the run too. The planner can do without a single lost call, but after three in a row, or without the uplift, it stops asking and waits for `resume`.
 
 A resume asks some questions again when what the planner reads has changed since: the ultrathink version, the planning settings, the skill the request names, or the local knowledge base. `status` shows the ultrathink commit that last worked the run.

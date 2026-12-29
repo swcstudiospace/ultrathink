@@ -218,6 +218,39 @@ describe("ultrathink-duet: a worker that is killed", () => {
 	);
 });
 
+describe("ultrathink-duet: an uplift reply the planner cannot use", () => {
+	test(
+		"is asked for once more and the run plans",
+		() => {
+			writeFileSync(join(model, "bad-uplift"), "1");
+			const run = start();
+			expect(run.lines.at(-1)?.status).toBe("planned");
+			const [first, second] = calls();
+			expect(second?.request).toBe(first?.request);
+		},
+		TIMEOUT_MS,
+	);
+
+	test(
+		"holds the run when the second is no better, stores neither, and resume asks afresh",
+		() => {
+			writeFileSync(join(model, "bad-uplift"), "2");
+			const run = start();
+			const runId = run.lines[0]?.runId as string;
+			const held = statusOf(runId);
+			expect(held.status).toBe("held");
+			expect(held.reason).toContain("the uplift reply was rejected twice");
+			expect(held.modelCalls).toMatchObject({ answered: 0 });
+			// Nothing was planned on top of a spec that was never accepted.
+			expect(calls()).toHaveLength(2);
+
+			const resumed = cli(["resume", runId]);
+			expect(resumed.lines.at(-1)?.status).toBe("planned");
+		},
+		TIMEOUT_MS,
+	);
+});
+
 describe("ultrathink-duet: cancel", () => {
 	test(
 		"stops the worker and its model calls, and the run cannot be resumed",

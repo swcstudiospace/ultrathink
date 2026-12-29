@@ -3,10 +3,11 @@
 /**
  * Stands in for the `claude` CLI in duet-cli.test.ts: answers every planner request from a script and writes down what
  * it was asked. In its folder, `calls.log` gets one `<pid> <request digest>` line per call, and while `limit` holds a
- * number, calls past it never answer, or fail when it reads `<number> fail`.
+ * number, calls past it never answer, or fail when it reads `<number> fail`. While `bad-uplift` holds a number above
+ * zero, an uplift request gets prose instead of a spec and the number goes down by one.
  */
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NODE, UPLIFT } from "../test.helpers.ts";
 import {
@@ -37,6 +38,9 @@ if (limit !== undefined && call > Number(limit)) {
 	process.exit(1);
 }
 
+const badFile = join(dir, "bad-uplift");
+const bad = existsSync(badFile) ? Number(readFileSync(badFile, "utf8")) : 0;
+
 const KINDS = ["understand", "decompose", "generate", "critique", "aggregate", "synthesize"];
 const GRAPH = {
 	goal: "Ship a streaming CSV to JSON CLI",
@@ -65,6 +69,10 @@ const QUESTIONS = {
 function answer(): string {
 	switch (system) {
 		case UPLIFT_SYSTEM_PROMPT:
+			if (bad > 0) {
+				writeFileSync(badFile, String(bad - 1));
+				return "Here is a plan in plain prose.";
+			}
 			return UPLIFT(user.match(/<user_request>\n([\s\S]*)\n<\/user_request>/)?.[1] ?? "");
 		case GRAPH_SYSTEM_PROMPT:
 			return JSON.stringify(GRAPH);
