@@ -38,6 +38,8 @@ export interface IngestionDeps {
 	now?: () => number;
 	/** Lease owner name recorded on claims; one ingestion loop per process by default. */
 	owner?: string;
+	/** Operator log line sink; a watchdog recording failure lands here, never in the reconcile's way. */
+	log?: (message: string) => void;
 }
 
 export interface IngestionSummary {
@@ -239,12 +241,19 @@ export function createIngestionService(deps: IngestionDeps): {
 							summary.enqueued += 1;
 							// W4 (ULTRATHINK-63): the enqueued head also gets
 							// its proposed node, before any review starts.
-							recordProposedNodeForHead(deps.store, {
+							// A recording failure is the caller's log line
+							// (PR #709 F-3), never a reconcile failure.
+							const nodeOutcome = recordProposedNodeForHead(deps.store, {
 								repo: repo.fullName,
 								pr: pr.number,
 								headSha: pr.headSha,
 								at: new Date(at),
 							});
+							if (nodeOutcome === "failed") {
+								(deps.log ?? (() => undefined))(
+									`ultrathink-review reconcile: ${repo.fullName}#${pr.number}@${pr.headSha}: proposed node recording failed`,
+								);
+							}
 						}
 					}
 				}

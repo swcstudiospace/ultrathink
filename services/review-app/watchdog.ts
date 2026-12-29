@@ -71,20 +71,24 @@ function logFromStore(store: ReviewStore, repo: string, pr: number): ReviewNodeL
 	return { repo, pr, nodes: store.listReviewNodes(repo, pr).map(nodeFromSnapshot) };
 }
 
+/** What recording a proposed node did, for the caller's log line. */
+type ProposedNodeOutcome = "recorded" | "exists" | "failed";
+
 /**
  * Records the proposed node for a head the reconciler just enqueued
  * (W4.4), superseding the PR's still-open earlier heads the way the
- * driver itself would. Returns true when a new node was recorded.
- * Fail-open: any store or fold error is the caller's log line, never an
- * exception into the reconcile.
+ * driver itself would. Fail-open: a store or fold failure reports
+ * "failed" - the caller's log line, never an exception into the
+ * reconcile - and a store rejection of the append-only record is a
+ * failure too, never a silent pass (PR #709 F-3).
  */
 export function recordProposedNodeForHead(
 	store: ReviewStore,
 	input: { repo: string; pr: number; headSha: string; at: Date },
-): boolean {
+): ProposedNodeOutcome {
 	try {
 		const key = reviewNodeKey(input.repo, input.pr, input.headSha);
-		if (store.getReviewNode(key) !== null) return false;
+		if (store.getReviewNode(key) !== null) return "exists";
 		const log = logFromStore(store, input.repo, input.pr);
 		const before = new Map(log.nodes.map((node) => [node.key, node.transitions.length]));
 		ensureReviewNode(log, {
@@ -98,12 +102,14 @@ export function recordProposedNodeForHead(
 			// supersession it recorded on earlier heads); an unchanged
 			// snapshot is a verified no-op in the store.
 			if ((before.get(node.key) ?? 0) !== node.transitions.length) {
-				store.recordReviewNode(reviewNodeSnapshot(node), now);
+				if (store.recordReviewNode(reviewNodeSnapshot(node), now) === "rejected") {
+					return "failed";
+				}
 			}
 		}
-		return true;
+		return "recorded";
 	} catch {
-		return false;
+		return "failed";
 	}
 }
 
@@ -165,22 +171,33 @@ export function advanceNodeForWatchdog(
 	}
 }
 
+/** How many reconciler runs the bounded run history keeps. */
+const RECONCILER_RUN_HISTORY = 20;
+
 /**
  * One reconciler run's evidence (W4.4): the latest run under
- * `reconciler:lastrun` and every run under its own timestamped key, so a
- * disabled or unregistered reconciler leaves a visible record instead of
- * a silent exit. Best-effort by construction - it writes through the
- * store's own state table and the caller wraps it fail-open.
+ * `reconciler:lastrun` and a bounded history under `reconciler:runs`
+ * (the newest RECONCILER_RUN_HISTORY runs, oldest first), so a disabled
+ * or unregistered reconciler leaves a visible record instead of a
+ * silent exit - without growing the state table a row per run for the
+ * life of the store (PR #709 F-4). Best-effort by construction: it
+ * writes through the store's own state table and the caller wraps it
+ * fail-open.
  */
 export function recordReconcilerRun(
 	store: ReviewStore,
 	input: { at: Date; outcome: "ran" | "off" | "unregistered"; detail: string },
 ): void {
-	const record = JSON.stringify({
-		at: input.at.toISOString(),
-		outcome: input.outcome,
-		detail: input.detail,
-	});
-	store.setNodeState(`reconciler:run:${input.at.toISOString()}`, record);
-	store.setNodeState("reconciler:lastrun", record);
+	const entry = { at: input.at.toISOString(), outcome: input.outcome, detail: input.detail };
+	let history: unknown[] = [];
+	try {
+		const raw = store.getNodeState("reconciler:runs");
+		const parsed: unknown = raw === null ? [] : JSON.parse(raw);
+		if (Array.isArray(parsed)) history = parsed;
+	} catch {
+		// A corrupt history restarts; the lastrun record below still lands.
+	}
+	history.push(entry);
+	store.setNodeState("reconciler:runs", JSON.stringify(history.slice(-RECONCILER_RUN_HISTORY)));
+	store.setNodeState("reconciler:lastrun", JSON.stringify(entry));
 }

@@ -141,18 +141,18 @@ describe("continuum watchdog (ULTRATHINK-61/62/63)", () => {
 	test("the reconciler records a proposed node for an enqueued head, once (ULTRATHINK-63)", () => {
 		const store = freshStore();
 		expect(recordProposedNodeForHead(store, { repo: REPO, pr: 9, headSha: HEAD, at: AT })).toBe(
-			true,
+			"recorded",
 		);
 		const stored = store.getReviewNode(reviewNodeKey(REPO, 9, HEAD));
 		expect(stored?.phase).toBe("proposed");
 		expect(stored?.transitions[0]?.actor).toBe("reconciler");
 		expect(recordProposedNodeForHead(store, { repo: REPO, pr: 9, headSha: HEAD, at: AT })).toBe(
-			false,
+			"exists",
 		);
 		// A newer head supersedes the still-proposed one, as the driver would.
 		const next = "d".repeat(40);
 		expect(recordProposedNodeForHead(store, { repo: REPO, pr: 9, headSha: next, at: AT })).toBe(
-			true,
+			"recorded",
 		);
 		expect(store.getReviewNode(reviewNodeKey(REPO, 9, HEAD))?.phase).toBe("held");
 		expect(store.getReviewNode(reviewNodeKey(REPO, 9, next))?.phase).toBe("proposed");
@@ -161,10 +161,53 @@ describe("continuum watchdog (ULTRATHINK-61/62/63)", () => {
 	test("a reconciler run that cannot act leaves its run evidence (ULTRATHINK-63)", () => {
 		const store = freshStore();
 		recordReconcilerRun(store, { at: AT, outcome: "off", detail: "mode off" });
-		const last = store.getNodeState("reconciler:lastrun");
-		expect(last).toContain('"outcome":"off"');
-		expect(store.getNodeState(`reconciler:run:${AT.toISOString()}`)).toBe(last);
+		expect(store.getNodeState("reconciler:lastrun")).toContain('"outcome":"off"');
 		recordReconcilerRun(store, { at: AT, outcome: "unregistered", detail: "no broker" });
 		expect(store.getNodeState("reconciler:lastrun")).toContain('"outcome":"unregistered"');
+		// The history is one bounded key, newest last - not a row per run
+		// for the life of the store (PR #709 F-4).
+		const history = JSON.parse(store.getNodeState("reconciler:runs") ?? "[]") as unknown[];
+		expect(history).toHaveLength(2);
+		for (let i = 0; i < 25; i += 1) {
+			recordReconcilerRun(store, { at: AT, outcome: "ran", detail: `run ${i}` });
+		}
+		const capped = JSON.parse(store.getNodeState("reconciler:runs") ?? "[]") as unknown[];
+		expect(capped).toHaveLength(20);
+	});
+
+	test("a stored node's full history survives the watchdog's rebuild and re-record (PR #709 F-1)", () => {
+		const store = freshStore();
+		const log: ReviewNodeLog = { repo: REPO, pr: 9, nodes: [] };
+		const node = ensureReviewNode(log, { headSha: HEAD, at: AT.toISOString(), actor: "driver" });
+		applyPhaseEvent(node, { type: "ACTIVATE", at: AT.toISOString() }, { actor: "driver" });
+		gateReviewNode(node, { at: AT.toISOString(), question: "owner disposition?" });
+		applyPhaseEvent(
+			node,
+			{ type: "GATE_APPROVE", at: AT.toISOString(), note: "approved" },
+			{ actor: "owner" },
+		);
+		store.recordReviewNode(reviewNodeSnapshot(node), AT.getTime());
+		const outcome = advanceNodeForWatchdog(store, {
+			repo: REPO,
+			pr: 9,
+			headSha: HEAD,
+			kind: "silent_round",
+			detail: "silent",
+			orderRef: "issue 71",
+			at: AT,
+		});
+		expect(outcome).toBe("held");
+		const stored = store.getReviewNode(reviewNodeKey(REPO, 9, HEAD));
+		// Every field of every earlier transition - the gate's question
+		// included - is still there after the rebuild; the hold is appended.
+		expect(stored?.transitions.map((t) => t.event)).toEqual([
+			"proposed",
+			"ACTIVATE",
+			"GATE",
+			"GATE_APPROVE",
+			"HOLD",
+		]);
+		expect(stored?.transitions.find((t) => t.event === "GATE")?.note).toBe("owner disposition?");
+		expect(stored?.transitions.find((t) => t.event === "GATE_APPROVE")?.actor).toBe("owner");
 	});
 });

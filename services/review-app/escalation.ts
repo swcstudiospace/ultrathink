@@ -287,6 +287,17 @@ export function createEscalationService(deps: EscalationServiceDeps): {
 		// evidence. A node the driver is already acting on (gated, held,
 		// landed) is never double-escalated; the advancement fails open.
 		for (const escalation of escalations) {
+			// PR #709 F-2: the hold's evidence is the work order that hands
+			// the PR off, so a node is advanced only once its order
+			// exists. An emission that failed ("not opened yet") retries
+			// next tick; advancing now would strand the node at
+			// already-held with the real reference never written.
+			if (!escalation.orderRef) {
+				log(
+					`ultrathink-review escalation: ${prKey}: watchdog advance deferred, work order not opened yet`,
+				);
+				continue;
+			}
 			const outcome = advanceNodeForWatchdog(deps.store, {
 				repo: repo.fullName,
 				pr: pr.number,
