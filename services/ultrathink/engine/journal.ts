@@ -14,6 +14,7 @@ import {
 } from "../../../src/host/grokbot.ts";
 import type { planPrompt } from "../../../src/host/plan.ts";
 import { currentRequestContext } from "../obs/context.ts";
+import { recordJournalSessionPrompt } from "./prompt-store.ts";
 
 const SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -204,6 +205,12 @@ async function runPlan(
 			debounceMs: DEBOUNCE_MS,
 			...(opts.plan ? { plan: opts.plan } : {}),
 		});
+		if (run.status !== "needs-model") {
+			// W3 (ULTRATHINK-163): a completed session's prompt is recorded in the
+			// TimescaleDB prompt hypertables. Best-effort by the recorder's design:
+			// it never throws and never changes the plan's answer.
+			void recordJournalSessionPrompt({ stateDir: opts.stateDir, sessionId, verdict: run.status });
+		}
 		return ok({ sessionId, status: run.status, pending: run.pending.map(pendingView) });
 	} catch (error) {
 		if (error instanceof Error && error.message === SESSION_CONFLICT_MESSAGE)

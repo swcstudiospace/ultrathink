@@ -56,6 +56,17 @@ interface FactPayloads {
 	"ultrathink.erasure.surface_unreachable": { erasure: string; surface: string };
 	"ultrathink.commit.lines": { commit: string; path: string; startLine: number; endLine: number };
 	"ultrathink.constraint.verdict": { constraint: string; held: boolean };
+	/** A continuum machine's applied transition (W3, ULTRATHINK-163): the actor system's ledger fact, append-only. */
+	"ultrathink.continuum.transition": {
+		machine: string;
+		machineVersion?: string;
+		from: string;
+		to: string;
+		eventType: string;
+		eventId?: string;
+		at: string;
+		head?: string;
+	};
 	"ultrathink.constraint.recall_failed": { why: string };
 }
 
