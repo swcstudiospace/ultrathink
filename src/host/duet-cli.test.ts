@@ -346,6 +346,14 @@ describe("ultrathink-duet: --detach", () => {
 });
 
 describe("ultrathink-duet: refusals", () => {
+	test("a request the planner turns away ends as skipped, not held, and asks no model", () => {
+		for (const request of ["raw: just answer this", "yes"]) {
+			const run = cli([...START, "--project", project], request);
+			expect(run).toMatchObject({ code: 0, lines: [{ status: "running" }, { status: "skipped" }] });
+		}
+		expect(calls()).toEqual([]);
+	});
+
 	test("wrong usage exits 2, an unknown or malformed run id exits 1, and neither starts anything", () => {
 		expect(cli(["plan"]).code).toBe(2);
 		expect(cli(["start", "--project", project, "--sdtin"], REQUEST).code).toBe(2);

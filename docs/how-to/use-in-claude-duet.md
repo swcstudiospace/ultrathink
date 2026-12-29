@@ -32,7 +32,7 @@ Claude Duet runs in the cloud. It has no prompt hook, so nothing plans a request
 
 All of them print JSON, one object per line, except `result` without `--json`. Exit codes: 0 done, 1 refused or failed, 2 wrong usage, 3 no plan yet.
 
-`--host` picks whose model route plans, as if that host's hook had fired: `--host claude-code` for the Claude CLI, `--host muse` for Muse. The engine, thinking and question settings saved for that host apply. Omp cannot be named, because its planner uses the model of a live Omp session.
+`--host` picks whose model route plans, as if that host's hook had fired: `--host claude-code` for the Claude CLI, `--host muse` for Muse. The engine, thinking and question settings saved for that host apply. Its planning switch does not: a run is started on purpose, so it plans even after `/ultrathink-off`. `ULTRATHINK_UPLIFT=0` still stops it. Omp cannot be named, because its planner uses the model of a live Omp session.
 
 ## What a crash costs
 
