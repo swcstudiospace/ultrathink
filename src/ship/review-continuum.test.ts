@@ -6,7 +6,7 @@
  * kill recovery, red CI at the cap, and the absent-originator handoff.
  */
 import { describe, expect, test } from "bun:test";
-import { createActor } from "xstate";
+import { createActor } from "../continuum/kernel/xstate/xstate.esm.js";
 import { FIX_LOOP_MAX_ROUNDS_DEFAULT, resolveFixLoopMaxRounds } from "./muse-fix-loop.ts";
 import {
 	createReviewContinuum,
