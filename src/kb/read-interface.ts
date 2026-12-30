@@ -21,6 +21,10 @@
  * stay with the lifecycle module. Consumers pin
  * `KB_READ_INTERFACE_VERSION`; the result shape changes only with a
  * version bump.
+ *
+ * `kbConnection` serves consumers that need the connection and its
+ * freshness without a topic (the Omp UI's OpenWiki display, W7): the
+ * same load and the same freshness, with the hits left out.
  */
 import {
 	loadWiki,
@@ -46,7 +50,7 @@ const EXCERPT_CHARS = 400;
  * at main. The raw verdict and both heads ride along so a consumer
  * never has to trust the summary alone.
  */
-interface KbFreshness {
+export interface KbFreshness {
 	status: "fresh" | "stale" | "missing";
 	/** The query path's own verdict string, verbatim; null when there is no snapshot. */
 	verdict: string | null;
@@ -166,5 +170,34 @@ export async function queryKb(
 		topic: input.topic,
 		freshness: freshnessOf(snapshot),
 		hits,
+	};
+}
+
+/** The KB connection as a display needs it: whether a wiki was readable at all, and how fresh it is. */
+export interface KbConnection {
+	interfaceVersion: string;
+	repo: string;
+	/** True when a wiki snapshot was readable; false is the `missing` freshness, with no wiki behind it. */
+	connected: boolean;
+	freshness: KbFreshness;
+}
+
+/**
+ * Probes one repo's KB connection and freshness without a topic: the
+ * load `queryKb` makes, with the hits left out. Never throws for a
+ * missing or unreadable wiki, that is `connected: false` with the
+ * `missing` freshness, the same answer the query path itself gives.
+ */
+export async function kbConnection(
+	input: { repoDir: string; env?: Record<string, string | undefined> },
+	deps: KbReadDeps = {},
+): Promise<KbConnection> {
+	const load = deps.loadWiki ?? loadWiki;
+	const snapshot = await load(input.repoDir, input.env ?? process.env);
+	return {
+		interfaceVersion: KB_READ_INTERFACE_VERSION,
+		repo: snapshot?.repo ?? input.repoDir,
+		connected: snapshot !== null,
+		freshness: freshnessOf(snapshot),
 	};
 }
