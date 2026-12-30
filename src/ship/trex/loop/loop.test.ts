@@ -1488,6 +1488,7 @@ describe("trex full loop fixtures", () => {
 describe("W6 KB access (ULTRATHINK-166)", () => {
 	const kbPresent: TrexKbContext = {
 		kind: "trex-kb-context",
+		snapshotSource: "origin-openwiki",
 		interfaceVersion: "1.0.0",
 		status: "present",
 		parts: [
@@ -1515,7 +1516,10 @@ describe("W6 KB access (ULTRATHINK-166)", () => {
 
 	const runWithKb = async (
 		kbAccess?: TrexKbAccess,
-	): Promise<{ artefact: TrexLoopArtefact; scopes: { repo: string; cwd: string; files: readonly string[] }[] }> => {
+	): Promise<{
+		artefact: TrexLoopArtefact;
+		scopes: { repo: string; cwd: string; files: readonly string[] }[];
+	}> => {
 		const cwd = mkdtempSync(join(tmpdir(), "trex-kb-loop-"));
 		const scopes: { repo: string; cwd: string; files: readonly string[] }[] = [];
 		try {
@@ -1548,20 +1552,31 @@ describe("W6 KB access (ULTRATHINK-166)", () => {
 		}
 	};
 
-	test("the seam's context is recorded on the artefact and carried on the fixer input, scoped to the error files", async () => {
+	test("the seam's context is recorded on the artefact, scoped to the error files - and NOT fed to the fixer session", async () => {
 		const { artefact, scopes } = await runWithKb(async () => kbPresent);
 		expect(artefact.outcome).toBe("RESOLVED");
 		expect(artefact.kbContext).toEqual(kbPresent);
-		expect(artefact.fixerInputs[0]?.kbContext).toEqual(kbPresent);
 		expect(scopes).toHaveLength(1);
 		expect(scopes[0]?.files).toContain("src/pay.ts");
-		// The fixer prompt keeps its IDs-and-command-only shape: no wiki text in it.
+		// Recorded, not fed (review F-4): the fixer session input carries no
+		// KB context, and its prompt keeps the IDs-and-command-only shape.
+		expect("kbContext" in (artefact.fixerInputs[0] ?? {})).toBe(false);
 		expect(artefact.fixerInputs[0]?.prompt).not.toContain("how pay works");
+	});
+
+	test("a throwing kbAccess seam is a recorded missing context, never a loop failure (review F-2)", async () => {
+		const { artefact } = await runWithKb(async () => {
+			throw new Error("kb host unreachable");
+		});
+		expect(artefact.outcome).toBe("RESOLVED");
+		expect(artefact.kbContext?.status).toBe("missing");
+		expect(artefact.kbContext?.reason).toContain("kbAccess seam threw");
 	});
 
 	test("a missing KB is advisory: the loop still resolves and the status is on the record", async () => {
 		const missing: TrexKbContext = {
 			kind: "trex-kb-context",
+			snapshotSource: "origin-openwiki",
 			interfaceVersion: null,
 			status: "missing",
 			reason: "no part's wiki could be read",
@@ -1580,6 +1595,6 @@ describe("W6 KB access (ULTRATHINK-166)", () => {
 		const { artefact } = await runWithKb(undefined);
 		expect(artefact.outcome).toBe("RESOLVED");
 		expect(artefact.kbContext).toBeUndefined();
-		expect(artefact.fixerInputs[0]?.kbContext).toBeUndefined();
+		expect("kbContext" in (artefact.fixerInputs[0] ?? {})).toBe(false);
 	});
 });

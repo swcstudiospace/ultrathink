@@ -58,6 +58,7 @@ describe("createTrexKbAccess", () => {
 		};
 		const context = await createTrexKbAccess({ queryKb })(SCOPE);
 		expect(context?.status).toBe("present");
+		expect(context?.snapshotSource).toBe("origin-openwiki");
 		expect(context?.interfaceVersion).toBe("1.0.0");
 		expect(context?.totalHits).toBe(1);
 		expect(seen).toHaveLength(1);

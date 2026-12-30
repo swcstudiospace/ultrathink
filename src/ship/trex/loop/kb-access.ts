@@ -10,20 +10,29 @@
  * adapter over `queryKb`. It derives the query parts from the run's
  * error files (path scope, via the review side's own `deriveKbParts`),
  * queries each part, and folds the results into one bounded record.
- * Freshness is the interface's own verdict, carried verbatim per part —
+ * Freshness is the interface's own verdict, carried verbatim per part -
  * never restated, never rounded up.
  *
  * Advisory by construction (the programme's settled default): a missing
- * or unreachable KB is a recorded status, never a failure — TREX
+ * or unreachable KB is a recorded status, never a failure - TREX
  * proceeds on the diff alone. This module never throws, and it is
  * read-only by construction: KB writes stay with ingestion and the
  * incremental module.
  *
  * Posture: wiki text is model-written and untrusted. The read interface
  * sanitises every excerpt; the record built here is structured data on
- * the loop artefact and the fixer session input. It is never pasted
- * into the fixer prompt, which keeps its IDs-and-command-only shape
- * (see fixer.ts).
+ * the loop artefact only. It is NOT carried to the fixer session: the
+ * estate's posture for KB context is recorded, not fed (the review
+ * side's Phase 3 precedent in src/ship/kb-context.ts), and feeding is a
+ * later, separately-decided step. The fixer prompt likewise keeps its
+ * IDs-and-command-only shape (see fixer.ts).
+ *
+ * Provenance: the query path fetches the snapshot from the repo's
+ * `openwiki` branch on origin (src/wiki/query.ts `loadWiki`) - never
+ * from the checkout's working tree. The scope's cwd supplies only the
+ * git context for that fetch. The freshness verdict is the load's own,
+ * computed over origin refs; it is recorded verbatim and is not a host
+ * attestation of the wiki's content, which stays untrusted.
  */
 import type { KbQueryResult } from "../../../kb/read-interface.ts";
 import { deriveKbParts } from "../../kb-context.ts";
@@ -68,6 +77,12 @@ export interface TrexKbPartContext {
  */
 export interface TrexKbContext {
 	kind: "trex-kb-context";
+	/**
+	 * Where the snapshot comes from, by the query path's contract: the
+	 * repo's `openwiki` branch on origin, fetched at query time - never
+	 * the checkout's working tree.
+	 */
+	snapshotSource: "origin-openwiki";
 	/** The read interface contract version the hits came through; null when nothing was queried. */
 	interfaceVersion: string | null;
 	status: "present" | "empty" | "missing";
@@ -84,7 +99,7 @@ export interface TrexKbContext {
  * The loop's KB seam: given the run's scope, produce its KB context.
  * Returning undefined declines (the run records no context); a context
  * with status `missing` records that the KB was consulted and absent.
- * Implementations must not throw — `createTrexKbAccess` never does.
+ * Implementations must not throw - `createTrexKbAccess` never does.
  */
 export type TrexKbAccess = (scope: {
 	repo: string;
@@ -110,6 +125,7 @@ async function fetchTrexKbContext(
 	if (parts.length === 0) {
 		return {
 			kind: "trex-kb-context",
+			snapshotSource: "origin-openwiki",
 			interfaceVersion: null,
 			status: "empty",
 			reason: "no scoped files",
@@ -164,6 +180,7 @@ async function fetchTrexKbContext(
 		totalHits > 0 ? "present" : anyReadable ? "empty" : "missing";
 	return {
 		kind: "trex-kb-context",
+		snapshotSource: "origin-openwiki",
 		interfaceVersion,
 		status,
 		...(status === "missing"
@@ -182,14 +199,36 @@ let defaultQueryKbPromise: Promise<TrexKbQueryFn> | undefined;
 
 /** The production query binding: the read interface, loaded lazily so seam-only consumers never pull the wiki path in. */
 function defaultQueryKb(): Promise<TrexKbQueryFn> {
-	defaultQueryKbPromise ??= import("../../../kb/read-interface.ts").then((mod) => mod.queryKb);
+	defaultQueryKbPromise ??= import("../../../kb/read-interface.ts")
+		.then((mod) => mod.queryKb)
+		.catch((error: unknown) => {
+			// A rejected import must not poison the process: clear the
+			// cache so the next call retries the import (review F-3).
+			defaultQueryKbPromise = undefined;
+			throw error;
+		});
 	return defaultQueryKbPromise;
+}
+
+/** A `missing` context with a reason: the advisory record of a KB that could not be consulted at all. */
+export function trexKbMissingContext(reason: string): TrexKbContext {
+	return {
+		kind: "trex-kb-context",
+		snapshotSource: "origin-openwiki",
+		interfaceVersion: null,
+		status: "missing",
+		reason,
+		parts: [],
+		totalHits: 0,
+		totalChars: 0,
+		truncated: false,
+	};
 }
 
 /**
  * The production TREX KB access: the scope's checkout is the KB's repo
  * dir (the wiki snapshot rides the checkout, per the query path's own
- * contract). Advisory end to end — any failure inside the assembly is
+ * contract). Advisory end to end - any failure inside the assembly is
  * a recorded `missing` context, never a throw into the loop.
  */
 export function createTrexKbAccess(deps: { queryKb?: TrexKbQueryFn } = {}): TrexKbAccess {
@@ -201,16 +240,7 @@ export function createTrexKbAccess(deps: { queryKb?: TrexKbQueryFn } = {}): Trex
 				{ queryKb },
 			);
 		} catch (error) {
-			return {
-				kind: "trex-kb-context",
-				interfaceVersion: null,
-				status: "missing",
-				reason: error instanceof Error ? error.message : String(error),
-				parts: [],
-				totalHits: 0,
-				totalChars: 0,
-				truncated: false,
-			};
+			return trexKbMissingContext(error instanceof Error ? error.message : String(error));
 		}
 	};
 }

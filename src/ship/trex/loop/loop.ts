@@ -113,6 +113,7 @@ import {
 import { toScoredFindings, trexGateContribution, type TrexScoredFinding } from "./scoring.ts";
 import {
 	summarizeTrexKbContext,
+	trexKbMissingContext,
 	type TrexKbAccess,
 	type TrexKbContext,
 } from "./kb-access.ts";
@@ -184,7 +185,7 @@ export interface TrexLoopArtefact {
 	 * KB context assembled for this run (W6, ULTRATHINK-166), present only
 	 * when the `kbAccess` seam was injected: path-scoped to the errors'
 	 * files, size-capped, with the read interface's freshness verdict
-	 * recorded verbatim. Advisory — its absence or `missing` status never
+	 * recorded verbatim. Advisory - its absence or `missing` status never
 	 * alters the outcome.
 	 */
 	kbContext?: TrexKbContext;
@@ -214,9 +215,10 @@ export interface TrexLoopInput {
 	 * KB access seam (W6, ULTRATHINK-166); when absent, no KB context is
 	 * assembled and the run behaves exactly as before. When present, the
 	 * context is assembled once, scoped to the first fixer round's error
-	 * files, recorded on the artefact, and carried on every fixer session
-	 * input as structured data. Advisory: the seam's result — present,
-	 * empty or missing — never gates the loop.
+	 * files, and recorded on the artefact (never carried to the fixer
+	 * session - KB context is recorded, not fed). Advisory: the seam's
+	 * result - present, empty or missing - never gates the loop, and a
+	 * seam that throws is recorded as a missing context, never propagated.
 	 */
 	kbAccess?: TrexKbAccess;
 	codeblocks?: CodeblockProvider;
@@ -3297,7 +3299,6 @@ function recordNewWindowPids(before: Map<number, string>): void {
 		if (fixerWindowCwd && !pidCwdInside(pid, fixerWindowCwd)) continue;
 		fixerUnattributedSeen.add(`${pid}:${start}`);
 		persistTrexUnattributedEvidence();
-		continue;
 	}
 }
 /** F-52/F-47: cheap poll -- BFS only OUR descendant tree via per-pid
@@ -6454,7 +6455,15 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 						.filter((file): file is string => typeof file === "string" && file.length > 0),
 				),
 			];
-			kbContext = await input.kbAccess({ repo: input.repo, cwd: input.cwd, files });
+			try {
+				kbContext = await input.kbAccess({ repo: input.repo, cwd: input.cwd, files });
+			} catch (error) {
+				// Advisory means advisory (review F-2): a throwing seam is a
+				// recorded missing context, never a loop failure.
+				kbContext = trexKbMissingContext(
+					`kbAccess seam threw: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
 		}
 		transition(
 			"FIXER_SESSION",
@@ -6468,7 +6477,6 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			round: roundsConsumed + 1,
 			traces,
 			cwd: input.cwd,
-			...(kbContext !== undefined ? { kbContext } : {}),
 		});
 		fixerInputs.push(fixerInput);
 		if (!input.fixer) {
