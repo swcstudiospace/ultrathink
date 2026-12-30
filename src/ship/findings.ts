@@ -985,6 +985,91 @@ export function readjudicateLedger(
 	return { closed };
 }
 
+/**
+ * A cited construct shorter than this (ignoring spaces) is a brace or a
+ * keyword, not a mechanically checkable claim (mirrors the quoted-line bar
+ * in finding-evidence.ts).
+ */
+const MIN_CONSTRUCT_CHARS = 12;
+const CONSTRUCT_COMMENT_ONLY = /^(?:\/\/|\/\*|\*|#|<!--|--\s|;)/;
+
+/**
+ * Extracts the mechanically checkable cited constructs from a finding: the
+ * substantive lines of fenced code blocks and the inline `code` spans in
+ * its `evidence` / `body`. Prose, short fragments and comment-only lines
+ * yield nothing - a semantic or design claim has no construct to verify
+ * and is never settled by this pass.
+ */
+function citedConstructs(finding: Finding): string[] {
+	const constructs: string[] = [];
+	const push = (rawLine: string) => {
+		const line = rawLine.trim();
+		if (line.replace(/\s+/g, "").length < MIN_CONSTRUCT_CHARS) return;
+		if (CONSTRUCT_COMMENT_ONLY.test(line)) return;
+		if (!constructs.includes(line)) constructs.push(line);
+	};
+	for (const text of [finding.evidence, finding.body]) {
+		if (!text) continue;
+		for (const block of text.matchAll(/```[^\n]*\n([\s\S]*?)```/g))
+			for (const line of (block[1] ?? "").split("\n")) push(line);
+		for (const span of text.matchAll(/`([^`\n]+)`/g)) push(span[1] ?? "");
+	}
+	return constructs;
+}
+
+/**
+ * Re-verifies incumbent open findings' CLAIMS against the head file
+ * contents (ledger carry-over fix, DESIGN §3.3): the stale-verified pass,
+ * sibling to `readjudicateLedger`. `readjudicateLedger` re-checks a
+ * finding's PATH against the head tree but is deliberately content-blind,
+ * so an open finding whose cited file and line still exist while the
+ * flagged construct was rewritten away in place is re-listed verbatim in
+ * every round forever. This pass closes exactly that gap, and only it:
+ * for each `open` finding WITH a location path AND line and a cited
+ * construct (see `citedConstructs`), when the file exists at head
+ * (`snapshot.fileContent` returns its content) and NO cited construct
+ * survives in that content - neither as a whole line nor as a substring -
+ * the finding is `superseded` with stale-verified evidence, reusing the
+ * existing terminal status (no parse/serialise/scoring surface change).
+ * Fails open toward listing, preserving the anti-laundering invariant:
+ * no location, no line, no cited construct, an unreadable file, or any
+ * construct still present -> the finding stays open and re-listed.
+ * Disputed and already-closed findings are exempt (the open-only filter);
+ * `decided` findings do not exist on main and are never touched.
+ * Pure function of (ledger, snapshot), like `readjudicateLedger`.
+ */
+export function reverifyLedger(
+	ledger: FindingLedger,
+	snapshot: ReAdjudicationSnapshot,
+	input: { round: number; headSha: string },
+): ReAdjudicationResult {
+	const closed: Finding[] = [];
+	if (!snapshot.fileContent) return { closed };
+	const headToken = evidenceToken(input.headSha);
+	for (const finding of ledger.findings) {
+		if (finding.disposition.status !== "open") continue;
+		const rawPath = finding.location?.path;
+		if (!rawPath) continue;
+		// No-line findings are never settled on silence (acceptance 4).
+		if (finding.location?.lineStart === undefined) continue;
+		const content = snapshot.fileContent(normaliseFindingPath(rawPath));
+		if (content === undefined) continue;
+		const constructs = citedConstructs(finding);
+		if (constructs.length === 0) continue;
+		const headLines = new Set(content.split("\n").map((l) => l.trim()));
+		if (constructs.some((c) => headLines.has(c) || content.includes(c))) continue;
+		finding.disposition = {
+			status: "superseded",
+			round: input.round,
+			headSha: input.headSha,
+			evidence: `stale-verified: cited construct absent at ${headToken}`,
+		};
+		finding.roundResolved = input.round;
+		closed.push(finding);
+	}
+	return { closed };
+}
+
 /** One PR issue comment as consumed for disposition markers (DESIGN §4). */
 export interface DispositionComment {
 	id: number;

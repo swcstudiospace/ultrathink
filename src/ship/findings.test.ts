@@ -21,6 +21,7 @@ import {
 	parseLedgerFromComment,
 	rederiveImportedDispositions,
 	readjudicateLedger,
+	reverifyLedger,
 	reconcileRound,
 	RUBRIC_V2,
 	RUBRIC_VERSION,
@@ -1656,5 +1657,94 @@ describe("reconcileRound with parsed diff evidence", () => {
 				),
 		});
 		expect(addressed.map((f) => f.id)).toEqual(["F-1"]);
+	});
+});
+
+describe("driver ledger stale-verified re-verification (ledger carry-over fix, §3.3)", () => {
+	const HEAD_B = "b".repeat(40);
+	const CONSTRUCT = "const result = computeUnsafeThing(input);";
+	const withConstruct = (over: Partial<Finding> = {}): ReturnType<typeof createLedger> => {
+		const ledger = createLedger("acme/app", 7);
+		ledger.findings.push(
+			finding({
+				location: { path: "src/a.ts", lineStart: 12, side: "RIGHT" },
+				evidence: "flagged line:\n```ts\n" + CONSTRUCT + "\n```",
+				body: "the flagged construct runs unchecked",
+				...over,
+			}),
+		);
+		return ledger;
+	};
+	const snapWith = (content: string | undefined) => ({
+		changedFiles: ["src/a.ts"],
+		fileContent: () => content,
+	});
+
+	test("acceptance 1: construct-absent finding settles superseded with stale-verified evidence", () => {
+		const ledger = withConstruct();
+		const { closed } = reverifyLedger(
+			ledger,
+			snapWith("const safe = computeCheckedThing(input);\n"),
+			{
+				round: 2,
+				headSha: HEAD_B,
+			},
+		);
+		expect(closed.map((f) => f.id)).toEqual(["F-1"]);
+		const f = ledger.findings[0] as Finding;
+		expect(f.disposition.status).toBe("superseded");
+		expect(f.disposition.evidence).toBe(`stale-verified: cited construct absent at ${HEAD_B}`);
+		expect(f.disposition.headSha).toBe(HEAD_B);
+		expect(f.roundResolved).toBe(2);
+		expect(isOpenForScoring(f)).toBe(false);
+	});
+
+	test("acceptance 2: construct-present finding stays open", () => {
+		const ledger = withConstruct();
+		const { closed } = reverifyLedger(
+			ledger,
+			snapWith("export function run(input: string) {\n\t" + CONSTRUCT + "\n}\n"),
+			{ round: 2, headSha: HEAD_B },
+		);
+		expect(closed).toEqual([]);
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+		expect(ledger.findings[0]?.roundResolved).toBeUndefined();
+	});
+
+	test("acceptance 3: disputed finding is untouched by the pass", () => {
+		const ledger = withConstruct({ disposition: { status: "disputed" } });
+		const { closed } = reverifyLedger(ledger, snapWith("const safe = 1;\n"), {
+			round: 2,
+			headSha: HEAD_B,
+		});
+		expect(closed).toEqual([]);
+		expect(ledger.findings[0]?.disposition.status).toBe("disputed");
+	});
+
+	test("acceptance 4: no-line findings are unchanged (never settled on silence)", () => {
+		const noLine = withConstruct({ location: { path: "src/a.ts" } });
+		expect(
+			reverifyLedger(noLine, snapWith("const safe = 1;\n"), { round: 2, headSha: HEAD_B }).closed,
+		).toEqual([]);
+		expect(noLine.findings[0]?.disposition.status).toBe("open");
+		const noLocation = withConstruct({ location: undefined });
+		expect(
+			reverifyLedger(noLocation, snapWith("const safe = 1;\n"), { round: 2, headSha: HEAD_B })
+				.closed,
+		).toEqual([]);
+		expect(noLocation.findings[0]?.disposition.status).toBe("open");
+	});
+
+	test("semantic claim with no cited construct stays open; unreadable file fails open", () => {
+		const semantic = withConstruct({ evidence: undefined, body: "this design is questionable" });
+		expect(
+			reverifyLedger(semantic, snapWith("const safe = 1;\n"), { round: 2, headSha: HEAD_B }).closed,
+		).toEqual([]);
+		expect(semantic.findings[0]?.disposition.status).toBe("open");
+		const unreadable = withConstruct();
+		expect(
+			reverifyLedger(unreadable, snapWith(undefined), { round: 2, headSha: HEAD_B }).closed,
+		).toEqual([]);
+		expect(unreadable.findings[0]?.disposition.status).toBe("open");
 	});
 });
