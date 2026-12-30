@@ -62,6 +62,7 @@ export type ProgressEvent =
 			type: "track";
 			at: number;
 			/** Absent when that provider is not configured: it gets no rows and must not be shown. */
+			plane?: { nodes: [number, number]; steps: [number, number] };
 			linear?: { nodes: [number, number]; steps: [number, number] };
 			notion?: { task: boolean; nodes: [number, number]; steps: [number, number] };
 			error?: string;
@@ -70,7 +71,7 @@ export type ProgressEvent =
 	| {
 			type: "issue";
 			at: number;
-			provider: "linear" | "notion";
+			provider: "plane" | "linear" | "notion";
 			nodeId: string;
 			step?: number;
 			identifier?: string;
@@ -173,7 +174,9 @@ function hasRequiredFields(type: string, value: Record<string, unknown>): boolea
 			return true;
 		case "issue":
 			return (
-				(value.provider === "linear" || value.provider === "notion") &&
+				(value.provider === "plane" ||
+					value.provider === "linear" ||
+					value.provider === "notion") &&
 				isString(value.nodeId) &&
 				isString(value.url)
 			);

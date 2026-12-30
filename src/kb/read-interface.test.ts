@@ -8,7 +8,12 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { WikiSnapshot } from "../wiki/query.ts";
-import { KB_READ_INTERFACE_VERSION, KB_READ_MAX_HITS, queryKb } from "./read-interface.ts";
+import {
+	KB_READ_INTERFACE_VERSION,
+	KB_READ_MAX_HITS,
+	kbConnection,
+	queryKb,
+} from "./read-interface.ts";
 
 function snapshot(overrides: Partial<WikiSnapshot> = {}): WikiSnapshot {
 	return {
@@ -122,5 +127,33 @@ describe("queryKb", () => {
 			{ loadWiki: load(many) },
 		);
 		expect(zero.hits.length).toBe(1);
+	});
+});
+
+describe("kbConnection", () => {
+	test("a readable wiki is connected, with its freshness and provenance", async () => {
+		const connection = await kbConnection({ repoDir: "/repo" }, { loadWiki: load(snapshot()) });
+		expect(connection.interfaceVersion).toBe(KB_READ_INTERFACE_VERSION);
+		expect(connection.connected).toBe(true);
+		expect(connection.repo).toBe("claude-ultrathink");
+		expect(connection.freshness).toMatchObject({ status: "fresh", verdict: "fresh" });
+	});
+
+	test("a missing wiki is not connected and reads as missing, never a throw", async () => {
+		const connection = await kbConnection({ repoDir: "/nope" }, { loadWiki: load(null) });
+		expect(connection.connected).toBe(false);
+		expect(connection.repo).toBe("/nope");
+		expect(connection.freshness.status).toBe("missing");
+		expect(connection.freshness.verdict).toBeNull();
+	});
+
+	test("a stale fetch is connected but stale", async () => {
+		const connection = await kbConnection(
+			{ repoDir: "/repo" },
+			{ loadWiki: load(snapshot({ staleFetch: true })) },
+		);
+		expect(connection.connected).toBe(true);
+		expect(connection.freshness.status).toBe("stale");
+		expect(connection.freshness.staleFetch).toBe(true);
 	});
 });
