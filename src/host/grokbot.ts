@@ -129,7 +129,7 @@ export interface JournalMeta {
 	original?: string;
 	cwd?: string;
 	transcriptPath?: string;
-	status?: "needs-model" | "planned" | "skipped" | "invalid";
+	status?: "needs-model" | "planned" | "skipped" | "invalid" | "abandoned";
 	/** checkRecord's itemised errors for an invalid verdict, so the client result view names the failure instead of only the generic invalid_plan line. */
 	checkErrors?: string[];
 	/** Per-node counted steps from the same check, kept beside checkErrors for diagnosis. */

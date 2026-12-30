@@ -67,6 +67,7 @@ export const GRAPH_TOOL = "ultrathink_graph";
 export const SESSIONS_TOOL = "ultrathink_sessions";
 export const COMMAND_TOOL = "ultrathink_command";
 export const CANCEL_TOOL = "ultrathink_cancel";
+export const ABANDON_TOOL = "ultrathink_abandon";
 
 /** A tool that changes state, and does so idempotently: cancelling a session twice leaves it cancelled. */
 const CANCEL_ANNOTATIONS = {
@@ -155,6 +156,21 @@ export const CONNECTOR_TOOL_DEFINITIONS: readonly ToolDefinition[] = [
 		},
 		annotations: READ_ONLY,
 		_meta: LARGE_RESULT_META,
+	},
+	{
+		name: ABANDON_TOOL,
+		title: "Abandon a client-driven session",
+		description:
+			"Marks a client-driven planning session (one started with ultrathink_plan) abandoned, so ultrathink_status and the session listing report abandoned instead of needs-model forever. Call it with the sessionId when the user gives up on a client-driven session or asks to drop it. A session that already finished keeps its verdict, an unknown or not-yours session answers not_found, and abandoning twice answers the same abandoned view. Nothing is deleted. Server plans are stopped with ultrathink_cancel instead.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				sessionId: { type: "string", description: "Session id returned by ultrathink_plan." },
+			},
+			required: ["sessionId"],
+			additionalProperties: false,
+		},
+		annotations: CANCEL_ANNOTATIONS,
 	},
 	{
 		name: CANCEL_TOOL,

@@ -12,6 +12,7 @@ import type { HeadlessPlanner, JobOutcome, ResultView, StartResult } from "../en
 import {
 	type JournalOptions,
 	type JournalResult,
+	abandonSession,
 	answerRequest,
 	isSessionId,
 	listPendingRequests,
@@ -26,6 +27,7 @@ import type { CommandCatalog } from "./commands.ts";
 import type { McpToolHost, ToolOutcome } from "./mcp.ts";
 import type { ResourceRegistry } from "./resources.ts";
 import {
+	ABANDON_TOOL,
 	CANCEL_TOOL,
 	COMMAND_TOOL,
 	GRAPH_TOOL,
@@ -44,6 +46,7 @@ const COUNTED_PLANS_MAX = 2000;
  * ultrathink_graph does: another principal's session reads exactly like one that does not exist.
  */
 const EXPLICIT_SESSION_TOOLS: Record<string, true> = {
+	ultrathink_abandon: true,
 	ultrathink_pending: true,
 	ultrathink_show: true,
 	ultrathink_answer: true,
@@ -232,6 +235,12 @@ export function createToolHost(deps: ToolHostDeps): ToolHost {
 			case CANCEL_TOOL: {
 				if (planner?.cancel === undefined) return { ok: false, code: "disabled" };
 				return toOutcome(planner.cancel({ sessionId: args.sessionId }));
+			}
+			case ABANDON_TOOL: {
+				// Client-driven sessions have no server job to cancel; the journal marks them abandoned.
+				if (planner?.status({ sessionId: args.sessionId }) != null)
+					return { ok: false, code: "session_conflict" };
+				return toOutcome(abandonSession(journalOpts, { sessionId: args.sessionId }));
 			}
 			case GRAPH_TOOL:
 				return connector.graph(args);

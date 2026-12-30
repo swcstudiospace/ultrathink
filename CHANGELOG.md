@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Abort provenance (ULTRATHINK-68…72): a cancelled planning run now records where the abort came from (`user-cancel`, `host-lifecycle`, `turn-lifecycle`, `deadline`, `nested-child`, `unknown`) on the plan response and the Omp flight. Only a `user-cancel` is a deliberate skip; every other abort is a planning failure — announced and relaunched/resumed under the existing relaunch discipline, never a silent degraded plan of record.
+- `ultrathink_abandon`: a client-driven session can now be abandoned in every mode, so `ultrathink_status` and the session listing report `abandoned` instead of `needs-model` forever. A finished session keeps its verdict; nothing is deleted.
+- Degraded-fill resume (ULTRATHINK-73…76): `resumeDegradedSession` (and the planner's `resumeFills`) re-runs only the degraded fills of a stored session record against its existing skeleton — stored answers replay, fills that landed are never re-asked — and the completed record supersedes the degraded one.
+
 ### Changed
 
 - The GSD phase loop is driven by an XState statechart, and every transition is written to an append-only log before the phase record. A commit that is cut off is not lost, a missing record is rebuilt from the log, and the history no longer stops at 50 entries. The loop contract and existing records are unchanged. See `docs/fsm-harness.md`.

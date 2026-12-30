@@ -50,11 +50,13 @@ import type { GraphView } from "./graph-view.ts";
 import {
 	type JournalErrorCode,
 	type JournalResult,
+	type ResumeView,
 	type SessionView,
 	cleanText,
 	isSessionId,
 	isolatedConfigEnv,
 	fail,
+	resumeDegradedSession,
 } from "./journal.ts";
 import { clientPlanView, type ServerJobSnapshot, serverPlanView } from "./plan-view.ts";
 import {
@@ -144,6 +146,12 @@ export interface HeadlessPlanner {
 	 * finished or another principal's answers not_found; never throws. Absent on a planner that cannot cancel.
 	 */
 	cancel?(input: { sessionId: unknown }): JournalResult<StartView>;
+	/**
+	 * The degraded-fill resume entry point (ULTRATHINK-75): re-runs only the degraded fills of a stored
+	 * client-driven session record against its existing skeleton (the journal replays stored answers, so the
+	 * fills that landed are never re-asked). A record with no degraded stages answers resumed: false.
+	 */
+	resumeFills?(input: { sessionId: unknown }): Promise<JournalResult<ResumeView>>;
 	/** Refuses every new plan (and every queued one) with not_ready; accepted jobs keep running until `shutdown`. */
 	beginDrain?(): void;
 	/** Aborts running jobs, waits up to 5 s for them, and holds each one (status "held", error "interrupted"). */
@@ -1430,6 +1438,20 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 		},
 
 		beginDrain,
+
+		async resumeFills(input) {
+			// ULTRATHINK-75: the fill-only resume lives in the journal (stored answers replay; only the
+			// degraded fills are re-asked). The planner exposes it so every host surface reaches one entry point.
+			return resumeDegradedSession(
+				{
+					stateDir,
+					maxPromptChars: 0,
+					maxAnswerChars: 0,
+					...(opts.plan ? { plan: opts.plan } : {}),
+				},
+				{ sessionId: input.sessionId },
+			);
+		},
 
 		async result(input) {
 			const { sessionId } = input;

@@ -21,7 +21,8 @@ import { readJson } from "../../../src/shared.ts";
 import { isSessionId } from "./journal.ts";
 import { oneLine } from "./text.ts";
 
-type SessionStatus = "running" | "planned" | "failed" | "invalid" | "skipped" | "held";
+type SessionStatus =
+	"running" | "planned" | "failed" | "invalid" | "skipped" | "held" | "abandoned";
 
 export interface SessionSummary {
 	sessionId: string;
@@ -259,7 +260,12 @@ function readRecord(path: string): RecordView | "unread" | undefined {
 
 /** Status a client-driven session reports; the same mapping as the planner's result view. */
 function clientStatus(status: unknown): SessionStatus {
-	return status === "planned" || status === "invalid" || status === "skipped" ? status : "running";
+	return status === "planned" ||
+		status === "invalid" ||
+		status === "skipped" ||
+		status === "abandoned"
+		? status
+		: "running";
 }
 
 /**

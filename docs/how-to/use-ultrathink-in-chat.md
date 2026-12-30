@@ -25,7 +25,7 @@ The server offers two ways to do the thinking. The tool list tells you which one
 |---|---|---|
 | Who thinks | The server calls a planning model: `claude -p` on the owner's own Claude plan login (one owner only), with an optional Grok Build fallback. | The chat model answers each planning prompt itself. |
 | Tools the chat model uses | `ultrathink_uplift`, then `ultrathink_result`; `ultrathink_cancel` to stop a plan the user abandons | `ultrathink_plan`, `ultrathink_pending`, `ultrathink_show`, `ultrathink_answer`, `ultrathink_status`, then `ultrathink_result` |
-| Tool count | 11 tools: the six client-driven tools, `ultrathink_uplift`, the three connector tools `ultrathink_graph`, `ultrathink_sessions` and `ultrathink_command`, and `ultrathink_cancel` | 9 tools (`ultrathink_uplift` and `ultrathink_cancel` are not listed) |
+| Tool count | 12 tools: the six client-driven tools, `ultrathink_uplift`, the four connector tools `ultrathink_graph`, `ultrathink_sessions`, `ultrathink_command` and `ultrathink_abandon`, and `ultrathink_cancel` | 10 tools (`ultrathink_uplift` and `ultrathink_cancel` are not listed) |
 | Who pays | The owner's own Claude plan (its usage limits; one owner only). | Your chat plan. The server makes no paid call. |
 | Used by | The hosted server when planning is configured: Grok Chat, Claude chat, Claude Code | Grok Bot, the local stdio server, or any client when server-side mode is off |
 
@@ -122,7 +122,7 @@ Grok Chat gets the tools only. There is no plugin bundle for it, so a typed `/ul
 
 ### Local stdio
 
-`bin/ultrathink-connector` runs the connector on your machine over stdio for any client that starts MCP servers as processes. It has no planner, no OAuth and no network access: the client's own model does the planning through nine tools (the six client-driven tools and the three connector tools; `ultrathink_uplift` is not offered), and the six prompts and the graph card resource are served as on the hosted server. It needs Bun 1.2 or later (see [Finding Bun](../configuration.md#finding-bun)).
+`bin/ultrathink-connector` runs the connector on your machine over stdio for any client that starts MCP servers as processes. It has no planner, no OAuth and no network access: the client's own model does the planning through ten tools (the six client-driven tools and the four connector tools; `ultrathink_uplift` is not offered), and the six prompts and the graph card resource are served as on the hosted server. It needs Bun 1.2 or later (see [Finding Bun](../configuration.md#finding-bun)).
 
 The stdio server reads only client-driven sessions. If `ULTRATHINK_STATE_DIR` points at the hosted server's directory, `ultrathink_sessions` lists server-mode jobs that `ultrathink_graph` and `ultrathink_result` cannot show.
 
@@ -245,7 +245,7 @@ Hosted only: in grok.com/connectors choose **New Connector**, **Custom**, enter 
 
 ### Config for Omp
 
-This repository is already an Omp plugin (`package.json` names `src/host/omp.ts` as its extension), and the plugin plans in-process without the connector. To also give Omp the connector's nine tools, start `bin/ultrathink-connector` as a stdio process through Omp's MCP file, `~/.omp/agent/mcp.json` (`$PI_CODING_AGENT_DIR/mcp.json` when that variable is set), the file this repository's `scripts/mcp-register.ts` writes for Omp:
+This repository is already an Omp plugin (`package.json` names `src/host/omp.ts` as its extension), and the plugin plans in-process without the connector. To also give Omp the connector's ten tools, start `bin/ultrathink-connector` as a stdio process through Omp's MCP file, `~/.omp/agent/mcp.json` (`$PI_CODING_AGENT_DIR/mcp.json` when that variable is set), the file this repository's `scripts/mcp-register.ts` writes for Omp:
 
 ```json
 {

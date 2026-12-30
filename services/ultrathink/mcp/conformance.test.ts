@@ -37,6 +37,7 @@ const PLAN_SESSION = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 // Below the runner's 5 s default test timeout, so a stalled step fails with its named error instead of an anonymous timeout.
 const STEP_TIMEOUT_MS = 4_000;
 const EXPECTED_TOOLS = [
+	"ultrathink_abandon",
 	"ultrathink_answer",
 	"ultrathink_command",
 	"ultrathink_graph",
@@ -370,7 +371,7 @@ function conformance(name: string, open: () => Promise<Opened>, extras?: () => v
 			expect(resultOf(await t.rpc("ping"))).toEqual({});
 		});
 
-		test("tools/list serves nine tools and no ultrathink_uplift", async () => {
+		test("tools/list serves ten tools and no ultrathink_uplift", async () => {
 			const result = resultOf(await t.rpc("tools/list"));
 			const names = list(result.tools).map((tool) => obj(tool).name);
 			expect([...names].sort()).toEqual(EXPECTED_TOOLS);
