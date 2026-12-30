@@ -32,6 +32,10 @@ export class BoundedSet {
 		return true;
 	}
 
+	clear(): void {
+		this.#values.clear();
+	}
+
 	get size(): number {
 		return this.#values.size;
 	}

@@ -122,9 +122,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `hindsight check --roundtrip` on the gateway backend says the round trip was not run, and why, instead of exiting 1 under an ok report.
 - Token-opt plugin: a subagent session starting no longer clears the parent session's skimmed file bodies, so the parent's `read_span` keeps working.
 - Token-opt plugin: `read_span` output is no longer elided or skimmed again on its way back to the model (a repeated identical result is still omitted).
-- Token-opt plugin: a graph query that only exceeds the output cap returns its truncated output, marked as capped, instead of an error.
+- Token-opt plugin: a graph query that only exceeds the output cap returns its truncated output, marked as truncated, instead of an error.
 - Token-opt plugin: after `/branch` or `/tree`, a result that is no longer in the conversation is not omitted as repeated.
 - Token-opt plugin: with omp's rtk extension installed in the user's own omp directory, a plain `rtk ...` bash command (no chaining, redirection or shell expansion) is no longer blocked and goes to omp's approval flow. Without that extension it stays blocked, and a project's own copy of the extension does not count.
+- Token-opt: asking `read_span` for the same span again now returns a one-line "repeated result omitted" note until compaction, `/tree` or `/branch` drops the first copy.
+- Token-opt: `read_span` output is no longer elided, omitted as repeated or charged to the session budget a second time.
 - Canary `promote` that fails now puts both release links back, restarts the unit on the restored release and reports whether it is healthy; with no previous release it removes the current link and stops the unit.
 - CI gates no longer pass on broken input: conformance requires every declared command to succeed, manifest generation removes manifests of unverified hosts, the core boundary check reads imports with quotes or `;` in comments, the OpenRouter scan keeps code after regex literals, the projection check fails on a missing fragment, and the prose check scans files with spaces or non-ASCII names.
 - The release workflow's security gate binds its evidence to the tagged commit, so a tag can pass it; its installs skip lifecycle scripts, and the gates, the version check and the release notes run the scripts and policy from `main`, ignore `.env` and `bunfig.toml` from the checkout and are uploaded before any code from the tag runs.

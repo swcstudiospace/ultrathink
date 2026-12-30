@@ -4,7 +4,6 @@ import type { LeaseOutcome } from "./shared-cache.ts";
 
 const TIMEOUT_MS = 20_000;
 const CAP = 8000;
-const CAP_MARKER = "\n[graphify: output capped]";
 const CACHE_LIMIT = 32;
 const CACHED_COMMANDS: Record<string, true> = { query: true, path: true, explain: true };
 const L2_TIMEOUT_MS = 300;
@@ -300,10 +299,19 @@ export async function runGraphify(
 		}
 	}
 	const killer = new AbortController();
-	const timer = setTimeout(() => killer.abort(), TIMEOUT_MS);
+	// First stop wins (F-5/F-6): a cap latch or the timeout, whichever aborted the killer first.
+	let stopKind: "stdout" | "stderr" | "timeout" | null = null;
+	const timer = setTimeout(() => {
+		if (stopKind === null) stopKind = "timeout";
+		killer.abort();
+	}, TIMEOUT_MS);
+	let capReason: "stdout" | "stderr" | null = null;
+	const latchCap = (reason: "stdout" | "stderr") => {
+		if (stopKind === null) stopKind = reason;
+		if (capReason === null) capReason = reason;
+		killer.abort();
+	};
 	const onAbort = () => killer.abort();
-	let cappedStop = false;
-	let overflowed = false;
 	signal?.addEventListener("abort", onAbort, { once: true });
 	try {
 		const proc = Bun.spawn([bin, ...argv], {
@@ -315,26 +323,36 @@ export async function runGraphify(
 		});
 		const [stdout, stderr] = await Promise.all([
 			// One byte past CAP, so output of exactly CAP bytes is not taken for cut output.
-			readCapped(proc.stdout, CAP + 1, () => {
-				overflowed = true;
-				// Only a stop this cap caused counts: a timeout or caller abort that came first stays a failure.
-				cappedStop = !killer.signal.aborted;
-				killer.abort();
-			}),
-			readCapped(proc.stderr, CAP + 1, () => {
-				overflowed = true;
-				killer.abort();
-			}),
+			readCapped(proc.stdout, CAP + 1, () => latchCap("stdout")),
+			readCapped(proc.stderr, CAP + 1, () => latchCap("stderr")),
 		]);
-		const status = await proc.exited;
-		// SIGTERM is our own cap stop; a child that exited by itself has no signal code and keeps its status.
-		const exitCode = cappedStop && proc.signalCode === "SIGTERM" && !signal?.aborted ? 0 : status;
+		const exited = await proc.exited;
+		// F-5: a stdout cap that was the FIRST stop (ahead of timeout/external abort) is a
+		// truncated success only when the cap is what killed the child (it died by our abort
+		// signal). A child that exited by itself keeps its own status: a natural exit 0 at
+		// the cap is already 0 below, and a non-zero exit past the cap stays a failure.
+		const exitCode =
+			stopKind === "stdout" && proc.signalCode === "SIGTERM" && !signal?.aborted
+				? 0
+				: exited;
 		const combined =
 			stderr.length > 0 ? `${stdout}${stdout.length > 0 ? "\n" : ""}${stderr}` : stdout;
-		const truncated = overflowed || combined.length > CAP;
-		const text = truncated
-			? `${combined.slice(0, CAP - CAP_MARKER.length)}${CAP_MARKER}`
-			: combined;
+		// F-6: the combined text is bounded by CAP too. Two uncapped streams can each
+		// hold CAP bytes and sum past it; that over-cap text is truncated (which also
+		// keeps it out of the cache via the !truncated guard below) instead of being
+		// returned and cached at up to 2*CAP.
+		const truncated = capReason !== null || combined.length > CAP;
+		const suffix = "\n[graphify: output truncated]";
+		let text = combined;
+		if (truncated) {
+			// Trim stdout only; keep the stderr segment intact ahead of the suffix where it fits.
+			const tail = stderr.length > 0 ? `${stdout.length > 0 ? "\n" : ""}${stderr}` : "";
+			const room = Math.max(0, CAP - suffix.length - tail.length);
+			text =
+				tail.length <= CAP - suffix.length
+					? `${stdout.slice(0, room)}${tail}${suffix}`
+					: `${combined.slice(0, Math.max(0, CAP - suffix.length))}${suffix}`;
+		}
 		if (exitCode === 0 && useCache && !truncated) {
 			remember(key, text);
 			if (l2) writeL2(l2, key, text);
@@ -352,7 +370,7 @@ export async function runGraphify(
 				ms: elapsed(started),
 			};
 		}
-		if (killer.signal.aborted && !signal?.aborted) {
+		if (stopKind === "timeout" && !signal?.aborted) {
 			return {
 				text: "graphify timed out after 20s",
 				exitCode: 124,
