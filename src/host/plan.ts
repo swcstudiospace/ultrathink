@@ -51,7 +51,14 @@ import { resolveStateDir } from "./paths.ts";
 import type { ProgressSink } from "./progress.ts";
 import type { HostId } from "./types.ts";
 import type { UpliftState } from "../types.ts";
-import { isAbortError } from "../shared.ts";
+import {
+	type AbortSource,
+	abortSourceOf,
+	isAbortError,
+	PLANNING_CANCELLED_MESSAGE,
+	type PlanningAbortRecord,
+	planningAbortOf,
+} from "../shared.ts";
 import { buildPlanView, type PlanView } from "./view.ts";
 import { isCorrelationId, mintCorrelationId } from "../workflow/correlation.ts";
 
@@ -81,6 +88,11 @@ export interface PlanResponse {
 	/** Graph-level correlation id of this uplift (ADR-0018), minted once per session and reused by later prompts; absent on skips. */
 	correlationId?: string;
 	summary?: string;
+	/**
+	 * Abort provenance (ULTRATHINK-69): present exactly when `skipped` is `aborted`. Only a `user-cancel` source is a
+	 * deliberate skip; every other source is a planning failure whose record is held/superseded, never the plan of record.
+	 */
+	abort?: PlanningAbortRecord;
 	/** Display-only projection for host UIs; the model reads `context`. */
 	view?: PlanView;
 	/**
@@ -100,6 +112,13 @@ export interface PlanOptions {
 	native?: NativeEngineSelector;
 	/** The whole planning lifetime: selection, every stage, tracking and delivery stop once it aborts. */
 	signal?: AbortSignal;
+	/**
+	 * Why `signal` aborts, when the host knows it (ULTRATHINK-69): an Omp flight cancelled because its session was
+	 * superseded passes `turn-lifecycle`, a host shutdown passes `host-lifecycle`, and only an explicit user cancel
+	 * passes `user-cancel`. Absent, an abort's source is read from the error itself, else `unknown` — never assumed
+	 * to be the user's intent.
+	 */
+	abortSource?: AbortSource;
 	/** Captured config for this flight, used as given; defaults to the layered config files for the request's cwd. */
 	config?: UltrathinkConfig;
 	/** Captured control state, used as given; defaults to the host's control file. Skip-once consumption still writes control. */
@@ -421,6 +440,19 @@ async function planPromptTurn(
 		}
 		return { context: "", skipped: reason, ...withResolution };
 	};
+	/**
+	 * A cancelled turn's response (ULTRATHINK-69/70): the stable `aborted` code plus its provenance record. The
+	 * source comes from the host's declared `abortSource`, else from the aborting error itself, else `unknown`.
+	 */
+	const abortSkip = (modelResolution?: ModelResolution, error?: unknown): PlanResponse => {
+		const carried = error === undefined ? undefined : planningAbortOf(error);
+		const abort: PlanningAbortRecord = carried ?? {
+			source: options.abortSource ?? (error === undefined ? "unknown" : abortSourceOf(error)),
+			reason: PLANNING_CANCELLED_MESSAGE,
+			at: new Date().toISOString(),
+		};
+		return { ...skip("aborted", modelResolution), abort };
+	};
 	const log = debugLog(env);
 	const host = request.host ?? detectHost(env);
 	const skipped = skipReason(request, env);
@@ -503,7 +535,7 @@ async function planPromptTurn(
 		}
 		// Only eligible input reaches selection, so a skipped prompt never meets the native selector or cancellation. A
 		// flight cancelled already selects nothing: no native lookup, auth or inference.
-		if (options.signal?.aborted) return skip("aborted");
+		if (options.signal?.aborted) return abortSkip();
 		const engine = await (options.selectEngine ?? selectEngine)(config, control, cwd, {
 			host,
 			sessionModel: request.model,
@@ -520,7 +552,7 @@ async function planPromptTurn(
 				...skip(engine.skipped, resolution),
 				summary: engine.notice ?? `Prompt Uplift skipped · ${resolution.label}`,
 			};
-		if (options.signal?.aborted) return skip("aborted", resolution);
+		if (options.signal?.aborted) return abortSkip(resolution);
 		// Mint exactly once per session uplift (ADR-0018): a session that already carries an id reuses it, so a second prompt or a regeneration never remints.
 		const priorCorrelationId = (() => {
 			try {
@@ -553,7 +585,7 @@ async function planPromptTurn(
 			}),
 		);
 		// A flight cancelled once its plan was built delivers nothing: no carrier, no context.
-		if (options.signal?.aborted) return skip("aborted", resolution);
+		if (options.signal?.aborted) return abortSkip(resolution);
 		if (result.skipped || !result.output)
 			return {
 				...skip(result.skipped, resolution),
@@ -570,7 +602,7 @@ async function planPromptTurn(
 		);
 	} catch (error) {
 		// Provider cancellation need not abort the caller's signal. Preserve it here with only the safe selection record.
-		if (options.signal?.aborted || isAbortError(error)) return skip("aborted", resolution);
+		if (options.signal?.aborted || isAbortError(error)) return abortSkip(resolution, error);
 		return skip("engine-error", resolution, causeOf(error));
 	}
 }

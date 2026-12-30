@@ -20,10 +20,13 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+	type AbortSource,
+	abortSourceOf,
 	collapseWhitespace,
 	isAbortError,
 	isDirectory,
 	PLANNING_CANCELLED_MESSAGE,
+	type PlanningAbortRecord,
 } from "../shared.ts";
 import type {
 	Api,
@@ -421,6 +424,8 @@ export interface OmpPlan {
 	modelResolution?: ModelResolution;
 	/** Stable skip code when nothing was planned, including an unresolved selection. */
 	skipped?: string;
+	/** Abort provenance when `skipped` is `aborted` (ULTRATHINK-69); only `user-cancel` is a deliberate skip. */
+	abort?: PlanningAbortRecord;
 	/** Graph-level correlation id of this plan's uplift (ADR-0018); carried to the phase-loop record. */
 	correlationId?: string;
 	summary?: string;
@@ -481,7 +486,7 @@ const STORE_UNWRITABLE =
 
 /**
  * Deliberate planner skips. `precheck-*` reasons are the uplift policy's own decisions; the rest are the user's intent
- * (a command or slash command, an empty prompt, an abort, a skill that owns the prompt, a nested child) or a child,
+ * (a command or slash command, an empty prompt, a skill that owns the prompt, a nested child) or a child,
  * disabled or cron run. Every other skip (native-unavailable, engine-error, unsupported-host, any engine skip) is a
  * planning failure: announced and relaunched up to 3 times automatically.
  */
@@ -495,18 +500,35 @@ const DELIBERATE_SKIP_REASONS: Record<string, true> = {
 	"ultrathink-skill": true,
 	"nested-child": true,
 	"skill-preamble": true,
-	aborted: true,
 };
-const deliberateSkip = (reason: string | undefined): boolean =>
-	reason !== undefined &&
-	(reason.startsWith("precheck-") || DELIBERATE_SKIP_REASONS[reason] === true);
+const deliberateSkip = (reason: string | undefined, abort?: PlanningAbortRecord): boolean => {
+	if (reason === undefined) return false;
+	// ULTRATHINK-71: an abort is a deliberate skip only when its recorded source is the user's own cancel.
+	// Every other abort source is a planning failure: announced, and relaunched/resumed under the relaunch
+	// discipline — never silent. An abort with no recorded provenance is not assumed to be the user's intent.
+	if (reason === "aborted") return abort?.source === "user-cancel";
+	return reason.startsWith("precheck-") || DELIBERATE_SKIP_REASONS[reason] === true;
+};
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
-/** A cancellation as every planning boundary classifies it (the hook's convention): name `AbortError`. */
-function cancelled(): Error {
-	const error = new Error(PLANNING_CANCELLED_MESSAGE);
+/**
+ * A cancellation as every planning boundary classifies it (the hook's convention): name `AbortError`.
+ * The throw site names where the abort came from (ULTRATHINK-69/70): the error carries the source and the
+ * provenance record, so the classifier and the planning record read the source instead of collapsing every
+ * abort into the deliberate-skip reason `aborted`.
+ */
+function cancelled(
+	source: AbortSource = "unknown",
+	reason: string = PLANNING_CANCELLED_MESSAGE,
+): Error {
+	const error = new Error(PLANNING_CANCELLED_MESSAGE) as Error & {
+		abortSource: AbortSource;
+		abortRecord: PlanningAbortRecord;
+	};
 	error.name = "AbortError";
+	error.abortSource = source;
+	error.abortRecord = { source, reason, at: new Date().toISOString() };
 	return error;
 }
 
@@ -885,7 +907,12 @@ function truncatedFailure(): Error {
  * status-led verdict on the raw fields (a 503 with refusal-sounding text still retries; only a 429 is vetoed by it).
  */
 function classifyNativeFailure(error: unknown, now: number = SYSTEM_CLOCK.now()): FailureVerdict {
-	if (isAbortError(error)) return { transient: false, reason: "aborted" };
+	if (isAbortError(error)) {
+		// ULTRATHINK-70: only a user cancel keeps the deliberate-skip reason; every other source names itself,
+		// so the failure path (announce + relaunch/resume) — not the deliberate-skip path — takes it.
+		const source = abortSourceOf(error);
+		return { transient: false, reason: source === "user-cancel" ? "aborted" : `abort-${source}` };
+	}
 	if (readReport(error)?.cause === TRUNCATED_REPLY)
 		return { transient: true, reason: TRUNCATED_REPLY };
 	const own = typeof error === "object" && error !== null ? error : undefined;
@@ -988,7 +1015,8 @@ export function createNativeEngineSelector(
 	return async (intent, signal) => {
 		const runtime = request.native;
 		if (!runtime) throw nativeFailure("omp-native runtime unavailable");
-		if (flightSignal.aborted || signal?.aborted) throw cancelled();
+		if (flightSignal.aborted || signal?.aborted)
+			throw cancelled(flightSignal.aborted ? "host-lifecycle" : "turn-lifecycle");
 		const [complete, catalog] = await Promise.all([
 			// A literal dynamic specifier for the same reason as the catalog (D-03); tests inject a recorder instead.
 			deps.completeSimple ??
@@ -1013,6 +1041,10 @@ export function createNativeEngineSelector(
 			catalogDefault: (provider) => ownString(catalog, provider),
 		};
 		const bind = (model: Model<Api>): ClaudeCompleter => {
+			// Why a lifetime abort fired (ULTRATHINK-70): a superseded session is the turn's lifecycle, the
+			// flight's own signal ending is the host's lifecycle; neither is the user's cancel.
+			const lifetimeSource = (): AbortSource =>
+				deps.isCurrent?.() === false || !flightSignal.aborted ? "turn-lifecycle" : "host-lifecycle";
 			// The live target is already this flight's snapshot; a resolved override or default is copied once here.
 			const snapshot = model === request.model ? model : snapshotModel(model);
 			// One auth route per flight: the host resolver for exactly this snapshot and session, passed as the callable key.
@@ -1025,7 +1057,7 @@ export function createNativeEngineSelector(
 					stageSignal && stageSignal !== flightSignal
 						? AbortSignal.any([flightSignal, stageSignal])
 						: flightSignal;
-				if (lifetime.aborted || deps.isCurrent?.() === false) throw cancelled();
+				if (lifetime.aborted || deps.isCurrent?.() === false) throw cancelled(lifetimeSource());
 				const context: Context = {
 					systemPrompt: [system],
 					messages: [{ role: "user", content: user, timestamp: now() }],
@@ -1034,7 +1066,7 @@ export function createNativeEngineSelector(
 				/** One attempt: a failed one throws a `NativeCompletionError` carrying the raw fields the classifier reads. */
 				const attempt = async (): Promise<string> => {
 					// A flight cancelled or replaced while a backoff slept never makes another call.
-					if (lifetime.aborted || deps.isCurrent?.() === false) throw cancelled();
+					if (lifetime.aborted || deps.isCurrent?.() === false) throw cancelled(lifetimeSource());
 					// The provider's Retry-After for THIS attempt only: each attempt starts without a stale hint.
 					let hintMs: number | undefined;
 					const release = await throttle.acquire(lifetime);
@@ -1054,13 +1086,14 @@ export function createNativeEngineSelector(
 						} catch (error) {
 							// A cancelled flight stays a cancellation. A TimeoutError of a live flight (a hung resolver or
 							// request deadline) is a failed attempt, never a silent cancel.
-							if (lifetime.aborted || deps.isCurrent?.() === false) throw cancelled();
+							if (lifetime.aborted || deps.isCurrent?.() === false)
+								throw cancelled(lifetimeSource());
 							if (deadline?.aborted)
 								throw thrownFailure(
 									new Error(`native call timed out after ${callTimeoutMs} ms`),
 									hintMs,
 								);
-							if (isAbortError(error)) throw cancelled();
+							if (isAbortError(error)) throw cancelled(abortSourceOf(error));
 							throw thrownFailure(error, hintMs);
 						}
 						// The per-call deadline ended this call, not the flight: a provider that resolves "aborted" on it is a failed attempt.
@@ -1080,7 +1113,7 @@ export function createNativeEngineSelector(
 							deps.isCurrent?.() === false ||
 							result?.stopReason === "aborted"
 						)
-							throw cancelled();
+							throw cancelled(lifetimeSource());
 						if (result?.stopReason === "error") throw resultFailure(result, hintMs);
 						// A reply cut off at the token limit is a failed attempt, never a plan made of its first half.
 						if (result?.stopReason === "length") throw truncatedFailure();
@@ -1117,7 +1150,7 @@ export function createNativeEngineSelector(
 					return value;
 				} catch (error) {
 					const root = error instanceof DeadlineStop ? lastError : unwrapRetryError(error);
-					if (isAbortError(root)) throw cancelled();
+					if (isAbortError(root)) throw cancelled(abortSourceOf(root));
 					const attempts =
 						error instanceof RetryExhaustedError
 							? error.attempts
@@ -1151,6 +1184,7 @@ function toOmpPlan(response: PlanResponse): OmpPlan {
 		...(response.view ? { view: response.view } : {}),
 		...(modelResolution ? { modelResolution } : {}),
 		...(response.skipped ? { skipped: response.skipped } : {}),
+		...(response.abort ? { abort: response.abort } : {}),
 		...(response.correlationId ? { correlationId: response.correlationId } : {}),
 		...(response.summary ? { summary: response.summary } : {}),
 	};
@@ -1347,6 +1381,7 @@ export function createNativeEnginePlanner(
 				...(request.onUplift ? { onUplift: request.onUplift } : {}),
 				...(selector ? { native: selector } : {}),
 				signal,
+				abortSource: "turn-lifecycle",
 				...(onEvent ? { progress: onEvent } : {}),
 				...(request.config ? { config: request.config } : {}),
 				...(request.control ? { control: request.control } : {}),
@@ -2040,6 +2075,8 @@ export function createOmpExtension(
 			relaunch?: (limitMs: number) => Flight;
 			/** The planner's skip reason. A deliberate skip (deliberateSkip) is silent; any other skip is a planning failure. */
 			skipped?: string;
+			/** Abort provenance of an aborted flight (ULTRATHINK-69): recorded on the flight, read by deliberateSkip. */
+			abort?: PlanningAbortRecord;
 			/** Why the flight was cancelled; a model or thinking change during planning is announced, any other cancel stays silent. */
 			cancelReason?: string;
 			/** The plan already reached the model inline: the aside and any re-entry must not repeat it. */
@@ -3519,7 +3556,8 @@ export function createOmpExtension(
 						text: gateStalled(`plan unusable: ${gate.reason}`),
 					};
 				// A deliberate planner skip is intentional silence. Any other skip is a planning failure and is announced.
-				if (flight.cancelled || deliberateSkip(flight.skipped)) return { kind: "none" };
+				if (flight.cancelled || deliberateSkip(flight.skipped, flight.abort))
+					return { kind: "none" };
 				if (gate.stalled) return { kind: "notice", text: gateStalled(gate.reason) };
 				return { kind: "notice", text: failureNotice(flight) };
 			}
@@ -3666,6 +3704,7 @@ export function createOmpExtension(
 			flight.settled = true;
 			flight.content = result?.context ?? "";
 			flight.skipped = result?.skipped;
+			flight.abort = result?.abort;
 			const settledView = result?.view && withUncertaintyPanel(flight, result.view);
 			flight.view = settledView instanceof Promise ? await settledView : settledView;
 			const gate = flight.gate;
@@ -3725,7 +3764,7 @@ export function createOmpExtension(
 			}
 			if (!flight.deferred) return;
 			// A deliberate skip is intentional silence, deferred or not; an inline delivery already reached the model.
-			if (deliberateSkip(flight.skipped) || flight.deliveredInline) return;
+			if (deliberateSkip(flight.skipped, flight.abort) || flight.deliveredInline) return;
 			// With the gate on, the aside carries what the gate releases or advises: a ready plan,
 			// a fatal notice, or (W3, neverSilent) the incomplete-plan advisory note. The incomplete
 			// plan itself is never injected.
@@ -4125,7 +4164,7 @@ export function createOmpExtension(
 				(flight.retried ?? 0) >= MAX_RELAUNCHES ||
 				flight.cancelled ||
 				flight.timedOut ||
-				deliberateSkip(flight.skipped) ||
+				deliberateSkip(flight.skipped, flight.abort) ||
 				flight.releasedText !== undefined
 			)
 				return false;
@@ -4287,7 +4326,7 @@ export function createOmpExtension(
 		};
 		/** One loud note per flight. A stored plan that never reached the model replaces the note, delivered once; a store warning is appended. */
 		const noticeOnce = (flight: Flight, notice: string): BeforeAgentStartResult | undefined => {
-			if (flight.noticed || deliberateSkip(flight.skipped)) return undefined;
+			if (flight.noticed || deliberateSkip(flight.skipped, flight.abort)) return undefined;
 			flight.noticed = true;
 			const recovery = recoverPlan(flight);
 			if (recovery.kind === "recovered") {
