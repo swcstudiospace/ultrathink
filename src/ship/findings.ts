@@ -985,6 +985,94 @@ export function readjudicateLedger(
 	return { closed };
 }
 
+/**
+ * A cited construct shorter than this (ignoring spaces) is a brace or a
+ * keyword, not a mechanically checkable claim (mirrors the quoted-line bar
+ * in finding-evidence.ts).
+ */
+const MIN_CONSTRUCT_CHARS = 12;
+const CONSTRUCT_COMMENT_ONLY = /^(?:\/\/|\/\*|\*|#|<!--|--\s|;)/;
+
+/** Whitespace-collapsed form for construct matching: re-indentation, line-wrapping and line-splitting (routine formatter output) must not read as absence (F-2). */
+function normaliseConstructText(text: string): string {
+	return text.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Extracts the mechanically checkable cited constructs from a finding.
+ * Fenced code blocks (``` or ~~~) in `evidence` / `body` are the citation
+ * of record: when any fenced construct exists, ONLY fenced constructs are
+ * used - inline `code` spans in free prose are mentions, not citations,
+ * and a renamed/reworded prose mention must never close a finding (F-1,
+ * F-3). Inline spans are the fallback only when no fenced construct
+ * exists. Each fenced block yields its substantive lines plus the whole
+ * block as one construct; matching is whitespace-normalised, so a
+ * construct survives reflow in either direction (F-4). Prose, short
+ * fragments and comment-only lines yield nothing - a semantic or design
+ * claim has no construct to verify and is never settled by this pass.
+ */
+function citedConstructs(finding: Finding): string[] {
+	const fenced: string[] = [];
+	const inline: string[] = [];
+	const push = (list: string[], raw: string) => {
+		const line = normaliseConstructText(raw);
+		if (line.replace(/\s/g, "").length < MIN_CONSTRUCT_CHARS) return;
+		if (CONSTRUCT_COMMENT_ONLY.test(line)) return;
+		if (!list.includes(line)) list.push(line);
+	};
+	for (const text of [finding.evidence, finding.body]) {
+		if (!text) continue;
+		for (const block of text.matchAll(/(?:```|~~~)[^\n]*\n([\s\S]*?)(?:```|~~~)/g)) {
+			const blockText = block[1] ?? "";
+			for (const line of blockText.split("\n")) push(fenced, line);
+			push(fenced, blockText);
+		}
+		for (const span of text.matchAll(/`([^`\n]+)`/g)) push(inline, span[1] ?? "");
+	}
+	return fenced.length > 0 ? fenced : inline;
+}
+
+export function reverifyLedger(
+	ledger: FindingLedger,
+	snapshot: ReAdjudicationSnapshot,
+	input: { round: number; headSha: string },
+): ReAdjudicationResult {
+	const closed: Finding[] = [];
+	if (!snapshot.fileContent) return { closed };
+	const headToken = evidenceToken(input.headSha);
+	for (const finding of ledger.findings) {
+		if (finding.disposition.status !== "open") continue;
+		const rawPath = finding.location?.path;
+		if (!rawPath) continue;
+		// No-line findings are never settled on silence (acceptance 4).
+		if (finding.location?.lineStart === undefined) continue;
+		const content = snapshot.fileContent(normaliseFindingPath(rawPath));
+		if (content === undefined) continue;
+		const constructs = citedConstructs(finding);
+		if (constructs.length === 0) continue;
+		// Whitespace-normalised comparison (F-2): cosmetic reformatting -
+		// re-indent, wrap, spacing - keeps the construct "present", so only
+		// a construct that is gone in substance, not just in layout, can
+		// settle the finding. Residual, recorded honestly: a semantics-
+		// preserving rewrite (rename, helper extraction) is indistinguishable
+		// from removal by ANY content check; the per-round fresh review is
+		// the layer that can re-raise those in later rounds. The design
+		// accepts that trade (handoff §2): the alternative - never settling
+		// on content absence - is the carry-over defect itself.
+		const normalisedContent = normaliseConstructText(content);
+		if (constructs.some((c) => normalisedContent.includes(c))) continue;
+		finding.disposition = {
+			status: "superseded",
+			round: input.round,
+			headSha: input.headSha,
+			evidence: `stale-verified: cited construct absent at ${headToken}`,
+		};
+		finding.roundResolved = input.round;
+		closed.push(finding);
+	}
+	return { closed };
+}
+
 /** One PR issue comment as consumed for disposition markers (DESIGN §4). */
 export interface DispositionComment {
 	id: number;

@@ -58,6 +58,7 @@ import {
 	normaliseSeverity,
 	parseLedgerFromComment,
 	readjudicateLedger,
+	reverifyLedger,
 	rederiveImportedDispositions,
 	reconcileRound,
 	type DispositionComment,
@@ -1617,8 +1618,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			}
 		}
 		// Re-adjudication (DESIGN §3): before reconcile/score, on every round.
+		// One snapshot serves both passes (its fileContent reader is the
+		// head-content source the stale-verified pass consumes).
+		const snapshot = buildSnapshot(reviewedHead);
 		try {
-			const reAdj = readjudicateLedger(ledger, buildSnapshot(reviewedHead), {
+			const reAdj = readjudicateLedger(ledger, snapshot, {
 				round,
 				headSha: reviewedHead,
 			});
@@ -1626,6 +1630,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				if (!readjudicatedThisRun.includes(f)) readjudicatedThisRun.push(f);
 		} catch {
 			// Fail-open: re-adjudication never blocks a round.
+		}
+		// Stale-verified re-verification (ledger carry-over fix, §3.3):
+		// after re-adjudication, before reconcile/score - an open finding
+		// whose cited construct is verifiably absent from the head file
+		// settles superseded instead of being re-listed forever.
+		try {
+			const reVer = reverifyLedger(ledger, snapshot, {
+				round,
+				headSha: reviewedHead,
+			});
+			for (const f of reVer.closed)
+				if (!readjudicatedThisRun.includes(f)) readjudicatedThisRun.push(f);
+		} catch {
+			// Fail-open: re-verification never blocks a round.
 		}
 		ledger.lastRound = Math.max(ledger.lastRound ?? 0, round);
 		const { raised, repeats } = reconcileRound(ledger, raws, {
