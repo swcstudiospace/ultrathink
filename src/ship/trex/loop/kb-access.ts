@@ -53,13 +53,13 @@ export type TrexKbQueryFn = (input: {
 }) => Promise<KbQueryResult>;
 
 /** One KB page in a TREX context: identity, score, bounded excerpt (already sanitised by the interface). */
-export type TrexKbHit = Pick<
+type TrexKbHit = Pick<
 	KbQueryResult["hits"][number],
 	"file" | "module" | "score" | "excerpt"
 >;
 
 /** One path-scoped part of a TREX KB context, with the interface's freshness verdict verbatim. */
-export interface TrexKbPartContext {
+interface TrexKbPartContext {
 	part: string;
 	files: readonly string[];
 	/** The interface's freshness for this part's snapshot; null when the query itself failed (see `error`). */
