@@ -33,7 +33,8 @@ Phase: 191 (KB merge trigger) - landed on main, host evidence outstanding
 Plan: counts above cover planned phases only (Phase 187 done; the Phase 188 plan stopped partial and was closed by owner decision)
 Status: Phases 188-190 closed 2026-12-30 by owner decision, accepting that their PRs merged 2026-12-20 short of 5/5 and all-green CI (ROADMAP landing verdict audit). Phase 191 open. Phases 192-195 not started.
 Last activity: 2026-12-30 - Phases 188-190 closed by owner decision
-Separate workstream (not a v1.42 phase): pi-model-router core build in progress in worktree .wt/ut-router on branch feat/model-router-core, PR #536 open - in progress, no results recorded here.
+Separate workstream (not a v1.42 phase): pi-model-router core build - PR #536 MERGED 2026-12-20T20:38:05Z, merge commit 793d6e5b.
+Ultrathink takeover (two Omp sessions, 2026-12-17): COMPLETE and verified 2026-12-31 - its remainders all landed: #537 (.planning write-back), #503 and #505 via the driver-ledger programme (P-SPE-21), #507, #516. Full verification: the takeover programme's CLOSEOUT-2026-12-31.md on the Muse side.
 
 ## Graph Association (GSD phases to Ultrathink graphId) - Tab6a complete for v1.23
 
