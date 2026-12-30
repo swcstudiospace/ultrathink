@@ -70,6 +70,7 @@ import {
 	type ReAdjudicationSnapshot,
 	type StageRun,
 } from "./findings.ts";
+import { buildAdjudicationPacket, renderAdjudicationPacket } from "./adjudication.ts";
 import {
 	buildFindingsReturnBundle,
 	postFindingsReturnComment,
@@ -3730,8 +3731,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					body,
 					timeoutMs,
 				}));
-		const bundleFor = (record: FindingsReturnRecord, findings: Finding[]): string =>
-			buildFindingsReturnBundle({
+		const bundleFor = (record: FindingsReturnRecord, findings: Finding[]): string => {
+			const bundle = buildFindingsReturnBundle({
 				repo: input.repo,
 				prNumber: input.prNumber,
 				addressedTo: record.addressedTo,
@@ -3743,6 +3744,24 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				caps: lastRound.driverScore?.caps ?? [],
 				findings,
 			});
+			// Feature 2's adjudication packet rides the same comment: the
+			// halt's structured record (rounds, scores, open findings by
+			// root cause, churn) for whoever adjudicates the cap.
+			const packet = buildAdjudicationPacket({
+				repo: input.repo,
+				pr: input.prNumber,
+				headSha: returnHead,
+				haltReason: `round cap reached (${Math.min(roundsUsed, maxRounds)}/${maxRounds}) with findings still open`,
+				roundsUsed: Math.min(roundsUsed, maxRounds),
+				maxRounds,
+				roundScores: loop.rounds.map((round, index) => ({
+					round: startRound + index,
+					score: round.driverScore?.score ?? null,
+				})),
+				ledger,
+			});
+			return `${bundle}\n\n${renderAdjudicationPacket(packet)}`;
+		};
 		const existing = ledger.findingsReturn;
 		if (existing && existing.headSha === returnHead && existing.bundlePosted === false) {
 			// The return was recorded but its bundle never posted - the
