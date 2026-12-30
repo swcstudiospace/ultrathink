@@ -207,6 +207,20 @@ describe("parseProgressLine", () => {
 		).toBeUndefined();
 	});
 
+	test("accepts a plane issue event as a first-class tracking provider", () => {
+		const event = parseProgressLine(
+			JSON.stringify({
+				type: "issue",
+				at: 7,
+				provider: "plane",
+				nodeId: "n1",
+				identifier: "ULTRATHINK-167",
+				url: "https://plane/ULTRATHINK-167",
+			}),
+		);
+		expect(event).toMatchObject({ type: "issue", provider: "plane", identifier: "ULTRATHINK-167" });
+	});
+
 	test("the safe record rides on begin and end only: no new event kind, and an unresolved end needs no begin", () => {
 		const end = parseProgressLine(
 			JSON.stringify({

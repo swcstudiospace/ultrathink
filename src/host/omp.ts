@@ -152,12 +152,15 @@ import {
 import {
 	type BarState,
 	type BarStore,
+	type OpenWikiSegment,
+	type ReviewSegment,
 	createBarComponent,
 	createBarStore,
 	parseRealmStatus,
 	parseSubstrateStatus,
 	parseTokenSavings,
 } from "./omp-ui.ts";
+import { kbConnection } from "../kb/read-interface.ts";
 import {
 	ACTIVITY_DELIVERY,
 	ACTIVITY_TYPE,
@@ -1596,12 +1599,44 @@ export function recordEditAttribution(
 
 /** Credential readiness from the local store only (no network). */
 export function readMcpState(): McpState {
-	const mcp: McpState = { linear: "none", notion: "none", greptile: "none" };
+	const mcp: McpState = { plane: "none", linear: "none", notion: "none", greptile: "none" };
 	for (const s of authStatus({ storePath: storePath() })) {
 		if (s.provider in mcp)
 			mcp[s.provider as keyof McpState] = s.ready ? "ready" : s.kind === "none" ? "none" : "login";
 	}
 	return mcp;
+}
+
+/** The provider each ship reviewer runs on, named for the bar. Muse Review's is the Muse subscription transport. */
+const REVIEW_PROVIDERS: Record<string, string> = {
+	muse: "Muse subscription",
+	claude: "Claude",
+	greptile: "Greptile",
+	coderabbit: "CodeRabbit",
+	hierarchy: "Muse subscription",
+	app: "GitHub App",
+};
+
+/** Ship review state from config only (no network): the configured reviewer, whether it runs, its provider named. */
+export function readReviewState(ship: ShipConfig): ReviewSegment {
+	const reviewer = ship.reviewer;
+	if (!ship.enabled || reviewer === "none") return { state: "off", reviewer, provider: "" };
+	return { state: "active", reviewer, provider: REVIEW_PROVIDERS[reviewer] ?? reviewer };
+}
+
+/** OpenWiki state for a repo via the KB read interface: connection + freshness. A failed probe reads as missing. */
+export async function readOpenWikiState(repoDir: string): Promise<OpenWikiSegment> {
+	try {
+		const connection = await kbConnection({ repoDir });
+		return {
+			status: connection.freshness.status,
+			wikiAt: connection.freshness.wikiAt?.slice(0, 10) ?? null,
+			wikiSha: connection.freshness.wikiSha?.slice(0, 7) ?? null,
+		};
+	} catch {
+		// reason: a failed KB probe shows as no wiki; it must never break the host hook that asked
+		return { status: "missing", wikiAt: null, wikiSha: null };
+	}
 }
 
 /** Omp's temp lease dirs for subagents of non-persisted parents: `os.tmpdir()/omp-task-<id>/<Agent>.jsonl`. */
@@ -1915,6 +1950,10 @@ export function createOmpExtension(
 		ui?: boolean;
 		/** MCP readiness source; defaults to the local credential store. */
 		mcp?: () => McpState;
+		/** Ship review state source; defaults to the merged ship config for the session cwd. */
+		review?: (cwd: string) => ReviewSegment;
+		/** OpenWiki state source; defaults to the KB read interface over the session cwd. */
+		openwiki?: (cwd: string) => Promise<OpenWikiSegment>;
 		/** File existence check for subagent detection; defaults to `existsSync`. */
 		exists?: (path: string) => boolean;
 		/** Synchronous filesystem port for the live token-opt snapshot read; defaults to the real filesystem. */
@@ -1978,6 +2017,10 @@ export function createOmpExtension(
 	const timers = options.timers ?? platformTimers;
 	const uiEnabled = options.ui ?? true;
 	const readMcp = options.mcp ?? readMcpState;
+	const shipConfigFor =
+		options.shipConfig ?? ((cwd: string) => loadConfig(claudeConfigPaths(cwd)).ship);
+	const readReview = options.review ?? ((cwd: string) => readReviewState(shipConfigFor(cwd)));
+	const readOpenWiki = options.openwiki ?? readOpenWikiState;
 	const exists = options.exists ?? SYSTEM_FS.existsSync;
 	const flightConfig = options.config ?? ((cwd: string) => loadConfig(claudeConfigPaths(cwd)));
 	const environment = options.env ?? PROCESS_ENV;
@@ -2135,6 +2178,15 @@ export function createOmpExtension(
 			}
 		};
 		const refreshMcp = () => guard(() => store.setMcp(readMcp()));
+		const refreshReview = () => guard(() => store.setReview(readReview(process.cwd())));
+		const refreshOpenWiki = () => {
+			void (async () => {
+				const openwiki = await readOpenWiki(process.cwd());
+				guard(() => store.setOpenWiki(openwiki));
+			})().catch(() => {
+				// reason: a failed OpenWiki probe leaves the segment unset; it must never break the host hook
+			});
+		};
 		const factory: WidgetFactory = (tui, theme) => {
 			tuiRef = tui;
 			const rows = () => {
@@ -2629,6 +2681,8 @@ export function createOmpExtension(
 					return;
 				ui = ctx.ui;
 				refreshMcp();
+				refreshReview();
+				refreshOpenWiki();
 				mountBar();
 				if (timerStarted || typeof ctx.setInterval !== "function") return;
 				timerStarted = true;
@@ -3714,6 +3768,7 @@ export function createOmpExtension(
 				}
 			});
 			barWrite(flight.generation, refreshMcp);
+			barWrite(flight.generation, refreshReview);
 			// Pass-through state: a waiting_for_plan has nothing to show, deferred or inline.
 			// A silent settle ends planning: the spinner must stop even though nothing was delivered.
 			if (gate && gate.state === "waiting_for_plan") {

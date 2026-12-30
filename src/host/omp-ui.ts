@@ -31,6 +31,24 @@ export interface SubstrateSegment {
 	reason: string | null;
 }
 
+/** Ship review as the bar shows it: the configured reviewer, whether it runs, and the provider it runs on, named. */
+export interface ReviewSegment {
+	state: "active" | "off";
+	/** The configured reviewer, e.g. "muse" (Muse Review). */
+	reviewer: string;
+	/** The provider the reviewer runs on, named, e.g. "Muse subscription"; "" when no review runs. */
+	provider: string;
+}
+
+/** OpenWiki connection as the bar shows it: the KB read interface's freshness summary for this repo. */
+export interface OpenWikiSegment {
+	status: "fresh" | "stale" | "missing";
+	/** Wiki snapshot date (YYYY-MM-DD), or null when no wiki was read. */
+	wikiAt: string | null;
+	/** Wiki snapshot sha, short form, or null when no wiki was read. */
+	wikiSha: string | null;
+}
+
 export interface BarState {
 	phase: "idle" | "planning" | "delivered" | "skipped" | "failed";
 	startedAt?: number;
@@ -40,12 +58,13 @@ export interface BarState {
 	graph?: { total: number; done: number; current?: string };
 	/** Only configured providers are present. */
 	track?: {
+		plane?: { nodes: Counts; steps: Counts };
 		linear?: { nodes: Counts; steps: Counts };
 		notion?: { task: boolean; nodes: Counts; steps: Counts };
 		errors: number;
 	};
 	delivery?: "inline" | "aside" | "pending";
-	mcp?: { linear: Readiness; notion: Readiness; greptile: Readiness };
+	mcp?: { plane?: Readiness; linear: Readiness; notion: Readiness; greptile: Readiness };
 	last?: {
 		root: string;
 		nodes: number;
@@ -72,6 +91,10 @@ export interface BarState {
 	substrate?: SubstrateSegment;
 	/** Realm sandbox connection state; absent until a status arrives. Null clears without a status. */
 	realm?: { state: string; stale?: boolean } | null;
+	/** Ship review state from the host's config; absent until the host publishes one. Null clears. */
+	review?: ReviewSegment | null;
+	/** OpenWiki connection/freshness via the KB read interface; absent until probed. Null clears. */
+	openwiki?: OpenWikiSegment | null;
 	/** Measured token savings from `token-opt:savings`; absent until a valid snapshot arrives. */
 	savings?: TokenSavingsSnapshot;
 	/** Host session this bar is painting. When set, another session's savings are not shown. */
@@ -89,6 +112,8 @@ export interface BarStore {
 	setMcp(mcp: NonNullable<BarState["mcp"]>): void;
 	setSubstrate(substrate: SubstrateSegment | undefined): void;
 	setRealm(realm: BarState["realm"]): void;
+	setReview(review: BarState["review"]): void;
+	setOpenWiki(openwiki: BarState["openwiki"]): void;
 	setSavings(snapshot: TokenSavingsSnapshot | undefined): void;
 	setLiveSession(id: string | undefined): void;
 	subscribe(listener: () => void): () => void;
@@ -100,18 +125,20 @@ type IssueEvent = Extract<ProgressEvent, { type: "issue" }>;
 
 function attachIssue(model: GraphModel, event: IssueEvent): GraphModel {
 	const issue: GraphIssue = { identifier: event.identifier, url: event.url, at: event.at };
-	const linear = event.provider === "linear";
+	// Plane and Linear are issue-of-record providers: their refs own the issue slot. A Notion ref
+	// only mirrors: it marks the node and never replaces a primary ref.
+	const primary = event.provider === "plane" || event.provider === "linear";
 	return {
 		nodes: model.nodes.map((node) => {
 			if (node.id !== event.nodeId) return node;
-			const notion = node.notion || !linear;
+			const notion = node.notion || !primary;
 			if (event.step === undefined)
-				return { ...node, notion, issue: linear || !node.issue ? issue : node.issue };
+				return { ...node, notion, issue: primary || !node.issue ? issue : node.issue };
 			const step = event.step;
 			const existing = node.steps.find((s) => s.step === step);
 			const steps = existing
 				? node.steps.map((s) =>
-						s.step === step ? { ...s, issue: linear || !s.issue ? issue : s.issue } : s,
+						s.step === step ? { ...s, issue: primary || !s.issue ? issue : s.issue } : s,
 					)
 				: [...node.steps, { step, title: `Step ${step}`, issue }].sort((a, b) => a.step - b.step);
 			return { ...node, notion, steps };
@@ -450,6 +477,8 @@ export function createBarStore(): BarStore {
 				last: state.last,
 				substrate: state.substrate,
 				realm: state.realm,
+				review: state.review,
+				openwiki: state.openwiki,
 				savings: state.savings,
 				liveSessionId: state.liveSessionId,
 			});
@@ -523,6 +552,7 @@ export function createBarStore(): BarStore {
 					set({
 						...state,
 						track: {
+							...(event.plane ? { plane: event.plane } : {}),
 							...(event.linear ? { linear: event.linear } : {}),
 							...(event.notion ? { notion: event.notion } : {}),
 							errors: (state.track?.errors ?? 0) + (event.error ? 1 : 0),
@@ -605,6 +635,12 @@ export function createBarStore(): BarStore {
 		setRealm(realm) {
 			set({ ...state, realm });
 		},
+		setReview(review) {
+			set({ ...state, review });
+		},
+		setOpenWiki(openwiki) {
+			set({ ...state, openwiki });
+		},
 		setSavings(snapshot) {
 			const savings = parseTokenSavings(snapshot);
 			if (!savings) return;
@@ -648,7 +684,14 @@ function mcpSegment(p: Paint, mcp: BarState["mcp"]): string | undefined {
 			: value === "login"
 				? p.fg("warning", p.glyph("warning"))
 				: p.fg("dim", p.glyph("pending"));
-	return `linear ${mark(mcp.linear)} notion ${mark(mcp.notion)} greptile ${mark(mcp.greptile)}`;
+	const parts: string[] = [];
+	if (mcp.plane !== undefined) parts.push(`plane ${mark(mcp.plane)}`);
+	parts.push(
+		`linear ${mark(mcp.linear)}`,
+		`notion ${mark(mcp.notion)}`,
+		`greptile ${mark(mcp.greptile)}`,
+	);
+	return parts.join(" ");
 }
 
 /** The substrate segment: every state names itself in text; color only adds emphasis. */
@@ -703,6 +746,35 @@ function realmSegment(p: Paint, realm: NonNullable<BarState["realm"]>): string {
 /** The realm segment list: empty until a status has been published, so the bar is unchanged until then. */
 function realmSegments(state: BarState, p: Paint): string[] {
 	return state.realm ? [realmSegment(p, state.realm)] : [];
+}
+
+/** The review segment: the reviewer names itself, its state, and the provider it runs on. */
+function reviewSegment(p: Paint, review: ReviewSegment): string {
+	if (review.state === "off") return p.fg("dim", `review ${review.reviewer} off`);
+	const head = p.fg("success", `review ${review.reviewer} active`);
+	return review.provider ? `${head} · ${p.fg("dim", `provider ${review.provider}`)}` : head;
+}
+
+/** The review segment list: empty until the host publishes a review state, so the bar is unchanged until then. */
+function reviewSegments(state: BarState, p: Paint): string[] {
+	return state.review ? [reviewSegment(p, state.review)] : [];
+}
+
+/** The OpenWiki segment: freshness names itself in text; color only adds emphasis. */
+function openWikiSegment(p: Paint, openwiki: OpenWikiSegment): string {
+	const head =
+		openwiki.status === "fresh"
+			? p.fg("success", "openwiki fresh")
+			: openwiki.status === "stale"
+				? p.fg("warning", "openwiki stale")
+				: p.fg("dim", "openwiki missing");
+	const detail = [openwiki.wikiSha, openwiki.wikiAt].filter(Boolean).join(" ");
+	return detail ? `${head} · ${p.fg("dim", `wiki ${detail}`)}` : head;
+}
+
+/** The OpenWiki segment list: empty until the host publishes a probe, so the bar is unchanged until then. */
+function openWikiSegments(state: BarState, p: Paint): string[] {
+	return state.openwiki ? [openWikiSegment(p, state.openwiki)] : [];
 }
 /** Savings painted on this bar. A set live session id hides another session's snapshot so the rest of the bar is unchanged. */
 function shownSavings(state: BarState): TokenSavingsSnapshot | undefined {
@@ -768,8 +840,12 @@ function planningSegments(state: BarState, p: Paint, now: number): string[] {
 	if (state.tracking !== false) {
 		let track = "track";
 		if (state.track) {
-			const { linear, notion } = state.track;
+			const { plane, linear, notion } = state.track;
 			const shown: string[] = [];
+			if (plane)
+				shown.push(
+					`plane ${plane.nodes[0]}/${plane.nodes[1]} · steps ${plane.steps[0]}/${plane.steps[1]}`,
+				);
 			if (linear)
 				shown.push(
 					`linear ${linear.nodes[0]}/${linear.nodes[1]} · steps ${linear.steps[0]}/${linear.steps[1]}`,
@@ -797,6 +873,8 @@ function planningSegments(state: BarState, p: Paint, now: number): string[] {
 	if (model) segments.push(p.fg("statusLineModel", model));
 	segments.push(...substrateSegments(state, p));
 	segments.push(...realmSegments(state, p));
+	segments.push(...reviewSegments(state, p));
+	segments.push(...openWikiSegments(state, p));
 	return segments;
 }
 
@@ -832,6 +910,8 @@ function readinessSegments(state: BarState, p: Paint): string[] {
 	const mcp = mcpSegment(p, state.mcp);
 	if (mcp) segments.push(mcp);
 	segments.push(...realmSegments(state, p));
+	segments.push(...reviewSegments(state, p));
+	segments.push(...openWikiSegments(state, p));
 	const model = modelText(state);
 	if (model) segments.push(p.fg("statusLineModel", model));
 	return segments;
