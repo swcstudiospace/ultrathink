@@ -53,6 +53,7 @@ Check changes to the dedupe key, status transitions, and append behaviour in `sr
 - `src/recall/panel-render.ts`
 - `src/recall/turn-panels.ts`
 - `src/review/kb-context.ts`
+- `src/ship/trex/loop/kb-access.ts`
 - `src/uplift/commands.ts`
 
 ## Files
