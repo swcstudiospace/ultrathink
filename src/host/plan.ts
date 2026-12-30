@@ -11,6 +11,7 @@ import { redactSecrets } from "../redact.ts";
 import { claudeConfigPaths, loadConfig, type UltrathinkConfig } from "../config.ts";
 import { isChildInvocation } from "../claude/complete.ts";
 import type { LockOptions } from "../claude/atomic.ts";
+import type { AnswerStore } from "../claude/resumable-planning.ts";
 import { type HookDeps, type PromptSubmitResult, runPromptSubmit } from "../claude/hook.ts";
 import {
 	clearSkipOnce,
@@ -105,6 +106,8 @@ export interface PlanOptions {
 	control?: ControlState;
 	/** State directory for control, sessions, specs and the carrier; defaults to the host's resolved state directory. */
 	stateDir?: string;
+	/** Where the model answers of an unfinished plan are kept (see HookDeps); defaults to the state directory's own runs. */
+	answers?: AnswerStore;
 	/** Lock policy of the plan save and tracker checkpoints. Absent: `runPromptSubmit` uses `HOOK_LOCK` (a hook process); Omp passes `OMP_LOCK`. */
 	stateLock?: LockOptions;
 	/** Test seam for the hook-side tracker; defaults to `createGatewayTracker`. `deps.log` receives credential and setup errors. */
@@ -307,6 +310,7 @@ function buildHookDeps(turn: {
 		modelResolution: resolution,
 		stateDir,
 		...(options.stateLock ? { stateLock: options.stateLock } : {}),
+		...(options.answers ? { answers: options.answers } : {}),
 		armedSkip,
 		surface: host,
 		conversation: recentConversationFromTranscript,

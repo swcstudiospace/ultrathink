@@ -32,7 +32,7 @@ export interface WikiEvent {
 	detail: Record<string, string | number | boolean | null>;
 }
 
-interface Endpoint {
+export interface Endpoint {
 	host: string;
 	port: number;
 	token?: string;

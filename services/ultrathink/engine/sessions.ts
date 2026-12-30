@@ -11,16 +11,21 @@
 import { type Dir, lstatSync, opendirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createLogger, failureLabel, type Logger } from "../obs/log.ts";
+import {
+	latestTransitionMs,
+	readSessionTransitions,
+	replaySessionStatus,
+} from "../../../src/host/session-transitions.ts";
 import { isFallbackGraph } from "../../../src/think/graph.ts";
 import { readJson } from "../../../src/shared.ts";
 import { isSessionId } from "./journal.ts";
 import { oneLine } from "./text.ts";
 
-type SessionStatus = "running" | "planned" | "failed" | "invalid" | "skipped";
+type SessionStatus = "running" | "planned" | "failed" | "invalid" | "skipped" | "held";
 
 export interface SessionSummary {
 	sessionId: string;
-	/** Server jobs report running/planned/failed/invalid/skipped; client-driven sessions report running/planned/invalid/skipped. */
+	/** Server jobs report running/planned/failed/invalid/skipped/held; client-driven sessions report running/planned/invalid/skipped. */
 	status: SessionStatus;
 	mode: "server" | "client";
 	/** Milliseconds since the epoch. */
@@ -71,6 +76,7 @@ const JOB_STATUSES: Record<string, true> = {
 	failed: true,
 	invalid: true,
 	skipped: true,
+	held: true,
 };
 const JSON_SUFFIX = ".json";
 
@@ -327,12 +333,34 @@ function summarize(
 		const parsed = readJson(join(stateDir, "journal", id, "meta.json"));
 		const meta = isObject(parsed) ? parsed : undefined;
 		if (meta !== undefined) {
-			status = clientStatus(meta.status);
-			mode = "client";
-			updatedAt =
+			// W4 (ULTRATHINK-60): when a transition ledger exists, the
+			// session's status and its timestamp are the ledger's replay -
+			// recorded at transition time, never derived from file mtimes.
+			// The meta fields below are the pre-ledger backfill, kept for
+			// sessions recorded before the ledger existed and marked as
+			// such; the mtime is only that backfill's last resort.
+			const transitions = readSessionTransitions(join(stateDir, "journal", id));
+			const replayed = replaySessionStatus(transitions);
+			const ledgerMs = latestTransitionMs(transitions);
+			const metaMs =
 				typeof meta.updatedAt === "number" && Number.isFinite(meta.updatedAt)
 					? meta.updatedAt
-					: sources.metaMtime;
+					: undefined;
+			// One exception, from the PR #708 review: ledger appends are
+			// best-effort, so a failed append after its meta write landed
+			// leaves the meta NEWER than the ledger's tail. That
+			// disagreement is detectable from the recorded timestamps
+			// alone, and the newer record wins; the ledger resumes
+			// authority from its next successful append.
+			const metaNewer =
+				replayed !== undefined &&
+				metaMs !== undefined &&
+				ledgerMs !== undefined &&
+				metaMs >= ledgerMs &&
+				meta.status !== replayed;
+			status = clientStatus(metaNewer ? meta.status : (replayed ?? meta.status));
+			mode = "client";
+			updatedAt = metaNewer ? metaMs : (ledgerMs ?? metaMs ?? sources.metaMtime);
 			if (typeof meta.original === "string") metaOriginal = meta.original.slice(0, GOAL_SCAN_CHARS);
 			scopedTo = typeof meta.principal === "string" ? meta.principal : undefined;
 		}

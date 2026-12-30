@@ -58,6 +58,8 @@ export interface ContinuumSession {
 	/** The wave holding the PR: while set, the CI fixer stands down. */
 	wave(): NodeView | undefined;
 	review(record: ReviewRecord): void;
+	/** The latest review again, after a killed run that had already recorded it. */
+	resume(record: ReviewRecord): void;
 	/** Why another automated fix is not worth trying, from the latest review. */
 	stall(): StallSignal | undefined;
 	fix(head: string, outcome: { commit?: string; reason?: string }): void;
@@ -156,6 +158,9 @@ export function createContinuumSession(input: ContinuumSessionInput): ContinuumS
 				score: record.score,
 				open: record.open,
 			});
+		},
+		resume(record) {
+			latest = record;
 		},
 		stall() {
 			// The loop only stops early to hand off: with waves off there is nobody

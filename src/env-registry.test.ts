@@ -225,6 +225,8 @@ describe("validateEnv: kill switches", () => {
 			ULTRATHINK_TEACH: "0",
 			ULTRATHINK_GATEWAY: "0",
 			ULTRATHINK_PSTACK: "0",
+			ULTRATHINK_CONTINUUM_EVENTS: "0",
+			ULTRATHINK_PROMPT_DB: "0",
 			SUBSTRATE_DISABLED: "1",
 			ULTRATHINK_REALM: "off",
 		});

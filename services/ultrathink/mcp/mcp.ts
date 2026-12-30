@@ -16,6 +16,7 @@ import { createLogger, type Logger } from "../obs/log.ts";
 import { getSecurityLogger } from "../security/events.ts";
 import { StringValidator } from "../security/validation.ts";
 import { isRecord } from "../../../src/shared.ts";
+import { offerReceipt, type ReceiptSink } from "../../../src/substrate/tool-receipts.ts";
 import { redactSecrets } from "../../../src/redact.ts";
 
 /** Newest first: initialize answers with the requested version when listed here, otherwise the first. */
@@ -73,6 +74,8 @@ export interface McpToolHost {
 	capabilities?(): { serverPlanning: boolean };
 	/** The `ui://` documents the host serves. Absent means none: resources/list is empty and every read is not found. */
 	resources?: ResourceRegistry;
+	/** Takes a receipt of every tool call dispatched here. Absent means capture is off. */
+	receipts?: ReceiptSink;
 }
 
 /** What a server other than the ultrathink connector says about itself. Such a server offers tools only: no prompts, no UI. */
@@ -625,9 +628,26 @@ async function callTool(
 			isError: true,
 		});
 	}
+	const startedAt = Date.now();
+	const report = (outcome?: ToolOutcome): void => {
+		if (!host.receipts) return;
+		const meta = isRecord(params) && isRecord(params._meta) ? params._meta : undefined;
+		offerReceipt(host.receipts, {
+			// Receipts name a server's tool as a client does, which is how Substrate tells whose it is.
+			tool: host.server ? `mcp__${host.server.info.name}__${tool.name}` : tool.name,
+			args,
+			callId: meta?.["claudecode/toolUseId"],
+			sessionId: args.sessionId ?? (outcome?.ok === true ? outcome.data.sessionId : undefined),
+			ok: outcome?.ok === true,
+			...(outcome?.ok === true ? { result: outcome.data } : {}),
+			startedAt,
+			endedAt: Date.now(),
+		});
+	};
 	const verdict = validatorFor(tool)(args);
 	if (!verdict.ok) {
 		refusedRequest("arguments", "INVALID_ARGUMENTS");
+		report();
 		return rpcResult(
 			id,
 			toolResult({
@@ -637,7 +657,15 @@ async function callTool(
 			}),
 		);
 	}
-	return rpcResult(id, toolResult(await host.call(tool.name, args)));
+	let outcome: ToolOutcome;
+	try {
+		outcome = await host.call(tool.name, args);
+	} catch (error) {
+		report();
+		throw error;
+	}
+	report(outcome);
+	return rpcResult(id, toolResult(outcome));
 }
 
 /** Maps a host outcome to an MCP tool result. Throws on a malformed outcome, which becomes -32603. */

@@ -7,13 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The GSD phase loop is driven by an XState statechart, and every transition is written to an append-only log before the phase record. A commit that is cut off is not lost, a missing record is rebuilt from the log, and the history no longer stops at 50 entries. The loop contract and existing records are unchanged. See `docs/fsm-harness.md`.
+- The CI review and fix loop is driven by the review statechart and saves every round in the verdict comment. A killed job is picked up by the next run without repeating a finished round or a push. See `docs/review-continuum.md`.
+- The phase-loop mirror uses the one kernel phase machine; its second copy is gone. The swarm queue, lease, reservation and drain-budget modules, which nothing imported, are removed.
+- Planning keeps steering text. The filters that deleted sentences they read as steering are gone: goals, titles, questions, rationales and conclusions install, reach the selector and render exactly as the planner wrote them. Rationale sentences are still flagged on the record.
+- A plan is `invalid` only when there is no plan to use (no uplift, no graph, the boilerplate fallback, or no filled node). A node or step count outside the bounds, or a degraded stage, is now a warning.
+
 ### Added
 
+- Claude Duet: `bin/ultrathink-duet` plans on your own server for a caller without a prompt hook. Every model answer is stored as it arrives, so a run whose worker is killed is held, not failed, and `resume` asks only for the calls that were in flight. Starting the same request on the same project joins the open run. `--detach` works in a user systemd unit, so a connector restart does not stop it. See [Plan from Claude Duet](docs/how-to/use-in-claude-duet.md).
+- Continuum runs: `runGraph` works a graph of nodes from a durable append-only log, so a killed run resumes without repeating a recorded side effect. Planning uses it. See `docs/continuum-runs.md`.
+- Resumable planning: a plan that is killed or crashes in the Claude Code hook or in omp continues when the same prompt is sent again, or when omp relaunches it. Model answers already received are read from disk instead of being paid for again. See `docs/continuum-runs.md`.
+- Hosted planner: a plan that is running when the service stops, restarts or is killed is `held`, not `failed`. Calling `ultrathink_uplift` again with the same `sessionId` and request finishes it from the model answers it already has. `ultrathink_cancel` gives a held plan up.
+- Substrate data plane: with `ULTRATHINK_DATAPLANE=1`, plans, node progress, commits, tracker writes and the daily token budget are reported to Agent Substrate, a held or unverified node is flagged before it is started or closed, and `ultrathink dataplane` states acknowledgements, verdicts and approvals. Publishing a plan records its spec revision, recalled constraints, acceptance criteria and assumed answers; a follow-up prompt and each tracker row are recorded too. A hosted plan that reaches its run token ceiling asks an operator for more and continues when granted.
 - Review host: a pull request whose review produces no score within 20 minutes, or stays below 5/5 after two rounds, is now escalated with a work order and a receipt comment on the pull request. Only pull requests opened or updated after the first run are considered.
 - Muse review: a failed review marks a `silent_round` work order and shows its redacted errors on the check.
 
 ### Fixed
 
+- Muse: a one-step `muse exec` run started by another program is no longer planned, so its prompt is not padded with fallback plan text, and the engine finds `~/.local/bin/muse` when `PATH` lacks it and `muse.bin` is left at its default.
+- The release script gives each test 20 seconds, so a busy host no longer refuses a release on Bun's 5 second default.
+- Claude Duet: an uplift reply the planner cannot use is asked for once more, and never stored. A second one holds the run. Before, the run planned every node on the fallback spec and then ended as failed.
+- Entry points: `ultrathink-kb`, `ultrathink-kb-ping` and `ultrathink-wave` failed with "Cannot find package 'xstate'" wherever `bun install` had not run. XState 5.33.5 is now vendored, so every launcher, hook and service starts without installed packages.
+- Review host: a review or fix that the worker has finished is stored until its job leaves dispatch. A job that is retried or picked up after a kill publishes that result instead of paying for the model call again.
+- Review host: a knowledge-base write-back or work order that keeps failing is given up 24 hours after its first attempt. Claiming it again used to restart that clock, and a retry in progress could be claimed a second time, so some ran for days.
 - Planning: `claude.budgetMs` now defaults to one hour instead of 15 minutes, which cut high-effort native plans off and left fallback nodes. A budget that runs out is now named in the record instead of "Ultrathink planning was cancelled".
 - Failover: a probe rejected for its request (such as HTTP 400) no longer keeps every later call on that candidate, so a recovered primary is tried again.
 - Flow evaluation: a timeout, network error or server error is no longer repeated as a repair, so it stays within `decisions.timeoutMs` and one retry.

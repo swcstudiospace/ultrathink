@@ -42,6 +42,12 @@ import { assessTrainProof, type TrainProof } from "./train-proof.ts";
 
 export { FsmError } from "./fsm-strict.ts";
 import { continuumEnabled, mirrorRecordDiff } from "./continuum-adapter.ts";
+import {
+	createPhaseLoopChart,
+	isPhaseWalk,
+	type PhaseLoopMove,
+} from "../continuum/kernel/phase-loop.machine.ts";
+import type { PhaseLoopStep } from "./phase-loop-log.ts";
 import type {
 	Checkpoint,
 	CheckpointReason,
@@ -763,29 +769,9 @@ function rowFor(runtimeId: string): PhaseLoopState {
 	return row;
 }
 
-/**
- * Legal successors in the recorded phase walk (E4): Discuss -> Plan ->
- * Execute -> Verify, with the Verify -> Execute loop-back (rework) and
- * Verify -> Ship. The recorded order is a walk along these edges starting
- * from no phase; Ship is terminal.
- */
-const PHASE_SUCCESSORS: Readonly<Record<PhaseName, readonly PhaseName[]>> = {
-	Discuss: ["Plan"],
-	Plan: ["Execute"],
-	Execute: ["Verify"],
-	Verify: ["Execute", "Ship"],
-	Ship: [],
-};
-
-/** Whether `phaseOrder` walks legal phase edges (prefixes included). */
+/** Whether `phaseOrder` walks phases the statechart allows, prefixes included. */
 export function isVisitedPhaseSequence(order: readonly PhaseName[]): boolean {
-	let prev: PhaseName | undefined;
-	for (const phase of order) {
-		if (prev !== undefined && !PHASE_SUCCESSORS[prev].includes(phase)) return false;
-		if (prev === undefined && phase !== "Discuss") return false;
-		prev = phase;
-	}
-	return true;
+	return isPhaseWalk(order);
 }
 
 /**
@@ -872,55 +858,14 @@ function snapshot(row: PhaseLoopState): PhaseLoopState {
 	};
 }
 
-/** Derives the harness lifecycle state from a recorded loop. `checkpoint` (from the stored record) yields `paused`; `failed` is never derived here - it is the quarantined/corrupt path (`PhaseLoopCorruptError` / restore). */
+/** The harness lifecycle state of a recorded loop, as the statechart names it. `checkpoint` (from the stored record) yields `paused`; `failed` is never derived here - it is the quarantined/corrupt path (`PhaseLoopCorruptError` / restore). */
 export function deriveLifecycle(row: PhaseLoopState, checkpoint?: Checkpoint): PhaseLifecycle {
-	if (row.cleanedUpAt !== undefined) return "cleaned-up";
-	if (isClosed(row)) return "completed";
-	if (checkpoint !== undefined) return "paused";
-	if (row.humanItems.some((item) => item.state === "open")) return "awaiting-decision";
-	const last = row.phaseOrder[row.phaseOrder.length - 1];
-	if (last === undefined) return "ready";
-	if (last === "Discuss") return "discussing";
-	if (last === "Plan") return "planning";
-	if (last === "Execute") return "executing";
-	if (last === "Verify") {
-		const audits = row.audits ?? [];
-		if (
-			audits.some((audit) => audit.result === "fail") &&
-			!audits.some((audit) => audit.result === "pass")
-		) {
-			return "blocked";
-		}
-		return "verifying";
-	}
-	return "blocked";
+	return createPhaseLoopChart(row, checkpoint !== undefined).lifecycle();
 }
 
 /** Legal FSM events for a lifecycle state. Terminal states accept none. */
 export function nextEvents(lifecycle: PhaseLifecycle): readonly string[] {
-	switch (lifecycle) {
-		case "ready":
-			return ["attempt(Discuss)"];
-		case "discussing":
-			return ["attempt(Plan)"];
-		case "planning":
-			return ["attempt(Execute)"];
-		case "executing":
-			return ["attempt(Verify)"];
-		case "verifying":
-			return ["attempt(Execute)", "confirmShip", "recordAudit", "open(HTIL)"];
-		case "blocked":
-			return ["confirmShip", "recordAudit", "open(HTIL)"];
-		case "awaiting-decision":
-			return ["resolve(HTIL)", "escalate(HTIL)"];
-		case "paused":
-			return ["restore"];
-		case "completed":
-			return ["cleanup"];
-		case "failed":
-		case "cleaned-up":
-			return [];
-	}
+	return phaseStateTransitions(lifecycle).map((transition) => transition.event);
 }
 
 /** Every harness lifecycle state, in `deriveLifecycle` order. Exported for matrix enumeration. */
@@ -954,8 +899,10 @@ export interface PhaseStateTransition {
 }
 
 /**
- * Phase-state matrix (E5): legal events per `PhaseLifecycle`, consistent with
- * `nextEvents`. Terminals accept none: `failed` (corrupt/quarantine path) and
+ * Phase-state matrix (E5): legal events per `PhaseLifecycle`, as the loop contract
+ * publishes them. The statechart (`src/continuum/kernel/phase-loop.machine.ts`) runs the
+ * loop; `phase-loop.machine.test.ts` holds it to every row here.
+ * Terminals accept none: `failed` (corrupt/quarantine path) and
  * `cleaned-up` (durable cleanup done) map to `[]`. `completed` is the audited
  * terminal equivalent: Ship closed against a cited audit/decision, so its only
  * move is `cleanup` into the terminal `cleaned-up`. Re-entry after a block is
@@ -1387,7 +1334,7 @@ export function phaseLoopStatus(
 	};
 }
 
-/** Max transition records kept: the oldest are dropped, so the log stays bounded. */
+/** Max transition records kept in the record itself. The oldest are dropped there; the log keeps every one. */
 const MAX_TRANSITIONS = 50;
 
 /** Derives cumulative counters from the ring for a row written before they existed. */
@@ -1450,14 +1397,15 @@ function transientFailure(row: PhaseLoopState, event: string, error: unknown): F
 }
 
 /**
- * Loads, builds and commits one store mutation. A store with CAS reloads and reapplies when another
- * writer wins the race, so a duplicate event is refused on the fresh row rather than committed twice.
+ * Loads, builds and commits one store mutation. `step` is what the store logs; without one nothing is saved.
+ * A store with CAS reloads and reapplies when another writer wins the race, so a duplicate event is refused on
+ * the fresh row rather than committed twice.
  */
 function commitStoreMutation<T>(
 	runtimeId: string,
 	store: PhaseLoopStore,
 	event: string,
-	build: (row: PhaseLoopState) => { value: T; shouldCommit: boolean; record?: PhaseLoopRecord },
+	build: (row: PhaseLoopState) => { value: T; step?: PhaseLoopStep; record?: PhaseLoopRecord },
 ): T {
 	let lastRow: PhaseLoopState | undefined;
 	for (let attempt = 0; attempt < CAS_ATTEMPTS; attempt++) {
@@ -1479,11 +1427,16 @@ function commitStoreMutation<T>(
 		const row = outcome.status === "found" ? snapshot(outcome.record) : emptyState(runtimeId);
 		lastRow = row;
 		const built = build(row);
-		if (!built.shouldCommit) return built.value;
+		if (built.step === undefined) return built.value;
+		// A change to a paused loop resumes it: the row it is built from holds no checkpoint.
+		const resumed = outcome.status === "found" && outcome.record.checkpoint !== undefined;
+		const step: PhaseLoopStep = resumed
+			? { ...built.step, moves: [{ type: "RESTORE" }, ...built.step.moves] }
+			: built.step;
 		let saved: boolean;
 		try {
 			if (store.saveIfUnchanged) {
-				saved = store.saveIfUnchanged(runtimeId, built.record ?? row, expectedDigest);
+				saved = store.saveIfUnchanged(runtimeId, built.record ?? row, expectedDigest, step);
 			} else {
 				store.save(runtimeId, built.record ?? row);
 				saved = true;
@@ -1669,8 +1622,7 @@ function applyAttempt(
 	// gate (registry, E5) owns the connection, Ship, and order checks, in the
 	// order this function always returned its first refusal.
 	const last = row.phaseOrder[row.phaseOrder.length - 1];
-	const isNext =
-		last === undefined ? input.phase === "Discuss" : PHASE_SUCCESSORS[last].includes(input.phase);
+	const isNext = createPhaseLoopChart(row).can({ type: "ATTEMPT", phase: input.phase });
 	const planned = evaluatePrecondition({
 		inputSource: "plan",
 		runtimeConnected: isConnected(runtimeId),
@@ -2156,6 +2108,8 @@ function transition(
 	apply: (row: PhaseLoopState) => readonly RefusalInput[],
 	log?: {
 		event: string;
+		/** The lifecycle move of an accepted call. Absent for ledger writes, which move nothing. */
+		move?: PhaseLoopMove;
 		at?: string;
 		recordRefusals?: boolean;
 		source?: TransitionSource;
@@ -2184,14 +2138,16 @@ function transition(
 		onAccepted?: (row: PhaseLoopState) => void;
 	},
 ): GateOutcome {
-	const run = (row: PhaseLoopState): { outcome: GateOutcome; recorded: boolean } => {
+	const event = log?.event ?? "transition";
+	const run = (row: PhaseLoopState): { outcome: GateOutcome; step?: PhaseLoopStep } => {
 		// A CAS retry re-runs this transition on a fresh row: clear the
 		// collected outcomes so a retry only commits its own evaluations.
 		const collected = log?.preconditionOutcomes;
 		if (collected !== undefined) {
 			for (const name of Object.keys(collected)) delete collected[name];
 		}
-		const from = deriveLifecycle(row);
+		const chart = createPhaseLoopChart(row);
+		const from = chart.lifecycle();
 		// Wave C strict gate, evaluated on the pre-transition row. It is checked
 		// record-first (`strict: false`): existing gate refusals keep their exact
 		// outcome, and the FSM gate only converts a would-be acceptance into a
@@ -2249,8 +2205,8 @@ function transition(
 				appendTransition(row, {
 					at: gateAt,
 					from,
-					event: log?.event ?? "transition",
-					to: deriveLifecycle(row),
+					event,
+					to: from,
 					accepted: false,
 					refusals: [...refusals],
 					...(log?.source === undefined ? {} : { source: log.source }),
@@ -2263,9 +2219,22 @@ function transition(
 			}
 			return {
 				outcome: { accepted: false, state: snapshot(row), refusals, refusalCodes },
-				recorded: gateAt !== undefined,
+				...(gateAt === undefined
+					? {}
+					: { step: { event, moves: [], from, to: from, accepted: false } }),
 			};
 		}
+		const move = log?.move;
+		if (accepted && move !== undefined && !chart.send(move)) {
+			throw new FsmError(
+				"unrecoverable",
+				from,
+				event,
+				nextEvents(from),
+				`phase loop statechart in ${from} refuses ${event}, which every gate accepted`,
+			);
+		}
+		const to = chart.lifecycle();
 		const at = log?.at;
 		// Accepted transitions always record when timestamped; refused ones only on opt-in.
 		const recorded = at !== undefined && (accepted || log?.recordRefusals === true);
@@ -2273,8 +2242,8 @@ function transition(
 			appendTransition(row, {
 				at,
 				from,
-				event: log?.event ?? "transition",
-				to: deriveLifecycle(row),
+				event,
+				to,
 				accepted,
 				refusals: [...refusals],
 				...(log?.source === undefined ? {} : { source: log.source }),
@@ -2339,7 +2308,11 @@ function transition(
 			// the step-store writes so its sequence follows theirs.
 			recordCursorCheckpoint(row, log?.cursorNodeId);
 		}
-		return { outcome: { accepted, state: snapshot(row), refusals, refusalCodes }, recorded };
+		const moves = accepted && move !== undefined ? [move] : [];
+		return {
+			outcome: { accepted, state: snapshot(row), refusals, refusalCodes },
+			...(accepted || recorded ? { step: { event, moves, from, to, accepted } } : {}),
+		};
 	};
 	if (!store) {
 		return run(rowFor(runtimeId)).outcome;
@@ -2349,10 +2322,10 @@ function transition(
 	// CONTINUUM_ADAPTER enables the adapter; mirroring never throws into the loop.
 	const mirror = continuumEnabled();
 	let beforeState: PhaseLoopState | undefined;
-	const outcome = commitStoreMutation(runtimeId, store, log?.event ?? "transition", (row) => {
+	const outcome = commitStoreMutation(runtimeId, store, event, (row) => {
 		if (mirror) beforeState = snapshot(row);
-		const result = run(row);
-		return { value: result.outcome, shouldCommit: result.outcome.accepted || result.recorded };
+		const { outcome, step } = run(row);
+		return { value: outcome, step };
 	});
 	if (beforeState !== undefined && outcome.accepted) {
 		try {
@@ -2395,6 +2368,7 @@ export function attemptPhase(
 		(row) => applyAttempt(runtimeId, row, input, isConnected, guard, opts?.at, outcomes),
 		{
 			event: `attempt(${input.phase})`,
+			move: { type: "ATTEMPT", phase: input.phase },
 			at: opts?.at,
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
@@ -2467,6 +2441,7 @@ export function confirmShip(
 			),
 		{
 			event: "confirmShip",
+			move: { type: "CONFIRM_SHIP" },
 			at: opts?.at,
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
@@ -2603,6 +2578,7 @@ export function open(
 		},
 		{
 			event: `open(HTIL ${id})`,
+			move: { type: "OPEN", id },
 			at: opts?.at,
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
@@ -2788,6 +2764,7 @@ export function resolve(
 		},
 		{
 			event: `resolve(HTIL ${entryId})`,
+			move: { type: "RESOLVE", id: entryId },
 			at: opts?.at,
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
@@ -2841,6 +2818,7 @@ export function escalateHtilEntry(
 		},
 		{
 			event: `escalate(HTIL ${entryId})`,
+			move: { type: "ESCALATE", id: entryId },
 			at: opts?.at,
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
@@ -2895,6 +2873,7 @@ export function recordAudit(
 			// Pre-Execute audits have no legal `audit_recorded` source
 			// state and stay ungated, as `open` does before Execute.
 			event: `recordAudit(${id})`,
+			move: { type: "RECORD_AUDIT", id, result: audit.result },
 			at: opts?.at,
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
@@ -3131,7 +3110,6 @@ export function repairRuntimeMarker(
 					refusals,
 					refusalCodes: refusals.map(refusalCodeForMessage),
 				},
-				shouldCommit: false,
 			};
 		}
 		const from = deriveLifecycle(row);
@@ -3141,7 +3119,7 @@ export function repairRuntimeMarker(
 			at: repair.at,
 			from,
 			event: "repairRuntime",
-			to: deriveLifecycle(row),
+			to: from,
 			accepted: true,
 			refusals: [],
 			source: opts?.source,
@@ -3157,7 +3135,7 @@ export function repairRuntimeMarker(
 		}
 		return {
 			value: { accepted: true, state: snapshot(row), refusals: [], refusalCodes: [] },
-			shouldCommit: true,
+			step: { event: "repairRuntime", moves: [], from, to: from, accepted: true },
 		};
 	});
 }
@@ -3271,7 +3249,16 @@ export function cleanupPhaseLoop(
 		row.cleanedUpBy = cleanedBy;
 		row.cleanedUpReason = authorization.reason;
 		row.schemaVersion = FSM_SCHEMA_VERSION;
-		return { value: undefined, shouldCommit: true };
+		return {
+			value: undefined,
+			step: {
+				event: "cleanup",
+				moves: [{ type: "CLEANUP" }],
+				from: lifecycle,
+				to: "cleaned-up",
+				accepted: true,
+			},
+		};
 	});
 }
 
@@ -3301,7 +3288,13 @@ export function checkpointPhaseLoop(
 		}
 		return {
 			value: undefined,
-			shouldCommit: true,
+			step: {
+				event: "checkpoint",
+				moves: [{ type: "CHECKPOINT" }],
+				from: lifecycle,
+				to: "paused",
+				accepted: true,
+			},
 			record: { ...row, schemaVersion: FSM_SCHEMA_VERSION, checkpoint: { reason, at: now } },
 		};
 	});

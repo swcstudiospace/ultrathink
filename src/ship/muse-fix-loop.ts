@@ -10,7 +10,7 @@
  * hard-capped at FIX_LOOP_MAX_ROUNDS rounds (owner directive, 2026-12-28,
  * superseding the no-cap directive of 2026-12-08 after uncapped runs hit the
  * usage limit). The cap mirrors the manual fix lane's round bound: the same env
- * (ULTRATHINK_REVIEW_MAX_ROUNDS) and the same default (10, SERVER_BUDGET_DEFAULTS
+ * (ULTRATHINK_REVIEW_MAX_ROUNDS) and the same default (5, SERVER_BUDGET_DEFAULTS
  * in services/review-app/repo-config.ts); the manual lane counts its rounds
  * cumulatively per PR from branch history, and so does this cap: the
  * CI driver seeds priorRounds from the review ledger's cumulative
@@ -24,6 +24,10 @@
  * platform job window (the workflow's 360-minute timeout).
  * Every round records one ShipAttempt for the audit trail. Commits are authored
  * as github-actions[bot] unless the caller passes another identity.
+ *
+ * Nothing here loops: review-run.machine.ts moves the run from step to step,
+ * fix-loop-rules.ts holds the rules, and review-continuum.machine.ts records
+ * the PR's rounds and decides a pass and the cap.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,10 +36,33 @@ import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
 import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
 import { normaliseFindingPath } from "./findings.ts";
+import {
+	type FixLoopState,
+	judgeFix,
+	judgeReview,
+	latestRound,
+	openFixLoop,
+	type ReviewedRound,
+	withRound,
+} from "./fix-loop-rules.ts";
 import { SAFE_DIFF_FLAGS } from "./git-safe-diff.ts";
 import { MUSE_REVIEW_MODEL } from "./muse-review.ts";
+import {
+	createReviewContinuum,
+	type ReviewContinuumEvent,
+	sendReviewEvent,
+} from "./review-continuum.machine.ts";
+import { runReviewRun } from "./review-run.machine.ts";
+import { resolveFixLoopMaxRoundsInput } from "./round-cap.ts";
 import { defaultRun } from "./run.ts";
 import type { ReviewComment, ReviewResult, Run, ShipAttempt } from "./types.ts";
+
+export {
+	FIX_LOOP_MAX_ROUNDS_DEFAULT,
+	FIX_LOOP_MAX_ROUNDS_ENV,
+	resolveFixLoopMaxRounds,
+	resolveFixLoopMaxRoundsInput,
+} from "./round-cap.ts";
 
 /** Bound on each fixer child process (muse exec, git), as for the review call. */
 const MUSE_FIX_TIMEOUT_MS = 600_000;
@@ -482,51 +509,6 @@ function formatStagedFiles(run: Run, cwd: string, timeoutMs: number): string | u
 type MuseFixLoopEvent =
 	| { kind: "round"; round: number; headSha: string; score: number | null }
 	| { kind: "fix"; round: number; headSha: string };
-/** The fix loop's hard round-cap env - the same variable the manual fix lane budgets by. */
-export const FIX_LOOP_MAX_ROUNDS_ENV = "ULTRATHINK_REVIEW_MAX_ROUNDS";
-/** The cap's default: the manual fix lane's bound (SERVER_BUDGET_DEFAULTS.maxRounds). */
-export const FIX_LOOP_MAX_ROUNDS_DEFAULT = 10;
-
-/**
- * Resolves the hard round cap: ULTRATHINK_REVIEW_MAX_ROUNDS when it names
- * a positive integer, the manual lane's default of 10 when unset or
- * blank. A present-but-malformed value throws, fail-closed, matching
- * the manual lane (parseBudgetEnv/parseBudget): a typo such as
- * "10abc" must fail loud instead of silently tightening the cap to 10.
- */
-export function resolveFixLoopMaxRounds(
-	env: Record<string, string | undefined> = process.env,
-): number {
-	// Mirror the manual lane's parseBudgetEnv exactly (trim, blank means
-	// the fallback, decimal digits only, Number, safe integer, throw
-	// naming the variable - never its value) so a value means the same
-	// cap in both lanes and fails the same way in both.
-	const rawText = env[FIX_LOOP_MAX_ROUNDS_ENV]?.trim() ?? "";
-	if (rawText === "") return FIX_LOOP_MAX_ROUNDS_DEFAULT;
-	if (!/^\d+$/.test(rawText)) {
-		throw new Error(`${FIX_LOOP_MAX_ROUNDS_ENV} must be a positive integer`);
-	}
-	const raw = Number(rawText);
-	if (!Number.isSafeInteger(raw) || raw < 1) {
-		throw new Error(`${FIX_LOOP_MAX_ROUNDS_ENV} must be a positive integer`);
-	}
-	return raw;
-}
-
-/**
- * Validates an injected round cap with the same positive-safe-integer
- * rule the env path gets; `undefined` means "resolve from the env".
- * Without this, maxRounds=0/negative/fractional would cap the loop
- * immediately (or never) instead of failing loud at the boundary.
- */
-export function resolveFixLoopMaxRoundsInput(maxRounds: number | undefined): number {
-	if (maxRounds === undefined) return resolveFixLoopMaxRounds();
-	if (!Number.isSafeInteger(maxRounds) || maxRounds < 1) {
-		throw new Error("maxRounds must be a positive integer");
-	}
-	return maxRounds;
-}
-
 export interface MuseFixLoopInput {
 	run?: Run;
 	cwd: string;
@@ -586,6 +568,16 @@ export interface MuseFixLoopInput {
 	 * This is a convergence bound like the cycle checks, never a round cap.
 	 */
 	stop?: () => string | undefined;
+	/**
+	 * Rounds this loop finished before it was killed, oldest first, when `initial` continues it. They are part of the
+	 * outcome and count against the cap here, so `priorRounds` leaves them out.
+	 */
+	resumed?: readonly ReviewedRound[];
+	/**
+	 * Saves the run's rounds where they outlive this process. Asked after every round, before anything follows from
+	 * it. When it rejects, the loop fixes nothing further: work built on an unsaved round could be repeated.
+	 */
+	save?: (rounds: readonly ReviewedRound[]) => Promise<void>;
 }
 
 export interface MuseFixLoopOutcome {
@@ -601,50 +593,20 @@ export interface MuseFixLoopOutcome {
 	reason?: string;
 	/** True when the loop stopped at the hard round cap - a terminal handoff, not convergence. */
 	capped?: boolean;
-}
-
-/** Deadline for the two cheap git reads that fingerprint a head. */
-const FINGERPRINT_TIMEOUT_MS = 30_000;
-
-/** Prior-head fingerprints seeded per run: ample for any real lineage (the round cap is 10 a run), never unbounded. */
-const MAX_PRIOR_HEAD_FINGERPRINTS = 64;
-
-/**
- * A reviewed head's content fingerprint: its tree (what the files hold, whatever commit carries them)
- * and its author, sanitised because it is untrusted text that reaches the verdict. Undefined when git
- * cannot answer, so the guard fails open to the commit-SHA check instead of stopping a healthy loop.
- */
-function headFingerprint(
-	run: Run,
-	cwd: string,
-	sha: string,
-): { tree: string; author: string } | undefined {
-	const shown = run(["git", "show", "-s", "--format=%T%n%an", sha], {
-		cwd,
-		timeoutMs: FINGERPRINT_TIMEOUT_MS,
-	});
-	if (shown.exitCode !== 0) return undefined;
-	const [tree = "", name = ""] = shown.stdout.split("\n");
-	if (!/^[0-9a-f]{40,64}$/.test(tree.trim())) return undefined;
-	const author = name
-		.replace(/[^\p{L}\p{N} ._@[\]-]/gu, "")
-		.trim()
-		.slice(0, 60);
-	return { tree: tree.trim(), author: author || "unknown" };
+	/** True when the loop stopped because its last round could not be saved; a later run clears that by itself. */
+	unsaved?: boolean;
 }
 
 /**
- * Runs the review->fix->review loop to its end: the first passing round stops it; a
+ * Runs the review->fix->review cycle to its end: the first passing round stops it; a
  * fixer that fails, commits nothing, or returns to an already-reviewed head stops it
- * with needs-fixes (convergence - nothing left to iterate on). A head is "already
- * reviewed" by commit SHA or by tree: two actors alternating the same change produce a
- * new commit every round but repeat a tree, and that is cycling too, reported with both
- * authors. Failed or timed-out reviews carry no findings, so the fixer never runs on
- * them. Every round records one ShipAttempt for the audit trail.
+ * with needs-fixes (convergence - nothing left to iterate on). The rules are in
+ * fix-loop-rules.ts; this gives the chart its hands.
  */
 export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLoopOutcome> {
 	const run = input.run ?? defaultRun;
 	const now = input.now ?? Date.now;
+	const git = { run, cwd: input.cwd };
 	const fix: MuseFix =
 		input.fix ??
 		((findings, headSha, round) =>
@@ -657,9 +619,6 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 				...(input.author !== undefined ? { author: input.author } : {}),
 				timeoutMs: input.timeoutMs ?? MUSE_FIX_TIMEOUT_MS,
 			}));
-	const rounds: ReviewResult[] = [];
-	const attempts: ShipAttempt[] = [];
-	let head = input.headSha;
 	const emit = (event: MuseFixLoopEvent) => {
 		try {
 			input.onEvent?.(event);
@@ -669,20 +628,18 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 		}
 	};
 	const maxRounds = resolveFixLoopMaxRoundsInput(input.maxRounds);
-	if (
-		input.priorRounds !== undefined &&
-		(!Number.isSafeInteger(input.priorRounds) || input.priorRounds < 0)
-	) {
+	const priorRounds = input.priorRounds ?? 0;
+	if (!Number.isSafeInteger(priorRounds) || priorRounds < 0) {
 		throw new Error("priorRounds must be a non-negative integer");
 	}
-	const priorRounds = input.priorRounds ?? 0;
-	const record = (result: ReviewResult): void => {
-		rounds.push(result);
+	const passes = (result: ReviewResult): boolean =>
+		result.status === "completed" && input.passes(result);
+	const attemptOf = ({ headSha, result }: ReviewedRound): ShipAttempt => {
 		const detail = input.detail === undefined ? result.error : input.detail(result);
-		attempts.push({
+		return {
 			at: now(),
 			step: "review",
-			headSha: head,
+			headSha,
 			outcome:
 				result.status === "failed" || result.status === "timeout"
 					? result.status
@@ -691,138 +648,79 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 						: "needs-fixes",
 			score: result.score,
 			...(detail === undefined ? {} : { detail }),
-		});
-		emit({ kind: "round", round: rounds.length, headSha: head, score: result.score });
+		};
 	};
-	record(input.initial);
-	const seenHeads = new Set<string>([head]);
-	const seenTrees = new Map<string, { head: string; author: string }>();
-	// Reviewed heads in order, so a repeated tree can name every actor in the cycle, not just its endpoints.
-	const lineage: { head: string; author: string }[] = [];
-	const first = headFingerprint(run, input.cwd, head);
-	if (first) {
-		seenTrees.set(first.tree, { head, author: first.author });
-		lineage.push({ head, author: first.author });
-	}
-	// Prior runs' reviewed heads seed the same sets (ULTRATHINK-53): the
-	// record, not this process, is the convergence memory. The list is
-	// restored from a comment-borne record, so it is untrusted: entries
-	// that do not parse as hex object names never reach git, and the
-	// fingerprinting itself is bounded - seeding must not make unbounded
-	// git calls before the loop starts. Entries past the bound still join
-	// seenHeads, so head-level cycle detection keeps their names.
-	let fingerprintedPriors = 0;
-	for (const priorHead of input.priorReviewedHeads ?? []) {
-		if (seenHeads.has(priorHead)) continue;
-		seenHeads.add(priorHead);
-		if (!/^[0-9a-f]{7,64}$/i.test(priorHead)) continue;
-		if (fingerprintedPriors >= MAX_PRIOR_HEAD_FINGERPRINTS) continue;
-		fingerprintedPriors += 1;
-		const prior = headFingerprint(run, input.cwd, priorHead);
-		if (prior && !seenTrees.has(prior.tree)) {
-			seenTrees.set(prior.tree, { head: priorHead, author: prior.author });
-			lineage.push({ head: priorHead, author: prior.author });
+
+	const reviewed: ReviewedRound[] = [
+		...(input.resumed ?? []),
+		{ headSha: input.headSha, result: input.initial },
+	];
+	// Rebuilt from the rounds on every start and never stored, so its identity is only a label.
+	const chart = createReviewContinuum({
+		repo: input.cwd,
+		pr: 0,
+		headSha: (reviewed[0] as ReviewedRound).headSha,
+		maxRounds,
+		roundsUsed: priorRounds,
+	});
+	const tell = (event: ReviewContinuumEvent): void => {
+		const told = sendReviewEvent(chart, event);
+		if (!told.applied) {
+			throw new Error(`the review chart refused ${event.eventId} in state ${told.state}`);
 		}
-	}
-	let current = input.initial;
-	for (;;) {
-		if (current.status === "completed" && input.passes(current)) {
-			return { rounds, attempts, headSha: head, status: "passed" };
-		}
-		if (current.status === "blocked") {
-			return {
-				rounds,
-				attempts,
-				headSha: head,
-				status: "blocked",
-				reason: current.error ?? "review blocked",
-			};
-		}
-		if (current.status !== "completed") {
-			return {
-				rounds,
-				attempts,
-				headSha: head,
-				status: "needs-fixes",
-				reason: current.error ?? `review ${current.status}`,
-			};
-		}
-		if (current.comments.length === 0) {
-			return {
-				rounds,
-				attempts,
-				headSha: head,
-				status: "needs-fixes",
-				reason: "review did not list a finding to fix",
-			};
-		}
-		const stopped = input.stop?.();
-		if (stopped !== undefined) {
-			return { rounds, attempts, headSha: head, status: "needs-fixes", reason: stopped };
-		}
-		const roundsUsed = priorRounds + rounds.length;
-		// Checked after the passes() return above, so a passing round at (or
-		// over) the cap still passes; only the fix is refused. The reason
-		// clamps the count to the cap: when priorRounds alone exceeds a
-		// lowered cap, "21/10" would misname a bound already spent.
-		if (roundsUsed >= maxRounds) {
-			// The hard cap (owner directive, 2026-12-28): a terminal
-			// handoff in the manual lane's shape - the rounds used and
-			// the bound are both named, and no further model call is made.
-			return {
-				rounds,
-				attempts,
-				headSha: head,
-				status: "needs-fixes",
-				capped: true,
-				reason: `round cap reached: ${Math.min(roundsUsed, maxRounds)}/${maxRounds} rounds used across all runs of this PR (${FIX_LOOP_MAX_ROUNDS_ENV}); the review hands off instead of iterating further`,
-			};
-		}
-		const fixed = await fix(current.comments, head, rounds.length);
-		if (!fixed.ok) {
-			return { rounds, attempts, headSha: head, status: "needs-fixes", reason: fixed.error };
-		}
-		if (!fixed.committed || fixed.headSha === head) {
-			return {
-				rounds,
-				attempts,
-				headSha: head,
-				status: "needs-fixes",
-				reason: `fixer committed no changes for round ${rounds.length}`,
-			};
-		}
-		if (seenHeads.has(fixed.headSha)) {
-			return {
-				rounds,
-				attempts,
-				headSha: head,
-				status: "needs-fixes",
-				reason: `fixer returned to already-reviewed head ${fixed.headSha}: the loop is cycling without converging`,
-			};
-		}
-		const fingerprint = headFingerprint(run, input.cwd, fixed.headSha);
-		const repeated = fingerprint ? seenTrees.get(fingerprint.tree) : undefined;
-		if (fingerprint && repeated) {
-			const from = lineage.findIndex((entry) => entry.head === repeated.head);
-			const actors = [
-				...new Set([...lineage.slice(Math.max(from, 0)).map((e) => e.author), fingerprint.author]),
-			];
-			return {
-				rounds,
-				attempts,
-				headSha: head,
-				status: "needs-fixes",
-				reason: `head ${fixed.headSha.slice(0, 8)} has the same tree as already-reviewed head ${repeated.head.slice(0, 8)}: the loop is cycling without converging; actors in the cycle: ${actors.join(", ")}`,
-			};
-		}
-		if (fingerprint) {
-			seenTrees.set(fingerprint.tree, { head: fixed.headSha, author: fingerprint.author });
-			lineage.push({ head: fixed.headSha, author: fingerprint.author });
-		}
-		seenHeads.add(fixed.headSha);
-		head = fixed.headSha;
-		emit({ kind: "fix", round: rounds.length, headSha: head });
-		current = await input.review(head);
-		record(current);
-	}
+	};
+	const tellRound = (round: number, { headSha, result }: ReviewedRound): void => {
+		if (chart.getSnapshot().context.headSha !== headSha) tellFix(round - 1, headSha);
+		tell({
+			type: "ROUND_COMPLETED",
+			eventId: `round-${priorRounds + round}`,
+			at: new Date(now()).toISOString(),
+			round: priorRounds + round,
+			passed: passes(result),
+			score: result.driverScore?.score ?? result.score,
+			findingsCount: result.comments.length,
+		});
+	};
+	const tellFix = (round: number, headSha: string): void =>
+		tell({
+			type: "FIX_PUSHED",
+			eventId: `fix-${priorRounds + round}`,
+			at: new Date(now()).toISOString(),
+			headSha,
+		});
+	for (const [index, round] of (input.resumed ?? []).entries()) tellRound(index + 1, round);
+
+	const start: FixLoopState = openFixLoop(
+		reviewed.map((round) => ({ round, attempt: attemptOf(round) })),
+		input.priorReviewedHeads ?? [],
+		git,
+	);
+	return runReviewRun(start, {
+		async record(state) {
+			const latest = latestRound(state);
+			const round = state.rounds.length;
+			tellRound(round, latest);
+			emit({ kind: "round", round, headSha: latest.headSha, score: latest.result.score });
+			try {
+				await input.save?.(state.rounds);
+				return undefined;
+			} catch (error) {
+				const why = error instanceof Error ? error.message : String(error);
+				return `round ${round} could not be saved, so nothing was built on it: ${shortError(why)}`;
+			}
+		},
+		judge: (state) => judgeReview(state, chart, input.stop),
+		fix: ({ findings, headSha, round }) => fix(findings, headSha, round),
+		check(state, fixed) {
+			const checked = judgeFix(state, fixed, git);
+			if ("review" in checked) {
+				emit({ kind: "fix", round: state.rounds.length, headSha: checked.review });
+			}
+			return checked;
+		},
+		async review(state, headSha) {
+			const round = { headSha, result: await input.review(headSha) };
+			return withRound(state, round, attemptOf(round));
+		},
+	});
 }

@@ -124,6 +124,8 @@ export const ALLOWLISTED_PATHS: readonly string[] = [
 export const ALLOWLISTED_PREFIXES: readonly string[] = [
 	"adapters/pstack/skills/",
 	"kb/",
+	// Verbatim upstream files, held byte-identical to the npm package by src/continuum/kernel/xstate.test.ts.
+	"src/continuum/kernel/xstate/",
 	// Bot-written review shadow JSON: machine-generated findings prose, not authored text.
 	".muse-review-artifacts/",
 ];

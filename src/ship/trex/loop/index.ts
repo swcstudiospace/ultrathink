@@ -6,5 +6,6 @@ export * from "./errors.ts";
 export * from "./sandbox.ts";
 export * from "./comment.ts";
 export * from "./fixer.ts";
+export * from "./kb-access.ts";
 export * from "./scoring.ts";
 export * from "./loop.ts";

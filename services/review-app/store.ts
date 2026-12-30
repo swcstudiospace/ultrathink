@@ -81,6 +81,14 @@ CREATE TABLE IF NOT EXISTS job_events (
 	created_at INTEGER NOT NULL,
 	PRIMARY KEY (job_id, seq)
 );
+CREATE TABLE IF NOT EXISTS worker_results (
+	job_id TEXT NOT NULL REFERENCES review_jobs(id),
+	phase TEXT NOT NULL,
+	input_digest TEXT NOT NULL,
+	outcome TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (job_id, phase)
+);
 CREATE TABLE IF NOT EXISTS manifest_states (
 	state_hash TEXT PRIMARY KEY,
 	expires_at INTEGER NOT NULL,
@@ -323,7 +331,9 @@ export interface WorkOrderEmission {
 	transport: string;
 	orderRef: string | null;
 	detail: string | null;
+	/** The first attempt. The give-up window runs from here, however often the emission is claimed again. */
 	createdAt: number;
+	/** The latest claim, or the outcome of it. */
 	updatedAt: number;
 }
 
@@ -361,6 +371,13 @@ export interface RecordDeliveryInput {
 	 * the delivery, its job, and this event land together or not at all.
 	 */
 	jobEvent?: { kind: string; detail: string };
+}
+
+/** What a worker was asked: a stored result answers only the job, phase and input it was given for. */
+export interface WorkerQuestion {
+	jobId: string;
+	phase: "review" | "fix";
+	inputDigest: string;
 }
 
 interface TransitionOptions {
@@ -419,8 +436,8 @@ export interface ReviewStore {
 	baselineWorkOrderScans(now: number): number;
 	/**
 	 * Claims one dedupe key for emission: true when this caller owns the emission. A key
-	 * resolved to a transport (substrate | issue) is never re-claimed. A `pending` claim older
-	 * than `pendingReclaimMs` (a crashed emitter) is; a `failed` emission is re-claimable once
+	 * resolved to a transport (substrate | issue) is never re-claimed. A `pending` claim made more
+	 * than `pendingReclaimMs` ago (a crashed emitter) is; a `failed` emission is re-claimable once
 	 * it is `failedRetryMs` old, until `failedGiveUpMs` after its first attempt - a transient
 	 * dual-transport outage must not permanently drop an escalation.
 	 */
@@ -590,6 +607,16 @@ export interface ReviewStore {
 	): boolean;
 	appendJobEvent(jobId: string, kind: string, detail: string, now: number): void;
 	listJobEvents(jobId: string): { seq: number; kind: string; detail: string; createdAt: number }[];
+	/**
+	 * Keeps a finished worker result until the job leaves dispatch, and appends `event` in the same transaction. A job
+	 * that has already left it, because a new head superseded it, gets only the event.
+	 */
+	saveWorkerResult(
+		question: WorkerQuestion,
+		input: { outcome: unknown; now: number; event: { kind: string; detail: string } },
+	): void;
+	/** The stored result for exactly this question, or undefined when the worker has to be asked. */
+	getWorkerResult(question: WorkerQuestion): unknown;
 	createManifestState(stateHash: string, expiresAt: number): void;
 	/** Single-use: true exactly once, for an unexpired state. */
 	consumeManifestState(stateHash: string, now: number): boolean;
@@ -651,8 +678,8 @@ function createStore(db: Database): ReviewStore {
 	);
 	const reclaimEmission = db.query(
 		`UPDATE work_order_emissions
-		 SET delivery_id = ?, created_at = ?, updated_at = ?
-		 WHERE dedupe_key = ? AND transport = 'pending' AND created_at <= ?`,
+		 SET delivery_id = ?, updated_at = ?
+		 WHERE dedupe_key = ? AND transport = 'pending' AND updated_at <= ?`,
 	);
 	const reclaimFailedEmission = db.query(
 		`UPDATE work_order_emissions
@@ -670,9 +697,9 @@ function createStore(db: Database): ReviewStore {
 	const selectStalePendingEmissions = db.query<WorkOrderEmissionRow, [number, number]>(
 		`SELECT dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at
 		 FROM work_order_emissions
-		 WHERE transport = 'pending' AND created_at <= ?
+		 WHERE transport = 'pending' AND updated_at <= ?
 		   AND delivery_id NOT LIKE '${ESCALATION_DELIVERY_PREFIX}%'
-		 ORDER BY created_at ASC
+		 ORDER BY updated_at ASC
 		 LIMIT ?`,
 	);
 	const selectDeliveryPayload = db.query<{ payload: string }, [string]>(
@@ -794,8 +821,8 @@ function createStore(db: Database): ReviewStore {
 	);
 	const reclaimKbEmission = db.query(
 		`UPDATE kb_pack_emissions
-		 SET delivery_id = ?, created_at = ?, updated_at = ?
-		 WHERE dedupe_key = ? AND transport = 'pending' AND created_at <= ?`,
+		 SET delivery_id = ?, updated_at = ?
+		 WHERE dedupe_key = ? AND transport = 'pending' AND updated_at <= ?`,
 	);
 	const reclaimFailedKbEmission = db.query(
 		`UPDATE kb_pack_emissions
@@ -812,8 +839,8 @@ function createStore(db: Database): ReviewStore {
 	const selectStalePendingKbEmissions = db.query<WorkOrderEmissionRow, [number, number]>(
 		`SELECT dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at
 		 FROM kb_pack_emissions
-		 WHERE transport = 'pending' AND created_at <= ?
-		 ORDER BY created_at ASC
+		 WHERE transport = 'pending' AND updated_at <= ?
+		 ORDER BY updated_at ASC
 		 LIMIT ?`,
 	);
 	const resolveKbEmission = db.query(
@@ -920,13 +947,27 @@ function createStore(db: Database): ReviewStore {
 		[string]
 	>("SELECT seq, kind, detail_redacted, created_at FROM job_events WHERE job_id = ? ORDER BY seq");
 
+	const upsertWorkerResult = db.query(
+		`INSERT OR REPLACE INTO worker_results (job_id, phase, input_digest, outcome, created_at)
+		 SELECT id, ?, ?, ?, ? FROM review_jobs WHERE id = ? AND state IN ('reviewing', 'leased')`,
+	);
+	/** Run after every change that can take a job out of dispatch; the table holds at most one job's rows for each PR. */
+	const dropSettledResults = db.query(
+		`DELETE FROM worker_results
+		 WHERE job_id IN (SELECT id FROM review_jobs WHERE state NOT IN ('reviewing', 'leased'))`,
+	);
+	const selectWorkerResult = db.query<{ outcome: string }, [string, string, string]>(
+		"SELECT outcome FROM worker_results WHERE job_id = ? AND phase = ? AND input_digest = ?",
+	);
+
 	function appendEvent(jobId: string, kind: string, detail: string, now: number): void {
 		const seq = nextEventSeq.get(jobId)?.next ?? 1;
 		insertEvent.run(jobId, seq, kind, detail, now);
 	}
 
-	function writeTransition(jobId: string, state: JobState, opts: TransitionOptions) {
-		return transitionJobRow.run(
+	/** Moves the job and appends its audit event; false when there is no such job. */
+	function writeTransition(jobId: string, state: JobState, opts: TransitionOptions): boolean {
+		const { changes } = transitionJobRow.run(
 			state,
 			opts.terminalReason ?? null,
 			opts.heldUntil ?? null,
@@ -934,6 +975,10 @@ function createStore(db: Database): ReviewStore {
 			opts.now,
 			jobId,
 		);
+		if (changes !== 1) return false;
+		dropSettledResults.run();
+		appendEvent(jobId, opts.eventKind, opts.eventDetail, opts.now);
+		return true;
 	}
 
 	function claim(
@@ -965,6 +1010,7 @@ function createStore(db: Database): ReviewStore {
 		const existing = selectJobByKey.get(job.repoId, job.prNumber, job.headSha, round);
 		if (existing) return { jobId: existing.id, created: false };
 		supersedeActive.run(now, job.repoId, job.prNumber);
+		dropSettledResults.run();
 		const jobId = randomUUID();
 		insertJob.run(
 			jobId,
@@ -1098,10 +1144,9 @@ function createStore(db: Database): ReviewStore {
 			const row = selectEmission.get(input.dedupeKey);
 			if (!row) return false;
 			if (row.transport === "pending") {
-				if (row.created_at > input.now - input.pendingReclaimMs) return false;
+				if (row.updated_at > input.now - input.pendingReclaimMs) return false;
 				const reclaimed = reclaimEmission.run(
 					input.deliveryId,
-					input.now,
 					input.now,
 					input.dedupeKey,
 					input.now - input.pendingReclaimMs,
@@ -1295,10 +1340,9 @@ function createStore(db: Database): ReviewStore {
 			const row = selectKbEmission.get(input.dedupeKey);
 			if (!row) return false;
 			if (row.transport === "pending") {
-				if (row.created_at > input.now - input.pendingReclaimMs) return false;
+				if (row.updated_at > input.now - input.pendingReclaimMs) return false;
 				const reclaimed = reclaimKbEmission.run(
 					input.deliveryId,
-					input.now,
 					input.now,
 					input.dedupeKey,
 					input.now - input.pendingReclaimMs,
@@ -1400,8 +1444,9 @@ function createStore(db: Database): ReviewStore {
 					opts.now,
 					jobId,
 				);
-				if (result.changes === 1)
-					appendEvent(jobId, opts.eventKind ?? "review.completed", opts.eventDetail, opts.now);
+				if (result.changes !== 1) return;
+				dropSettledResults.run();
+				appendEvent(jobId, opts.eventKind ?? "review.completed", opts.eventDetail, opts.now);
 			}).immediate();
 		},
 		requeueAwaitingCi(headSha, now): number {
@@ -1422,10 +1467,7 @@ function createStore(db: Database): ReviewStore {
 			return heartbeatJobRow.run(now + leaseMs, now, jobId, owner, attempts ?? null).changes === 1;
 		},
 		transitionJob(jobId, state, opts): void {
-			db.transaction(() => {
-				const result = writeTransition(jobId, state, opts);
-				if (result.changes === 1) appendEvent(jobId, opts.eventKind, opts.eventDetail, opts.now);
-			}).immediate();
+			db.transaction(() => writeTransition(jobId, state, opts)).immediate();
 		},
 		transitionJobIf(jobId, condition, state, opts): boolean {
 			return db
@@ -1438,10 +1480,7 @@ function createStore(db: Database): ReviewStore {
 					if (condition.attempts !== undefined && row.attempts !== condition.attempts) {
 						return false;
 					}
-					const result = writeTransition(jobId, state, opts);
-					if (result.changes !== 1) return false;
-					appendEvent(jobId, opts.eventKind, opts.eventDetail, opts.now);
-					return true;
+					return writeTransition(jobId, state, opts);
 				})
 				.immediate();
 		},
@@ -1455,6 +1494,16 @@ function createStore(db: Database): ReviewStore {
 				detail: row.detail_redacted,
 				createdAt: row.created_at,
 			}));
+		},
+		saveWorkerResult({ jobId, phase, inputDigest }, { outcome, now, event }): void {
+			db.transaction(() => {
+				appendEvent(jobId, event.kind, event.detail, now);
+				upsertWorkerResult.run(phase, inputDigest, JSON.stringify(outcome), now, jobId);
+			}).immediate();
+		},
+		getWorkerResult({ jobId, phase, inputDigest }): unknown {
+			const row = selectWorkerResult.get(jobId, phase, inputDigest);
+			return row ? (JSON.parse(row.outcome) as unknown) : undefined;
 		},
 		createManifestState(stateHash, expiresAt): void {
 			db.query(

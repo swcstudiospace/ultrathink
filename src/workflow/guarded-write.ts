@@ -35,6 +35,7 @@ import {
 	writeSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { fsyncDirectory } from "../durable-file.ts";
 
 /** Hash reported for a file that does not exist. A file's hash is 64 hex characters, so it cannot collide. */
 export const ABSENT = "absent";
@@ -335,15 +336,6 @@ function replaceFile(path: string, next: string): void {
 		throw error;
 	}
 	fsyncDirectory(dir);
-}
-
-function fsyncDirectory(dir: string): void {
-	const fd = openSync(dir, "r");
-	try {
-		fsyncSync(fd);
-	} finally {
-		closeSync(fd);
-	}
 }
 
 function errorCode(error: unknown): string | undefined {

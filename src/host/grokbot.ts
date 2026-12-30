@@ -54,6 +54,7 @@ import { UPLIFT_SYSTEM_PROMPT } from "../uplift/prompt.ts";
 import { checkUpliftXml, escapeXml } from "../uplift/xml.ts";
 import type { ModelResolution, SelectedEngine } from "./engine.ts";
 import { type PlanResponse, planPrompt } from "./plan.ts";
+import { appendSessionTransition } from "./session-transitions.ts";
 
 export const GROKBOT_LABEL = "host:grok-bot";
 /** The no-hook engine family the adapter plans under (state dir is always explicit). */
@@ -129,6 +130,10 @@ export interface JournalMeta {
 	cwd?: string;
 	transcriptPath?: string;
 	status?: "needs-model" | "planned" | "skipped" | "invalid";
+	/** checkRecord's itemised errors for an invalid verdict, so the client result view names the failure instead of only the generic invalid_plan line. */
+	checkErrors?: string[];
+	/** Per-node counted steps from the same check, kept beside checkErrors for diagnosis. */
+	checkStepsPerNode?: Record<string, number>;
 	deepened?: boolean;
 	updatedAt?: number;
 	/** Principal of the hosted service request that started the session; absent for sessions started without one. */
@@ -184,7 +189,7 @@ export function stageOf(system: string): Stage {
 
 const CURRENT_NODE_RE = /<current_node id="([^"]+)" kind="([^"]+)" title="([^"]*)">/;
 
-function describeRequest(system: string, user: string, now = Date.now()): PendingRequest {
+export function describeRequest(system: string, user: string, now = Date.now()): PendingRequest {
 	const stage = stageOf(system);
 	const request: PendingRequest = {
 		key: requestKey(system, user),
@@ -790,7 +795,10 @@ export function storeAnswer(
 
 export interface PlanCheck {
 	ok: boolean;
+	/** Why there is no plan to use; empty exactly when `ok`. */
 	errors: string[];
+	/** Shortfalls of a usable plan (shape outside the node or step bounds, degraded stages). Never reject. */
+	warnings: string[];
 	root?: string;
 	nodes: number;
 	stepsPerNode: Record<string, number>;
@@ -815,11 +823,18 @@ export function thinkingOff(
 	}
 }
 
+/**
+ * Judges whether a record holds a plan. Only the absence of one rejects: a failed
+ * uplift, no graph, the boilerplate fallback graph, or no filled node. A plan that
+ * exists is used whatever its shape, with the shortfalls listed as warnings, so
+ * wording a planner chose (steering included) can never invalidate it.
+ */
 export function checkRecord(
 	record: SessionRecord,
 	options: { thinkOff?: boolean } = {},
 ): PlanCheck {
 	const errors: string[] = [];
+	const warnings: string[] = [];
 	const nodes: ThoughtNode[] = record.graph?.nodes ?? [];
 	const stepsPerNode: Record<string, number> = {};
 	for (const node of nodes) stepsPerNode[node.id] = nodeStepTitles(node).length;
@@ -827,18 +842,28 @@ export function checkRecord(
 	const degraded = record.degraded ?? [];
 	const graphFree = options.thinkOff === true && nodes.length === 0;
 	if (record.result.source !== "llm") errors.push(`uplift source is ${record.result.source}`);
-	if (degraded.length > 0) errors.push(`degraded stages: ${degraded.join(", ")}`);
-	if (!graphFree && (nodes.length < MIN_NODES || nodes.length > MAX_NODES))
-		errors.push(`graph has ${nodes.length} nodes`);
-	if (!graphFree)
+	if (!graphFree) {
+		if (nodes.length === 0) errors.push("graph has 0 nodes");
+		else if (record.graph && isFallbackGraph(record.graph))
+			errors.push("graph is the fallback boilerplate");
+		else if (nodes.every((node) => node.degraded)) errors.push("no graph node was filled");
+	}
+	// Degraded stages explain a rejection; on a usable plan they are a warning.
+	if (degraded.length > 0)
+		(errors.length > 0 ? errors : warnings).push(`degraded stages: ${degraded.join(", ")}`);
+	if (!graphFree && nodes.length > 0) {
+		if (nodes.length < MIN_NODES || nodes.length > MAX_NODES)
+			warnings.push(`graph has ${nodes.length} nodes`);
 		for (const [id, n] of Object.entries(stepsPerNode))
-			if (n < MIN_STEPS || n > MAX_STEPS) errors.push(`${id} has ${n} steps`);
+			if (n < MIN_STEPS || n > MAX_STEPS) warnings.push(`${id} has ${n} steps`);
+	}
 	const root = record.result.root;
 	const band = DENSITY_BAND[root];
 	const belowBand = !!band && totalSteps < band[0];
 	return {
 		ok: errors.length === 0,
 		errors,
+		warnings,
 		root,
 		nodes: nodes.length,
 		stepsPerNode,
@@ -953,14 +978,33 @@ const runsInProgress = new Set<string>();
 function ownerAlive(owner: PendingOwner | undefined): boolean {
 	if (owner === undefined || !Number.isInteger(owner.pid) || owner.pid <= 0) return false;
 	if (owner.pid === process.pid) return runsInProgress.has(owner.run);
+	return processAlive(owner);
+}
+
+/** Whether the process a record names still runs: its pid exists and, when recorded, its start identity matches. */
+export function processAlive(owner: Pick<PendingOwner, "pid" | "startTime">): boolean {
 	try {
 		process.kill(owner.pid, 0);
 	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "EPERM";
+		// EPERM: the pid now belongs to another user's process, which the identity check below tells apart.
+		if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
 	}
+	if (isZombie(owner.pid)) return false;
 	if (owner.startTime === "") return true;
 	const identity = processIdentity(owner.pid);
 	return identity === undefined || identity === owner.startTime;
+}
+
+/** An exited process its parent has not collected yet still answers signal 0. Told apart on Linux only. */
+function isZombie(pid: number): boolean {
+	try {
+		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+		// The state follows the command name, which is in parentheses and may hold any character.
+		return stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z");
+	} catch {
+		// reason: no /proc on this platform, or the process went meanwhile; the identity check decides
+		return false;
+	}
 }
 
 /** The owner a pending file names, or undefined when the file is unreadable or names none. */
@@ -1024,6 +1068,13 @@ export async function runGrokbotPlan(input: GrokbotPlanInput): Promise<GrokbotPl
 				cwd: input.cwd,
 				...(input.transcriptPath ? { transcriptPath: input.transcriptPath } : {}),
 				status: "needs-model",
+			});
+			// W4 (ULTRATHINK-59): the transition ledger records the run's
+			// start beside the meta write; best-effort, it never fails a plan.
+			appendSessionTransition(dir, {
+				to: "needs-model",
+				event: "run-started",
+				evidence: input.replan ? "replan run started" : "run started",
 			});
 			clearAbandonedPending(dir);
 			return undefined;
@@ -1096,10 +1147,23 @@ export async function runGrokbotPlan(input: GrokbotPlanInput): Promise<GrokbotPl
 	};
 	if (missed.length > 0) {
 		writeMeta(dir, { ...readMeta(dir), sessionId: input.sessionId, status: "needs-model" });
+		// W4 (ULTRATHINK-59): needs-model is the continuum's gated phase;
+		// the pending requests are its named questions.
+		appendSessionTransition(dir, {
+			to: "needs-model",
+			event: "model-requested",
+			evidence: `${missed.length} pending model request(s)`,
+			questions: base.pending,
+		});
 		return { status: "needs-model", ...base };
 	}
 	if (response.skipped || !response.statePath) {
 		writeMeta(dir, { ...readMeta(dir), sessionId: input.sessionId, status: "skipped" });
+		appendSessionTransition(dir, {
+			to: "skipped",
+			event: "plan-skipped",
+			evidence: response.skipped ?? "plan produced no state path",
+		});
 		return {
 			status: "skipped",
 			...base,
@@ -1110,7 +1174,24 @@ export async function runGrokbotPlan(input: GrokbotPlanInput): Promise<GrokbotPl
 	const record = JSON.parse(readFileSync(response.statePath, "utf8")) as SessionRecord;
 	const check = checkRecord(record, { thinkOff: thinkingOff(stateDir, input.cwd, env) });
 	const status = check.ok ? "planned" : "invalid";
-	writeMeta(dir, { ...readMeta(dir), sessionId: input.sessionId, status });
+	writeMeta(dir, {
+		...readMeta(dir),
+		sessionId: input.sessionId,
+		status,
+		// An invalid verdict persists its checkRecord errors so the client
+		// result view can name them; a planned verdict clears any errors a
+		// previous run of this session recorded.
+		...(check.ok
+			? { checkErrors: undefined, checkStepsPerNode: undefined }
+			: { checkErrors: check.errors, checkStepsPerNode: check.stepsPerNode }),
+	});
+	appendSessionTransition(dir, {
+		to: status,
+		event: "plan-checked",
+		evidence: check.ok
+			? `plan record ${response.statePath}`
+			: check.errors.join("; ").slice(0, 2000),
+	});
 	return { status, ...base, response, check };
 }
 

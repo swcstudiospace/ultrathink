@@ -11,8 +11,12 @@ import {
 	type AnyActorLogic,
 	createActor,
 	type Snapshot,
-} from "xstate";
+} from "./xstate/xstate.esm.js";
 import {
+	BAR_STATES,
+	type BarState,
+	CLAIM_STATES,
+	type ClaimState,
 	isRunnableGraph,
 	PLANNING_LIMITS,
 	PLANNING_MACHINE_VERSION,
@@ -30,7 +34,7 @@ const DEFAULT_INACTIVITY_MS = 30 * 60_000;
 /** The longest delay a platform timer accepts; a longer window is clamped to it. */
 const MAX_TIMER_MS = 2_147_483_647;
 
-interface PersistedPlanningSession {
+export interface PersistedPlanningSession {
 	version: string;
 	snapshot: Snapshot<unknown>;
 	/** Ids of the applied events still remembered, oldest first. */
@@ -39,12 +43,16 @@ interface PersistedPlanningSession {
 	kept: string[];
 }
 
-type NodeState = "waiting" | "thinking" | "needsModel" | "done";
+type NodeState = "waiting" | "thinking" | "needsModel" | "done" | "stopped" | "orphaned";
 
 export interface PlanningSession {
 	state(): PlanningState;
+	claim(): ClaimState;
+	bar(): BarState;
 	/** True when the current stage, or any graph node, waits on a model answer. */
 	needsModel(): boolean;
+	/** The graph's node ids; empty before the graph. */
+	nodeIds(): readonly string[];
 	/** Undefined for a node the graph does not hold. */
 	nodeState(nodeId: string): NodeState | undefined;
 	degradedNodes(): readonly string[];
@@ -77,10 +85,11 @@ const KEPT_TAIL = 4;
  * A new session, or a restored one: a restore keeps its persisted window, so no `inactivityMs` can be given with it.
  * A stored value must be one the chart could have written, within its bounds. That catches corruption, not forgery:
  * it carries no signature, so whoever can write it controls the session, as with the gate's own state.
+ * `idleMs` is how long the stored session saw no event: a whole window of it fails a session still being planned.
  */
 type PlanningSessionOptions = { clock?: Clock } & (
-	| { inactivityMs?: number; restore?: never }
-	| { restore: PersistedPlanningSession; inactivityMs?: never }
+	| { inactivityMs?: number; restore?: never; idleMs?: never }
+	| { restore: PersistedPlanningSession; inactivityMs?: never; idleMs?: number }
 );
 
 type NodeRef = ActorRefFrom<typeof planningNodeMachine>;
@@ -95,7 +104,24 @@ const AFTER_PLANNING: ReadonlySet<string> = new Set([
 	"complete",
 	"failed",
 ]);
-const NODE_STATES: ReadonlySet<unknown> = new Set(["waiting", "thinking", "needsModel", "done"]);
+const NODE_STATES: ReadonlySet<unknown> = new Set([
+	"waiting",
+	"thinking",
+	"needsModel",
+	"done",
+	"stopped",
+	"orphaned",
+]);
+const FINAL_NODE_STATES: ReadonlySet<unknown> = new Set(["done", "stopped", "orphaned"]);
+const CLAIMS: ReadonlySet<unknown> = new Set(CLAIM_STATES);
+const BARS: ReadonlySet<unknown> = new Set(BAR_STATES);
+
+/** The value of the chart's three parallel regions. */
+interface ChartValue {
+	lifecycle: string | { planning: { stage: string | Record<string, string> } };
+	claim: ClaimState;
+	bar: BarState;
+}
 
 function malformed(): never {
 	throw new Error("planning snapshot is malformed");
@@ -112,8 +138,10 @@ function strings(value: unknown, max: number): string[] {
 	return value as string[];
 }
 
-/** The chart state a stored state value names. */
-function storedState(value: unknown): PlanningState {
+/** The lifecycle state a stored state value names. */
+function storedState(stored: unknown): PlanningState {
+	const { lifecycle: value, claim, bar, ...others } = record(stored);
+	if (!CLAIMS.has(claim) || !BARS.has(bar) || Object.keys(others).length > 0) malformed();
 	if (typeof value === "string") {
 		if (!AFTER_PLANNING.has(value)) malformed();
 		return value as PlanningState;
@@ -139,9 +167,10 @@ function restoreStored(stored: PersistedPlanningSession) {
 	}
 	const { status, value, context, children } = record(stored.snapshot);
 	const state = storedState(value);
-	if (status !== (state === "complete" || state === "failed" ? "done" : "active")) malformed();
+	// The claim and bar regions have no final state, so the root never finishes.
+	if (status !== "active") malformed();
 
-	const { inactivityMs, nodes, settled, degraded, evidence } = record(context);
+	const { inactivityMs, nodes, settled, degraded, stopped, orphaned, evidence } = record(context);
 	if (typeof inactivityMs !== "number" || !(inactivityMs >= 0 && inactivityMs <= MAX_TIMER_MS))
 		malformed();
 
@@ -162,8 +191,14 @@ function restoreStored(stored: PersistedPlanningSession) {
 	const fellBack = new Set(fallbacks);
 	const dependenciesDone = (id: string) => graph.get(id)?.every((dep) => done.has(dep)) === true;
 	if (done.size !== settledIds.length || fellBack.size !== fallbacks.length) malformed();
-	for (const id of done) if (!dependenciesDone(id)) malformed();
-	for (const id of fellBack) if (!done.has(id)) malformed();
+	const stoppedIds = new Set(strings(stopped, done.size));
+	const orphanedIds = new Set(strings(orphaned, done.size));
+	const lost = (id: string) => stoppedIds.has(id) || orphanedIds.has(id);
+	// A lost node may never have started, so its dependencies need not have settled.
+	for (const id of done) if (!lost(id) && !dependenciesDone(id)) malformed();
+	for (const id of fellBack) if (!done.has(id) || lost(id)) malformed();
+	for (const id of stoppedIds) if (!done.has(id) || orphanedIds.has(id)) malformed();
+	for (const id of orphanedIds) if (!done.has(id)) malformed();
 	// Every node has settled once the stage after `tot` is reached, and not before.
 	if (graphed && state !== "failed" && (done.size === graph.size) === (state === "tot"))
 		malformed();
@@ -187,11 +222,14 @@ function restoreStored(stored: PersistedPlanningSession) {
 			const { nodeId, fallback } = record(snapshot.context);
 			if (
 				!NODE_STATES.has(nodeState) ||
-				snapshot.status !== (nodeState === "done" ? "done" : "active") ||
+				snapshot.status !== (FINAL_NODE_STATES.has(nodeState) ? "done" : "active") ||
 				nodeId !== id ||
-				(nodeState === "done") !== done.has(id) ||
+				FINAL_NODE_STATES.has(nodeState) !== done.has(id) ||
+				(nodeState === "stopped") !== stoppedIds.has(id) ||
+				(nodeState === "orphaned") !== orphanedIds.has(id) ||
 				fallback !== fellBack.has(id) ||
-				(nodeState !== "waiting" && !dependenciesDone(id))
+				((nodeState === "thinking" || nodeState === "needsModel" || nodeState === "done") &&
+					!dependenciesDone(id))
 			)
 				malformed();
 			return [
@@ -218,6 +256,8 @@ function restoreStored(stored: PersistedPlanningSession) {
 			nodes: Object.fromEntries(Array.from(graph, ([id, deps]) => [id, [...deps]])),
 			settled: [...done],
 			degraded: [...fallbacks],
+			stopped: [...stoppedIds],
+			orphaned: [...orphanedIds],
 			...(evidence === undefined ? {} : { evidence }),
 		},
 		children: actors,
@@ -246,7 +286,11 @@ export function createPlanningSession(options: PlanningSessionOptions = {}): Pla
 		if (actor.getSnapshot().status === "active") actor.send({ type: "TOUCH" });
 	};
 	// Restored delayed transitions are not scheduled again; TOUCH re-arms the watchdog.
-	if (restore) touch();
+	if (restore) {
+		const { inactivityMs: watched } = actor.getSnapshot().context;
+		if (watched > 0 && (options.idleMs ?? 0) >= watched) actor.send({ type: "EXPIRE" });
+		else touch();
+	}
 	/** Insertion-ordered, so the oldest id is dropped first. */
 	const applied = new Set(restore?.applied);
 	const kept = new Set(restore?.kept);
@@ -254,29 +298,33 @@ export function createPlanningSession(options: PlanningSessionOptions = {}): Pla
 	const node = (nodeId: string): NodeRef | undefined =>
 		(actor.getSnapshot().children as Record<string, NodeRef | undefined>)[`node:${nodeId}`];
 
+	const regions = (): ChartValue => actor.getSnapshot().value as ChartValue;
+
 	const state = (): PlanningState => {
-		const value = actor.getSnapshot().value;
+		const value = regions().lifecycle;
 		if (typeof value === "string") return value as PlanningState;
-		const stage = (value as { planning: { stage: string | Record<string, string> } }).planning
-			.stage;
+		const { stage } = value.planning;
 		return (typeof stage === "string" ? stage : Object.keys(stage)[0]) as PlanningState;
 	};
 
 	const nodeState = (nodeId: string): NodeState | undefined => {
 		const { context } = actor.getSnapshot();
+		if (context.stopped.includes(nodeId)) return "stopped";
+		if (context.orphaned.includes(nodeId)) return "orphaned";
 		if (context.settled.includes(nodeId)) return "done";
 		return node(nodeId)?.getSnapshot().value as NodeState | undefined;
 	};
 
 	return {
 		state,
+		claim: () => regions().claim,
+		bar: () => regions().bar,
 		nodeState,
 		needsModel() {
 			const snapshot = actor.getSnapshot();
-			const value = snapshot.value;
+			const value = regions().lifecycle;
 			if (typeof value === "string") return false;
-			const stage = (value as { planning: { stage: string | Record<string, string> } }).planning
-				.stage;
+			const { stage } = value.planning;
 			if (typeof stage === "string")
 				return (
 					stage === "tot" &&
@@ -284,6 +332,7 @@ export function createPlanningSession(options: PlanningSessionOptions = {}): Pla
 				);
 			return Object.values(stage)[0] === "needsModel";
 		},
+		nodeIds: () => Object.keys(actor.getSnapshot().context.nodes),
 		degradedNodes: () => [...actor.getSnapshot().context.degraded],
 		send(id, event) {
 			if (applied.has(id) || kept.has(id)) return "duplicate";

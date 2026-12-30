@@ -18,6 +18,7 @@ import { type Dir, lstatSync, opendirSync, readFileSync, rmSync, unlinkSync } fr
 import { join } from "node:path";
 import { platformTimers } from "../../../src/shared.ts";
 import { createLogger, failureLabel, type Logger } from "../obs/log.ts";
+import { jobAnswersDir } from "./headless.ts";
 import { isSessionId } from "./journal.ts";
 
 export interface SweepOptions {
@@ -266,7 +267,8 @@ function sweepSessions(stateDir: string, walk: Walk): void {
 
 /**
  * Server jobs: `jobs/<id>.json`, aged by the record's own `updatedAt` when it is a finite number, else by file
- * modification time. A job that is still `running` is kept whatever its age; a file that is not a JSON object with a
+ * modification time, together with the answers of an unfinished plan in `jobs/<id>.answers/`. A job that is still
+ * `running` is kept whatever its age, and one that is `held` goes like a finished one; a file that is not a JSON object with a
  * string status is skipped, never removed.
  */
 function sweepJobs(stateDir: string, walk: Walk): void {
@@ -279,7 +281,8 @@ function sweepJobs(stateDir: string, walk: Walk): void {
 		return;
 	}
 	for (const name of names) {
-		if (recordId(name) === undefined) {
+		const id = recordId(name);
+		if (id === undefined) {
 			tally.skipped += 1;
 			continue;
 		}
@@ -300,6 +303,14 @@ function sweepJobs(stateDir: string, walk: Walk): void {
 				: mtime;
 		if (time >= walk.cutoff || job.status === "running") {
 			tally.kept += 1;
+			continue;
+		}
+		// Answers first, as with a spec: a sweep that stops here leaves the job, so the next one retries both.
+		try {
+			rmSync(jobAnswersDir(dir, id), { recursive: true, force: true });
+		} catch {
+			// reason: the failure is counted in tally.errors, which the sweep returns
+			tally.errors += 1;
 			continue;
 		}
 		removeFile(path, tally, "jobs");

@@ -22,6 +22,7 @@ import {
 } from "./repo-config.ts";
 import { retryHoldMs } from "./scheduler.ts";
 import type { ReviewStore } from "./store.ts";
+import { recordProposedNodeForHead } from "./watchdog.ts";
 import type { ReviewJob } from "./types.ts";
 
 /** Lease length for one ingestion claim; a crashed claim becomes claimable again after this. */
@@ -37,6 +38,8 @@ export interface IngestionDeps {
 	now?: () => number;
 	/** Lease owner name recorded on claims; one ingestion loop per process by default. */
 	owner?: string;
+	/** Operator log line sink; a watchdog recording failure lands here, never in the reconcile's way. */
+	log?: (message: string) => void;
 }
 
 export interface IngestionSummary {
@@ -234,7 +237,24 @@ export function createIngestionService(deps: IngestionDeps): {
 							at,
 							"reconciler",
 						);
-						if (result.created) summary.enqueued += 1;
+						if (result.created) {
+							summary.enqueued += 1;
+							// W4 (ULTRATHINK-63): the enqueued head also gets
+							// its proposed node, before any review starts.
+							// A recording failure is the caller's log line
+							// (PR #709 F-3), never a reconcile failure.
+							const nodeOutcome = recordProposedNodeForHead(deps.store, {
+								repo: repo.fullName,
+								pr: pr.number,
+								headSha: pr.headSha,
+								at: new Date(at),
+							});
+							if (nodeOutcome === "failed") {
+								(deps.log ?? (() => undefined))(
+									`ultrathink-review reconcile: ${repo.fullName}#${pr.number}@${pr.headSha}: proposed node recording failed`,
+								);
+							}
+						}
 					}
 				}
 			}

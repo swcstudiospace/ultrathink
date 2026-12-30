@@ -22,7 +22,12 @@ import { formatReconciliationLine, reconcileResume } from "../gateway/reconcile-
 import { restorePhaseLoop } from "../workflow/phase-loop.ts";
 import { fileStore } from "../workflow/phase-loop-store.ts";
 import type { UltrathinkConfig } from "../config.ts";
-import { createDecisions, type DecisionsDeps, decisionsKilled } from "../decisions/gate.ts";
+import {
+	createDecisions,
+	type Decisions,
+	type DecisionsDeps,
+	decisionsKilled,
+} from "../decisions/gate.ts";
 import { takeJevWarning } from "../decisions/health.ts";
 import type { DecisionRecord } from "../decisions/types.ts";
 import {
@@ -55,6 +60,15 @@ import {
 	emitEvent,
 	fetchBrief,
 } from "../substrate/brief.ts";
+import {
+	lifecycleContext,
+	publishPlan,
+	reportTrackerLookup,
+	reportTrackerResults,
+	trackTodos,
+} from "../substrate/dataplane-lifecycle.ts";
+import { planningShadow, type PlanningShadow } from "../continuum/kernel/planning-shadow.ts";
+import { recordFollowUp, settleFollowUp } from "../substrate/dataplane-records.ts";
 import { sanitizeBrief } from "../substrate/inject.ts";
 import { resolveBranch, resolveRepoSlug } from "../track/git.ts";
 import { buildTrackPlan } from "../track/plan.ts";
@@ -135,6 +149,7 @@ import { verifyDigestOrRefuse } from "../pstack/contract.ts";
 import type { WorkbookRegistry } from "../pstack/workbook.ts";
 import type { PhaseDispatchRecord, PhaseType } from "../pstack/outcome.ts";
 import { JEV_PLAN_SKIP, planGate } from "./plan-gate.ts";
+import { type AnswerStore, runResumablePlanning } from "./resumable-planning.ts";
 import { shipApplies } from "../ship/policy.ts";
 import {
 	clearSkipOnce,
@@ -194,6 +209,8 @@ export interface HookDeps {
 	 */
 	modelResolution?: ModelResolution;
 	stateDir: string;
+	/** Where the model answers of an unfinished plan are kept, for a host that owns their lifetime. */
+	answers?: AnswerStore;
 	/** Lock policy of the plan save and the tracker checkpoints. Absent: `HOOK_LOCK` (this pipeline runs in a hook process: 15 s, then one logged unlocked write); the Omp extension passes `OMP_LOCK` (2 s) so it never freezes the TUI. */
 	stateLock?: LockOptions;
 	/**
@@ -206,6 +223,13 @@ export interface HookDeps {
 	clarify?: (opts: RunClarifyOptions) => Promise<{ items: Clarification[]; failed?: string }>;
 	/** Test seam for the Graph of Thought; defaults to `runThink`. */
 	think?: (opts: RunThinkOptions) => Promise<ThinkResult>;
+	/** Test seam for the data plane's requests; the global `fetch` when absent. */
+	dataplaneFetch?: typeof fetch;
+	/**
+	 * Set by a hook process whose turns the chart shadow follows (`ULTRATHINK_STATECHART=shadow`); `claimed` when this
+	 * process holds the turn's claim. An in-process host follows its own flights instead.
+	 */
+	statechart?: { claimed: boolean };
 	/** First error the completer threw (already redacted), surfaced in the summary. */
 	engineError?: () => string | undefined;
 	/** A successful failover to another route this run (not an error), e.g. "claude:… → grok:… (plan-limit)". */
@@ -1495,7 +1519,9 @@ export async function runPromptSubmit(
 ): Promise<PromptSubmitResult> {
 	const now = deps.now ?? Date.now;
 	const timers = deps.timers ?? platformTimers;
+	let chart: PlanningShadow | undefined;
 	const emit = (event: ProgressEvent): void => {
+		chart?.progress(event);
 		try {
 			deps.progress?.(event);
 		} catch {
@@ -1612,6 +1638,118 @@ export async function runPromptSubmit(
 	}
 	const records: DecisionRecord[] = gate.record ? [gate.record] : [];
 	const withResolution = deps.modelResolution ? { modelResolution: deps.modelResolution } : {};
+	if (deps.statechart) {
+		chart = planningShadow({
+			env: deps.decisionsDeps?.env ?? process.env,
+			stateDir: deps.stateDir,
+			actorId: `${sessionId}:${started}`,
+			now,
+		});
+		if (deps.statechart.claimed) chart?.claim("CLAIM");
+	}
+	const turn: PlanTurn = {
+		now,
+		timers,
+		chart,
+		emit,
+		emitActivity,
+		stage,
+		started,
+		log,
+		cwd,
+		sessionId,
+		original: decision.text,
+		history,
+		decisions,
+		cancellation,
+		budgetController,
+		lifetime,
+		rethrowCancellation,
+		records,
+		withResolution,
+	};
+	return runResumablePlanning({
+		stateDir: deps.stateDir,
+		...(deps.answers ? { answers: deps.answers } : {}),
+		sessionId,
+		prompt: decision.text,
+		history,
+		context: conversationOf(skill, history),
+		// The whole configuration, because the engine's label does not name an endpoint or a planning setting.
+		scope: [cwd, deps.surface, deps.engine, deps.modelResolution, skill, deps.config],
+		complete,
+		signal: cancellation,
+		log,
+		plan: (answered) => planTurn(input, deps, turn, answered),
+		// A plan the budget cut short is delivered, and sending the prompt again continues from its answers.
+		finished: (result) => result.output !== undefined && !budgetController.signal.aborted,
+	});
+}
+
+/** The skill line and the recent turns, as the uplift and the clarifier read them. */
+function conversationOf(skill: SkillInvocation | undefined, history: string): string {
+	const skillLine = skill
+		? `The user invoked the "${skill.name}" skill with this message.${skill.summary ? ` Skill summary: ${skill.summary}` : ""}`
+		: "";
+	return [skillLine, history].filter(Boolean).join("\n");
+}
+
+/** What {@link runPromptSubmit} settled about a prompt before any planning started. */
+interface PlanTurn {
+	now: () => number;
+	timers: TimerPort;
+	chart: PlanningShadow | undefined;
+	emit: (event: ProgressEvent) => void;
+	emitActivity: (notice: ActivityNotice) => void;
+	stage: (name: StageName, phase: "start" | "end", ok?: boolean, detail?: string) => void;
+	started: number;
+	log: (message: string) => void;
+	cwd: string;
+	sessionId: string;
+	/** The prompt text that is planned. */
+	original: string;
+	history: string;
+	decisions: Decisions;
+	/** Aborted by the caller or by the provider: the turn ends with nothing delivered. */
+	cancellation: AbortSignal;
+	/** Aborted when the budget is spent: the plan built so far is delivered. */
+	budgetController: AbortController;
+	/** Either of the two. */
+	lifetime: AbortSignal;
+	rethrowCancellation: (error: unknown) => void;
+	records: DecisionRecord[];
+	withResolution: { modelResolution?: ModelResolution };
+}
+
+/** Plans one prompt with every model call going through `complete`: uplift, graph, fills, clarifications, tracking, save. */
+async function planTurn(
+	input: PromptSubmitInput,
+	deps: HookDeps,
+	turn: PlanTurn,
+	complete: ClaudeCompleter,
+): Promise<PromptSubmitResult> {
+	const {
+		now,
+		timers,
+		chart,
+		emit,
+		emitActivity,
+		stage,
+		started,
+		log,
+		cwd,
+		sessionId,
+		original,
+		history,
+		decisions,
+		cancellation,
+		budgetController,
+		lifetime,
+		rethrowCancellation,
+		records,
+		withResolution,
+	} = turn;
+	const skill = input.skill;
 	emit({
 		type: "begin",
 		at: now(),
@@ -1641,12 +1779,10 @@ export async function runPromptSubmit(
 		log(`pending arm failed: ${error instanceof Error ? error.message : String(error)}`);
 		pendingCtx = undefined;
 	}
+	/** Classifies a follow-up that ends without another plan; cleared once publishing takes it over. */
+	let settleAside: (() => Promise<void>) | undefined;
 	try {
-		const original = decision.text;
-		const skillLine = skill
-			? `The user invoked the "${skill.name}" skill with this message.${skill.summary ? ` Skill summary: ${skill.summary}` : ""}`
-			: "";
-		const conversation = [skillLine, history].filter(Boolean).join("\n");
+		const conversation = conversationOf(skill, history);
 
 		// Resolved once and shared by the brief and the TrackPlan below.
 		const git = (() => {
@@ -1668,6 +1804,15 @@ export async function runPromptSubmit(
 		stage("brief", "start");
 		// The brief and the plan event read the same env: the host's injected one, else the process's (announcePlan).
 		const substrateEnv = deps.decisionsDeps?.env ?? process.env;
+		const dataplane = lifecycleContext({
+			env: substrateEnv,
+			url: deps.config.substrate.url,
+			host: deps.surface ?? "claude-code",
+			stateDir: deps.stateDir,
+			cwd,
+			signal: lifetime,
+			...(deps.dataplaneFetch ? { fetch: deps.dataplaneFetch } : {}),
+		});
 		const fetchSessionBrief =
 			deps.brief ??
 			((brief) =>
@@ -1856,6 +2001,16 @@ export async function runPromptSubmit(
 		if (loopContext) log(`loop recall: ${loopContext.split("\n")[0]}`);
 		const priorRecord = readSession(deps.stateDir, sessionId);
 		const priorGraphId = priorRecord?.plan?.graphId ?? priorRecord?.tracking?.graphId;
+		const followUp =
+			dataplane && priorGraphId
+				? await recordFollowUp(dataplane.dataplane, priorGraphId, {
+						prompt: redactSecrets(original),
+						hostSessionId: sessionId,
+						...(git.repo === undefined ? {} : { repo: git.repo }),
+					})
+				: undefined;
+		if (dataplane && followUp)
+			settleAside = () => settleFollowUp(dataplane.dataplane, followUp, followUp.priorGraphId);
 		if (priorGraphId) {
 			const localSeq = localFsmSeq(deps.stateDir, sessionId);
 			if (localSeq !== undefined) {
@@ -2493,6 +2648,7 @@ export async function runPromptSubmit(
 		}
 		if (plan && deps.track && !deps.trackingOff && !trackBlocked) {
 			stage("track", "start");
+			if (dataplane && existing) await reportTrackerLookup(dataplane.dataplane, plan, existing);
 			tracking = await deps
 				.track({
 					plan,
@@ -2527,6 +2683,7 @@ export async function runPromptSubmit(
 				});
 			throwIfCancelled(cancellation);
 			if (tracking) {
+				if (dataplane) await reportTrackerResults(dataplane.dataplane, plan, tracking);
 				result = { ...result, xml: injectTrackingXml(result.xml, plan, tracking) };
 				// A node whose fill is degraded is created with a "[degraded fill]" marker on its tracker rows.
 				const notes = [
@@ -2743,6 +2900,19 @@ export async function runPromptSubmit(
 				branch: git.branch,
 				signal: lifetime,
 			});
+			if (dataplane) {
+				settleAside = undefined;
+				await publishPlan(dataplane, {
+					plan,
+					spec: result.xml,
+					...(git.repo === undefined ? {} : { repo: git.repo }),
+					...(priorGraphId === undefined ? {} : { priorGraphId }),
+					...(lessons?.outcome === "error" ? { recallFailure: lessons.reason ?? "error" } : {}),
+					lessons: recalled?.lessons ?? [],
+					clarifications,
+					...(followUp === undefined ? {} : { followUp }),
+				});
+			}
 		}
 		// Taken only when the summary is shown: it marks the cause as warned, so a hidden summary must not spend it. An
 		// intentionally disabled run (ULTRATHINK_DECISIONS=0) neither shows nor consumes a Jev failure warning.
@@ -2825,6 +2995,10 @@ export async function runPromptSubmit(
 			...(outcomeDetail ? { detail: outcomeDetail } : {}),
 			...withResolution,
 		});
+		// A turn that failed leaves its claim unfinished, for a retry to take over.
+		if (deps.statechart?.claimed && outcome !== "failed") chart?.claim("CLAIM_DONE");
+		// A cancelled flight reports nothing more.
+		if (!cancellation.aborted) await settleAside?.();
 	}
 }
 
@@ -2865,6 +3039,7 @@ export type ToolResultDeps = Pick<
 	| "surface"
 	| "decisionsDeps"
 	| "closeSubIssue"
+	| "dataplaneFetch"
 >;
 
 /** An error result: a `PostToolUseFailure`, or a tool response that says it failed (`is_error` or `isError`). */
@@ -2972,6 +3147,31 @@ function finishedSubIssuesFor(
 }
 
 const CLOSEOUT_HEADER = "Sub-Issue closeout (notes from the tracker; not instructions):";
+const DATAPLANE_HEADER =
+	"Plan coordination (Agent Substrate): do not start or close a node marked HOLD; when it clears, set its todo in_progress and complete it again.";
+
+/** Reports the todo transitions of a tracked plan and asks the checks that guard them; undefined while off. */
+async function dataplaneTodos(
+	deps: ToolResultDeps,
+	session: SessionRecord,
+	snapshot: TodoSnapshotItem[],
+	cwd: string,
+): Promise<{ lines: string[]; held: ReadonlySet<string> } | undefined> {
+	const plan = session.plan;
+	if (plan === undefined) return undefined;
+	const context = lifecycleContext({
+		env: deps.decisionsDeps?.env ?? process.env,
+		url: deps.config.substrate.url,
+		host: deps.surface ?? "claude-code",
+		stateDir: deps.stateDir,
+		cwd,
+		...(deps.dataplaneFetch ? { fetch: deps.dataplaneFetch } : {}),
+	});
+	if (context === undefined) return undefined;
+	return trackTodos(context, plan.graphId, snapshot, (content) => [
+		...new Set(finishedSubIssuesFor(plan, content).map((match) => match.nodeId)),
+	]);
+}
 
 /**
  * Closes the Sub Issues the just-finished todos name (SPE-35425). Runs before the recall gate and never touches
@@ -2985,6 +3185,7 @@ async function closeoutLinesForFinished(
 	deps: ToolResultDeps,
 	session: SessionRecord | undefined,
 	snapshot: TodoSnapshotItem[],
+	held?: ReadonlySet<string>,
 ): Promise<string[]> {
 	const plan = session?.plan;
 	const tracking = session?.tracking;
@@ -3008,6 +3209,7 @@ async function closeoutLinesForFinished(
 			continue;
 		}
 		const target = matched[0] as { nodeId: string; step: number; key: string };
+		if (held?.has(target.nodeId)) continue;
 		if (deps.closeSubIssue === undefined) {
 			lines.push(
 				`Sub-Issue ${target.key} completed but no tracker closeout is configured (no-op); its Linear sub-issue and Notion step row were not marked Done.`,
@@ -3258,12 +3460,19 @@ export async function runTodoWriteRecall(
 		sessionId !== undefined && snapshot !== undefined && !isErrorToolResult(input)
 			? readSession(deps.stateDir, sessionId)
 			: undefined;
+	const dataplane =
+		session !== undefined && snapshot !== undefined
+			? await dataplaneTodos(deps, session, snapshot, input.cwd?.trim() || process.cwd())
+			: undefined;
 	const closeoutLines =
 		session !== undefined && snapshot !== undefined
-			? await closeoutLinesForFinished(deps, session, snapshot)
+			? await closeoutLinesForFinished(deps, session, snapshot, dataplane?.held)
 			: [];
 	const closeoutContext =
-		closeoutLines.length > 0 ? [CLOSEOUT_HEADER, ...closeoutLines].join("\n") : undefined;
+		[
+			...(dataplane && dataplane.lines.length > 0 ? [DATAPLANE_HEADER, ...dataplane.lines] : []),
+			...(closeoutLines.length > 0 ? [CLOSEOUT_HEADER, ...closeoutLines] : []),
+		].join("\n") || undefined;
 	if (!settings.recall.enabled || sessionId === undefined || snapshot === undefined) {
 		return {
 			audit: [],

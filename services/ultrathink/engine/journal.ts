@@ -13,7 +13,13 @@ import {
 	writeMeta,
 } from "../../../src/host/grokbot.ts";
 import type { planPrompt } from "../../../src/host/plan.ts";
+import {
+	latestTransitionMs,
+	readSessionTransitions,
+	replaySessionStatus,
+} from "../../../src/host/session-transitions.ts";
 import { currentRequestContext } from "../obs/context.ts";
+import { recordJournalSessionPrompt } from "./prompt-store.ts";
 
 const SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -204,6 +210,12 @@ async function runPlan(
 			debounceMs: DEBOUNCE_MS,
 			...(opts.plan ? { plan: opts.plan } : {}),
 		});
+		if (run.status !== "needs-model") {
+			// W3 (ULTRATHINK-163): a completed session's prompt is recorded in the
+			// TimescaleDB prompt hypertables. Best-effort by the recorder's design:
+			// it never throws and never changes the plan's answer.
+			void recordJournalSessionPrompt({ stateDir: opts.stateDir, sessionId, verdict: run.status });
+		}
 		return ok({ sessionId, status: run.status, pending: run.pending.map(pendingView) });
 	} catch (error) {
 		if (error instanceof Error && error.message === SESSION_CONFLICT_MESSAGE)
@@ -279,9 +291,28 @@ export function sessionStatus(
 	if (!dir) return fail("not_found");
 	return guard((): JournalResult<SessionView> => {
 		const pending = listPending(dir).map(pendingView);
+		// W4 (ULTRATHINK-60): the recorded status is the transition
+		// ledger's replay; the meta is the pre-ledger backfill for
+		// sessions recorded before the ledger existed. One exception,
+		// from the PR #708 review: ledger appends are best-effort, so a
+		// failed append after its meta write landed leaves the meta
+		// NEWER than the ledger's tail - detectable from the recorded
+		// timestamps alone, and the newer record wins (sessions.ts
+		// applies the same rule to the listing).
+		const transitions = readSessionTransitions(dir);
+		const replayed = replaySessionStatus(transitions);
+		const meta = readMeta(dir);
+		const ledgerMs = latestTransitionMs(transitions);
+		const metaNewer =
+			replayed !== undefined &&
+			meta?.updatedAt !== undefined &&
+			ledgerMs !== undefined &&
+			meta.updatedAt >= ledgerMs &&
+			meta.status !== replayed;
+		const status = metaNewer ? (meta?.status ?? replayed) : (replayed ?? meta?.status ?? "unknown");
 		return ok({
 			sessionId,
-			status: readMeta(dir)?.status ?? "unknown",
+			status,
 			pendingCount: pending.length,
 			pending,
 		});
