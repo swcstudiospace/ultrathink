@@ -20,6 +20,7 @@
  * audited by the loop for test edits (loop.ts).
  */
 import { escapeInlineCode, type TrexTrace } from "./comment.ts";
+import type { TrexKbContext } from "./kb-access.ts";
 import type { TrexCommandRunner } from "./sandbox.ts";
 
 /** The artefact handed to a separate fixer session. */
@@ -31,6 +32,13 @@ export interface FixerSessionInput {
 	round: number;
 	/** Stable TREX error IDs this session must address - the recheck matches on these. */
 	errorIds: readonly string[];
+	/**
+	 * KB context for this session's scope (W6, ULTRATHINK-166): path-scoped,
+	 * size-capped, freshness-recorded, advisory. Structured data only - the
+	 * prompt below keeps its IDs-and-command-only shape; wiki text never
+	 * enters it.
+	 */
+	kbContext?: TrexKbContext;
 	/** The uplifted fix prompt: IDs + command only (no untrusted sandbox text), ready to paste into a session. */
 	prompt: string;
 }
@@ -59,6 +67,8 @@ export function buildFixerSessionInput(input: {
 	prNumber?: number;
 	round: number;
 	traces: readonly TrexTrace[];
+	/** KB context assembled by the loop for this run's scope (W6); carried as data, never rendered into the prompt. */
+	kbContext?: TrexKbContext;
 	/** Checkout root; when set, trace files resolving through a symlink (or outside cwd) are omitted (F-29). */
 	cwd?: string;
 }): FixerSessionInput {
@@ -85,6 +95,7 @@ export function buildFixerSessionInput(input: {
 		...(input.prNumber !== undefined ? { prNumber: input.prNumber } : {}),
 		round: input.round,
 		errorIds,
+		...(input.kbContext !== undefined ? { kbContext: input.kbContext } : {}),
 		prompt,
 	};
 }
