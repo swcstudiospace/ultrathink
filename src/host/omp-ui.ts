@@ -8,6 +8,7 @@ import {
 	renderGraph,
 } from "./omp-graph.ts";
 import { formatElapsed, type Paint, paint, truncateToWidth, visibleWidth } from "./omp-paint.ts";
+import type { KbFreshness } from "../kb/read-interface.ts";
 import type { ModelResolution } from "./engine.ts";
 import type { ProgressEvent, StageName } from "./progress.ts";
 import { type PlanView, projectResolution } from "./view.ts";
@@ -42,7 +43,7 @@ export interface ReviewSegment {
 
 /** OpenWiki connection as the bar shows it: the KB read interface's freshness summary for this repo. */
 export interface OpenWikiSegment {
-	status: "fresh" | "stale" | "missing";
+	status: KbFreshness["status"];
 	/** Wiki snapshot date (YYYY-MM-DD), or null when no wiki was read. */
 	wikiAt: string | null;
 	/** Wiki snapshot sha, short form, or null when no wiki was read. */
