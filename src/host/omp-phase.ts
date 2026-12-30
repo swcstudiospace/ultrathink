@@ -238,8 +238,10 @@ export function verificationEntryId(directoryName: string): string {
 /**
  * Opens an HTIL entry for every `human_needed` phase directory on disk under `cwd` (LIFE-05). The disk is read at each
  * call, so a verification written after the phase's settle-time record is opened before a merge checks the entries. An
- * entry that already exists, open or resolved, is refused by `open` without a write. `options.afterShip` is passed only by the
- * merge gate's reconcile, so a Ship-closed loop accepts the entry there and nowhere else.
+ * entry that already exists, open or resolved, is refused by `open`, without a write unless `opts.recordRefusals` is set.
+ * A caller that runs this repeatedly leaves it unset: recording the duplicates would evict the accepted transitions from
+ * the bounded history. `options.afterShip` is passed only by the merge gate's reconcile, so a Ship-closed loop accepts
+ * the entry there and nowhere else.
  */
 export function openHtilEntries(
 	cwd: string,
@@ -309,7 +311,6 @@ export function recordGsdPhase(options: {
 				at,
 				source: "omp",
 				traceId: `${options.sessionId}:open(HTIL)`,
-				recordRefusals: true,
 				...(correlationId ? { correlationId } : {}),
 			},
 			options.strict ?? false,
@@ -389,7 +390,8 @@ export function restoreSessionPhases(session: PhaseSession): PhaseReport {
 
 /**
  * Checkpoints the session's stored phase record with `reason`, store-direct (the store serializes per record), so a
- * held directory lock never blocks it. A session with no record has no loop to checkpoint and writes nothing; any
+ * held directory lock never blocks it. A session with no record, or a completed or cleaned-up loop, has nothing to
+ * checkpoint and writes nothing; any
  * store failure is a notice.
  */
 function checkpointSessionPhases(
@@ -400,7 +402,13 @@ function checkpointSessionPhases(
 		const dir = join(session.stateDir, "phase-loop");
 		if (session.sessionId === "" || !existsSync(dir)) return NONE;
 		const store = fileStore(dir);
-		if (store.load(session.sessionId).status === "absent") return NONE;
+		const loaded = store.load(session.sessionId);
+		if (loaded.status === "absent") return NONE;
+		if (loaded.status === "found") {
+			// A shipped or cleaned-up loop holds no resumable point, so there is nothing to checkpoint.
+			const { lifecycle } = phaseLoopStatus(loaded.record);
+			if (lifecycle === "completed" || lifecycle === "cleaned-up") return NONE;
+		}
 		checkpointPhaseLoop(store, session.sessionId, reason, session.at);
 		return NONE;
 	} catch (error) {

@@ -29,6 +29,7 @@ import {
 } from "./loop.ts";
 import { SandboxRefusal, type SandboxedRunResult, type TrexCommandRunner } from "./sandbox.ts";
 import { buildFixerSessionInput, type FixerSessionInput, type TrexFixer } from "./fixer.ts";
+import type { TrexKbAccess, TrexKbContext } from "./kb-access.ts";
 
 /**
  * The loop, audited against no credentials (the machine's own would set how long each test takes) and no host network
@@ -1481,5 +1482,119 @@ describe("trex full loop fixtures", () => {
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("W6 KB access (ULTRATHINK-166)", () => {
+	const kbPresent: TrexKbContext = {
+		kind: "trex-kb-context",
+		snapshotSource: "origin-openwiki",
+		interfaceVersion: "1.0.0",
+		status: "present",
+		parts: [
+			{
+				part: "src",
+				files: ["src/pay.ts"],
+				freshness: {
+					status: "fresh",
+					verdict: "fresh",
+					wikiSha: "aaa111",
+					wikiAt: "2026-12-11T00:00:00.000Z",
+					mainSha: "aaa111",
+					mainAt: "2026-12-11T00:00:00.000Z",
+					staleFetch: false,
+					fetchError: null,
+					truncated: false,
+				},
+				hits: [{ file: "overview.md", module: "pay", score: 3, excerpt: "how pay works" }],
+			},
+		],
+		totalHits: 1,
+		totalChars: 13,
+		truncated: false,
+	};
+
+	const runWithKb = async (
+		kbAccess?: TrexKbAccess,
+	): Promise<{
+		artefact: TrexLoopArtefact;
+		scopes: { repo: string; cwd: string; files: readonly string[] }[];
+	}> => {
+		const cwd = mkdtempSync(join(tmpdir(), "trex-kb-loop-"));
+		const scopes: { repo: string; cwd: string; files: readonly string[] }[] = [];
+		try {
+			mkdirSync(join(cwd, "src"));
+			writeFileSync(join(cwd, "src", "pay.ts"), "export const total = 1;\n");
+			const { runner } = scriptedRunner([errorRun(), cleanRun()]);
+			const fixer: TrexFixer = async () => {
+				writeFileSync(join(cwd, "src", "pay.ts"), "export const total = 2;\n");
+				return { patched: true, summary: "x" };
+			};
+			const recording: TrexKbAccess | undefined =
+				kbAccess === undefined
+					? undefined
+					: async (scope) => {
+							scopes.push(scope);
+							return kbAccess(scope);
+						};
+			const artefact = await runTrexLoop({
+				config,
+				repo: "acme/widgets",
+				cwd,
+				runner,
+				fixer,
+				...(recording !== undefined ? { kbAccess: recording } : {}),
+				now: clock(),
+			});
+			return { artefact, scopes };
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
+	};
+
+	test("the seam's context is recorded on the artefact, scoped to the error files - and NOT fed to the fixer session", async () => {
+		const { artefact, scopes } = await runWithKb(async () => kbPresent);
+		expect(artefact.outcome).toBe("RESOLVED");
+		expect(artefact.kbContext).toEqual(kbPresent);
+		expect(scopes).toHaveLength(1);
+		expect(scopes[0]?.files).toContain("src/pay.ts");
+		// Recorded, not fed (review F-4): the fixer session input carries no
+		// KB context, and its prompt keeps the IDs-and-command-only shape.
+		expect("kbContext" in (artefact.fixerInputs[0] ?? {})).toBe(false);
+		expect(artefact.fixerInputs[0]?.prompt).not.toContain("how pay works");
+	});
+
+	test("a throwing kbAccess seam is a recorded missing context, never a loop failure (review F-2)", async () => {
+		const { artefact } = await runWithKb(async () => {
+			throw new Error("kb host unreachable");
+		});
+		expect(artefact.outcome).toBe("RESOLVED");
+		expect(artefact.kbContext?.status).toBe("missing");
+		expect(artefact.kbContext?.reason).toContain("kbAccess seam threw");
+	});
+
+	test("a missing KB is advisory: the loop still resolves and the status is on the record", async () => {
+		const missing: TrexKbContext = {
+			kind: "trex-kb-context",
+			snapshotSource: "origin-openwiki",
+			interfaceVersion: null,
+			status: "missing",
+			reason: "no part's wiki could be read",
+			parts: [],
+			totalHits: 0,
+			totalChars: 0,
+			truncated: false,
+		};
+		const { artefact } = await runWithKb(async () => missing);
+		expect(artefact.outcome).toBe("RESOLVED");
+		expect(artefact.kbContext?.status).toBe("missing");
+		expect(artefact.gateContribution).toBe(0);
+	});
+
+	test("without the seam, no kbContext is recorded (pre-W6 behaviour, unchanged)", async () => {
+		const { artefact } = await runWithKb(undefined);
+		expect(artefact.outcome).toBe("RESOLVED");
+		expect(artefact.kbContext).toBeUndefined();
+		expect("kbContext" in (artefact.fixerInputs[0] ?? {})).toBe(false);
 	});
 });

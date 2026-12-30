@@ -64,8 +64,8 @@ describe("the real tool definitions", () => {
 			expect(withPlanning.some((def) => def.name === name)).toBe(true);
 			expect(withoutPlanning.some((def) => def.name === name)).toBe(false);
 		}
-		expect(withoutPlanning).toHaveLength(9);
-		expect(withPlanning).toHaveLength(11);
+		expect(withoutPlanning).toHaveLength(10);
+		expect(withPlanning).toHaveLength(12);
 		expect(withoutPlanning).toEqual(withPlanning.filter((def) => !serverOnly.includes(def.name)));
 	});
 });

@@ -6,6 +6,7 @@
 		"src/uplift/commands.ts",
 		"src/host/grokbot-cli.ts",
 		"services/ultrathink/stdio/main.ts",
+		"services/ultrathink/plane/main.ts",
 		"hooks/answers.ts",
 		"hooks/flow-eval.ts",
 		"hooks/pr-sync.ts",
@@ -15,8 +16,14 @@
 		"scripts/cursor-plugin.ts",
 		"services/ultrathink/server.ts",
 		"services/ultrathink/obs/audit-verify.worker.ts",
+		"services/ultrathink/engine/headless-resume.worker.ts",
 		"src/claude/atomic.worker.ts",
 		"src/claude/atomic.recovery.worker.ts",
+		"src/continuum/graph-run.worker.ts",
+		"src/workflow/phase-loop-log.worker.ts",
+		"src/claude/resumable-planning.worker.ts",
+		"src/ship/muse-ci-resume.worker.ts",
+		"services/review-app/dispatch-resume.worker.ts",
 		"services/ultrathink/obs/audit-cli.ts",
 		"services/ultrathink/store/snapshots-cli.ts",
 		"services/ultrathink/ui/harness/serve.ts",
@@ -25,6 +32,8 @@
 		"src/wiki/cli.ts",
 		"src/kb/ping-main.ts",
 		"scripts/kb-ping.ts",
+		"scripts/security-gate.ts",
+		"scripts/release-check.ts",
 		"**/*.test.ts"
 	]
 }

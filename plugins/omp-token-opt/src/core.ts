@@ -54,6 +54,8 @@ export interface CoreDeps {
 	flags?: Flags;
 	/** True when the host already ships its own rtk rewrite for a call in `cwd`, so the core must not double-rewrite. Default: never. */
 	rtkExtensionPresent?: (cwd: string) => boolean;
+	/** True when the user (never a project checkout) installed the host's rtk extension, so an rtk-prefixed `bash` command may be its rewrite and goes to the host's own approval flow. Default: never. */
+	rtkExtensionInstalled?: () => boolean;
 	/** Path of the rtk executable, or null when there is none. Default: `rtk` on PATH. */
 	rtkBinary?: () => string | null;
 }
@@ -1375,17 +1377,27 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	host.setLabel?.("Token opt");
 	const flags = deps.flags ?? readFlags();
 	const rtkExtensionPresent = deps.rtkExtensionPresent ?? (() => false);
+	const rtkExtensionInstalled = deps.rtkExtensionInstalled ?? (() => false);
 	const rtkBinary = deps.rtkBinary ?? defaultRtkBinary;
 	const caps = host.capabilities;
 
 	async function rewriteWithRtk(
 		command: string,
 		cwd: string,
+		bashCommand: boolean,
 	): Promise<
 		{ command: string; requiresApproval: boolean } | { failed: true; dangerous?: boolean } | null
 	> {
 		// Already-rtk-prefixed calls fail closed (ask/block on the original), never pass through under an `rtk *` allow rule.
-		if (isRtkCommand(command)) return { failed: true, dangerous: true };
+		// Exception: with the user's rtk extension installed, one plain `rtk ...` bash command is what that extension produces, so the host's own approval flow decides it.
+		if (isRtkCommand(command)) {
+			const fromExtension =
+				bashCommand &&
+				command.startsWith("rtk ") &&
+				!hasShellBreakout(command) &&
+				rtkExtensionInstalled();
+			return { failed: true, dangerous: !fromExtension };
+		}
 		// Suppressed/missing rewrites are not dangerous: a host that cannot ask gets no reply and its own approval flow sees the original (never blocked merely because rtk is absent/broken).
 		if (rtkExtensionPresent(cwd)) return { failed: true };
 		const bin = rtkBinary();
@@ -2200,7 +2212,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// Fail closed for every host: a shell-like call with no usable command string asks on the original input. Dangerous: a cannot-ask host must block it rather than execute the unchecked non-string command (e.g. an argv array) directly.
 				if (typeof command !== "string")
 					return { input: { ...input }, requiresApproval: true, dangerous: true };
-				const rewritten = await rewriteWithRtk(command, callCwd(event));
+				const rewritten = await rewriteWithRtk(
+					command,
+					callCwd(event),
+					event.toolName === "bash" && field === "command",
+				);
 				if (!rewritten) return undefined;
 				// Dangerous failures (breakout/already-rtk) and every failure on a host that can ask: asks on the original. Suppressed/missing-rtk failures on a cannot-ask host: no reply, so the host's own approval flow sees the original instead of blocking every shell call.
 				if ("failed" in rewritten)
@@ -2241,14 +2257,6 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		try {
 			if (event.toolName === "bash") void refreshRtkDelta();
 			if (event.isError) return undefined;
-			// Our own read_span already normalized, capped and booked its output; a second pass would
-			// elide/dedupe the span asked back. Provenance (F-12): skip only when the delivered text
-			// hashes to an emission this core recorded - a foreign tool named read_span is processed.
-			if (
-				event.toolName === "read_span" &&
-				ownSpanEmissions.has(spanEmissionHash(event.texts.join("\n")))
-			)
-				return undefined;
 			// A host that cannot apply a replacement gets none, and no saving is booked for one.
 			if (!caps.rewriteToolResult) return undefined;
 			const texts = event.texts;
@@ -2290,6 +2298,15 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				compressRecord(estimateTokens(joined), estimateTokens(gated.text), gated.text);
 				return gated;
 			}
+			// Our own read_span already normalized, capped and booked its output; a second pass must
+			// not elide or shrink it again. Provenance (F-12): skip only when the delivered text
+			// hashes to an emission this core recorded - a foreign tool named read_span is processed.
+			// Dedupe above still applies: a re-delivered own span is omitted as a repeat, not resent.
+			if (
+				event.toolName === "read_span" &&
+				ownSpanEmissions.has(spanEmissionHash(joined))
+			)
+				return undefined;
 			if (event.toolName === "bash" && isRtkCommand(String(event.input?.command ?? ""))) {
 				// rtk already rewrote the command, so no shrink here; normalize-on still strips escapes from its
 				// output. A CRLF/TAB-only difference is left verbatim, as on the main path below.

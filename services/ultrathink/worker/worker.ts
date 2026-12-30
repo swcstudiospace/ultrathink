@@ -82,8 +82,7 @@ function boundaryError(operation: string, error: unknown): unknown {
 }
 
 export type AnswerResult =
-	| { ok: true }
-	| { ok: false; code: "not_found" | "not_waiting" | "invalid_answer" };
+	{ ok: true } | { ok: false; code: "not_found" | "not_waiting" | "invalid_answer" };
 
 /**
  * Accounting allowance added to each reservation when no token ceiling applies. It is an estimate: with no
@@ -163,9 +162,7 @@ interface ModelReply {
 
 /** Outcome of one model call after retries. A truncated reply is a definitive failure, not retried. */
 type ModelOutcome =
-	| { kind: "reply"; reply: ModelReply }
-	| { kind: "truncated" }
-	| { kind: "unavailable" };
+	{ kind: "reply"; reply: ModelReply } | { kind: "truncated" } | { kind: "unavailable" };
 
 interface DecisionOption {
 	label: string;

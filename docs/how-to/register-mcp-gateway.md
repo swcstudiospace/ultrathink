@@ -44,12 +44,12 @@ bun scripts/mcp-register.ts --dry-run
 bun scripts/mcp-register.ts
 ```
 
-With no flags it registers all three providers in all five hosts. Each entry is a server named `notion`, `linear` or `greptile` that runs `<clone>/bin/ultrathink-mcp serve <provider>`.
+With no flags it registers the three hosted providers in all five hosts. Each entry is a server named `notion`, `linear` or `greptile` that runs `<clone>/bin/ultrathink-mcp serve <provider>`.
 
 | Flag | Effect |
 |---|---|
 | `--hosts <list>` | Comma-separated subset of `claude,grok,hermes,muse,omp`. Default: all. |
-| `--providers <list>` | Comma-separated subset of `notion,linear,greptile`. Default: all. |
+| `--providers <list>` | Comma-separated subset of `notion,linear,greptile,plane`. Default: the first three; with `--remove`, all four. `plane` registers ultrathink's own Plane server as `ultrathink-plane` ([Set up Plane](set-up-plane.md)). |
 | `--dry-run` | Print what would change, including the backups and the host commands, without writing a file or changing a host. It still runs the read-only `claude mcp get`, `grok mcp list --json` and `hermes mcp list` to see what is registered. |
 | `--replace` | Also overwrite same-named entries that are not ultrathink's. |
 | `--remove` | Delete ultrathink's entries instead of adding them. |
@@ -82,7 +82,7 @@ claude:
 
 ## Which entries it touches
 
-An entry is **ultrathink's** when its command ends with `/bin/ultrathink-mcp`, in any clone. Anything else under the same name, such as the hosted HTTP `notion` server that `scripts/setup.ts apply` adds to Claude Code, belongs to someone else and is kept unless you pass `--replace`.
+An entry is **ultrathink's** when its command ends with `/bin/ultrathink-mcp` or `/bin/ultrathink-plane`, in any clone. Anything else under the same name, such as the hosted HTTP `notion` server that `scripts/setup.ts apply` adds to Claude Code, belongs to someone else and is kept unless you pass `--replace`.
 
 Only the user-scope entry counts, because the script adds and removes at user scope only:
 

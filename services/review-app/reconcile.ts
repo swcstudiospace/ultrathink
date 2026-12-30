@@ -11,6 +11,7 @@ import { ReviewConfigError, loadReviewConfig, type ReviewAppConfig } from "./con
 import { createGitHubClient } from "./github-client.ts";
 import { createIngestionService } from "./jobs.ts";
 import { openReviewStore } from "./store.ts";
+import { recordReconcilerRun } from "./watchdog.ts";
 
 if (import.meta.main) {
 	let config: ReviewAppConfig;
@@ -23,12 +24,30 @@ if (import.meta.main) {
 		}
 		throw error;
 	}
+	// W4 (ULTRATHINK-63): a reconciler run that cannot act records that
+	// fact as its own run evidence in the store, instead of exiting
+	// silently. Best-effort: evidence never changes the exit contract.
+	const recordRun = (outcome: "ran" | "off" | "unregistered", detail: string): void => {
+		try {
+			const store = openReviewStore(config.dbPath);
+			try {
+				recordReconcilerRun(store, { at: new Date(), outcome, detail });
+			} finally {
+				store.close();
+			}
+		} catch {
+			// The run record is evidence, not the mission: a store that
+			// cannot be opened must not change what the oneshot reports.
+		}
+	};
 	if (config.mode === "off") {
+		recordRun("off", "mode off");
 		process.stdout.write("ultrathink-review reconcile: mode off, nothing to do\n");
 		process.exit(0);
 	}
 	const broker = loadTokenBroker(config);
 	if (!broker) {
+		recordRun("unregistered", "GitHub App is not registered");
 		process.stderr.write(
 			"ultrathink-review reconcile: GitHub App is not registered; complete the manifest flow and restart\n",
 		);
@@ -44,6 +63,15 @@ if (import.meta.main) {
 			owner: "reconciler",
 		});
 		const summary = await service.reconcileOnce();
+		try {
+			recordReconcilerRun(store, {
+				at: new Date(),
+				outcome: "ran",
+				detail: `installations=${summary.installations} repositories=${summary.repositories} enqueued=${summary.enqueued}`,
+			});
+		} catch {
+			// Run evidence is best-effort, as above.
+		}
 		process.stdout.write(
 			`ultrathink-review reconcile: installations=${summary.installations} repositories=${summary.repositories} enqueued=${summary.enqueued}\n`,
 		);

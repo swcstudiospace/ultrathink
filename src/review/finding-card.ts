@@ -307,8 +307,7 @@ const FINDING_KEYS = [
 
 /** Outcome of the strict parse: scored findings and speculative findings, separated. */
 export type ParsedFindingCards =
-	| { ok: true; findings: FindingCard[]; speculative: FindingCard[] }
-	| { ok: false; error: string };
+	{ ok: true; findings: FindingCard[]; speculative: FindingCard[] } | { ok: false; error: string };
 
 /**
  * Strict parser for model stdout: one JSON object, optionally inside a single

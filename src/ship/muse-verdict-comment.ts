@@ -20,6 +20,7 @@ import {
 	type FindingLedger,
 	type StageRun,
 } from "./findings.ts";
+import { FIX_LOOP_RECORD_MARKER } from "./fix-loop-record.ts";
 import type { KbVerdictInfo } from "./kb-context.ts";
 import type { Cp02VerdictInfo } from "./cp02/export.ts";
 import { defaultRun } from "./run.ts";
@@ -95,7 +96,7 @@ function stripDispositionMarkerLines(text: string): string {
  */
 function safeVerdictText(text: string): string {
 	return stripDispositionMarkerLines(text)
-		.replace(/<!--|--!?>|muse-findings-ledger|muse-disposition:/g, "_")
+		.replace(/<!--|--!?>|muse-findings-ledger|muse-disposition:|review-continuum:/g, "_")
 		.replace(/\s+/g, " ")
 		.trim();
 }
@@ -368,6 +369,10 @@ export function buildVerdictComment(input: {
 	 * produced under a different reviewer than the verdict names.
 	 */
 	configDrift?: string;
+	/** The review continuum: its visible trace and hidden log, already rendered. */
+	continuum?: readonly string[];
+	/** While the fix loop runs: the hidden record a later run resumes from. */
+	fixLoopRecord?: string;
 	/**
 	 * The driver checkout's own HEAD, read by the driver itself. Rendered
 	 * on every verdict that carries it, so the reviewer that graded the PR
@@ -385,6 +390,8 @@ export function buildVerdictComment(input: {
 	readjudicated?: readonly Finding[];
 	/** Disposition markers ignored this run (DESIGN §4), rendered human-visibly. */
 	ignoredMarkers?: readonly { findingId: string; reason: string }[];
+	/** Closed notes the reviewer raised again on unchanged code, so not counted. */
+	repeatedClosed?: readonly string[];
 }): string {
 	const rounds = input.rounds;
 	const last = rounds.at(-1);
@@ -449,6 +456,24 @@ export function buildVerdictComment(input: {
 			);
 		}
 	}
+	if (input.repeatedClosed && input.repeatedClosed.length > 0) {
+		lines.push(
+			"",
+			`Raised again after being closed, on unchanged code, so not counted: ${input.repeatedClosed.map(evidenceToken).join(", ")}.`,
+		);
+	}
+	const confirmed = (ledger?.findings ?? []).filter(
+		(f) => f.disposition.status === "addressed" && f.resolution,
+	);
+	if (confirmed.length > 0) {
+		lines.push("", "Closed because the reviewer pointed at the fixing line:");
+		for (const finding of confirmed.slice(0, 50)) {
+			lines.push(
+				`- **[${evidenceToken(finding.id)}]** fixed in \`${evidenceToken(finding.resolution?.path ?? "")}\``,
+			);
+		}
+		if (confirmed.length > 50) lines.push(`- … and ${confirmed.length - 50} more`);
+	}
 	if (ledger) {
 		if (openFindings.length > 0) {
 			const located = openFindings.filter((f) => f.location?.path);
@@ -479,12 +504,26 @@ export function buildVerdictComment(input: {
 		}
 	}
 	if (input.stopNote) lines.push("", `**Fix loop:** ${safeVerdictText(input.stopNote)}`);
+	const logAt = lines.length;
 	lines.push(
 		"",
 		`**Outcome:** ${outcomeLine(input.outcome)}`,
 		"",
 		"<sub>One living comment, updated in place after every review by Muse Code Review. The gating artifact is the `Ultrathink Muse Review` check run.</sub>",
 	);
+	// Only the driver's own blocks may carry the continuum and fix loop markers: the next
+	// run restores its state from them. Every other line, PR-influenced text included, is
+	// neutralised here in one place before each block goes in.
+	for (const [index, line] of lines.entries()) {
+		lines[index] = line.replaceAll("review-continuum:", "review-continuum_");
+	}
+	if (input.continuum && input.continuum.length > 0) {
+		lines.splice(logAt, 0, "", ...input.continuum);
+	}
+	for (const [index, line] of lines.entries()) {
+		lines[index] = line.replaceAll(FIX_LOOP_RECORD_MARKER, "muse-fix-loop-record_");
+	}
+	if (input.fixLoopRecord) lines.push("", input.fixLoopRecord);
 	if (ledger) lines.push("", ledgerCommentBlock(ledger));
 	return lines.join("\n");
 }

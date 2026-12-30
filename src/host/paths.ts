@@ -63,11 +63,7 @@ export function stateDirForHost(
 }
 
 type StateDirRejectionReason =
-	| "empty"
-	| "relative"
-	| "outside-home"
-	| "home-directory"
-	| "planning-path";
+	"empty" | "relative" | "outside-home" | "home-directory" | "planning-path";
 
 export interface StateDirDetail {
 	dir: string;

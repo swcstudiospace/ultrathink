@@ -36,7 +36,7 @@ A variable that is empty or only whitespace counts as unset. A bad value is neve
 The order differs by setting family. Each line below is how the code resolves it today.
 
 - **Substrate URL.** \`SUBSTRATE_URL\` wins over \`substrate.url\` in the config file. \`SUBSTRATE_DISABLED=1\` beats both and no request is made.
-- **Substrate bearer.** \`SUBSTRATE_TOKEN\`, then the first line of the file named by \`SUBSTRATE_TOKEN_FILE\`, then the first line of \`SUBSTRATE_TOKENS_DIR/<surface>\`. There is no stored copy.
+- **Substrate bearer.** \`SUBSTRATE_TOKEN\`, then the first line of the file named by \`SUBSTRATE_TOKEN_FILE\`, then the first line of \`SUBSTRATE_TOKENS_DIR/<surface>\`. With \`SUBSTRATE_TOKENS_DIR\` unset, \`/etc/substrate/tokens/<surface>\` and then \`~/.config/substrate/<surface>.token\`. There is no other stored copy.
 - **Hindsight URL.** \`hindsight.url\` in the config file, then \`HINDSIGHT_API_URL\`, then \`HINDSIGHT_URL\`. This is the reverse of the Substrate URL: the config file wins here.
 - **Swarm root.** A non-empty \`ULTRATHINK_SWARM_ROOT\` wins; \`SWARM_ROOT\` is read only when it is empty.
 - **Secrets.** A key stored in the credential store (\`bin/ultrathink-mcp auth set-key <provider> --stdin\`) wins over its environment variable, for Hindsight (then \`HINDSIGHT_API_KEY\`, then \`HINDSIGHT_API_TOKEN\`), RAGFlow, the desk gateway and OpenRouter (\`ULTRATHINK_OPENROUTER_KEY\`).

@@ -33,12 +33,16 @@ export interface McpTargetOptions {
  * POSIX spawns the repo's connector entry directly (it is an executable
  * shebang script; routing it through bun would misparse the shell source).
  * Windows has no shebang support, so it runs the connector's stdio main
- * under bun instead. `platform` defaults to the host and exists for tests.
+ * under bun instead, with the flags bin/run-bun passes: the working directory
+ * is the user's project, whose .env and bunfig.toml must not reach the
+ * connector. `\\.\nul` is the Windows null device; Bun there cannot read
+ * `/dev/null`. `platform` defaults to the host and exists for tests.
  */
 export function defaultLocalCommand(pluginFileUrl: string, platform: string = process.platform): string[] {
 	const pluginDir = new URL(".", pluginFileUrl).pathname.replace(/\/$/, "");
 	if (platform === "win32") {
-		return [process.execPath, `${pluginDir}/../../services/ultrathink/stdio/main.ts`];
+		const main = `${pluginDir}/../../services/ultrathink/stdio/main.ts`;
+		return [process.execPath, "--no-env-file", "--env-file=\\\\.\\nul", "--config=\\\\.\\nul", main];
 	}
 	return [`${pluginDir}/../../bin/ultrathink-connector`];
 }

@@ -1225,7 +1225,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                             || (previousCommitId != null && r.PreviousCommitSha == previousCommitId))
                         && branchLanguageIds.Contains(r.BranchLanguageId)
                         && r.ChangedPathsJson != null)
-            .Select(r => new { r.CatalogPath, r.ChangedPathsJson! })
+            .Select(r => new { r.CatalogPath, r.ChangedPathsJson })
             .ToListAsync(cancellationToken);
 
         if (skippedRows.Count == 0)

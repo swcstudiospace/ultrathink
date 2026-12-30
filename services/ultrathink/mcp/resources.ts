@@ -47,8 +47,7 @@ interface UiResourceContents {
 }
 
 type ResourceReadResult =
-	| { ok: true; contents: [UiResourceContents] }
-	| { ok: false; code: "not_found" | "invalid_uri" };
+	{ ok: true; contents: [UiResourceContents] } | { ok: false; code: "not_found" | "invalid_uri" };
 
 export interface ResourceRegistry {
 	list(): UiResourceListing[];

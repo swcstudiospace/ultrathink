@@ -8,6 +8,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+
+- Abort provenance (ULTRATHINK-68…72): a cancelled planning run now records where the abort came from (`user-cancel`, `host-lifecycle`, `turn-lifecycle`, `deadline`, `nested-child`, `unknown`) on the plan response and the Omp flight. Only a `user-cancel` is a deliberate skip; every other abort is a planning failure — announced and relaunched/resumed under the existing relaunch discipline, never a silent degraded plan of record.
+- `ultrathink_abandon`: a client-driven session can now be abandoned in every mode, so `ultrathink_status` and the session listing report `abandoned` instead of `needs-model` forever. A finished session keeps its verdict; nothing is deleted.
+- Degraded-fill resume (ULTRATHINK-73…76): `resumeDegradedSession` (and the planner's `resumeFills`) re-runs only the degraded fills of a stored session record against its existing skeleton — stored answers replay, fills that landed are never re-asked — and the completed record supersedes the degraded one.
+
+### Changed
+
+- The GSD phase loop is driven by an XState statechart, and every transition is written to an append-only log before the phase record. A commit that is cut off is not lost, a missing record is rebuilt from the log, and the history no longer stops at 50 entries. The loop contract and existing records are unchanged. See `docs/fsm-harness.md`.
+- The CI review and fix loop is driven by the review statechart and saves every round in the verdict comment. A killed job is picked up by the next run without repeating a finished round or a push. See `docs/review-continuum.md`.
+- The phase-loop mirror uses the one kernel phase machine; its second copy is gone. The swarm queue, lease, reservation and drain-budget modules, which nothing imported, are removed.
+- Planning keeps steering text. The filters that deleted sentences they read as steering are gone: goals, titles, questions, rationales and conclusions install, reach the selector and render exactly as the planner wrote them. Rationale sentences are still flagged on the record.
+- A plan is `invalid` only when there is no plan to use (no uplift, no graph, the boilerplate fallback, or no filled node). A node or step count outside the bounds, or a degraded stage, is now a warning.
+
+### Added
+
+- Claude Duet: `bin/ultrathink-duet` plans on your own server for a caller without a prompt hook. Every model answer is stored as it arrives, so a run whose worker is killed is held, not failed, and `resume` asks only for the calls that were in flight. Starting the same request on the same project joins the open run. `--detach` works in a user systemd unit, so a connector restart does not stop it. See [Plan from Claude Duet](docs/how-to/use-in-claude-duet.md).
+- Continuum runs: `runGraph` works a graph of nodes from a durable append-only log, so a killed run resumes without repeating a recorded side effect. Planning uses it. See `docs/continuum-runs.md`.
+- Resumable planning: a plan that is killed or crashes in the Claude Code hook or in omp continues when the same prompt is sent again, or when omp relaunches it. Model answers already received are read from disk instead of being paid for again. See `docs/continuum-runs.md`.
+- Hosted planner: a plan that is running when the service stops, restarts or is killed is `held`, not `failed`. Calling `ultrathink_uplift` again with the same `sessionId` and request finishes it from the model answers it already has. `ultrathink_cancel` gives a held plan up.
+- Substrate data plane: with `ULTRATHINK_DATAPLANE=1`, plans, node progress, commits, tracker writes and the daily token budget are reported to Agent Substrate, a held or unverified node is flagged before it is started or closed, and `ultrathink dataplane` states acknowledgements, verdicts and approvals. Publishing a plan records its spec revision, recalled constraints, acceptance criteria and assumed answers; a follow-up prompt and each tracker row are recorded too. A hosted plan that reaches its run token ceiling asks an operator for more and continues when granted.
+- Review host: a pull request whose review produces no score within 20 minutes, or stays below 5/5 after two rounds, is now escalated with a work order and a receipt comment on the pull request. Only pull requests opened or updated after the first run are considered.
+- Muse review: a failed review marks a `silent_round` work order and shows its redacted errors on the check.
+
+### Fixed
+
+- Muse: a one-step `muse exec` run started by another program is no longer planned, so its prompt is not padded with fallback plan text, and the engine finds `~/.local/bin/muse` when `PATH` lacks it and `muse.bin` is left at its default.
+- The release script gives each test 20 seconds, so a busy host no longer refuses a release on Bun's 5 second default.
+- Claude Duet: an uplift reply the planner cannot use is asked for once more, and never stored. A second one holds the run. Before, the run planned every node on the fallback spec and then ended as failed.
+- Entry points: `ultrathink-kb`, `ultrathink-kb-ping` and `ultrathink-wave` failed with "Cannot find package 'xstate'" wherever `bun install` had not run. XState 5.33.5 is now vendored, so every launcher, hook and service starts without installed packages.
+- Review host: a review or fix that the worker has finished is stored until its job leaves dispatch. A job that is retried or picked up after a kill publishes that result instead of paying for the model call again.
+- Review host: a knowledge-base write-back or work order that keeps failing is given up 24 hours after its first attempt. Claiming it again used to restart that clock, and a retry in progress could be claimed a second time, so some ran for days.
+- Planning: `claude.budgetMs` now defaults to one hour instead of 15 minutes, which cut high-effort native plans off and left fallback nodes. A budget that runs out is now named in the record instead of "Ultrathink planning was cancelled".
+- Failover: a probe rejected for its request (such as HTTP 400) no longer keeps every later call on that candidate, so a recovered primary is tried again.
+- Flow evaluation: a timeout, network error or server error is no longer repeated as a repair, so it stays within `decisions.timeoutMs` and one retry.
+- Server planning: a call still waiting for a plan slot is charged nothing when the plan ends, and is not sent if the circuit breaker has opened meanwhile.
+- Server retention: a session's `sessions/<id>.xml` spec is removed together with its record, and orphaned specs are swept.
+- MCP relay: a failed re-initialize is attempted again on the next request instead of leaving every later request without a session.
+- Audit: a chain read that fails for a passing reason (too many open files, busy, interrupted) is retried before it is reported as a critical tamper alert.
+- MCP relay: each request in a batch now gets an error reply when the upstream fails.
+- Codex install: the hook command is quoted, so a clone path with spaces or shell characters works.
+- Uninstall and reinstall find an existing install even after an earlier default config directory has appeared.
+- Review scores that never reached 5/5: the reviewer is now told what earlier reviews noted. A repeat of a note a maintainer closed no longer counts again, a minor note fixed away from its cited line can be closed by quoting the line added to that file (never for majors, blockers, security findings or scanner hits), and a large findings ledger is stored compressed so the verdict comment can still be written. It takes effect once the pinned reviewer includes it.
+
+### Added
+	
+- Plane (plane.so) issue tracking through ultrathink's own MCP server, `bin/ultrathink-plane`: one project per git repository, issues and sub-issues addressed by stable keys, moves between board columns by state group, a board view, and whole-plan and GSD milestone syncs that can be repeated or resumed without creating anything twice. It uses only an API key (`ultrathink-mcp auth set-key plane --stdin`) and `plane.workspace` in your own config, shares one request budget between all processes on the machine, and is registered in hosts with `scripts/mcp-register.ts --providers plane`. See `docs/how-to/set-up-plane.md`.
+
+- Review continuum and waves: each pull request's review is traced node by node in the verdict comment, and when another CI fix round is not a meaningful attempt the PR is waved to an AI surface (Muse, then Duet, then the owner), which picks up the branch with `bin/ultrathink-wave` ([ADR-0028](docs/adr/0028-review-continuum-and-waves.md)). The score and the gate thresholds are unchanged, but a waiver or false-positive posted while a surface holds the PR is ignored. A finding that survives three fixes now stops the CI fix loop instead of being retried; set `ULTRATHINK_WAVE_SURFACES=off` to keep the previous behaviour.
 - The CI reviewer can be given the codebase wiki pages covering a pull request's files (`ULTRATHINK_WIKI_CONTEXT`), read from the `openwiki` branch and fenced as untrusted data. It takes effect once the pinned reviewer includes it.
 - OpenWiki in GitHub Actions: every push to `main` rewrites the codebase wiki pages whose source files changed and publishes them on the `openwiki` branch, using the pinned Muse CLI. A run writes at most 30 pages (recently changed code first); `workflow_dispatch` takes a higher `max_pages`. See `docs/openwiki.md`.
 - GoT x ToT seamlessness hardening: a selector reply that stays unusable through retries falls back to the highest-priority surviving lens (evidence > robust > complete > direct > contrarian) instead of degrading the node, with branches and fallback pick recorded for audit; the graph call retries once on content failure (provider-down still fails fast to the fallback graph); `claude.concurrency` defaults to the branch fan-out (5) so a tree never queues behind itself; the Ember review transport retries twice inside one call, distinguishing retryable transport failures from deterministic diff/parse errors. Refs SPE-44754.
@@ -25,16 +73,80 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Omp completion gate releases a plan only when the whole plan is ready. A partial plan is held with the list of what is missing; there is no `proceed` or confirm path. The `ULTRATHINK_GATE_ALLOW_PARTIAL` variable is removed.
 - Removed the Tree-of-Thought code-blocked PRD stage (`src/think/tot/`) and idempotent PRD sync (`src/track/prd-sync.ts`): no PRD is generated, placed in the uplifted XML, synced to Linear/Notion, or gated on. The think pipeline is Graph of Thought plus Chain of Thought only, the completion gate validates the uplifted XML, GoT graph and issue/sub-issue rows without PRD verdicts (`prds_failed`, `prds_sync_failed`, `prds_sync_pending`, `prds_not_in_trackers` are gone), and `think.tot` config is ignored with a doctor warning. PRD text already synced into tracker rows is orphaned and never updated again. See `docs/adr/0002-remove-tree-of-thought-and-codeblocked-prd.md`. The cheapest-model routing, `models.tot` key and price refusal were already removed earlier.
 
+### Security
+
+- A project's `.claude/ultrathink.json` can no longer set `grok.enabled` or `grok.fallbackToClaude`, so a repository cannot send a Grok user's prompts to another provider.
+- Ship with reviewer `coderabbit` passes a head only once CodeRabbit is known to have reviewed it: its "Review completed" status or a review it submitted on that commit. An empty thread list alone now waits.
+- `ship merge` treats a head with no CI checks as pending until none have been reported for 60 seconds.
+- The security stages now read diff paths with spaces or non-ASCII names, and an added line starting with `++ ` no longer hides the lines after it.
+- A dependency audit that cannot reach the registry is reported as failed, not as zero advisories.
+
 ### Fixed
 
+- The KB daemon now applies queued merge pings (clone URLs, https or ssh only, come from `--manifest`, else `kb/repos.json` in its working directory), and a stalled git command times out instead of freezing it.
+- A trigger that arrives while the KB daemon is building now runs a follow-up build.
+- KB sync deletes only documents an earlier sync wrote, not other markdown or directories in the KB folder.
+- An unreviewed lesson candidate no longer rewrites the text of a confirmed lesson.
+- The alert for repeated KB apply failures is now accepted by Linear.
+- Long failed tool output without path separators no longer freezes the host.
+- A partly failed `sync --all` is reported stale, not fresh.
+- The KB ping receiver refuses oversized request bodies before buffering them.
+- The planner no longer deletes sentences such as "because two ..." or "standalone branch" as spelled-out selector picks.
+- A planner graph whose strings contain ``` now parses instead of falling back to the boilerplate graph.
+- A selector reply wrapped in a code fence is accepted, so the node keeps its branches.
+- A graph longer than `think.maxNodes` keeps the reply's own synthesis node instead of relabelling another one.
+- Ship's local Muse fix loop runs only when the working tree is clean at its start, so files already uncommitted or untracked then are not deleted or committed.
+- Branch cleanup after a merge deletes the remote branch only while it still points at the merged head.
+- `ultrathink-ship` stops with an error naming the file when a config file is not valid JSON, instead of ignoring that layer's settings.
+- A spent OAuth refresh token presented again now revokes its grant until that token would have expired (30 days after issue), not only for five minutes. A grant that has spent 1440 refresh tokens within 30 days is refused further refreshes (429) until the oldest expire. Tokens rotated out before this change keep the old five-minute window.
+- The mTLS listener answers 400 to a request path containing a backslash, which could slip past the proxy's route rules.
+- A Cookie header stuffed with session cookie copies now produces at most one security event.
+- A retried OAuth revocation no longer reports success while the revoked tokens are still in the state file.
+
+### Fixed
+
+- On the mTLS listener a client disconnect cancels the waiting request again, and a shutdown lets in-flight requests finish instead of resetting them.
+- The consent page no longer blocks the redirect back to clients on `http://[::1]`.
+- With `grok.transport: "cli"`, the planning engine's own `grok` call is no longer planned again by the installed prompt hook, which recursed without bound.
+- Answering a clarifying question no longer wipes the saved plan and earlier answers when the session record's seal does not verify: nothing is changed and the reason is shown. Recording tracker rows keeps a sealed record sealed, as does `ultrathink-grokbot answers`.
+- On Grok, `raw:`, `uplift:`, short acknowledgements and already planned specs are recognised inside the `<user_query>` wrapper.
+- The Jev score of a GSD flow command now reaches the model, and a command that printed nothing is skipped instead of scored.
+- A Grok token refresh that ignores SIGTERM is killed, so it can no longer hang the prompt hook.
+- A planning reply whose preamble names the root tag is accepted instead of being replaced by the fallback spec.
+- A phase awaiting human verification no longer fills the transition history with refused HTIL opens on every GSD prompt and merge.
+- The vendored pstack skills are found when the install path holds spaces or non-ASCII characters.
+- Poteto-mode lanes and pool probes are pointed at `poteto-mode/worker.md`, which exists, instead of a `worker.md` in the stage skill folder.
+- Shutting down after a shipped or cleaned-up phase loop no longer reports that the phase record could not be updated.
+- The reconcile check reads Linear status only from issues carrying the loop's graph footer and reports Done only when all of them are done.
+- The reconcile CLI reads records from `<state dir>/phase-loop/` as well as the state dir itself and prints how many it loaded; the nightly run no longer calls a run with no records healthy.
+- `hindsight check --roundtrip` on the gateway backend says the round trip was not run, and why, instead of exiting 1 under an ok report.
+- Token-opt plugin: a subagent session starting no longer clears the parent session's skimmed file bodies, so the parent's `read_span` keeps working.
+- Token-opt plugin: `read_span` output is no longer elided or skimmed again on its way back to the model (a repeated identical result is still omitted).
+- Token-opt plugin: a graph query that only exceeds the output cap returns its truncated output, marked as truncated, instead of an error.
+- Token-opt plugin: after `/branch` or `/tree`, a result that is no longer in the conversation is not omitted as repeated.
+- Token-opt plugin: with omp's rtk extension installed in the user's own omp directory, a plain `rtk ...` bash command (no chaining, redirection or shell expansion) is no longer blocked and goes to omp's approval flow. Without that extension it stays blocked, and a project's own copy of the extension does not count.
 - Token-opt: asking `read_span` for the same span again now returns a one-line "repeated result omitted" note until compaction, `/tree` or `/branch` drops the first copy.
-- Token-opt: a subagent session no longer wipes or evicts the parent session's `read_span` archive.
 - Token-opt: `read_span` output is no longer elided, omitted as repeated or charged to the session budget a second time.
-- Token-opt: a graph query whose output hits the size cap is returned as a success with a truncation line, not reported as failed.
-- Token-opt: after `/tree` or `/branch`, a repeated tool result is shown again instead of omitted.
+- Canary `promote` that fails now puts both release links back, restarts the unit on the restored release and reports whether it is healthy; with no previous release it removes the current link and stops the unit.
+- CI gates no longer pass on broken input: conformance requires every declared command to succeed, manifest generation removes manifests of unverified hosts, the core boundary check reads imports with quotes or `;` in comments, the OpenRouter scan keeps code after regex literals, the projection check fails on a missing fragment, and the prose check scans files with spaces or non-ASCII names.
+- The release workflow's security gate binds its evidence to the tagged commit, so a tag can pass it; its installs skip lifecycle scripts, and the gates, the version check and the release notes run the scripts and policy from `main`, ignore `.env` and `bunfig.toml` from the checkout and are uploaded before any code from the tag runs.
+- The nightly reconcile job reads the `ULTRATHINK_STATE_DIR` repository variable: unset, it reports the run as skipped instead of reporting no drift over an empty checkout; set to something that is not a directory, it fails.
+- Onboarding writes through a symlinked `config.json`, including one whose target does not exist yet, instead of replacing the link.
+- The knowledge-base index no longer stays stuck behind a lock left by a killed build. `<index>.lock` now records the builder's pid and start time, and a lock whose builder is gone is replaced; builds from before this change are still honoured while they run, for up to six hours. Before this, `kb-daemon` logged `skip-locked` every cycle and never rebuilt.
 - The CI reviewer can read pull request diffs again: it no longer passes an empty `diff.external` to git, and every patch-rendering call passes `--no-ext-diff --no-textconv`. The type check, lint and router parse errors left by the last review rounds are fixed.
 - `ship bound` and `ship find` work across processes again: a new process trusts the established marker key on its first bound read instead of rotating the anchor key.
 - The Muse Review workflow runs a pinned reviewer commit rather than the default branch's driver.
+- GitHub App dispatch failures are logged with the HTTP status, and `docs/github-app-install.md` lists the Actions permission and the `check_run` and `issue_comment` events the app needs.
+- The OpenCode plugin's local mode no longer hangs when the MCP server exits or stays silent: pending calls fail with the exit code or a timeout, and the next call starts a new server.
+- The Prime Agent bridge no longer loses a plan whose text contains U+2028, U+2029 or U+0085.
+- The Hermes and Prime Agent bridges apply the engine's `ULTRATHINK_STATE_DIR` rules (absolute, inside your home directory, outside `.planning`), so their commands and nudges use the directory the engine uses.
+
+### Security
+
+- A repository can no longer run code inside ultrathink through a `bunfig.toml` `preload` or a `BUN_OPTIONS` preload in its `.env`: `bin/run-bun`, which starts every hook and CLI, and the Windows connector launch ignore both files, on Bun 1.2.x too.
+- The GitHub App host no longer dispatches the review workflow, which holds your secrets, for pull requests from forks.
+- The GitHub App host refuses unsigned webhook bodies before parsing them and bodies over 25 MB before reading them whole. A request with no signature is not read at all, and past 100 MB of bodies still arriving the oldest one is answered 503.
+- The dependency audit, license policy and secret scan gates ignore the pull request's `.env` and `bunfig.toml`, and their installs run no package scripts.
 
 ## [1.21.2] - 2026-11-08
 

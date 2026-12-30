@@ -17,9 +17,7 @@ import { dropJevKeys } from "../route-defaults.ts";
 
 /** The preflight verdict: Swarm would run it, Swarm would drop it, or the classifier could not answer. */
 export type ClassifyVerdict =
-	| { kind: "sdlc" }
-	| { kind: "skip" }
-	| { kind: "unknown"; reason: string };
+	{ kind: "sdlc" } | { kind: "skip" } | { kind: "unknown"; reason: string };
 
 /** What one classifier process reported. Exactly the fields the verdict needs; output is never echoed. */
 export interface ClassifyRun {

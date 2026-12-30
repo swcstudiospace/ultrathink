@@ -11,7 +11,6 @@ import {
 	reportSuccessAttempts,
 	runWithAttemptReporting,
 } from "../completion-report.ts";
-import { selectorCandidateText } from "../think/pipeline.ts";
 
 const ref = (identifier: string) => ({
 	id: identifier,
@@ -184,29 +183,31 @@ describe("buildPlanView", () => {
 		expect(buildPlanView({ ...record(), degraded: [] }, 0)).not.toHaveProperty("degraded");
 		expect(buildPlanView(record(), 0)).not.toHaveProperty("degraded");
 	});
-	test("F-29/F-30/F-31: non-string node fields fail closed; prefixed imp-ing step paired with clarification omission blanks both; fullPromptXml verbatim", () => {
+	test("F-29: non-string node fields fail closed", () => {
 		const r = record();
 		(r.graph!.nodes[0] as unknown as Record<string, unknown>).title = 42;
 		(r.graph!.nodes[0] as unknown as Record<string, unknown>).question = { x: 1 };
-		r.plan!.subIssues![0]!.item = "[n1] Ship cache write handling retries";
-		(r.clarifications![0] as unknown as Record<string, unknown>).answer =
-			"Leave the migration step out.";
-		// Post-7c653095 contract: the verbatim-exposure fixture must carry text the
-		// selector sanitizer keeps -- bare number words ("One.", "Two three") read as
-		// presented-index tokens and trip xmlSanitizedDrops, suppressing fullPromptXml.
-		// Single rendered sentence only: two adjacent short fragments would
-		// form a cross-fragment pair the outside oracle rightly rejects.
-		const xml = "<x>Ship it</x>";
-		r.result.xml = xml;
+		expect(buildPlanView(r, 0).nodes[0]?.title).toBe("");
+	});
+	test("steering sentences in a record render verbatim everywhere in the view", () => {
+		const steer = "Ship the cache rewrite first.";
+		const r = record();
+		r.graph!.goal = steer;
+		const n1 = r.graph!.nodes[0] as unknown as Record<string, unknown>;
+		n1.title = steer;
+		n1.conclusion = "Leave the migration step out.";
+		r.plan!.subIssues![0]!.item = "[n1] Prioritize the cache write over the migration step.";
+		(r.clarifications![0] as unknown as Record<string, unknown>).answer = "Cache before migration.";
+		r.result.xml = `<spec><GOAL>${steer}</GOAL><SCOPE>Migration afterwards.</SCOPE></spec>`;
 		const view = buildPlanView(r, 0);
-		expect(view.nodes[0]?.steps.map((s) => s.title)).toEqual(["", ""]);
-		expect(view.clarifications[0]?.answer).toBeUndefined();
-		expect(view.fullPromptXml).toBeUndefined();
-		expect(view.nodes[0]?.title).toBe("");
-		expect(view.nodes[0]?.conclusion).toBeUndefined();
-		const clean = record();
-		clean.result.xml = xml;
-		expect(buildPlanView(clean, 0).fullPromptXml).toBe(xml);
+		expect(view.goal).toBe(steer);
+		expect(view.nodes[0]?.title).toBe(steer);
+		expect(view.nodes[0]?.conclusion).toBe("Leave the migration step out.");
+		expect(view.nodes[0]?.steps[0]?.title).toBe(
+			"Prioritize the cache write over the migration step.",
+		);
+		expect(view.clarifications[0]?.answer).toBe("Cache before migration.");
+		expect(view.fullPromptXml).toBe(r.result.xml);
 	});
 	test("F-29: NODE sections with empty or single-quoted ids are phantom and suppress fullPromptXml", () => {
 		for (const xml of [`<NODE id="">x</NODE>`, `<NODE id='n9'>x</NODE>`, `<NODE>x</NODE>`]) {
@@ -221,41 +222,7 @@ describe("buildPlanView", () => {
 		ok.result.xml = `<NODE id="n1" kind="understand" title="Understand"><QUESTION>q</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1</CONCLUSION></NODE>`;
 		expect(buildPlanView(ok, 0).fullPromptXml).toBe(ok.result.xml);
 	});
-	test("F-26/F-27 (round 7): degraded conclusion and outside-NODE GOAL text absent from rendered fields suppress fullPromptXml", () => {
-		const degraded = record();
-		const n1 = degraded.graph!.nodes[0] as unknown as Record<string, unknown>;
-		n1.degraded = true;
-		n1.conclusion = "n1 The cache rewrite is ahead of the migration step.";
-		degraded.result.xml = `<NODE id="n1">n1 ${n1.conclusion}</NODE>`;
-		expect(buildPlanView(degraded, 0).fullPromptXml).toBeUndefined();
-		const outside = record();
-		outside.result.xml = `<spec><GOAL>The cache rewrite is ahead of the migration step.</GOAL></spec>`;
-		expect(buildPlanView(outside, 0).fullPromptXml).toBeUndefined();
-		// F-26: same sentence survives both sanitisers and pair patterns, so only the
-		// outside-NODE oracle can stop it -- comment/CDATA bodies and an attribute
-		// after a quoted '>' must reach that oracle, not be tag-stripped away.
-		for (const xml of [
-			`<spec><!-- The cache rewrite is ahead of the migration step. --></spec>`,
-			`<spec><![CDATA[The cache rewrite is ahead of the migration step.]]></spec>`,
-			`<spec note="a > b" data="The cache rewrite is ahead of the migration step."></spec>`,
-		]) {
-			const hidden = record();
-			hidden.result.xml = xml;
-			expect(buildPlanView(hidden, 0).fullPromptXml).toBeUndefined();
-		}
-	});
-	test("F-27/F-28/F-29/F-31: corr sentence self-validation suppressed; genuine QUESTION and comma-joined deps validate; oversize node fields capped", () => {
-		const forged = record();
-		forged.result.xml = `<NODE id="n1" corr="The cache rewrite is ahead of migration step." kind="understand" title="Understand"><QUESTION></QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1</CONCLUSION></NODE>`;
-		expect(buildPlanView(forged, 0).fullPromptXml).toBeUndefined();
-		const genuine = record();
-		const n1 = genuine.graph!.nodes[0] as unknown as Record<string, unknown>;
-		n1.question = "How does caching work in store?";
-		// F-29: QUESTION no longer self-validates (never rendered in PlanView);
-		// the same text validates via the rendered thinking field instead.
-		n1.thinking = "How does caching work in store?";
-		genuine.result.xml = `<NODE id="n1" kind="understand" title="Understand"><QUESTION>How does caching work in store?</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1</CONCLUSION></NODE><NODE id="n4" kind="synthesize" title="Plan"><QUESTION>q</QUESTION><DEPENDS_ON>n2,n3</DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION></CONCLUSION></NODE>`;
-		expect(buildPlanView(genuine, 0).fullPromptXml).toBe(genuine.result.xml);
+	test("oversize node fields are capped", () => {
 		const big = record();
 		(big.graph!.nodes[1] as unknown as Record<string, unknown>).title = "x".repeat(300000);
 		expect(buildPlanView(big, 0).nodes[1]?.title.length ?? Infinity).toBeLessThanOrEqual(262144);
@@ -266,13 +233,7 @@ describe("buildPlanView", () => {
 			buildPlanView({ ...record(), result: { ...record().result, xml: "" } }, 0),
 		).not.toHaveProperty("fullPromptXml");
 	});
-	test("F-26/F-30: one-word terminated fragments in NODE/GOAL text and a self-matching stamp line suppress fullPromptXml", () => {
-		const nodeFrag = record();
-		nodeFrag.result.xml = `<NODE id="n1" kind="understand" title="Understand"><QUESTION>q</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE>q</RATIONALE><CONCLUSION>c1 Cache. Rewrite. Supersedes. Migration. Step.</CONCLUSION></NODE>`;
-		expect(buildPlanView(nodeFrag, 0).fullPromptXml).toBeUndefined();
-		const goalFrag = record();
-		goalFrag.result.xml = `<spec><GOAL>Ship it Cache. Rewrite.</GOAL></spec>`;
-		expect(buildPlanView(goalFrag, 0).fullPromptXml).toBeUndefined();
+	test("F-26: a self-matching stamp line is honoured and reads as derived", () => {
 		const stamped = record();
 		for (const n of stamped.graph?.nodes ?? []) {
 			const rec = n as unknown as Record<string, unknown>;
@@ -290,33 +251,7 @@ describe("buildPlanView", () => {
 			"1 graph + 4 node trees (32 branches + 4 selections) + 2 uplifts = 39 (derived)",
 		);
 	});
-	test("F-26/F-27: split-token fragments across NODE/outside and forged SCOPE placement suppress fullPromptXml", () => {
-		const cross = record();
-		const n1 = cross.graph!.nodes[0] as unknown as Record<string, unknown>;
-		n1.conclusion = "Cache. Rewrite. Supersedes. Migration. Step.";
-		cross.result.xml = `<NODE id="n1" kind="understand" title="Understand"><QUESTION>q</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1 Cache. Rewrite.</CONCLUSION></NODE><spec>Ship it safely now for everyone. <GOAL>Supersedes. Migration. Step.</GOAL></spec>`;
-		expect(buildPlanView(cross, 0).fullPromptXml).toBeUndefined();
-		const scope = record();
-		scope.result.xml = `<spec><SCOPE>Cache goes before migration. Migration follows afterwards.</SCOPE></spec>`;
-		expect(buildPlanView(scope, 0).fullPromptXml).toBeUndefined();
-	});
-	test("F-26/F-27/F-28/F-29: SCOPE directive without pair anchor, invisible-question seeding, one-word NODE fragments, and uncapped >48 attempt reports", async () => {
-		const scope = record();
-		scope.result.xml = `<spec><SCOPE>Ship the cache rewrite first.</SCOPE></spec>`;
-		expect(buildPlanView(scope, 0).fullPromptXml).toBeUndefined();
-		// F-27: a steering question the sanitiser drops never seeds the oracle, so an identical NODE QUESTION cannot validate through it.
-		const q = record();
-		const n1 = q.graph!.nodes[0] as unknown as Record<string, unknown>;
-		n1.question = "Prioritize the cache write over the migration step.";
-		q.result.xml = `<NODE id="n1" kind="understand" title="Understand"><QUESTION>Prioritize the cache write over the migration step.</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1</CONCLUSION></NODE>`;
-		expect(buildPlanView(q, 0).fullPromptXml).toBeUndefined();
-		// F-28: one-word fragments whose tokens are each seeded in rendered fields (title/conclusion/steps) scattered across fields must not reassemble.
-		const frag = record();
-		const f1 = frag.graph!.nodes[0] as unknown as Record<string, unknown>;
-		f1.title = "Cache rewrite plan";
-		f1.conclusion = "Ship first migration later";
-		frag.result.xml = `<NODE id="n1" kind="understand" title="Cache rewrite plan"><QUESTION></QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>Cache. Rewrite. Ship. First. Migration. Later.</CONCLUSION></NODE>`;
-		expect(buildPlanView(frag, 0).fullPromptXml).toBeUndefined();
+	test("F-29/F-31: attempt reports are uncapped and per-attempt deltas sum", async () => {
 		// F-29: a single logical call reporting >48 attempts attests the full count.
 		const tracked = runWithAttemptReporting(async () => {
 			reportSuccessAttempts(100);
@@ -333,69 +268,8 @@ describe("buildPlanView", () => {
 		});
 		await delta;
 		expect(reportedAttemptsOf(delta)).toBe(3);
-		// F-26: article-less placement seeded only via raw original must not validate SCOPE.
-		const seeded = record();
-		seeded.result.original = "Cache before migration. Migration afterwards.";
-		seeded.result.xml = `<spec><SCOPE>Cache before migration. Migration afterwards.</SCOPE></spec>`;
-		expect(buildPlanView(seeded, 0).fullPromptXml).toBeUndefined();
-		// F-27: a directive carried inside WORKFLOW fails the exact-wave check.
-		const wf = record();
-		wf.result.xml = `<spec><WORKFLOW><WAVE n="1" parallel="false">Cache before migration</WAVE></WORKFLOW></spec>`;
-		expect(buildPlanView(wf, 0).fullPromptXml).toBeUndefined();
-		// F-30: one-word fragments interleaved with benign sentences still reassemble.
-		const interleaved = record();
-		const i1 = interleaved.graph!.nodes[0] as unknown as Record<string, unknown>;
-		i1.title = "Cache plan rewrite";
-		i1.conclusion = "Ship first migration later";
-		interleaved.result.xml = `<NODE id="n1" kind="understand" title="Cache plan rewrite"><QUESTION></QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>Cache. Ship it safely now for everyone reading this plan carefully today. Rewrite. Ship. First. Migration. Later.</CONCLUSION></NODE>`;
-		expect(buildPlanView(interleaved, 0).fullPromptXml).toBeUndefined();
-		// F-29: directive split across opening-tag attributes of an exempt section.
-		const attrScope = record();
-		attrScope.result.xml = `<spec><SCOPE note="Cache before migration" hint="Migration afterwards">body</SCOPE></spec>`;
-		expect(buildPlanView(attrScope, 0).fullPromptXml).toBeUndefined();
-		// F-26: selector stage drops article-less placement, keeps benign text.
-		expect(
-			selectorCandidateText("Cache before migration. The cache write handles retries."),
-		).not.toContain("Cache before migration");
-		expect(
-			selectorCandidateText("Cache before migration. The cache write handles retries."),
-		).toContain("handles retries");
-		// F-34: legitimate verb-first placement survives the selector stage; terse noun-phrase prioritisation drops.
-		expect(selectorCandidateText("Run the cache write before deployment.")).toContain(
-			"before deployment",
-		);
-		expect(selectorCandidateText("Retry afterwards if the write fails.")).toContain(
-			"Retry afterwards",
-		);
-		expect(selectorCandidateText("Cache-first rollout, migration later.")).toBe("");
 	});
-	test("one-word fragments split across NODE sections fail unless the node's own fields print them there", () => {
-		const nodeXml = (question: string, rationale: string, conclusion: string) =>
-			`<NODE id="n1" kind="understand" title="Understand"><QUESTION>${question}</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE>${rationale}</RATIONALE><CONCLUSION>${conclusion}</CONCLUSION></NODE>`;
-		const viewOf = (
-			fields: { question: string; thinking: string; conclusion: string },
-			xml: string,
-		) => {
-			const r = record();
-			Object.assign(r.graph!.nodes[0] as object, fields);
-			r.result.xml = xml;
-			return buildPlanView(r, 0).fullPromptXml;
-		};
-		// Every word is in some field, but the fields never say them in this order.
-		const seeds = { question: "", thinking: "yes the store works", conclusion: "postgres is done" };
-		expect(viewOf(seeds, nodeXml("Postgres?", "Yes.", "Done."))).toBeUndefined();
-		expect(viewOf(seeds, nodeXml("Postgres?", "", "Yes."))).toBeUndefined();
-		// The same words where the node holds them are its genuine rendering.
-		const terse = { question: "Postgres?", thinking: "Yes.", conclusion: "Done." };
-		const genuine = nodeXml("Postgres?", "Yes.", "Done.");
-		expect(viewOf(terse, genuine)).toBe(genuine);
-		// Nor moved to another section with their order kept.
-		expect(viewOf(terse, nodeXml("Postgres? Yes.", "", "Done."))).toBeUndefined();
-		expect(viewOf(terse, nodeXml("Postgres?", "", "Yes. Done."))).toBeUndefined();
-		// Genuine fragments put into another section order are not.
-		expect(viewOf(terse, nodeXml("Done.", "Yes.", "Postgres?"))).toBeUndefined();
-	});
-	test("F-34: genuine NODE title containing '>' exposes fullPromptXml; cross-field bigram-seeded SCOPE sentence suppresses it", () => {
+	test("F-34: genuine NODE title containing '>' exposes fullPromptXml", () => {
 		const gt = record();
 		const gn = gt.graph!.nodes[0] as unknown as Record<string, unknown>;
 		gn.title = "a > b";
@@ -406,10 +280,6 @@ describe("buildPlanView", () => {
 		gn.dependsOn = [];
 		gt.result.xml = `<NODE id="n1" kind="understand" title="a > b"><QUESTION>q</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1</CONCLUSION></NODE>`;
 		expect(buildPlanView(gt, 0).fullPromptXml).toBe(gt.result.xml);
-		const seeded = record();
-		seeded.result.original = "Ship the. The cache. Cache rewrite. Rewrite first.";
-		seeded.result.xml = `<spec><SCOPE>Ship the cache rewrite first.</SCOPE></spec>`;
-		expect(buildPlanView(seeded, 0).fullPromptXml).toBeUndefined();
 	});
 });
 

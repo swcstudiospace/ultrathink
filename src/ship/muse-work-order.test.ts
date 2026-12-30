@@ -133,3 +133,17 @@ describe("buildEscalationTask", () => {
 		expect(task.length).toBeLessThanOrEqual(2000);
 	});
 });
+
+test("the review-continuum trigger kinds round-trip through the marker", () => {
+	for (const kind of ["silent_round", "non_converge"] as const) {
+		const order: WorkOrder = {
+			engine: "wonder",
+			repo: "swcstudiospace/ultrathink",
+			ref: { kind: "pull_request", number: 451 },
+			task: "Fix it.",
+			trigger: { kind, evidence: { requires: ["frontier-reasoning"] } },
+			requester: "system",
+		};
+		expect(parseWorkOrderMarker(buildWorkOrderMarker(order))).toEqual(order);
+	}
+});

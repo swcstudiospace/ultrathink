@@ -93,11 +93,12 @@
 		]
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.10",
-		"@oh-my-pi/pi-ai": "^19.5.0",
-		"@oh-my-pi/pi-catalog": "^19.5.0",
-		"@types/bun": "^1.4.5",
-		"knip": "6.55.0",
+		"@biomejs/biome": "2.6.12",
+		"@oh-my-pi/pi-ai": "^19.8.14",
+		"@oh-my-pi/pi-catalog": "^19.8.14",
+		"@types/bun": "^1.5.0",
+		"knip": "6.58.0",
+		"xstate": "5.33.5",
 		"yaml": "2.9.1"
 	}
 }

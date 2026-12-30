@@ -592,3 +592,24 @@ describe("every skip carries a machine-readable reason (L2-12)", () => {
 		});
 	}
 });
+
+describe("decideUplift on Grok's <user_query> wrapper", () => {
+	const wrap = (typed: string) =>
+		`<user_query>\n${typed}\n</user_query>\n<system_reminder>skills</system_reminder>`;
+	const decide = (typed: string, overrides?: Partial<UpliftState>) =>
+		decideUplift({ text: wrap(typed), source: "user" }, state(overrides));
+
+	test("prefix, acknowledgement and already-uplifted rules read the typed text", () => {
+		expect(decide("raw: rename foo").action).toBe("passthrough");
+		expect(decide("ok")).toEqual({ action: "skip", reason: "trivial" });
+		expect(decide("<BUILD_PROMPT></BUILD_PROMPT>")).toEqual({
+			action: "skip",
+			reason: "already-uplifted",
+		});
+		expect(decide("uplift: add a flag", { enabled: false }).action).toBe("uplift");
+	});
+
+	test("a wrapped slash invocation still plans the whole prompt", () => {
+		expect(decide("/my-skill do x")).toEqual({ action: "uplift", text: wrap("/my-skill do x") });
+	});
+});

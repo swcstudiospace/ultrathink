@@ -39,6 +39,8 @@ import {
 	createNativeEngineSelector,
 	gateStalled,
 	QUICK_USAGE,
+	readOpenWikiState,
+	readReviewState,
 	repoOfPath,
 } from "./omp.ts";
 import type {
@@ -3299,5 +3301,31 @@ describe("repoOfPath cache (L6-07)", () => {
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("W7 bar state sources", () => {
+	test("readReviewState names Muse Review's provider and honours the off states", () => {
+		expect(readReviewState({ ...DEFAULT_SHIP_CONFIG, enabled: true, reviewer: "muse" })).toEqual({
+			state: "active",
+			reviewer: "muse",
+			provider: "Muse subscription",
+		});
+		expect(
+			readReviewState({ ...DEFAULT_SHIP_CONFIG, enabled: false, reviewer: "muse" }).state,
+		).toBe("off");
+		expect(readReviewState({ ...DEFAULT_SHIP_CONFIG, enabled: true, reviewer: "none" })).toEqual({
+			state: "off",
+			reviewer: "none",
+			provider: "",
+		});
+		expect(
+			readReviewState({ ...DEFAULT_SHIP_CONFIG, enabled: true, reviewer: "greptile" }).provider,
+		).toBe("Greptile");
+	});
+
+	test("readOpenWikiState reads a repo with no wiki as missing", async () => {
+		const state = await readOpenWikiState("/nonexistent-repo-w7");
+		expect(state).toEqual({ status: "missing", wikiAt: null, wikiSha: null });
 	});
 });

@@ -532,6 +532,46 @@ describe("createRelay", () => {
 		expect(lines.map((line) => JSON.parse(line).id).sort()).toEqual([0, 1, 2, 3]);
 	});
 
+	test("a failed re-initialize is attempted again by the next request", async () => {
+		let inits = 0;
+		const { relay, out } = setup((call) => {
+			const sid = call.headers.get("mcp-session-id");
+			if (call.body.method === "initialize") {
+				inits += 1;
+				if (inits === 2) return new Response("deploying", { status: 503 });
+				return json(
+					{ jsonrpc: "2.0", id: call.body.id, result: {} },
+					{ "mcp-session-id": `s${inits}` },
+				);
+			}
+			if (call.body.method === "notifications/initialized")
+				return new Response(null, { status: 202 });
+			if (sid === null) return new Response("session required", { status: 400 });
+			if (sid !== "s3") return new Response("gone", { status: 404 });
+			return json({ jsonrpc: "2.0", id: call.body.id, result: { done: true } });
+		});
+		await relay.handle({ jsonrpc: "2.0", id: 0, method: "initialize", params: {} });
+		await relay.handle({ jsonrpc: "2.0", id: 1, method: "tools/call" });
+		await relay.handle({ jsonrpc: "2.0", id: 2, method: "tools/call" });
+		expect(out().at(-1)).toEqual({ jsonrpc: "2.0", id: 2, result: { done: true } });
+	});
+
+	test("a batch the upstream fails answers every request and no notification", async () => {
+		const { relay, out } = setup(() => new Response("boom", { status: 500 }));
+		await relay.handle([
+			{ jsonrpc: "2.0", id: 1, method: "tools/call" },
+			{ jsonrpc: "2.0", id: 2, method: "tools/list" },
+			{ jsonrpc: "2.0", method: "notifications/cancelled" },
+		]);
+		const error = { code: -32000, message: "upstream HTTP 500" };
+		expect(out()).toEqual([
+			{ jsonrpc: "2.0", id: 1, error },
+			{ jsonrpc: "2.0", id: 2, error },
+		]);
+		await relay.handle([{ jsonrpc: "2.0", method: "notifications/cancelled" }]);
+		expect(out()).toHaveLength(2);
+	});
+
 	test("re-initialize whose upstream never closes the stream fails within its own budget", async () => {
 		let cancelled = false;
 		const deadlines = manualDeadlines();

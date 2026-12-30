@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Logger } from "../obs/log.ts";
+import { jobAnswersDir } from "./headless.ts";
 import { createSweeper, nextNamesBatch, type SweepResult, sweepStateDir } from "./retention.ts";
 
 const dirs: string[] = [];
@@ -210,6 +211,49 @@ describe("sweepStateDir", () => {
 		expect(existsSync(join(stateDir, "sessions", `${justOlder}.json`))).toBe(false);
 	});
 
+	test("a plan's .xml spec goes with its record, and an old orphan spec goes on its own", () => {
+		const stateDir = tmp();
+		const aged = randomUUID();
+		const orphan = randomUUID();
+		const fresh = randomUUID();
+		const freshOrphan = randomUUID();
+		const spec = (id: string, mtime: number): string => {
+			mkdirSync(join(stateDir, "sessions"), { recursive: true });
+			const path = join(stateDir, "sessions", `${id}.xml`);
+			writeFileSync(path, "<spec/>\n");
+			touch(path, mtime);
+			return path;
+		};
+		writeRecord(stateDir, aged, OLD);
+		// The record decides for the pair, whatever the spec's own age.
+		spec(aged, FRESH);
+		spec(orphan, OLD);
+		writeRecord(stateDir, fresh, FRESH);
+		spec(fresh, OLD);
+		spec(freshOrphan, FRESH);
+
+		const result = sweepStateDir({ stateDir, ...RETENTION });
+
+		expect(result.removed.sessions).toBe(2);
+		expect(result.errors).toBe(0);
+		expect(readdirSync(join(stateDir, "sessions")).sort()).toEqual(
+			[`${fresh}.json`, `${fresh}.xml`, `${freshOrphan}.xml`].sort(),
+		);
+	});
+
+	test("an old spec beside a record that is not a file is swept as an orphan", () => {
+		const stateDir = tmp();
+		const id = randomUUID();
+		mkdirSync(join(stateDir, "sessions", `${id}.json`), { recursive: true });
+		const spec = join(stateDir, "sessions", `${id}.xml`);
+		writeFileSync(spec, "<spec/>\n");
+		touch(spec, OLD);
+
+		sweepStateDir({ stateDir, ...RETENTION });
+
+		expect(existsSync(spec)).toBe(false);
+	});
+
 	test("retentionDays 0 is disabled and touches nothing", () => {
 		const stateDir = tmp();
 		const id = randomUUID();
@@ -386,6 +430,27 @@ describe("stuck client journals", () => {
 			expect(existsSync(join(stateDir, "journal", kept))).toBe(true);
 		expect(existsSync(join(stateDir, "jobs", `${runningJob}.json`))).toBe(true);
 		expect(result.removed.jobs).toBe(0);
+	});
+
+	test("the answers of an unfinished plan go with their held job, and stay with a fresh or running one", () => {
+		const stateDir = tmp();
+		const jobs = { stale: randomUUID(), fresh: randomUUID(), running: randomUUID() };
+		writeJob(stateDir, jobs.stale, "held", OLD);
+		writeJob(stateDir, jobs.fresh, "held", NOW - DAY);
+		writeJob(stateDir, jobs.running, "running", OLD);
+		const answers = (id: string): string => jobAnswersDir(join(stateDir, "jobs"), id);
+		for (const id of Object.values(jobs)) {
+			mkdirSync(answers(id));
+			writeFileSync(join(answers(id), "run.log"), "{}\n");
+		}
+
+		expect(sweepStateDir({ stateDir, ...RETENTION })).toMatchObject({
+			removed: { jobs: 1 },
+			errors: 0,
+		});
+		expect(existsSync(answers(jobs.stale))).toBe(false);
+		expect(existsSync(answers(jobs.fresh))).toBe(true);
+		expect(existsSync(answers(jobs.running))).toBe(true);
 	});
 
 	test("with retention off nothing is swept, stuck or not", () => {

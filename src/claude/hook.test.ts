@@ -5,6 +5,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	utimesSync,
@@ -74,6 +75,8 @@ import { runThink, type RunThinkOptions } from "../think/pipeline.ts";
 import { instantThink } from "../think/test.helpers.ts";
 import type { ThoughtGraph } from "../think/types.ts";
 import { TOT_BRANCH_SYSTEM_PROMPT, TOT_SELECTOR_SYSTEM_PROMPT } from "../think/prompts.ts";
+import { PLANNING_CANCELLED_MESSAGE } from "../shared.ts";
+import { savedState } from "./state-dir.helpers.ts";
 
 function tempStateDir(): { dir: string; cleanup: () => void } {
 	const dir = mkdtempSync(join(tmpdir(), "ultrathink-hook-"));
@@ -1634,6 +1637,40 @@ describe("substrate plan event", () => {
 			expect(seen?.aborted).toBe(true);
 			expect(result.record?.plan?.graphId).toBeDefined();
 			expect(result.output?.hookSpecificOutput?.additionalContext).toContain("<BUILD_PROMPT>");
+		} finally {
+			cleanup();
+		}
+	});
+
+	test("a budget that cuts the plan short is named as the error, not the cancellation it caused", async () => {
+		const manual = manualTimers();
+		const filling = Promise.withResolvers<void>();
+		const answer = smartComplete();
+		const { deps, cleanup } = baseDeps({
+			// Every node fill hangs until the budget cancels the flight.
+			complete: async (system, user, signal) => {
+				if (!user.includes("current_node id=")) return answer(system, user);
+				const hung = Promise.withResolvers<string>();
+				const stop = () => hung.reject(new DOMException("aborted", "AbortError"));
+				if (signal?.aborted) stop();
+				else signal?.addEventListener("abort", stop, { once: true });
+				filling.resolve();
+				return hung.promise;
+			},
+			clarify: async () => ({ items: [] }),
+			engineError: () => PLANNING_CANCELLED_MESSAGE,
+			timers: manual.timers,
+		});
+		deps.config.claude.budgetMs = 80;
+		try {
+			const running = runPromptSubmit(input, deps);
+			await filling.promise;
+			await manual.fire(80);
+			const result = await running;
+			expect(result.record?.degraded?.some((token) => token.startsWith("fill:"))).toBe(true);
+			expect(result.record?.engineError).toContain("planning budget of 80 ms ran out");
+			expect(result.record?.engineError).not.toContain(PLANNING_CANCELLED_MESSAGE);
+			expect(result.output?.hookSpecificOutput?.additionalContext).toContain("claude.budgetMs");
 		} finally {
 			cleanup();
 		}
@@ -3867,7 +3904,7 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 			for (const [name, signal] of Object.entries(signals))
 				expect({ name, aborted: signal?.aborted }).toEqual({ name, aborted: true });
 			expect({ reads, closed }).toEqual({ reads: 0, closed: 1 });
-			expect(existsSync(deps.stateDir)).toBe(false);
+			expect(savedState(deps.stateDir)).toEqual([]);
 		} finally {
 			controller.abort();
 			cleanup();
@@ -3952,7 +3989,7 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 				expect(events.some((event) => event.type === "node" && event.phase === "done")).toBe(false);
 				expect(events.at(-1)).toEqual(ENDED);
 				expect(tracked).toBe(0);
-				expect(existsSync(deps.stateDir)).toBe(false);
+				expect(savedState(deps.stateDir)).toEqual([]);
 			} finally {
 				controller.abort();
 				first.resolve("");
@@ -4187,7 +4224,7 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 				if (at === "uplift") {
 					expect(result.skipped).toBe("uplift-failed");
 					expect(result.output).toBeUndefined();
-					expect(existsSync(deps.stateDir)).toBe(false);
+					expect(savedState(deps.stateDir)).toEqual([]);
 				} else {
 					expect(result.skipped).toBeUndefined();
 					expect(result.output).toBeDefined();
@@ -5468,6 +5505,38 @@ describe("/ultrathink-skills on the Claude host", () => {
 			);
 		} finally {
 			cleanup();
+		}
+	});
+});
+
+describe("runPromptSubmit statechart shadow", () => {
+	test("a planned turn drives the chart to ready with its claim done, and the flag off writes nothing", async () => {
+		for (const flag of ["shadow", ""]) {
+			const { deps, cleanup } = baseDeps({
+				complete: smartComplete(),
+				statechart: { claimed: true },
+				decisionsDeps: { env: { ULTRATHINK_DECISIONS: "0", ULTRATHINK_STATECHART: flag } },
+			});
+			try {
+				const result = await runPromptSubmit(input, deps);
+				expect(result.output).toBeDefined();
+				const dir = join(deps.stateDir, "statechart");
+				if (!flag) {
+					expect(existsSync(dir)).toBe(false);
+					continue;
+				}
+				const actor = readdirSync(dir).find(
+					(name) => name.endsWith(".json") && !name.startsWith("divergences"),
+				);
+				const stored = JSON.parse(readFileSync(join(dir, actor ?? ""), "utf8"));
+				expect(stored.snapshot.snapshot.value).toEqual({
+					lifecycle: "ready",
+					claim: "done",
+					bar: "idle",
+				});
+			} finally {
+				cleanup();
+			}
 		}
 	});
 });

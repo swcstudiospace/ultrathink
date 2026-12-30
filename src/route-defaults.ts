@@ -71,11 +71,7 @@ export const ROUTE_REPEATED_FAILURE_ROUNDS = 2;
 
 /** Why the router chose a tier; recorded with the decision so routing stays auditable. */
 export type RouteReason =
-	| "request-class"
-	| "high-stakes"
-	| "repeated-failures"
-	| "low-confidence"
-	| "routine";
+	"request-class" | "high-stakes" | "repeated-failures" | "low-confidence" | "routine";
 
 /** One request to route: its class plus the optional escalation signals the caller knows. */
 export interface RouteRequest {

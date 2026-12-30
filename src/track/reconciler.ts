@@ -50,11 +50,7 @@ export interface DriftReport {
 
 /** Repair types an HTIL batch can propose; proposing never applies. */
 type RepairType =
-	| "create-card"
-	| "create-issue"
-	| "align-state"
-	| "adopt-sub-issue"
-	| "register-substrate";
+	"create-card" | "create-issue" | "align-state" | "adopt-sub-issue" | "register-substrate";
 
 /** One proposed repair: what would fix a drift entry, unapproved by default. */
 export interface ProposedRepair {

@@ -307,6 +307,9 @@ export function createFailoverCompleter(
 					if (candidate === first) firstFailureHere = failure;
 					if (!isFailoverWorthy(failure)) {
 						ledger.noteFailure(candidate.id, failure);
+						// A probe that got this far reached its candidate and the request was at fault. Left marked as failing,
+						// the same lapsed candidate would be probed on every later call and the others never tried again.
+						if (candidate === probe) ledger.recovered(candidate.id);
 						throw error;
 					}
 					ledger.cool(candidate.id, failure, failureCooldownMs(failure));

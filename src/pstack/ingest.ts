@@ -30,12 +30,7 @@ export interface StepEvent {
 
 /** Live status of one step: `pending` until its first event, then the last accepted transition, `complete` once check-passed + evidence-attached. */
 type StepStatus =
-	| "pending"
-	| "started"
-	| "check-passed"
-	| "check-failed"
-	| "evidence-attached"
-	| "complete";
+	"pending" | "started" | "check-passed" | "check-failed" | "evidence-attached" | "complete";
 
 /** One accepted transition, in ingest order. */
 interface StepTransitionRecord {

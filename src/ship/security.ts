@@ -54,52 +54,107 @@ export interface PrDiff {
 	addedLines: Map<string, Set<number>>;
 }
 
-/** Changed file paths from a unified diff (the b/ side of each file header). */
-export function parseDiffChangedFiles(diff: string): string[] {
-	const files: string[] = [];
-	for (const line of diff.split("\n")) {
-		const match = /^\+\+\+ b\/(.+)$/.exec(line);
-		if (match && match[1] !== "/dev/null") files.push(match[1] as string);
+const C_ESCAPES: Record<string, string> = {
+	a: "\x07",
+	b: "\b",
+	f: "\f",
+	n: "\n",
+	r: "\r",
+	t: "\t",
+	v: "\v",
+};
+
+/** Decodes a path git C-quoted (`"a\303\251\".js"`); octal escapes are raw UTF-8 bytes. A value not ending in `"` is not a whole quoted path, so it is kept verbatim rather than dropping its last character. */
+function unquoteGitPath(quoted: string): string {
+	if (!quoted.endsWith('"')) return quoted;
+	const parts: Buffer[] = [];
+	for (const [, code, literal] of quoted.slice(1, -1).matchAll(/\\([0-7]{1,3}|.)|([^\\]+)/g)) {
+		if (literal !== undefined) parts.push(Buffer.from(literal));
+		else if (/^[0-7]/.test(code as string))
+			parts.push(Buffer.from([Number.parseInt(code as string, 8)]));
+		else parts.push(Buffer.from(C_ESCAPES[code as string] ?? (code as string)));
 	}
-	return files;
+	return Buffer.concat(parts).toString("utf8");
+}
+
+/** The b-side path of a `+++ ` file header; undefined for /dev/null. */
+function headerPath(line: string): string | undefined {
+	// git ends a header path holding a space with a TAB (spaces before it are
+	// part of the name). Without that terminator (older git, CRLF or a piped
+	// non-git diff) trailing whitespace is not part of a usable path, so it
+	// is trimmed or `package.json `-style names miss downstream matching.
+	const body = line.slice(4).replace(/\r$/, "");
+	const afterTab = body.replace(/\t+$/, "");
+	const raw = /\t$/.test(body) ? afterTab : afterTab.replace(/[\s]+$/, "");
+	const path = raw.startsWith('"') ? unquoteGitPath(raw) : raw;
+	return path.startsWith("b/") ? path.slice(2) : undefined;
 }
 
 /**
- * Added-line map from a unified diff: for each file, the new-file line
- * numbers of its `+` lines. Hunk headers reset the running line number;
- * context lines advance it; deletions do not appear on the RIGHT side.
+ * One pass over a unified diff. A hunk lasts for the line counts its `@@` header declares, so `--- ` and `+++ `
+ * name a file only outside a hunk and are content inside one, with or without `diff --git` separators. Context
+ * and added lines advance the RIGHT-side line number; deletions do not appear on that side.
  */
-export function parseDiffAddedLines(diff: string): Map<string, Set<number>> {
-	const added = new Map<string, Set<number>>();
+function scanDiff(diff: string): Pick<PrDiff, "changedFiles" | "addedLines"> {
+	const changedFiles: string[] = [];
+	const addedLines = new Map<string, Set<number>>();
 	let current: string | undefined;
 	let newLine = 0;
+	let oldLeft = 0;
+	let newLeft = 0;
 	for (const line of diff.split("\n")) {
-		const fileMatch = /^\+\+\+ b\/(.+)$/.exec(line);
-		if (fileMatch) {
-			current = fileMatch[1] === "/dev/null" ? undefined : (fileMatch[1] as string);
+		if (line.startsWith("diff --git ")) {
+			current = undefined;
+			oldLeft = 0;
+			newLeft = 0;
 			continue;
 		}
-		const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+		const hunk = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
 		if (hunk) {
-			newLine = Number(hunk[1]);
+			oldLeft = Number(hunk[1] ?? 1);
+			newLine = Number(hunk[2]);
+			newLeft = Number(hunk[3] ?? 1);
 			continue;
 		}
-		if (current === undefined) continue;
-		if (line.startsWith("+")) {
-			let set = added.get(current);
-			if (!set) {
-				set = new Set<number>();
-				added.set(current, set);
+		if (oldLeft <= 0 && newLeft <= 0) {
+			if (line.startsWith("+++ ")) {
+				current = headerPath(line);
+				if (current !== undefined) changedFiles.push(current);
 			}
-			set.add(newLine);
-			newLine++;
-		} else if (line.startsWith("-") || line.startsWith("\\")) {
-			// Deletion or "\ No newline" marker: no RIGHT-side line.
-		} else if (line.length > 0) {
-			newLine++;
+			continue;
 		}
+		// The "\ No newline at end of file" marker counts on neither side.
+		if (line.startsWith("\\")) continue;
+		if (line.startsWith("-")) {
+			oldLeft--;
+			continue;
+		}
+		if (line.startsWith("+")) {
+			if (current !== undefined) {
+				let set = addedLines.get(current);
+				if (!set) {
+					set = new Set<number>();
+					addedLines.set(current, set);
+				}
+				set.add(newLine);
+			}
+		} else {
+			oldLeft--;
+		}
+		newLeft--;
+		newLine++;
 	}
-	return added;
+	return { changedFiles, addedLines };
+}
+
+/** Changed file paths from a unified diff (the b/ side of each file header). */
+export function parseDiffChangedFiles(diff: string): string[] {
+	return scanDiff(diff).changedFiles;
+}
+
+/** Added-line map from a unified diff: for each file, the new-file line numbers of its `+` lines. */
+export function parseDiffAddedLines(diff: string): Map<string, Set<number>> {
+	return scanDiff(diff).addedLines;
 }
 
 /**
@@ -131,6 +186,9 @@ function getPrDiff(input: {
 	});
 	if (fetched.exitCode !== 0)
 		return { error: `git fetch failed: ${fetched.stderr.trim().slice(0, 160)}` };
+	// No `-c core.quotePath=false`: PrDiff.diff keeps git's default quoted
+	// paths, the contract existing `+++ b/` consumers of the raw diff rely
+	// on; scanDiff decodes the quoted form for changedFiles/addedLines.
 	const diff = run(["git", "diff", ...SAFE_DIFF_FLAGS, `origin/${base}...${input.headSha}`], {
 		cwd: input.cwd,
 		timeoutMs: input.timeoutMs,
@@ -139,8 +197,7 @@ function getPrDiff(input: {
 	return {
 		base,
 		diff: diff.stdout,
-		changedFiles: parseDiffChangedFiles(diff.stdout),
-		addedLines: parseDiffAddedLines(diff.stdout),
+		...scanDiff(diff.stdout),
 	};
 }
 

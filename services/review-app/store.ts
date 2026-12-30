@@ -81,6 +81,14 @@ CREATE TABLE IF NOT EXISTS job_events (
 	created_at INTEGER NOT NULL,
 	PRIMARY KEY (job_id, seq)
 );
+CREATE TABLE IF NOT EXISTS worker_results (
+	job_id TEXT NOT NULL REFERENCES review_jobs(id),
+	phase TEXT NOT NULL,
+	input_digest TEXT NOT NULL,
+	outcome TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (job_id, phase)
+);
 CREATE TABLE IF NOT EXISTS manifest_states (
 	state_hash TEXT PRIMARY KEY,
 	expires_at INTEGER NOT NULL,
@@ -120,7 +128,50 @@ CREATE TABLE IF NOT EXISTS kb_pack_emissions (
 	created_at INTEGER NOT NULL,
 	updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS review_nodes (
+	key TEXT PRIMARY KEY,
+	repo TEXT NOT NULL,
+	pr_number INTEGER NOT NULL,
+	head_sha TEXT NOT NULL,
+	phase TEXT NOT NULL,
+	tier INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS review_node_transitions (
+	node_key TEXT NOT NULL REFERENCES review_nodes(key),
+	seq INTEGER NOT NULL,
+	at TEXT NOT NULL,
+	actor TEXT NOT NULL,
+	event TEXT NOT NULL,
+	from_phase TEXT,
+	to_phase TEXT,
+	note TEXT,
+	evidence TEXT,
+	PRIMARY KEY (node_key, seq)
+);
+CREATE TABLE IF NOT EXISTS review_node_scans (
+	delivery_id TEXT PRIMARY KEY,
+	scanned_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS review_node_state (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
 `;
+
+/**
+ * Columns added after the first schema, applied to new and existing databases alike.
+ * `held_until` parks a retrying job until it is due; `attempt_stage` names the claim stage
+ * `attempts` is counting, so each stage gets its own retry bound.
+ */
+const ADDED_JOB_COLUMNS = [
+	["held_until", "ALTER TABLE review_jobs ADD COLUMN held_until INTEGER"],
+	["attempt_stage", "ALTER TABLE review_jobs ADD COLUMN attempt_stage TEXT"],
+] as const;
+
+/** The claim stages; each has its own `attempts` count. */
+type ClaimStage = "ingestion" | "dispatch" | "merge";
 
 interface InstallationRow {
 	id: number;
@@ -148,6 +199,7 @@ interface JobRow {
 	check_run_id: number | null;
 	review_id: number | null;
 	terminal_reason: string | null;
+	held_until: number | null;
 	created_at: number;
 	updated_at: number;
 }
@@ -202,6 +254,7 @@ function toJob(row: JobRow): ReviewJob {
 		checkRunId: row.check_run_id,
 		reviewId: row.review_id,
 		terminalReason: row.terminal_reason,
+		heldUntil: row.held_until,
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
 	};
@@ -230,14 +283,57 @@ export interface StoredDelivery {
 /** One KB-pack emission in its dedupe ledger; the same shape as a work-order emission. */
 export type KbPackEmission = WorkOrderEmission;
 
+/** One recorded transition of a review continuum node (ULTRATHINK-51), as stored. */
+interface ReviewNodeTransitionRecord {
+	at: string;
+	actor: string;
+	event: string;
+	from?: string;
+	to?: string;
+	note?: string;
+	evidence?: string;
+}
+
+/**
+ * One review continuum node snapshot (ULTRATHINK-51): the shape the driver
+ * serialises (src/ship/review-node.ts) and the host stores - identity, the
+ * folded phase, the current tier and the full append-only transition log.
+ */
+interface ReviewNodeSnapshot {
+	key: string;
+	repo: string;
+	pr: number;
+	headSha: string;
+	phase: string;
+	tier: number;
+	transitions: ReviewNodeTransitionRecord[];
+}
+
+/**
+ * The outcome of recording one review-node snapshot (ULTRATHINK-51):
+ * `recorded` - the snapshot wrote (a new node, or new transitions appended);
+ * `unchanged` - the snapshot is exactly what is stored, a verified no-op;
+ * `rejected` - the snapshot diverges from the stored history (shorter, or
+ * different at any stored position) and nothing was written.
+ */
+type ReviewNodeRecordOutcome = "recorded" | "unchanged" | "rejected";
+
 /** One work-order emission in the dedupe ledger: `pending` while in flight, then its transport. */
+/**
+ * The `delivery_id` prefix of an emission the escalation tick raised. No stored delivery stands
+ * behind it, so the work-order retry pass leaves it to the tick that owns it.
+ */
+export const ESCALATION_DELIVERY_PREFIX = "escalation:";
+
 export interface WorkOrderEmission {
 	dedupeKey: string;
 	deliveryId: string;
 	transport: string;
 	orderRef: string | null;
 	detail: string | null;
+	/** The first attempt. The give-up window runs from here, however often the emission is claimed again. */
 	createdAt: number;
+	/** The latest claim, or the outcome of it. */
 	updatedAt: number;
 }
 
@@ -275,6 +371,23 @@ export interface RecordDeliveryInput {
 	 * the delivery, its job, and this event land together or not at all.
 	 */
 	jobEvent?: { kind: string; detail: string };
+}
+
+/** What a worker was asked: a stored result answers only the job, phase and input it was given for. */
+export interface WorkerQuestion {
+	jobId: string;
+	phase: "review" | "fix";
+	inputDigest: string;
+}
+
+interface TransitionOptions {
+	terminalReason?: string;
+	heldUntil?: number;
+	/** Gives back the claim's attempt: the holder is releasing the job, not failing it. */
+	refundAttempt?: boolean;
+	now: number;
+	eventKind: string;
+	eventDetail: string;
 }
 
 export interface ReviewStore {
@@ -323,8 +436,8 @@ export interface ReviewStore {
 	baselineWorkOrderScans(now: number): number;
 	/**
 	 * Claims one dedupe key for emission: true when this caller owns the emission. A key
-	 * resolved to a transport (substrate | issue) is never re-claimed. A `pending` claim older
-	 * than `pendingReclaimMs` (a crashed emitter) is; a `failed` emission is re-claimable once
+	 * resolved to a transport (substrate | issue) is never re-claimed. A `pending` claim made more
+	 * than `pendingReclaimMs` ago (a crashed emitter) is; a `failed` emission is re-claimable once
 	 * it is `failedRetryMs` old, until `failedGiveUpMs` after its first attempt - a transient
 	 * dual-transport outage must not permanently drop an escalation.
 	 */
@@ -394,11 +507,40 @@ export interface ReviewStore {
 		input: { transport: string; orderRef?: string; detail?: string; now: number },
 	): void;
 	getKbPackEmission(dedupeKey: string): KbPackEmission | null;
+	/**
+	 * Records one review-node snapshot (ULTRATHINK-51): the stored history
+	 * is append-only, so a snapshot is accepted only as an exact extension
+	 * of it - the node row's phase/tier move only when new transitions
+	 * append, and a shorter or divergent snapshot is rejected whole.
+	 * Idempotent - re-recording the same snapshot changes nothing.
+	 */
+	recordReviewNode(node: ReviewNodeSnapshot, now: number): ReviewNodeRecordOutcome;
+	/** Reconstructs one stored review node by key, or null. */
+	getReviewNode(key: string): ReviewNodeSnapshot | null;
+	/** Every stored review node for one PR, in creation order. */
+	listReviewNodes(repo: string, prNumber: number): ReviewNodeSnapshot[];
+	/**
+	 * Deliveries the review-node service has not scanned yet, oldest first
+	 * (its own watermark). Only deliveries received after `receivedAfter`
+	 * (the enablement baseline instant) are eligible: one received at or
+	 * before it is pre-enablement history, however late it was inserted.
+	 */
+	listNodeUnscannedDeliveries(limit: number, receivedAfter: number): StoredDelivery[];
+	/** Marks one delivery scanned by the review-node service, whether or not it carried a node. */
+	recordNodeScan(deliveryId: string, now: number): void;
+	/** The review-node enablement baseline, mirroring baselineKbPackScans. */
+	baselineNodeScans(now: number): number;
+	/** One review-node service state value (the enablement baseline flag), or null. */
+	getNodeState(key: string): string | null;
+	setNodeState(key: string, value: string): void;
 	getJob(id: string): ReviewJob | null;
 	listJobsForPr(repoId: number, prNumber: number): ReviewJob[];
 	/** Enqueues a job without a delivery (reconciler). Same supersede/existing-head rules as deliveries. */
 	enqueueJob(job: NewReviewJob, now: number, source: string): { jobId: string; created: boolean };
-	/** Claims the oldest queued (or lease-expired) job for `owner`; attempts increments per claim. */
+	/**
+	 * Claims the oldest queued job that is not held, or one whose lease `owner` let expire.
+	 * `attempts` counts claims within one stage and restarts at 1 when the job changes stage.
+	 */
 	claimNextJob(
 		owner: string,
 		leaseMs: number,
@@ -436,14 +578,22 @@ export interface ReviewStore {
 	): void;
 	/** Moves `awaiting_ci` jobs for a head back to `reviewing`; returns how many moved. */
 	requeueAwaitingCi(headSha: string, now: number): number;
-	/** Extends a live lease; false when the job is no longer leased to `owner`. */
-	heartbeatJob(jobId: string, owner: string, leaseMs: number, now: number): boolean;
-	/** Moves a job to `state`, clears its lease, and appends the audit event in one transaction. */
-	transitionJob(
+	/**
+	 * Extends a live lease; false when the job is no longer leased to `owner`. `attempts`, as
+	 * returned by the claim, also rejects a holder whose job was reclaimed under the same name.
+	 */
+	heartbeatJob(
 		jobId: string,
-		state: JobState,
-		opts: { terminalReason?: string; now: number; eventKind: string; eventDetail: string },
-	): void;
+		owner: string,
+		leaseMs: number,
+		now: number,
+		attempts?: number,
+	): boolean;
+	/**
+	 * Moves a job to `state`, clears its lease, and appends the audit event in one transaction.
+	 * `heldUntil` keeps the job from being claimed again before that time.
+	 */
+	transitionJob(jobId: string, state: JobState, opts: TransitionOptions): void;
 	/**
 	 * Like `transitionJob`, but only when the job is still in `condition.state` (and, when
 	 * `condition.leaseOwner` is given, still leased to exactly that owner). Returns false without
@@ -451,12 +601,22 @@ export interface ReviewStore {
 	 */
 	transitionJobIf(
 		jobId: string,
-		condition: { state: JobState; leaseOwner?: string | null },
+		condition: { state: JobState; leaseOwner?: string | null; attempts?: number },
 		state: JobState,
-		opts: { terminalReason?: string; now: number; eventKind: string; eventDetail: string },
+		opts: TransitionOptions,
 	): boolean;
 	appendJobEvent(jobId: string, kind: string, detail: string, now: number): void;
 	listJobEvents(jobId: string): { seq: number; kind: string; detail: string; createdAt: number }[];
+	/**
+	 * Keeps a finished worker result until the job leaves dispatch, and appends `event` in the same transaction. A job
+	 * that has already left it, because a new head superseded it, gets only the event.
+	 */
+	saveWorkerResult(
+		question: WorkerQuestion,
+		input: { outcome: unknown; now: number; event: { kind: string; detail: string } },
+	): void;
+	/** The stored result for exactly this question, or undefined when the worker has to be asked. */
+	getWorkerResult(question: WorkerQuestion): unknown;
 	createManifestState(stateHash: string, expiresAt: number): void;
 	/** Single-use: true exactly once, for an unexpired state. */
 	consumeManifestState(stateHash: string, now: number): boolean;
@@ -518,8 +678,8 @@ function createStore(db: Database): ReviewStore {
 	);
 	const reclaimEmission = db.query(
 		`UPDATE work_order_emissions
-		 SET delivery_id = ?, created_at = ?, updated_at = ?
-		 WHERE dedupe_key = ? AND transport = 'pending' AND created_at <= ?`,
+		 SET delivery_id = ?, updated_at = ?
+		 WHERE dedupe_key = ? AND transport = 'pending' AND updated_at <= ?`,
 	);
 	const reclaimFailedEmission = db.query(
 		`UPDATE work_order_emissions
@@ -530,14 +690,16 @@ function createStore(db: Database): ReviewStore {
 		`SELECT dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at
 		 FROM work_order_emissions
 		 WHERE transport = 'failed' AND updated_at <= ? AND created_at > ?
+		   AND delivery_id NOT LIKE '${ESCALATION_DELIVERY_PREFIX}%'
 		 ORDER BY updated_at ASC
 		 LIMIT ?`,
 	);
 	const selectStalePendingEmissions = db.query<WorkOrderEmissionRow, [number, number]>(
 		`SELECT dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at
 		 FROM work_order_emissions
-		 WHERE transport = 'pending' AND created_at <= ?
-		 ORDER BY created_at ASC
+		 WHERE transport = 'pending' AND updated_at <= ?
+		   AND delivery_id NOT LIKE '${ESCALATION_DELIVERY_PREFIX}%'
+		 ORDER BY updated_at ASC
 		 LIMIT ?`,
 	);
 	const selectDeliveryPayload = db.query<{ payload: string }, [string]>(
@@ -563,6 +725,85 @@ function createStore(db: Database): ReviewStore {
 		`INSERT OR IGNORE INTO kb_pack_scans (delivery_id, scanned_at)
 		 SELECT delivery_id, ? FROM deliveries WHERE received_at < ?`,
 	);
+	const upsertReviewNode = db.query(
+		`INSERT INTO review_nodes (key, repo, pr_number, head_sha, phase, tier, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET phase = excluded.phase, tier = excluded.tier, updated_at = excluded.updated_at`,
+	);
+	const insertReviewNodeTransition = db.query(
+		`INSERT OR IGNORE INTO review_node_transitions
+		 (node_key, seq, at, actor, event, from_phase, to_phase, note, evidence)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	);
+	const selectReviewNode = db.query<
+		{ key: string; repo: string; pr_number: number; head_sha: string; phase: string; tier: number },
+		[string]
+	>("SELECT key, repo, pr_number, head_sha, phase, tier FROM review_nodes WHERE key = ?");
+	const selectReviewNodesForPr = db.query<
+		{ key: string; repo: string; pr_number: number; head_sha: string; phase: string; tier: number },
+		[string, number]
+	>(
+		"SELECT key, repo, pr_number, head_sha, phase, tier FROM review_nodes WHERE repo = ? AND pr_number = ? ORDER BY created_at ASC, key ASC",
+	);
+	const selectReviewNodeTransitions = db.query<
+		{
+			at: string;
+			actor: string;
+			event: string;
+			from_phase: string | null;
+			to_phase: string | null;
+			note: string | null;
+			evidence: string | null;
+		},
+		[string]
+	>(
+		"SELECT at, actor, event, from_phase, to_phase, note, evidence FROM review_node_transitions WHERE node_key = ? ORDER BY seq ASC",
+	);
+	const selectNodeUnscannedDeliveries = db.query<StoredDeliveryRow, [number, number]>(
+		`SELECT d.delivery_id, d.event, d.action, d.payload, d.received_at
+		 FROM deliveries d
+		 LEFT JOIN review_node_scans s ON s.delivery_id = d.delivery_id
+		 WHERE s.delivery_id IS NULL AND d.received_at > ?
+		 ORDER BY d.received_at ASC
+		 LIMIT ?`,
+	);
+	const insertNodeScan = db.query(
+		"INSERT OR IGNORE INTO review_node_scans (delivery_id, scanned_at) VALUES (?, ?)",
+	);
+	// The baseline covers everything stored when it runs - insertion is the
+	// dividing line, so a skewed or backfilled received_at can neither slip
+	// a pre-enablement delivery past it nor hide a stored one from it.
+	const baselineNodeScanRows = db.query(
+		`INSERT OR IGNORE INTO review_node_scans (delivery_id, scanned_at)
+		 SELECT delivery_id, ? FROM deliveries`,
+	);
+	const selectNodeState = db.query<{ value: string }, [string]>(
+		"SELECT value FROM review_node_state WHERE key = ?",
+	);
+	const upsertNodeState = db.query(
+		"INSERT INTO review_node_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+	);
+	const readReviewNode = (key: string): ReviewNodeSnapshot | null => {
+		const row = selectReviewNode.get(key);
+		if (!row) return null;
+		return {
+			key: row.key,
+			repo: row.repo,
+			pr: row.pr_number,
+			headSha: row.head_sha,
+			phase: row.phase,
+			tier: row.tier,
+			transitions: selectReviewNodeTransitions.all(key).map((t) => ({
+				at: t.at,
+				actor: t.actor,
+				event: t.event,
+				...(t.from_phase ? { from: t.from_phase } : {}),
+				...(t.to_phase ? { to: t.to_phase } : {}),
+				...(t.note ? { note: t.note } : {}),
+				...(t.evidence ? { evidence: t.evidence } : {}),
+			})),
+		};
+	};
 	const selectKbPackState = db.query<{ value: string }, [string]>(
 		"SELECT value FROM kb_pack_state WHERE key = ?",
 	);
@@ -580,8 +821,8 @@ function createStore(db: Database): ReviewStore {
 	);
 	const reclaimKbEmission = db.query(
 		`UPDATE kb_pack_emissions
-		 SET delivery_id = ?, created_at = ?, updated_at = ?
-		 WHERE dedupe_key = ? AND transport = 'pending' AND created_at <= ?`,
+		 SET delivery_id = ?, updated_at = ?
+		 WHERE dedupe_key = ? AND transport = 'pending' AND updated_at <= ?`,
 	);
 	const reclaimFailedKbEmission = db.query(
 		`UPDATE kb_pack_emissions
@@ -598,8 +839,8 @@ function createStore(db: Database): ReviewStore {
 	const selectStalePendingKbEmissions = db.query<WorkOrderEmissionRow, [number, number]>(
 		`SELECT dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at
 		 FROM kb_pack_emissions
-		 WHERE transport = 'pending' AND created_at <= ?
-		 ORDER BY created_at ASC
+		 WHERE transport = 'pending' AND updated_at <= ?
+		 ORDER BY updated_at ASC
 		 LIMIT ?`,
 	);
 	const resolveKbEmission = db.query(
@@ -657,30 +898,28 @@ function createStore(db: Database): ReviewStore {
 	const selectInstallations = db.query<InstallationRow, []>(
 		"SELECT * FROM installations ORDER BY id",
 	);
-	const selectClaimCandidate = db.query<JobRow, [number, string]>(
-		`SELECT * FROM review_jobs
-		 WHERE (state = 'queued' OR (state = 'leased' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?))
-			AND id NOT IN (SELECT value FROM json_each(?))
-		 ORDER BY created_at, rowid LIMIT 1`,
-	);
-	const selectReviewCandidate = db.query<JobRow, [string, number, string]>(
-		`SELECT * FROM review_jobs
-		 WHERE (state = 'reviewing' OR (state = 'leased' AND lease_owner = ? AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?))
-			AND id NOT IN (SELECT value FROM json_each(?))
-		 ORDER BY created_at, rowid LIMIT 1`,
-	);
-	const selectGateCandidate = db.query<JobRow, [string, number, string]>(
-		`SELECT * FROM review_jobs
-		 WHERE (state = 'gate_ready' OR (state = 'leased' AND lease_owner = ? AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?))
-			AND id NOT IN (SELECT value FROM json_each(?))
-		 ORDER BY created_at, rowid LIMIT 1`,
-	);
+	// A stage reclaims only the leases it took itself: an expired dispatch or merger lease must
+	// never be pulled back into an earlier stage.
+	const candidateFor = (ready: JobState) =>
+		db.query<JobRow, [number, string, number, string]>(
+			`SELECT * FROM review_jobs
+			 WHERE ((state = '${ready}' AND (held_until IS NULL OR held_until <= ?))
+					OR (state = 'leased' AND lease_owner = ? AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?))
+				AND id NOT IN (SELECT value FROM json_each(?))
+			 ORDER BY created_at, rowid LIMIT 1`,
+		);
+	const selectCandidate = {
+		ingestion: candidateFor("queued"),
+		dispatch: candidateFor("reviewing"),
+		merge: candidateFor("gate_ready"),
+	};
 	const selectJobsByState = db.query<JobRow, [string]>(
 		"SELECT * FROM review_jobs WHERE state = ? ORDER BY created_at, rowid",
 	);
 	const completeReviewRow = db.query(
 		`UPDATE review_jobs SET state = ?, score = ?, check_run_id = ?, review_id = ?,
-			lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ?`,
+			lease_owner = NULL, lease_expires_at = NULL, held_until = NULL, updated_at = ?
+		 WHERE id = ?`,
 	);
 	const selectAwaitingCi = db.query<{ id: string }, [string]>(
 		"SELECT id FROM review_jobs WHERE head_sha = ? AND state = 'awaiting_ci'",
@@ -690,24 +929,75 @@ function createStore(db: Database): ReviewStore {
 	);
 	const claimJobRow = db.query(
 		`UPDATE review_jobs SET state = 'leased', lease_owner = ?, lease_expires_at = ?,
-			attempts = attempts + 1, updated_at = ? WHERE id = ?`,
+			attempts = CASE WHEN attempt_stage = ? THEN attempts + 1 ELSE 1 END, attempt_stage = ?,
+			held_until = NULL, updated_at = ?
+		 WHERE id = ?`,
 	);
 	const heartbeatJobRow = db.query(
 		`UPDATE review_jobs SET lease_expires_at = ?, updated_at = ?
-		 WHERE id = ? AND state = 'leased' AND lease_owner = ?`,
+		 WHERE id = ? AND state = 'leased' AND lease_owner = ? AND attempts = COALESCE(?, attempts)`,
 	);
 	const transitionJobRow = db.query(
 		`UPDATE review_jobs SET state = ?, terminal_reason = ?, lease_owner = NULL,
-			lease_expires_at = NULL, updated_at = ? WHERE id = ?`,
+			lease_expires_at = NULL, held_until = ?, attempts = attempts - ?, updated_at = ?
+		 WHERE id = ?`,
 	);
 	const selectEvents = db.query<
 		{ seq: number; kind: string; detail_redacted: string; created_at: number },
 		[string]
 	>("SELECT seq, kind, detail_redacted, created_at FROM job_events WHERE job_id = ? ORDER BY seq");
 
+	const upsertWorkerResult = db.query(
+		`INSERT OR REPLACE INTO worker_results (job_id, phase, input_digest, outcome, created_at)
+		 SELECT id, ?, ?, ?, ? FROM review_jobs WHERE id = ? AND state IN ('reviewing', 'leased')`,
+	);
+	/** Run after every change that can take a job out of dispatch; the table holds at most one job's rows for each PR. */
+	const dropSettledResults = db.query(
+		`DELETE FROM worker_results
+		 WHERE job_id IN (SELECT id FROM review_jobs WHERE state NOT IN ('reviewing', 'leased'))`,
+	);
+	const selectWorkerResult = db.query<{ outcome: string }, [string, string, string]>(
+		"SELECT outcome FROM worker_results WHERE job_id = ? AND phase = ? AND input_digest = ?",
+	);
+
 	function appendEvent(jobId: string, kind: string, detail: string, now: number): void {
 		const seq = nextEventSeq.get(jobId)?.next ?? 1;
 		insertEvent.run(jobId, seq, kind, detail, now);
+	}
+
+	/** Moves the job and appends its audit event; false when there is no such job. */
+	function writeTransition(jobId: string, state: JobState, opts: TransitionOptions): boolean {
+		const { changes } = transitionJobRow.run(
+			state,
+			opts.terminalReason ?? null,
+			opts.heldUntil ?? null,
+			opts.refundAttempt ? 1 : 0,
+			opts.now,
+			jobId,
+		);
+		if (changes !== 1) return false;
+		dropSettledResults.run();
+		appendEvent(jobId, opts.eventKind, opts.eventDetail, opts.now);
+		return true;
+	}
+
+	function claim(
+		stage: ClaimStage,
+		owner: string,
+		leaseMs: number,
+		now: number,
+		excludeIds: readonly string[],
+	): ReviewJob | null {
+		return db
+			.transaction((): ReviewJob | null => {
+				const candidate = selectCandidate[stage].get(now, owner, now, JSON.stringify(excludeIds));
+				if (!candidate) return null;
+				claimJobRow.run(owner, now + leaseMs, stage, stage, now, candidate.id);
+				appendEvent(candidate.id, "lease.acquired", `owner ${owner}`, now);
+				const claimed = selectJob.get(candidate.id);
+				return claimed ? toJob(claimed) : null;
+			})
+			.immediate();
 	}
 
 	/** Inserts a derived job inside the caller's transaction; an existing head returns its job id. */
@@ -720,6 +1010,7 @@ function createStore(db: Database): ReviewStore {
 		const existing = selectJobByKey.get(job.repoId, job.prNumber, job.headSha, round);
 		if (existing) return { jobId: existing.id, created: false };
 		supersedeActive.run(now, job.repoId, job.prNumber);
+		dropSettledResults.run();
 		const jobId = randomUUID();
 		insertJob.run(
 			jobId,
@@ -853,10 +1144,9 @@ function createStore(db: Database): ReviewStore {
 			const row = selectEmission.get(input.dedupeKey);
 			if (!row) return false;
 			if (row.transport === "pending") {
-				if (row.created_at > input.now - input.pendingReclaimMs) return false;
+				if (row.updated_at > input.now - input.pendingReclaimMs) return false;
 				const reclaimed = reclaimEmission.run(
 					input.deliveryId,
-					input.now,
 					input.now,
 					input.dedupeKey,
 					input.now - input.pendingReclaimMs,
@@ -947,6 +1237,98 @@ function createStore(db: Database): ReviewStore {
 		baselineKbPackScans(now) {
 			return baselineKbScans.run(now, now).changes;
 		},
+		recordReviewNode(node, now) {
+			let outcome: ReviewNodeRecordOutcome = "recorded";
+			db.transaction(() => {
+				const stored = readReviewNode(node.key);
+				if (stored) {
+					// Append-only: the incoming snapshot must extend the
+					// stored history exactly. A shorter snapshot would
+					// regress the phase; a divergent one would pair new
+					// phase/tier values with transitions that never led
+					// there. Both are rejected whole - nothing is written.
+					if (node.transitions.length < stored.transitions.length) {
+						outcome = "rejected";
+						return;
+					}
+					for (let seq = 0; seq < stored.transitions.length; seq += 1) {
+						const have = stored.transitions[seq]!;
+						const incoming = node.transitions[seq]!;
+						if (
+							have.at !== incoming.at ||
+							have.actor !== incoming.actor ||
+							have.event !== incoming.event ||
+							(have.from ?? null) !== (incoming.from ?? null) ||
+							(have.to ?? null) !== (incoming.to ?? null) ||
+							(have.note ?? null) !== (incoming.note ?? null) ||
+							(have.evidence ?? null) !== (incoming.evidence ?? null)
+						) {
+							outcome = "rejected";
+							return;
+						}
+					}
+					if (node.transitions.length === stored.transitions.length) {
+						outcome = "unchanged";
+						return;
+					}
+				}
+				upsertReviewNode.run(
+					node.key,
+					node.repo,
+					node.pr,
+					node.headSha,
+					node.phase,
+					node.tier,
+					now,
+					now,
+				);
+				node.transitions.forEach((t, seq) => {
+					if (stored && seq < stored.transitions.length) return;
+					insertReviewNodeTransition.run(
+						node.key,
+						seq,
+						t.at,
+						t.actor,
+						t.event,
+						t.from ?? null,
+						t.to ?? null,
+						t.note ?? null,
+						t.evidence ?? null,
+					);
+				});
+			})();
+			return outcome;
+		},
+		getReviewNode(key) {
+			return readReviewNode(key);
+		},
+		listReviewNodes(repo, prNumber) {
+			return selectReviewNodesForPr
+				.all(repo, prNumber)
+				.map((row) => readReviewNode(row.key))
+				.filter((node) => node !== null);
+		},
+		listNodeUnscannedDeliveries(limit, receivedAfter) {
+			return selectNodeUnscannedDeliveries.all(receivedAfter, limit).map((row) => ({
+				deliveryId: row.delivery_id,
+				event: row.event,
+				action: row.action,
+				payload: row.payload,
+				receivedAt: row.received_at,
+			}));
+		},
+		recordNodeScan(deliveryId, now) {
+			insertNodeScan.run(deliveryId, now);
+		},
+		baselineNodeScans(now) {
+			return baselineNodeScanRows.run(now).changes;
+		},
+		getNodeState(key) {
+			return selectNodeState.get(key)?.value ?? null;
+		},
+		setNodeState(key, value) {
+			upsertNodeState.run(key, value);
+		},
 		claimKbPackEmission(input) {
 			const inserted = insertKbEmission.run(
 				input.dedupeKey,
@@ -958,10 +1340,9 @@ function createStore(db: Database): ReviewStore {
 			const row = selectKbEmission.get(input.dedupeKey);
 			if (!row) return false;
 			if (row.transport === "pending") {
-				if (row.created_at > input.now - input.pendingReclaimMs) return false;
+				if (row.updated_at > input.now - input.pendingReclaimMs) return false;
 				const reclaimed = reclaimKbEmission.run(
 					input.deliveryId,
-					input.now,
 					input.now,
 					input.dedupeKey,
 					input.now - input.pendingReclaimMs,
@@ -1042,40 +1423,13 @@ function createStore(db: Database): ReviewStore {
 			return db.transaction(() => insertDerivedJob(job, now, `source ${source}`)).immediate();
 		},
 		claimNextJob(owner, leaseMs, now, excludeIds = []): ReviewJob | null {
-			return db
-				.transaction((): ReviewJob | null => {
-					const candidate = selectClaimCandidate.get(now, JSON.stringify(excludeIds));
-					if (!candidate) return null;
-					claimJobRow.run(owner, now + leaseMs, now, candidate.id);
-					appendEvent(candidate.id, "lease.acquired", `owner ${owner}`, now);
-					const claimed = selectJob.get(candidate.id);
-					return claimed ? toJob(claimed) : null;
-				})
-				.immediate();
+			return claim("ingestion", owner, leaseMs, now, excludeIds);
 		},
 		claimReviewingJob(owner, leaseMs, now, excludeIds = []): ReviewJob | null {
-			return db
-				.transaction((): ReviewJob | null => {
-					const candidate = selectReviewCandidate.get(owner, now, JSON.stringify(excludeIds));
-					if (!candidate) return null;
-					claimJobRow.run(owner, now + leaseMs, now, candidate.id);
-					appendEvent(candidate.id, "lease.acquired", `owner ${owner}`, now);
-					const claimed = selectJob.get(candidate.id);
-					return claimed ? toJob(claimed) : null;
-				})
-				.immediate();
+			return claim("dispatch", owner, leaseMs, now, excludeIds);
 		},
 		claimGateReadyJob(owner, leaseMs, now, excludeIds = []): ReviewJob | null {
-			return db
-				.transaction((): ReviewJob | null => {
-					const candidate = selectGateCandidate.get(owner, now, JSON.stringify(excludeIds));
-					if (!candidate) return null;
-					claimJobRow.run(owner, now + leaseMs, now, candidate.id);
-					appendEvent(candidate.id, "lease.acquired", `owner ${owner}`, now);
-					const claimed = selectJob.get(candidate.id);
-					return claimed ? toJob(claimed) : null;
-				})
-				.immediate();
+			return claim("merge", owner, leaseMs, now, excludeIds);
 		},
 		listJobsByState(state): ReviewJob[] {
 			return selectJobsByState.all(state).map(toJob);
@@ -1090,8 +1444,9 @@ function createStore(db: Database): ReviewStore {
 					opts.now,
 					jobId,
 				);
-				if (result.changes === 1)
-					appendEvent(jobId, opts.eventKind ?? "review.completed", opts.eventDetail, opts.now);
+				if (result.changes !== 1) return;
+				dropSettledResults.run();
+				appendEvent(jobId, opts.eventKind ?? "review.completed", opts.eventDetail, opts.now);
 			}).immediate();
 		},
 		requeueAwaitingCi(headSha, now): number {
@@ -1108,14 +1463,11 @@ function createStore(db: Database): ReviewStore {
 				})
 				.immediate();
 		},
-		heartbeatJob(jobId, owner, leaseMs, now): boolean {
-			return heartbeatJobRow.run(now + leaseMs, now, jobId, owner).changes === 1;
+		heartbeatJob(jobId, owner, leaseMs, now, attempts): boolean {
+			return heartbeatJobRow.run(now + leaseMs, now, jobId, owner, attempts ?? null).changes === 1;
 		},
 		transitionJob(jobId, state, opts): void {
-			db.transaction(() => {
-				const result = transitionJobRow.run(state, opts.terminalReason ?? null, opts.now, jobId);
-				if (result.changes === 1) appendEvent(jobId, opts.eventKind, opts.eventDetail, opts.now);
-			}).immediate();
+			db.transaction(() => writeTransition(jobId, state, opts)).immediate();
 		},
 		transitionJobIf(jobId, condition, state, opts): boolean {
 			return db
@@ -1125,10 +1477,10 @@ function createStore(db: Database): ReviewStore {
 					if (condition.leaseOwner !== undefined && row.lease_owner !== condition.leaseOwner) {
 						return false;
 					}
-					const result = transitionJobRow.run(state, opts.terminalReason ?? null, opts.now, jobId);
-					if (result.changes !== 1) return false;
-					appendEvent(jobId, opts.eventKind, opts.eventDetail, opts.now);
-					return true;
+					if (condition.attempts !== undefined && row.attempts !== condition.attempts) {
+						return false;
+					}
+					return writeTransition(jobId, state, opts);
 				})
 				.immediate();
 		},
@@ -1142,6 +1494,16 @@ function createStore(db: Database): ReviewStore {
 				detail: row.detail_redacted,
 				createdAt: row.created_at,
 			}));
+		},
+		saveWorkerResult({ jobId, phase, inputDigest }, { outcome, now, event }): void {
+			db.transaction(() => {
+				appendEvent(jobId, event.kind, event.detail, now);
+				upsertWorkerResult.run(phase, inputDigest, JSON.stringify(outcome), now, jobId);
+			}).immediate();
+		},
+		getWorkerResult({ jobId, phase, inputDigest }): unknown {
+			const row = selectWorkerResult.get(jobId, phase, inputDigest);
+			return row ? (JSON.parse(row.outcome) as unknown) : undefined;
 		},
 		createManifestState(stateHash, expiresAt): void {
 			db.query(
@@ -1182,6 +1544,19 @@ export function openReviewStore(dbPath: string): ReviewStore {
 		const check = quickCheck(db);
 		if (!check.ok) throw new QuickCheckError(`sqlite quick_check failed: ${check.detail}`);
 		db.exec(MIGRATIONS);
+		// The server and the reconciler may open an old database at once: the write lock is taken
+		// before the columns are read, so the second opener sees what the first one added.
+		db.transaction(() => {
+			const columns = new Set(
+				db
+					.query<{ name: string }, []>("PRAGMA table_info(review_jobs)")
+					.all()
+					.map((column) => column.name),
+			);
+			for (const [name, statement] of ADDED_JOB_COLUMNS) {
+				if (!columns.has(name)) db.exec(statement);
+			}
+		}).immediate();
 	} catch (error) {
 		db.close();
 		if (error instanceof QuickCheckError) throw error;

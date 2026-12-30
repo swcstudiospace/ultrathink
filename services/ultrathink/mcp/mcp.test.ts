@@ -36,8 +36,13 @@ const ORIGINAL_CLIENT_TOOLS = [
 	"ultrathink_status",
 	"ultrathink_result",
 ];
-// The three connector tools are always listed, in both modes: Grok never refreshes tools/list.
-const CONNECTOR_TOOLS = ["ultrathink_graph", "ultrathink_sessions", "ultrathink_command"];
+// The four connector tools are always listed, in both modes: Grok never refreshes tools/list.
+const CONNECTOR_TOOLS = [
+	"ultrathink_graph",
+	"ultrathink_sessions",
+	"ultrathink_command",
+	"ultrathink_abandon",
+];
 const CLIENT_TOOLS = [...ORIGINAL_CLIENT_TOOLS, ...CONNECTOR_TOOLS];
 // ultrathink_cancel is listed last, and only where the host plans on the server; the slash commands never name it.
 const SERVER_TOOLS = ["ultrathink_uplift", ...CLIENT_TOOLS, "ultrathink_cancel"];
@@ -88,6 +93,7 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
 	ultrathink_sessions: {},
 	ultrathink_command: { command: "help" },
 	ultrathink_cancel: { sessionId: SESSION_ID },
+	ultrathink_abandon: { sessionId: SESSION_ID },
 };
 
 interface Call {
@@ -632,17 +638,17 @@ describe("ping", () => {
 });
 
 describe("tools/list", () => {
-	test("a host without capabilities lists the nine client-mode tools, without ultrathink_uplift", async () => {
+	test("a host without capabilities lists the ten client-mode tools, without ultrathink_uplift", async () => {
 		expect((await listTools()).map((tool) => tool.name)).toEqual(CLIENT_TOOLS);
 	});
 
-	test("a host with serverPlanning false lists the same nine tools", async () => {
+	test("a host with serverPlanning false lists the same ten tools", async () => {
 		expect((await listTools(fakeHost(PLANNED, false))).map((tool) => tool.name)).toEqual(
 			CLIENT_TOOLS,
 		);
 	});
 
-	test("a host with serverPlanning true lists eleven tools, ultrathink_uplift first", async () => {
+	test("a host with serverPlanning true lists twelve tools, ultrathink_uplift first", async () => {
 		expect((await listTools(serverHost())).map((tool) => tool.name)).toEqual(SERVER_TOOLS);
 	});
 
@@ -650,9 +656,9 @@ describe("tools/list", () => {
 		let serverPlanning = false;
 		const host = fakeHost();
 		host.capabilities = () => ({ serverPlanning });
-		expect((await listTools(host)).length).toBe(9);
+		expect((await listTools(host)).length).toBe(10);
 		serverPlanning = true;
-		expect((await listTools(host)).length).toBe(11);
+		expect((await listTools(host)).length).toBe(12);
 	});
 
 	test("returns the exported definitions", async () => {

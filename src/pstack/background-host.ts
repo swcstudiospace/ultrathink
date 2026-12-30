@@ -56,21 +56,10 @@ export const MAX_START_ATTEMPTS = 2;
 const MAX_RESTARTS = 1;
 
 export type HostStatus =
-	| "running"
-	| "completed"
-	| "skipped"
-	| "degraded"
-	| "blocked"
-	| "stopped"
-	| "orphaned";
+	"running" | "completed" | "skipped" | "degraded" | "blocked" | "stopped" | "orphaned";
 
 export type LifecycleEvent =
-	| "started"
-	| "healthy"
-	| "stale"
-	| "restarted"
-	| "stopped"
-	| "stop-failed";
+	"started" | "healthy" | "stale" | "restarted" | "stopped" | "stop-failed";
 
 /** Every lifecycle event maps to exactly one status value. */
 export const EVENT_STATUS: Readonly<Record<LifecycleEvent, HostStatus>> = {

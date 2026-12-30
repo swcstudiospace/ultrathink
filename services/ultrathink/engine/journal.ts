@@ -5,6 +5,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
 	type PendingRequest,
+	checkRecord,
 	journalDir,
 	listPending,
 	readMeta,
@@ -12,8 +13,15 @@ import {
 	storeAnswer,
 	writeMeta,
 } from "../../../src/host/grokbot.ts";
+import { readSession } from "../../../src/claude/state.ts";
 import type { planPrompt } from "../../../src/host/plan.ts";
+import {
+	latestTransitionMs,
+	readSessionTransitions,
+	replaySessionStatus,
+} from "../../../src/host/session-transitions.ts";
 import { currentRequestContext } from "../obs/context.ts";
+import { recordJournalSessionPrompt } from "./prompt-store.ts";
 
 const SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -41,7 +49,7 @@ export interface PendingView {
 
 export interface PlanView {
 	sessionId: string;
-	status: "needs-model" | "planned" | "invalid" | "skipped";
+	status: "needs-model" | "planned" | "invalid" | "skipped" | "abandoned";
 	pending: PendingView[];
 }
 
@@ -73,8 +81,7 @@ export type JournalErrorCode =
 	| "disabled";
 
 export type JournalResult<T> =
-	| { ok: true; data: T }
-	| { ok: false; code: JournalErrorCode; errors?: string[] };
+	{ ok: true; data: T } | { ok: false; code: JournalErrorCode; errors?: string[] };
 
 type PendingFields = Pick<PendingRequest, "key" | "stage" | "nodeId" | "nodeKind" | "nodeTitle">;
 
@@ -205,6 +212,12 @@ async function runPlan(
 			debounceMs: DEBOUNCE_MS,
 			...(opts.plan ? { plan: opts.plan } : {}),
 		});
+		if (run.status !== "needs-model") {
+			// W3 (ULTRATHINK-163): a completed session's prompt is recorded in the
+			// TimescaleDB prompt hypertables. Best-effort by the recorder's design:
+			// it never throws and never changes the plan's answer.
+			void recordJournalSessionPrompt({ stateDir: opts.stateDir, sessionId, verdict: run.status });
+		}
 		return ok({ sessionId, status: run.status, pending: run.pending.map(pendingView) });
 	} catch (error) {
 		if (error instanceof Error && error.message === SESSION_CONFLICT_MESSAGE)
@@ -280,11 +293,104 @@ export function sessionStatus(
 	if (!dir) return fail("not_found");
 	return guard((): JournalResult<SessionView> => {
 		const pending = listPending(dir).map(pendingView);
+		// W4 (ULTRATHINK-60): the recorded status is the transition
+		// ledger's replay; the meta is the pre-ledger backfill for
+		// sessions recorded before the ledger existed. One exception,
+		// from the PR #708 review: ledger appends are best-effort, so a
+		// failed append after its meta write landed leaves the meta
+		// NEWER than the ledger's tail - detectable from the recorded
+		// timestamps alone, and the newer record wins (sessions.ts
+		// applies the same rule to the listing).
+		const transitions = readSessionTransitions(dir);
+		const replayed = replaySessionStatus(transitions);
+		const meta = readMeta(dir);
+		const ledgerMs = latestTransitionMs(transitions);
+		const metaNewer =
+			replayed !== undefined &&
+			meta?.updatedAt !== undefined &&
+			ledgerMs !== undefined &&
+			meta.updatedAt >= ledgerMs &&
+			meta.status !== replayed;
+		const status = metaNewer ? (meta?.status ?? replayed) : (replayed ?? meta?.status ?? "unknown");
 		return ok({
 			sessionId,
-			status: readMeta(dir)?.status ?? "unknown",
+			status,
 			pendingCount: pending.length,
 			pending,
 		});
 	});
+}
+
+/**
+ * The client-session abandon verb (ULTRATHINK-68 fold-in, from the W3 item-3 disposition): marks a client-driven
+ * session abandoned in its journal meta, so `ultrathink_status` and the session listing report `abandoned` instead
+ * of `needs-model` forever. Idempotent: abandoning an already abandoned session answers the same view. A session
+ * that already reached a terminal verdict (planned, invalid, skipped) keeps it — abandonment never rewrites a
+ * finished plan's record. Nothing is deleted; the journal stays readable.
+ */
+export function abandonSession(
+	opts: JournalOptions,
+	input: { sessionId: unknown },
+): JournalResult<SessionView> {
+	const sessionId = input.sessionId;
+	if (!isSessionId(sessionId)) return fail("invalid_session_id");
+	const dir = sessionDir(opts, sessionId);
+	if (!dir) return fail("not_found");
+	return guard((): JournalResult<SessionView> => {
+		const meta = readMeta(dir);
+		if (!meta) return fail("not_found");
+		const terminal =
+			meta.status === "planned" || meta.status === "invalid" || meta.status === "skipped";
+		if (!terminal && meta.status !== "abandoned")
+			writeMeta(dir, { ...meta, sessionId, status: "abandoned" });
+		const pending = listPending(dir).map(pendingView);
+		return ok({
+			sessionId,
+			status: terminal ? (meta.status ?? "unknown") : "abandoned",
+			pendingCount: pending.length,
+			pending,
+		});
+	});
+}
+
+/** What a degraded-fill resume found and did (ULTRATHINK-75). */
+export interface ResumeView {
+	sessionId: string;
+	/** The degraded stages the stored record still carries; empty when the record is complete. */
+	degraded: string[];
+	/** True when a fill-only re-run was started against the stored skeleton. */
+	resumed: boolean;
+	/** The session's status after the call: the re-run's view when resumed, else the recorded status. */
+	status: string;
+}
+
+/**
+ * The degraded-fill resume entry point (ULTRATHINK-75): re-runs ONLY the degraded fills of a stored session
+ * record, never a re-plan from zero. The journal completer replays every stored answer, so a re-run of the same
+ * session with its original prompt re-asks exactly the stages whose fills never landed (the degraded ones) and
+ * reuses the skeleton and the fills that did. The completed record then supersedes the degraded one in place.
+ * A record with no degraded stages is complete: nothing is re-run and the caller gets its recorded status back.
+ * The resume entry point is the session's own record: `abort.resumeOf` on the superseded record names it.
+ */
+export async function resumeDegradedSession(
+	opts: JournalOptions,
+	input: { sessionId: unknown },
+): Promise<JournalResult<ResumeView>> {
+	const sessionId = input.sessionId;
+	if (!isSessionId(sessionId)) return fail("invalid_session_id");
+	const dir = sessionDir(opts, sessionId);
+	if (!dir) return fail("not_found");
+	const meta = readMeta(dir);
+	if (!meta) return fail("not_found");
+	if (meta.status === "abandoned") return fail("not_found");
+	const record = readSession(opts.stateDir, sessionId);
+	if (!record) return fail("not_found");
+	const check = checkRecord(record, { thinkOff: false });
+	const degraded = check.degraded;
+	if (degraded.length === 0)
+		return ok({ sessionId, degraded, resumed: false, status: meta.status ?? "planned" });
+	if (meta.original === undefined) return fail("not_found");
+	const rerun = await startPlan(opts, { prompt: meta.original, sessionId });
+	if (!rerun.ok) return rerun;
+	return ok({ sessionId, degraded, resumed: true, status: rerun.data.status });
 }

@@ -37,12 +37,10 @@ export interface AdversaryFinding {
 
 /** Refuted: the claim is false, with the counterexample that proves it. Solid: the claim withstood every refutation attempt. */
 type AdversaryVerdict =
-	| { verdict: "refuted"; counterexample: string }
-	| { verdict: "survived"; refutationLog: string[] };
+	{ verdict: "refuted"; counterexample: string } | { verdict: "survived"; refutationLog: string[] };
 
 export type ParsedAdversaryReply =
-	| { ok: true; verdict: AdversaryVerdict }
-	| { ok: false; error: string };
+	{ ok: true; verdict: AdversaryVerdict } | { ok: false; error: string };
 
 /** The full transcript of one adversary call, persisted in the artifact. */
 export interface AdversaryTranscript {

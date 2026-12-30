@@ -28,7 +28,8 @@ import {
 	type GrokTransport,
 	grokWireEffort,
 } from "./types.ts";
-import { abortError } from "../claude/complete.ts";
+import { abortError, CHILD_ENV } from "../claude/complete.ts";
+import { CHILD_PROMPT_SENTINEL } from "../uplift/skill.ts";
 import { redactSecrets } from "../redact.ts";
 import { childFailure, runChild, withTempDir } from "../resilience/child.ts";
 import {
@@ -492,9 +493,11 @@ function cliAttempt(
 ): Promise<string> {
 	return withTempDir("ultrathink-grok-", async (dir) => {
 		const promptPath = join(dir, "prompt.md");
-		writeFileSync(promptPath, user, "utf8");
+		// The child runs the installed prompt hook; both markers stop it planning the engine's own prompt.
+		writeFileSync(promptPath, `${CHILD_PROMPT_SENTINEL}\n${user}`, "utf8");
 		const env: Record<string, string | undefined> = {
 			...grokChildEnv(opts.env ?? process.env),
+			[CHILD_ENV]: "1",
 			GROK_SUBAGENTS: "0",
 			GROK_MEMORY: "0",
 			GROK_WEB_FETCH: "0",

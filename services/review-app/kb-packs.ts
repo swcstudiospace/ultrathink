@@ -38,6 +38,13 @@
  *      The emitted-id set per PR lives in the store, so write-back is
  *      exactly-once per finding per PR across heads and restarts.
  *
+ * PRIVATE REPOSITORIES ONLY: a pack quotes knowledge-base excerpts into a
+ * PR comment, and on a public repository anyone can read it. A pack is
+ * assembled only when the delivery says `repository.private === true`; a
+ * public repository, or a delivery that does not say, gets no pack and no
+ * Substrate query. Write-back and index refresh are unaffected: neither
+ * publishes anything.
+ *
  * Posture (Phase 3): packs are RECORDED, not fed - the reviewer child's
  * prompt is untouched; feeding is the Phase 7 ablation's decision. The
  * pack comment and the verdict's KB line state this on their face.
@@ -50,6 +57,7 @@
  * delivery as scanned-without-acting, so deploying this service never
  * replays history.
  */
+import { gunzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import { createAppJwt, createTokenBroker, type TokenBroker } from "./app-auth.ts";
 import type { ReviewAppConfig } from "./config.ts";
@@ -256,7 +264,13 @@ export function parseLedgerFindings(body: string): LedgerFindingLite[] | undefin
 	if (!encoded) return undefined;
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(Buffer.from(encoded, "base64").toString("utf8"));
+		// Large ledgers are stored gzipped (src/ship/findings.ts).
+		const bytes = encoded.startsWith("gz:")
+			? gunzipSync(Buffer.from(encoded.slice(3), "base64"), {
+					maxOutputLength: 32 * 1024 * 1024,
+				})
+			: Buffer.from(encoded, "base64");
+		parsed = JSON.parse(bytes.toString("utf8"));
 	} catch {
 		return undefined;
 	}
@@ -1009,6 +1023,8 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 				// A marker naming another repo than the delivery's is not ours to serve.
 				if (
 					request &&
+					// Fail closed: excerpts are only ever posted where the public cannot read them.
+					repository?.private === true &&
 					request.repo === repoFullName &&
 					prNumber !== undefined &&
 					headSha !== undefined &&

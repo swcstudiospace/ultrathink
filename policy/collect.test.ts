@@ -313,6 +313,28 @@ describe("OpenRouter source scan", () => {
 		expect((await collect({ root })).sources).toEqual([{ file: "src/a.ts", refs: ["host"] }]);
 	});
 
+	test("a regex literal holding a comment opener hides no code, wherever it stands", async () => {
+		const call = `fetch("https://openrouter.ai/api", { key: process.env.OPENROUTER_API_KEY });`;
+		const openers = {
+			"src/escaped.ts": `const base = url.replace(/\\/*$/, "");`,
+			"src/class.ts": `const parts = url.split(/[/*]/);`,
+			"src/else.ts": `if (a) b();\nelse /[/*]/.test(u);`,
+			"src/condition.ts": `if (a) /[/*]/.test(u);`,
+			"src/default.ts": `export default /a\\/*/;`,
+			"src/spread.ts": `const x = [.../[/*]/.exec(u)];`,
+		};
+		const root = scanRoot(
+			Object.fromEntries(
+				Object.entries(openers).map(([file, line]) => [file, `${line}\n${call}\n/* later */\n`]),
+			),
+		);
+		expect((await collect({ root })).sources).toEqual(
+			Object.keys(openers)
+				.sort()
+				.map((file) => ({ file, refs: ["host", "env"] })),
+		);
+	});
+
 	test("reports every kind found in a file, in a fixed order, and sorts files", async () => {
 		const root = scanRoot({
 			"src/z.ts": "const k = process.env.OPENROUTER_API_KEY;\n",

@@ -473,19 +473,19 @@ def extract_pr_url(output: str) -> str:
 
 
 def state_dir(env: dict[str, str] | None = None) -> Path:
-	"""The state directory hooks/engine.ts uses for Hermes, located the way
-	src/host/paths.ts (resolveStateDir) does."""
+	"""The state directory hooks/engine.ts uses for Hermes, located the way src/host/paths.ts (resolveStateDirDetail)
+	does: ULTRATHINK_STATE_DIR only when it is an absolute path inside $HOME, not $HOME itself and not in a .planning
+	tree, else ${HERMES_HOME:-~/.hermes}/ultrathink."""
 	merged = {**os.environ, **(env or {})}
+	user_home = merged.get("HOME") or str(Path.home())
 	override = merged.get("ULTRATHINK_STATE_DIR", "").strip()
-	home = merged.get("HERMES_HOME", "").strip()
-	if override and not _is_planning_path(override):
-		directory = Path(override)
-	elif home:
-		directory = Path(home) / "ultrathink"
-	else:
-		directory = Path.home() / ".hermes" / "ultrathink"
-	# The engine runs with cwd=REPO_ROOT, so a relative directory resolves there.
-	return REPO_ROOT / directory
+	if override and os.path.isabs(override) and not _is_planning_path(override):
+		path, inside = os.path.normpath(override), os.path.normpath(user_home)
+		if path != inside and path.startswith(inside.rstrip("/") + "/"):
+			return Path(path)
+	home = merged.get("HERMES_HOME", "").strip() or os.path.join(user_home, ".hermes")
+	# The engine runs with cwd=REPO_ROOT, so a relative HERMES_HOME resolves there.
+	return REPO_ROOT / home / "ultrathink"
 
 
 # Mirrors src/claude/state.ts: a plain session id names its file as it is; any other id gets a lowercase slug and a hash.

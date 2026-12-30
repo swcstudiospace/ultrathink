@@ -10,12 +10,17 @@
  * invocations stay within budget; the next head re-enters through the webhook as a fresh job,
  * and bot rounds, patch hashes, and cumulative churn are accounted across jobs from
  * `fix.committed` audit events, with every model/transport call recorded as `model.invocation`.
- * A publish or transport failure requeues the job to a bounded attempt count - check adoption
- * and review markers make the retry idempotent - and a pipeline failure completes the check as
+ * A publish or transport failure requeues the job, held for a backoff, to a bounded attempt
+ * count - check adoption and review markers make the retry idempotent. A finished worker result is
+ * stored before it is used, so a retried or reclaimed job asks the worker again only when its input
+ * changed. A running job heartbeats
+ * its lease; losing it, or a shutdown, aborts a running git command and stops the job before it
+ * publishes or pushes. A running worker call is awaited, since closing its socket would not stop
+ * the worker; only a shutdown abandons it. A shutdown releases the job for the next process, and a pipeline failure completes the check as
  * `action_required` instead of inventing a score. Any breached budget ends the loop in a
  * terminal `fix.handoff` naming the remaining blockers; a breach never merges.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeArtifact } from "../../src/review/artifact-store.ts";
@@ -29,7 +34,8 @@ import type { GitHubClient, GitHubPullRequest } from "./github-client.ts";
 import { artifactHashOf, type Publisher } from "./publish.ts";
 import { evaluatePatch } from "./patch-policy.ts";
 import type { FixPipelineOutcome } from "./fix-pipeline.ts";
-import type { ReviewStore } from "./store.ts";
+import { retryHoldMs } from "./scheduler.ts";
+import type { ReviewStore, WorkerQuestion } from "./store.ts";
 import type { ReviewPipelineOutcome } from "./review-pipeline.ts";
 import {
 	REPO_CONFIG_PATH,
@@ -41,13 +47,28 @@ import {
 	type ServerBudgets,
 } from "./repo-config.ts";
 import type { ReviewJob, ReviewMode, JobState } from "./types.ts";
-import { dispatchFixJob, dispatchReviewJob, type WorkerModelSelection } from "./worker-protocol.ts";
+import {
+	dispatchFixJob,
+	dispatchReviewJob,
+	type WorkerFixRequest,
+	type WorkerModelSelection,
+	type WorkerRequest,
+	type WorkerReviewRequest,
+} from "./worker-protocol.ts";
 
 const DISPATCH_LEASE_MS = 20 * 60 * 1000;
+/** A job outlives one lease (review plus fix call), so the holder renews it while working. */
+const DISPATCH_HEARTBEAT_MS = DISPATCH_LEASE_MS / 4;
 const MAX_DISPATCH_ATTEMPTS = 5;
 const WORKER_TIMEOUT_MS = 15 * 60 * 1000;
 
 type LoopBudgets = ServerBudgets;
+
+/** The job was superseded or reclaimed while this dispatch was working on it. */
+class LeaseLostError extends Error {}
+
+/** The service is stopping, so no further model call or remote write is started. */
+class ShutdownError extends Error {}
 
 const MAX_ROUNDS_ENV = "ULTRATHINK_REVIEW_MAX_ROUNDS";
 const MAX_INVOCATIONS_PER_PR_ENV = "ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_PR";
@@ -166,21 +187,34 @@ function budgetBreach(input: {
 	return undefined;
 }
 
-/** Records one model/transport call (success or failure) against the invocation budgets. */
-function recordModelInvocation(
-	store: ReviewStore,
-	jobId: string,
+/** The audit event of one model/transport call, which every call counts against the invocation budgets. */
+function modelInvocation(
 	phase: "review" | "fix",
-	ok: boolean,
-	at: number,
 	error?: string,
-): void {
-	store.appendJobEvent(
+): { kind: string; detail: string } {
+	const detail = { phase, ok: error === undefined, ...(error ? { error } : {}) };
+	return { kind: MODEL_INVOCATION_EVENT, detail: JSON.stringify(detail) };
+}
+
+/**
+ * Names what a request asks. The request id, the checkout's place on disk and the calls already counted differ between
+ * two attempts at the same question and change nothing about the answer.
+ */
+function questionOf({ id: _id, jobId, ...request }: WorkerRequest): WorkerQuestion {
+	const input = {
+		...request.input,
+		checkoutDir: undefined,
+		...("budgets" in request.input
+			? { budgets: { ...request.input.budgets, invocationsUsed: undefined } }
+			: {}),
+	};
+	return {
 		jobId,
-		MODEL_INVOCATION_EVENT,
-		JSON.stringify({ phase, ok, ...(error ? { error } : {}) }),
-		at,
-	);
+		phase: request.type,
+		inputDigest: createHash("sha256")
+			.update(JSON.stringify({ ...request, input }))
+			.digest("hex"),
+	};
 }
 
 /** Counts recorded model/transport calls across every job for one PR (failures included). */
@@ -244,6 +278,8 @@ export interface DispatchDeps {
 	publisher: Publisher;
 	now?: () => number;
 	owner?: string;
+	/** Lease renewal interval while a job is processing. */
+	heartbeatMs?: number;
 	/** Test seams for checkout preparation and worker dispatch. */
 	prepareCheckout?: typeof prepareCheckout;
 	dispatch?: typeof dispatchReviewJob;
@@ -280,13 +316,56 @@ function modelSelectionOf(repoConfig: RepoReviewConfig): WorkerModelSelection | 
 }
 
 export function createDispatchService(deps: DispatchDeps): {
-	runOnce(limit?: number): Promise<DispatchSummary>;
+	runOnce(limit?: number, signal?: AbortSignal): Promise<DispatchSummary>;
 } {
 	const now = deps.now ?? Date.now;
 	const owner = deps.owner ?? "dispatch-main";
 	const prepare = deps.prepareCheckout ?? prepareCheckout;
 	const dispatch = deps.dispatch ?? dispatchReviewJob;
 	const dispatchFix = deps.dispatchFix ?? dispatchFixJob;
+
+	/**
+	 * The worker's answer to `request`: the stored one when an earlier attempt at this job already has it, otherwise a
+	 * new call, stored with its audit event before anything acts on it. A failed call is not stored, so a job that is
+	 * tried again after one asks again.
+	 */
+	async function askWorker<T extends ReviewPipelineOutcome | FixPipelineOutcome>(
+		request: WorkerRequest,
+		at: number,
+		send: () => Promise<T>,
+	): Promise<T> {
+		const question = questionOf(request);
+		const { jobId, phase } = question;
+		const stored = deps.store.getWorkerResult(question);
+		if (stored !== undefined) {
+			deps.store.appendJobEvent(jobId, "dispatch.result_reused", phase, at);
+			return stored as T;
+		}
+		const recordFailure = (error: string): void => {
+			const { kind, detail } = modelInvocation(phase, error);
+			deps.store.appendJobEvent(jobId, kind, detail, at);
+		};
+		let outcome: T;
+		try {
+			outcome = await send();
+		} catch (error) {
+			recordFailure(failureDetail(error));
+			throw error;
+		}
+		if (outcome.status !== "failed") {
+			const event = modelInvocation(
+				phase,
+				outcome.status === "rejected" ? outcome.reason : undefined,
+			);
+			deps.store.saveWorkerResult(question, { outcome, now: at, event });
+		} else if (!("failureClass" in outcome)) {
+			recordFailure(outcome.error);
+		} else if (outcome.failureClass !== "empty_diff") {
+			// The empty-diff skip ran no model, so it uses up no budget.
+			recordFailure(`${outcome.failureClass}: ${outcome.error}`);
+		}
+		return outcome;
+	}
 
 	function readLedgerRecords(): { ledger: CalibrationRecord[]; warning?: string } {
 		const path = join(deps.config.stateDir, "review-calibration.jsonl");
@@ -439,6 +518,10 @@ export function createDispatchService(deps: DispatchDeps): {
 		repoConfig: RepoReviewConfig;
 		serverBudgets: ServerBudgets;
 		at: number;
+		shutdown: AbortSignal | undefined;
+		requireLease: () => void;
+		/** `requireLease`, and also refuses to start new work during a shutdown. */
+		requireLive: () => void;
 	}): Promise<"none" | "handled" | "terminal"> {
 		const { job, pr, outcome, at } = args;
 		const { result } = outcome;
@@ -458,6 +541,9 @@ export function createDispatchService(deps: DispatchDeps): {
 			eventKind: string,
 			eventDetail: string,
 		): void => {
+			// Writing any of these without the lease would overwrite a superseded job. A fix commit
+			// is recorded regardless: its own push supersedes this job.
+			if (state !== "superseded") args.requireLease();
 			deps.store.completeReviewJob(job.id, {
 				score: result.score,
 				checkRunId: args.published.checkRunId,
@@ -480,6 +566,7 @@ export function createDispatchService(deps: DispatchDeps): {
 				summary: `${summary}${blockerLine}`,
 				conclusion: "action_required",
 			});
+			args.requireLease();
 			deps.store.completeReviewJob(job.id, {
 				score: result.score,
 				checkRunId,
@@ -518,15 +605,44 @@ export function createDispatchService(deps: DispatchDeps): {
 				.map((gate) => `ci:${gate.name} failing`),
 			`score ${result.score.toFixed(2)} below 5/5`,
 		];
-		// The review invocation for this head is already recorded by the caller, so these
-		// counts include it; dayUsed advances alongside prUsed below as this round records.
-		let prUsed = countPrInvocations(deps.store, job);
-		let dayUsed = countDayInvocations(deps.store, at, budgets.maxInvocationsPerDay);
-		const noteInvocation = (phase: "review" | "fix", ok: boolean, error?: string): void => {
-			recordModelInvocation(deps.store, job.id, phase, ok, at, error);
-			prUsed += 1;
-			dayUsed += 1;
-		};
+		const proven = result.deducting.filter((finding) => finding.proof === "supported");
+		const fixRequest = (invocationsUsed: number): WorkerFixRequest => ({
+			version: 1,
+			id: randomUUID(),
+			type: "fix",
+			jobId: job.id,
+			...(modelSelection === undefined ? {} : { modelSelection }),
+			input: {
+				findings: proven.map((finding) => ({
+					id: finding.id,
+					claim: finding.claim,
+					file: finding.file,
+					lines: finding.lines,
+					snippet: snippetOf(args.fileTexts[finding.file], finding.lines),
+				})),
+				diff: args.diff,
+				files: args.fileTexts,
+				prFiles: args.files,
+				checkoutDir: args.checkoutDir,
+				...(repoConfig.testCommand ? { testCommand: repoConfig.testCommand } : {}),
+				ciFailures: args.gates.filter((gate) => gate.ran && !gate.passed).map((gate) => gate.name),
+				cumulativeFiles: history.files,
+				cumulativeLines: history.lines,
+				// Worker-side round-start gate: the control plane already checked, and
+				// re-checks before push; this snapshot keeps a raced worker from spending.
+				budgets: {
+					roundsUsed: history.rounds,
+					maxRounds: budgets.maxRounds,
+					invocationsUsed,
+					maxInvocations: budgets.maxInvocationsPerPr,
+				},
+			},
+		});
+		// The review invocation for this head is already recorded, so these counts include it. So is
+		// the fix call of an interrupted attempt, which must not stop the round it was spent on.
+		const fixPaid = deps.store.getWorkerResult(questionOf(fixRequest(0))) !== undefined ? 1 : 0;
+		let prUsed = countPrInvocations(deps.store, job) - fixPaid;
+		let dayUsed = countDayInvocations(deps.store, at, budgets.maxInvocationsPerDay) - fixPaid;
 		const budgetHandoff = async (breach: string): Promise<"terminal"> =>
 			handoff(HANDOFF_BUDGET, `${capFirst(breach)}; the run stops here.`, blockers);
 		if (
@@ -555,6 +671,7 @@ export function createDispatchService(deps: DispatchDeps): {
 						role: "fixer",
 					})
 				).token;
+				args.requireLive();
 				const revert = await deps.github.createCommitOnBranch(
 					job.repoFullName,
 					{
@@ -622,66 +739,34 @@ export function createDispatchService(deps: DispatchDeps): {
 				blockers,
 			);
 		}
-		const proven = result.deducting.filter((finding) => finding.proof === "supported");
 		if (proven.length === 0) return "none";
 
+		args.requireLive();
 		let fix: FixPipelineOutcome;
 		try {
-			fix = await dispatchFix({
-				socketPath: deps.config.workerSocketPath,
-				timeoutMs: WORKER_TIMEOUT_MS,
-				request: {
-					version: 1,
-					id: randomUUID(),
-					type: "fix",
-					jobId: job.id,
-					...(modelSelection === undefined ? {} : { modelSelection }),
-					input: {
-						findings: proven.map((finding) => ({
-							id: finding.id,
-							claim: finding.claim,
-							file: finding.file,
-							lines: finding.lines,
-							snippet: snippetOf(args.fileTexts[finding.file], finding.lines),
-						})),
-						diff: args.diff,
-						files: args.fileTexts,
-						prFiles: args.files,
-						checkoutDir: args.checkoutDir,
-						...(repoConfig.testCommand ? { testCommand: repoConfig.testCommand } : {}),
-						ciFailures: args.gates
-							.filter((gate) => gate.ran && !gate.passed)
-							.map((gate) => gate.name),
-						cumulativeFiles: history.files,
-						cumulativeLines: history.lines,
-						// Worker-side round-start gate: the control plane already checked, and
-						// re-checks before push; this snapshot keeps a raced worker from spending.
-						budgets: {
-							roundsUsed: history.rounds,
-							maxRounds: budgets.maxRounds,
-							invocationsUsed: prUsed,
-							maxInvocations: budgets.maxInvocationsPerPr,
-						},
-					},
-				},
-			});
+			const request = fixRequest(prUsed);
+			fix = await askWorker(request, at, () =>
+				dispatchFix({
+					socketPath: deps.config.workerSocketPath,
+					timeoutMs: WORKER_TIMEOUT_MS,
+					...(args.shutdown ? { signal: args.shutdown } : {}),
+					request,
+				}),
+			);
 		} catch (error) {
-			// Transport/model failures decrement the invocation budget too.
-			noteInvocation("fix", false, failureDetail(error));
+			// An aborted call is not a model failure and must never end in a handoff.
+			if (args.shutdown?.aborted) throw error;
 			const breach = budgetBreach({
 				budgets,
 				roundsUsed: history.rounds,
-				prUsed,
-				dayUsed,
+				prUsed: prUsed + 1,
+				dayUsed: dayUsed + 1,
 			});
 			if (breach !== undefined) return budgetHandoff(breach);
 			throw error;
 		}
-		noteInvocation(
-			"fix",
-			fix.status === "patched",
-			fix.status === "rejected" ? fix.reason : fix.status === "failed" ? fix.error : undefined,
-		);
+		prUsed += 1;
+		dayUsed += 1;
 		if (fix.status === "failed") {
 			const breach = budgetBreach({
 				budgets,
@@ -731,6 +816,7 @@ export function createDispatchService(deps: DispatchDeps): {
 				role: "fixer",
 			})
 		).token;
+		args.requireLive();
 		const round = history.rounds + 1;
 		const commit = await deps.github.createCommitOnBranch(
 			job.repoFullName,
@@ -763,12 +849,61 @@ export function createDispatchService(deps: DispatchDeps): {
 		return "handled";
 	}
 
+	function holdsLease(job: ReviewJob): boolean {
+		return deps.store.heartbeatJob(job.id, owner, DISPATCH_LEASE_MS, now(), job.attempts);
+	}
+
+	function requireLease(job: ReviewJob): void {
+		if (!holdsLease(job)) throw new LeaseLostError();
+	}
+
+	/**
+	 * Leaves a job this dispatch no longer holds to whoever does, writing no state. A superseded
+	 * head still gets its unfinished check run closed.
+	 */
+	async function abandon(
+		job: ReviewJob,
+		openCheckRunId: number | undefined,
+	): Promise<"terminal" | "abandoned"> {
+		const superseded = deps.store.getJob(job.id)?.state === "superseded";
+		deps.store.appendJobEvent(job.id, "dispatch.lease_lost", "stopped without publishing", now());
+		if (superseded && openCheckRunId !== undefined) {
+			try {
+				await deps.publisher.failCheck(job, {
+					checkRunId: openCheckRunId,
+					title: "Review superseded",
+					summary: "The pull request head moved while the review was running.",
+					conclusion: "action_required",
+				});
+			} catch (error) {
+				deps.store.appendJobEvent(job.id, "dispatch.lease_lost", failureDetail(error), now());
+			}
+		}
+		return superseded ? "terminal" : "abandoned";
+	}
+
 	async function processJob(
 		job: ReviewJob,
 		at: number,
-	): Promise<"published" | "terminal" | "requeued"> {
+		shutdown: AbortSignal | undefined,
+	): Promise<"published" | "terminal" | "requeued" | "abandoned"> {
 		let checkRunId: number | undefined;
 		let checkout: Awaited<ReturnType<typeof prepareCheckout>> | undefined;
+		let scorePublished = false;
+		const lost = new AbortController();
+		const signal = shutdown ? AbortSignal.any([lost.signal, shutdown]) : lost.signal;
+		const requireLive = (): void => {
+			if (shutdown?.aborted) throw new ShutdownError();
+			requireLease(job);
+		};
+		const heartbeat = setInterval(() => {
+			try {
+				if (!holdsLease(job)) lost.abort();
+			} catch (error) {
+				// A busy store is retried on the next beat; thrown from a timer it would end the process.
+				process.stderr.write(`ultrathink-review heartbeat failed: ${failureDetail(error)}\n`);
+			}
+		}, deps.heartbeatMs ?? DISPATCH_HEARTBEAT_MS);
 		try {
 			checkRunId = await deps.publisher.startCheck(job);
 			const readToken = (
@@ -786,6 +921,7 @@ export function createDispatchService(deps: DispatchDeps): {
 					summary: "The pull request head moved or the PR closed before review ran.",
 					conclusion: "action_required",
 				});
+				requireLease(job);
 				deps.store.transitionJob(job.id, "superseded", {
 					terminalReason: "head_moved_before_dispatch",
 					now: at,
@@ -822,6 +958,7 @@ export function createDispatchService(deps: DispatchDeps): {
 					summary: "The base-branch review config is invalid.",
 					conclusion: "action_required",
 				});
+				requireLease(job);
 				deps.store.transitionJob(job.id, "needs_human", {
 					terminalReason: "invalid_repo_config",
 					now: at,
@@ -854,53 +991,40 @@ export function createDispatchService(deps: DispatchDeps): {
 					jobId: job.id,
 					token: readToken,
 				},
-				{ stateDir: deps.config.stateDir, ...(deps.runGit ? { runGit: deps.runGit } : {}) },
+				{ stateDir: deps.config.stateDir, signal, ...(deps.runGit ? { runGit: deps.runGit } : {}) },
 			);
 			const { ledger, warning } = readLedgerRecords();
-			// Every review call decrements the invocation budget, success or failure; the
-			// empty-diff neutral skip ran no model call, so it consumes no budget.
-			let outcome: ReviewPipelineOutcome;
-			try {
-				outcome = await dispatch({
+			const request: WorkerReviewRequest = {
+				version: 1,
+				id: randomUUID(),
+				type: "review",
+				jobId: job.id,
+				...(modelSelection === undefined ? {} : { modelSelection }),
+				input: {
+					diff,
+					headSha: job.headSha,
+					baseSha: pr.baseSha,
+					repo: job.repoFullName,
+					base: pr.baseRef,
+					files,
+					fileTexts,
+					checkoutDir: checkout.dir,
+					deterministicGates: gates,
+					ledger,
+					...(warning ? { ledgerWarning: warning } : {}),
+				},
+			};
+			requireLive();
+			const outcome = await askWorker(request, at, () =>
+				dispatch({
 					socketPath: deps.config.workerSocketPath,
 					timeoutMs: WORKER_TIMEOUT_MS,
-					request: {
-						version: 1,
-						id: randomUUID(),
-						type: "review",
-						jobId: job.id,
-						...(modelSelection === undefined ? {} : { modelSelection }),
-						input: {
-							diff,
-							headSha: job.headSha,
-							baseSha: pr.baseSha,
-							repo: job.repoFullName,
-							base: pr.baseRef,
-							files,
-							fileTexts,
-							checkoutDir: checkout.dir,
-							deterministicGates: gates,
-							ledger,
-							...(warning ? { ledgerWarning: warning } : {}),
-						},
-					},
-				});
-			} catch (error) {
-				recordModelInvocation(deps.store, job.id, "review", false, at, failureDetail(error));
-				throw error;
-			}
+					...(shutdown ? { signal: shutdown } : {}),
+					request,
+				}),
+			);
 			if (outcome.status === "failed") {
 				const isEmpty = outcome.failureClass === "empty_diff";
-				if (!isEmpty) {
-					recordModelInvocation(
-						deps.store,
-						job.id,
-						"review",
-						false,
-						at,
-						`${outcome.failureClass}: ${outcome.error}`,
-					);
-				}
 				const failedCheckRunId = await deps.publisher.failCheck(job, {
 					checkRunId,
 					title: isEmpty ? "No changes to review" : "Review could not complete",
@@ -909,6 +1033,7 @@ export function createDispatchService(deps: DispatchDeps): {
 						: `Review failed closed (${outcome.failureClass}): ${outcome.error}`,
 					conclusion: isEmpty ? "success" : "action_required",
 				});
+				requireLease(job);
 				if (isEmpty) {
 					deps.store.completeReviewJob(job.id, {
 						score: null,
@@ -926,15 +1051,17 @@ export function createDispatchService(deps: DispatchDeps): {
 				}
 				return "terminal";
 			}
-			recordModelInvocation(deps.store, job.id, "review", true, at);
 			writeArtifact(join(deps.config.stateDir, "reviews"), outcome.artifact);
+			requireLive();
 			const published = await deps.publisher.publishScored({
 				job,
 				outcome,
 				diff,
 				checkRunId,
 				fork: pr.fork,
+				requireLive,
 			});
+			scorePublished = true;
 			const fixOutcome = await maybeFix({
 				job,
 				pr,
@@ -949,9 +1076,13 @@ export function createDispatchService(deps: DispatchDeps): {
 				repoConfig,
 				serverBudgets,
 				at,
+				shutdown,
+				requireLease: () => requireLease(job),
+				requireLive,
 			});
 			if (fixOutcome === "terminal") return "terminal";
 			if (fixOutcome === "handled") return "published";
+			requireLease(job);
 			deps.store.completeReviewJob(job.id, {
 				score: outcome.result.score,
 				checkRunId: published.checkRunId,
@@ -961,41 +1092,62 @@ export function createDispatchService(deps: DispatchDeps): {
 			});
 			return "published";
 		} catch (error) {
+			const abandonJob = () => abandon(job, scorePublished ? undefined : checkRunId);
+			// One conditional write both checks the lease and releases the job.
+			const release = (state: JobState, opts: Parameters<ReviewStore["transitionJob"]>[2]) =>
+				deps.store.transitionJobIf(
+					job.id,
+					{ state: "leased", leaseOwner: owner, attempts: job.attempts },
+					state,
+					opts,
+				);
+			const failedAt = now();
+			if (shutdown?.aborted) {
+				const released = release("reviewing", {
+					now: failedAt,
+					refundAttempt: true,
+					eventKind: "dispatch.released",
+					eventDetail: "service stopping",
+				});
+				return released ? "requeued" : abandonJob();
+			}
 			if (job.attempts < MAX_DISPATCH_ATTEMPTS) {
-				deps.store.transitionJob(job.id, "reviewing", {
-					now: at,
+				const requeued = release("reviewing", {
+					now: failedAt,
+					heldUntil: failedAt + retryHoldMs(job.attempts, error),
 					eventKind: "dispatch.retryable",
 					eventDetail: failureDetail(error),
 				});
-				return "requeued";
+				return requeued ? "requeued" : abandonJob();
 			}
-			deps.store.transitionJob(job.id, "needs_human", {
+			const failed = release("needs_human", {
 				terminalReason: "dispatch_failed",
-				now: at,
+				now: failedAt,
 				eventKind: "dispatch.terminal",
 				eventDetail: failureDetail(error),
 			});
-			return "terminal";
+			return failed ? "terminal" : abandonJob();
 		} finally {
+			clearInterval(heartbeat);
 			checkout?.cleanup();
 		}
 	}
 
 	return {
-		async runOnce(limit = 5): Promise<DispatchSummary> {
+		async runOnce(limit = 5, signal?: AbortSignal): Promise<DispatchSummary> {
 			const summary: DispatchSummary = { claimed: 0, published: 0, terminal: 0, requeued: 0 };
 			if (!modeAllowsDispatch(deps.config.mode)) return summary;
 			const processed = new Set<string>();
-			for (let i = 0; i < limit; i += 1) {
+			for (let i = 0; i < limit && !signal?.aborted; i += 1) {
 				const at = now();
 				const job = deps.store.claimReviewingJob(owner, DISPATCH_LEASE_MS, at, [...processed]);
 				if (!job) break;
 				processed.add(job.id);
 				summary.claimed += 1;
-				const outcome = await processJob(job, at);
+				const outcome = await processJob(job, at, signal);
 				if (outcome === "published") summary.published += 1;
 				else if (outcome === "terminal") summary.terminal += 1;
-				else summary.requeued += 1;
+				else if (outcome === "requeued") summary.requeued += 1;
 			}
 			return summary;
 		},

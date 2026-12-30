@@ -5,7 +5,7 @@
  * the PR from the GitHub API (webhook payloads are hints, never truth), verifies identity and repo
  * config from the base branch, and moves the job to `reviewing` for the Phase 170 worker. Anything
  * that cannot be verified ends in a named terminal state - a job is never left leased by a crash
- * path, and a retryable API failure requeues instead of inventing progress.
+ * path, and a retryable API failure requeues the job, held until its backoff is due.
  *
  * The reconciler closes the missed-delivery gap (GitHub does not durably retry webhooks): it lists
  * open PRs per installed repository and enqueues heads the queue has never seen.
@@ -20,7 +20,9 @@ import {
 	parseRepoConfig,
 	type RepoReviewConfig,
 } from "./repo-config.ts";
+import { retryHoldMs } from "./scheduler.ts";
 import type { ReviewStore } from "./store.ts";
+import { recordProposedNodeForHead } from "./watchdog.ts";
 import type { ReviewJob } from "./types.ts";
 
 /** Lease length for one ingestion claim; a crashed claim becomes claimable again after this. */
@@ -36,6 +38,8 @@ export interface IngestionDeps {
 	now?: () => number;
 	/** Lease owner name recorded on claims; one ingestion loop per process by default. */
 	owner?: string;
+	/** Operator log line sink; a watchdog recording failure lands here, never in the reconcile's way. */
+	log?: (message: string) => void;
 }
 
 export interface IngestionSummary {
@@ -164,8 +168,10 @@ export function createIngestionService(deps: IngestionDeps): {
 				return "terminal";
 			}
 			if (isRetryable(error) && job.attempts < MAX_INGEST_ATTEMPTS) {
+				const failedAt = now();
 				deps.store.transitionJob(job.id, "queued", {
-					now: at,
+					now: failedAt,
+					heldUntil: failedAt + retryHoldMs(job.attempts, error),
 					eventKind: "ingestion.retryable",
 					eventDetail: failureDetail(error),
 				});
@@ -231,7 +237,24 @@ export function createIngestionService(deps: IngestionDeps): {
 							at,
 							"reconciler",
 						);
-						if (result.created) summary.enqueued += 1;
+						if (result.created) {
+							summary.enqueued += 1;
+							// W4 (ULTRATHINK-63): the enqueued head also gets
+							// its proposed node, before any review starts.
+							// A recording failure is the caller's log line
+							// (PR #709 F-3), never a reconcile failure.
+							const nodeOutcome = recordProposedNodeForHead(deps.store, {
+								repo: repo.fullName,
+								pr: pr.number,
+								headSha: pr.headSha,
+								at: new Date(at),
+							});
+							if (nodeOutcome === "failed") {
+								(deps.log ?? (() => undefined))(
+									`ultrathink-review reconcile: ${repo.fullName}#${pr.number}@${pr.headSha}: proposed node recording failed`,
+								);
+							}
+						}
 					}
 				}
 			}

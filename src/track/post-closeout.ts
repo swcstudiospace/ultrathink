@@ -72,12 +72,7 @@ const CLOSEOUT_STAGES: readonly CloseoutStage[] = [
  * terminal for that closeout (a superseding closeout carries the fix).
  */
 type CloseoutStatus =
-	| "FROZEN"
-	| "OBSERVED"
-	| "VALIDATED"
-	| "PUBLISHED_UNSEALED"
-	| "SEALED"
-	| "INVALIDATED";
+	"FROZEN" | "OBSERVED" | "VALIDATED" | "PUBLISHED_UNSEALED" | "SEALED" | "INVALIDATED";
 
 /** One journaled closeout: frozen inputs, emissions, and seal verdict. */
 interface CloseoutRecord {

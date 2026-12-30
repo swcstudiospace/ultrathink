@@ -84,8 +84,7 @@ export class ArchetypeError extends Error {
 
 /** Result of {@link selectWorkbookForArchetype}: the selection, or the typed refusal. */
 export type ArchetypeSelectionResult =
-	| { ok: true; selection: WorkbookArchetypeSelection }
-	| { ok: false; error: ArchetypeError };
+	{ ok: true; selection: WorkbookArchetypeSelection } | { ok: false; error: ArchetypeError };
 
 /** Type guard for a workbook archetype. */
 export function isWorkbookArchetype(value: unknown): value is WorkbookArchetype {

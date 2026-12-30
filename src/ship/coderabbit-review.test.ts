@@ -31,10 +31,33 @@ const thread = (o: Partial<ReviewThread> = {}): ReviewThread => ({
 	...o,
 });
 
+const reviewedHead = () => ({ ok: true as const, reviewed: true });
+
 describe("reviewWithCodeRabbit", () => {
+	test("an empty thread list is pending until CodeRabbit has finished the head", async () => {
+		const result = await reviewWithCodeRabbit({
+			headSha: "abc",
+			reviewedHead: () => ({ ok: true, reviewed: false }),
+			reviewThreads: () => ({ ok: true, threads: [] }),
+		});
+		expect(result.status).toBe("pending");
+		expect(result.verdict).toBeUndefined();
+		expect(reviewPasses(config, result)).toBe(false);
+	});
+
+	test("a failed evidence lookup is unverified, never a pass", async () => {
+		const result = await reviewWithCodeRabbit({
+			headSha: "abc",
+			reviewedHead: () => ({ ok: false, error: "gh: HTTP 502" }),
+			reviewThreads: () => ({ ok: true, threads: [] }),
+		});
+		expect(result).toMatchObject({ status: "unverified", error: "gh: HTTP 502" });
+	});
+
 	test("no open CodeRabbit findings passes with native verdict and no synthesized score", async () => {
 		const result = await reviewWithCodeRabbit({
 			headSha: "abc",
+			reviewedHead,
 			now: () => 42,
 			reviewThreads: () => ({
 				ok: true,
@@ -57,6 +80,7 @@ describe("reviewWithCodeRabbit", () => {
 	test("open unresolved CodeRabbit findings fail with comments listed", async () => {
 		const result = await reviewWithCodeRabbit({
 			headSha: "abc",
+			reviewedHead,
 			now: () => 42,
 			reviewThreads: () => ({
 				ok: true,
@@ -84,6 +108,7 @@ describe("reviewWithCodeRabbit", () => {
 	test("open CodeRabbit findings carry the severity stamped in their body", async () => {
 		const result = await reviewWithCodeRabbit({
 			headSha: "abc",
+			reviewedHead,
 			reviewThreads: () => ({
 				ok: true,
 				threads: [
@@ -125,6 +150,7 @@ describe("reviewWithCodeRabbit", () => {
 	test("a CodeRabbit body with no severity marker carries no severity", async () => {
 		const result = await reviewWithCodeRabbit({
 			headSha: "abc",
+			reviewedHead,
 			reviewThreads: () => ({
 				ok: true,
 				threads: [
@@ -161,6 +187,7 @@ describe("reviewWithCodeRabbit", () => {
 	test("a prose mention of a potential issue carries no category", async () => {
 		const result = await reviewWithCodeRabbit({
 			headSha: "abc",
+			reviewedHead,
 			reviewThreads: () => ({
 				ok: true,
 				threads: [thread({ body: "this looks like a potential issue in the null check, fix it" })],
@@ -180,6 +207,7 @@ describe("reviewWithCodeRabbit", () => {
 	test("a failed thread scan is unverified, never a pass", async () => {
 		const result = await reviewWithCodeRabbit({
 			headSha: "abc",
+			reviewedHead,
 			reviewThreads: () => ({ ok: false, error: "gh: HTTP 502" }),
 		});
 		expect(result).toMatchObject({
@@ -195,12 +223,14 @@ describe("reviewWithCodeRabbit", () => {
 	test("direct thread fixtures use the same native verdict", async () => {
 		const passing = await reviewWithCodeRabbit({
 			headSha: "abc",
+			reviewedHead,
 			reviewThreads: () => ({ ok: true, threads: [] }),
 			threads: [],
 		});
 		expect(passing.verdict).toBe("pass");
 		const failing = await reviewWithCodeRabbit({
 			headSha: "abc",
+			reviewedHead,
 			reviewThreads: () => ({ ok: true, threads: [] }),
 			threads: [thread()],
 		});

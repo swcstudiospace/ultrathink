@@ -1241,3 +1241,53 @@ describe("resolveMoment and recurrences", () => {
 		expect(resolveMoment("tm-missing", ctx)).toBeUndefined();
 	});
 });
+
+describe("captureMoment: candidate repeats of a reviewed lesson", () => {
+	test("an unconfirmed candidate counts but never rewrites a confirmed lesson", async () => {
+		const { ctx } = setup();
+		await captureMoment(
+			lesson({
+				body: "reviewed body",
+				description: "reviewed",
+				status: "confirmed",
+				confidence: 0.6,
+			}),
+			ctx,
+		);
+		const repeat = await captureMoment(
+			lesson({
+				body: "unreviewed body",
+				description: "unreviewed",
+				status: "candidate",
+				origin: "observe",
+				confidence: 1,
+			}),
+			ctx,
+		);
+		expect(repeat.moment).toMatchObject({
+			body: "reviewed body",
+			description: "reviewed",
+			status: "confirmed",
+			occurrences: 2,
+		});
+		// The discarded candidate wording survives as a trail, not a rewrite.
+		expect(repeat.moment.sourceArtifacts).toContain("candidate-sighting: unreviewed body");
+	});
+
+	test("a lower-confidence confirmed sighting is labelled sighting, not candidate-sighting", async () => {
+		const { ctx } = setup();
+		await captureMoment(
+			lesson({ body: "reviewed body", status: "confirmed", confidence: 0.9 }),
+			ctx,
+		);
+		const repeat = await captureMoment(
+			lesson({ body: "weaker confirmed body", status: "confirmed", confidence: 0.2 }),
+			ctx,
+		);
+		expect(repeat.moment.body).toBe("reviewed body");
+		expect(repeat.moment.sourceArtifacts).toContain("sighting: weaker confirmed body");
+		expect(repeat.moment.sourceArtifacts).not.toContain(
+			"candidate-sighting: weaker confirmed body",
+		);
+	});
+});

@@ -23,6 +23,8 @@ import { DEFAULT_DECISIONS_CONFIG } from "../decisions/types.ts";
 import type { DecisionsConfig, DecisionsErrorKind } from "../decisions/types.ts";
 import { engineForSessionModel } from "../host/engine.ts";
 import { hangingFetch, JEV, recordingFetch } from "../test.helpers.ts";
+import { openRunLog } from "../continuum/run-log.ts";
+import type { PhaseLoopLogEvent } from "../workflow/phase-loop-log.ts";
 import { fileStore, type PhaseLoopStore } from "../workflow/phase-loop-store.ts";
 import { attemptPhase, open, recordAudit, type PhaseName } from "../workflow/phase-loop.ts";
 import type { Github, LocalBranchDelete, ReviewThreads, ReviewThreadsOptions } from "./github.ts";
@@ -129,6 +131,8 @@ interface FakeOpts {
 	now?: number;
 	/** GitHub review threads; defaults to a failed lookup. */
 	threads?: ReviewThreads;
+	/** What the fake reports about CodeRabbit finishing the head; defaults to reviewed. */
+	coderabbitReviewed?: boolean;
 	/** Latest PR number the fake `latestPrNumber` reports, for the creation-time threads probe; undefined = no latest PR. */
 	latestPrNumber?: { number: number };
 	/** Local branch deletion after a merge that keeps the remote branch; defaults to deleted. */
@@ -183,6 +187,7 @@ function deps(o: FakeOpts = {}): ShipDeps {
 		comment: (n, body) => (calls.push(`comment:${n}`), comments.push(body), { ok: true }),
 		syncBase: (i) => (calls.push(`sync:${i.base}`), { ok: true }),
 		deleteLocalBranch: (i) => (localBranchCalls.push(i), o.localBranch ?? { ok: true }),
+		coderabbitReviewed: () => ({ ok: true, reviewed: o.coderabbitReviewed ?? true }),
 		reviewThreads: (_prNumber: number, opts?: ReviewThreadsOptions) =>
 			opts?.deadlineMs !== undefined && (opts.now ?? Date.now)() >= opts.deadlineMs
 				? { ok: false, error: "review threads scan exceeded its deadline" }
@@ -2283,6 +2288,123 @@ describe("reviewer none waiver and CodeRabbit reviewer", () => {
 	});
 });
 
+describe("ship gate strictness", () => {
+	test("the Muse fix loop never runs over uncommitted or untracked files", async () => {
+		writeShip(statePath, { pr: PR, phase: "pr-open", rounds: [] });
+		const argvs: string[] = [];
+		const base = deps({ config: { reviewer: "muse" } });
+		const out = await ship("review", {
+			...base,
+			run: (argv, opts) => {
+				argvs.push(argv.join(" "));
+				return argv[1] === "status"
+					? { exitCode: 0, stdout: "?? notes.txt\n", stderr: "" }
+					: base.run(argv, opts);
+			},
+			museReview: async (i) => ({
+				source: "cli",
+				status: "completed",
+				score: 3,
+				comments: [{ body: "bug", path: "a.ts", line: 1 }],
+				headSha: i.headSha,
+				at: 1,
+			}),
+		});
+		expect(out.output).toMatchObject({ ok: true, ready: false, passed: false });
+		expect(String((out.output as { next?: unknown }).next)).toContain("needs a clean tree");
+		expect(argvs.filter((a) => /^(muse |git (clean|add|commit|restore|checkout))/.test(a))).toEqual(
+			[],
+		);
+		expect(readShip(statePath)?.phase).toBe("needs-fixes");
+	});
+
+	const merges = () => calls.filter((c) => c.startsWith("merge:"));
+	const waivedShip = async () => {
+		writeShip(statePath, { pr: PR, phase: "pr-open", rounds: [] });
+		await ship("review", deps({ config: { reviewer: "none" } }));
+	};
+
+	test("a head with no CI checks merges only after a minute of none", async () => {
+		await waivedShip();
+		const d = deps({ config: { reviewer: "none" }, status: { checks: "none" } });
+		const first = await ship("merge", d);
+		expect(first.output).toMatchObject({ merged: false, reason: "no CI checks reported yet" });
+		expect(merges()).toEqual([]);
+		clock += 60_000;
+		const later = await ship("merge", d);
+		expect(later.output).toMatchObject({ merged: true });
+	});
+
+	test("CI checks that appear after an empty rollup restart the absence clock", async () => {
+		await waivedShip();
+		const base = { config: { reviewer: "none" as const }, status: { checks: "none" as const } };
+		await ship("merge", deps(base));
+		clock += 30_000;
+		await ship("merge", deps({ ...base, status: { checks: "pending" } }));
+		clock += 40_000;
+		const out = await ship("merge", deps(base));
+		expect(out.output).toMatchObject({ merged: false, reason: "no CI checks reported yet" });
+		expect(merges()).toEqual([]);
+	});
+
+	test("an empty CodeRabbit thread list does not merge a head CodeRabbit has not reviewed", async () => {
+		recordPassingAudit();
+		writeShip(statePath, {
+			pr: PR,
+			phase: "ready",
+			rounds: [{ ...PASSED, source: "pr", score: null, verdict: "pass" }],
+		});
+		const out = await ship(
+			"merge",
+			deps({
+				config: { reviewer: "coderabbit" },
+				threads: { ok: true, threads: [] },
+				coderabbitReviewed: false,
+			}),
+		);
+		expect(out.output).toMatchObject({ merged: false, waiting: true });
+		expect(readShip(statePath)?.attempts?.at(-1)).toMatchObject({ outcome: "waiting" });
+		expect(merges()).toEqual([]);
+	});
+
+	test("a no-CI clock that cannot be written is retried and never ages into a merge", async () => {
+		await waivedShip();
+		const unwritable = join(dir, `${"s".repeat(245)}.json`);
+		writeFileSync(unwritable, readFileSync(statePath));
+		// One call that polls for longer than the absence window.
+		const args = deps({
+			config: { reviewer: "none", waitMs: 180_000, pollMs: 20_000, mergeTimeoutMs: 600_000 },
+			status: { checks: "none" },
+		});
+		await runShip(["merge", "--state", unwritable, "--cwd", dir], args);
+		expect(merges()).toEqual([]);
+	});
+
+	test.each(['{"ship":{"autoMerge":false,}}', "[]", "null"])(
+		"a project config of %s stops the ship CLI and names the file",
+		(content) => {
+			const file = join(dir, ".claude", "ultrathink.json");
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(file, content);
+			const result = Bun.spawnSync(
+				[process.execPath, join(import.meta.dir, "cli.ts"), "merge", "--cwd", dir],
+				{
+					env: {
+						...process.env,
+						XDG_CONFIG_HOME: join(dir, "xdg"),
+						CLAUDE_CONFIG_DIR: join(dir, "claude"),
+					},
+				},
+			);
+			expect(result.exitCode).not.toBe(0);
+			expect(JSON.parse(result.stdout.toString())).toMatchObject({
+				ok: false,
+				error: expect.stringContaining(file),
+			});
+		},
+	);
+});
+
 describe("merge phase gate", () => {
 	const phaseDir = () => join(dir, "phase-loop");
 	/** The phase directories `resolve` names phases from; `resolve` also accepts a bare number such as `110`. */
@@ -2779,6 +2901,13 @@ describe("merge phase gate", () => {
 			},
 		]);
 		expect(phaseRecord()?.closedBy).toBeUndefined();
+		// The next merge finds the entry already open, which adds no refusal to the bounded history.
+		await ship("merge", deps());
+		expect(
+			phaseRecord()?.transitions?.filter(
+				(entry) => entry.traceId?.endsWith(":open(HTIL)") && !entry.accepted,
+			),
+		).toEqual([]);
 	});
 
 	test("a verification that turns human_needed after a confirmed head opens its HTIL entry on the same-head retry and refuses the merge", async () => {
@@ -3201,6 +3330,30 @@ describe("phase verify", () => {
 			String(tamperChecks.find((check) => check.name === "transition-seq-contiguous")?.detail),
 		).toContain("missing seq 2");
 		expect(readFileSync(recordFile(), "utf8")).toBe(before);
+	});
+
+	test("a log that does not lead to a record fails its check, although the record itself is fine", async () => {
+		seedSequenced();
+		const log = openRunLog<PhaseLoopLogEvent>(phaseLoopDir(), "s");
+		log.append("forged", {
+			kind: "step",
+			event: "cleanup",
+			moves: [{ type: "CLEANUP" }],
+			from: "verifying",
+			to: "cleaned-up",
+			accepted: true,
+			change: {},
+			before: null,
+			digest: createHash("sha256").update(readFileSync(recordFile())).digest("hex"),
+		});
+		log.close();
+		const out = await verify(deps({ phases: [] }), "--session", "s");
+		expect(out.output).toMatchObject({ ok: false, verified: false });
+		expect(out.output.checks).toContainEqual({
+			name: "log-rebuilds-record",
+			ok: false,
+			detail: expect.stringContaining("the loop is verifying and refuses CLEANUP"),
+		});
 	});
 
 	test("a missing record reports absent with ok:false and exit 0", async () => {

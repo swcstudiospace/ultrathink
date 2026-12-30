@@ -25,6 +25,8 @@ import { resolveHindsightKey } from "../hindsight/settings.ts";
 import { hasUsableCredential } from "../mcp/client.ts";
 import { PROVIDERS, type ProviderId } from "../mcp/providers.ts";
 import { readStore, storePath, storeStatus } from "../mcp/store.ts";
+import { checkServiceUrl } from "../net/safe-url.ts";
+import { planeConfigured, resolvePlaneKey } from "../plane/settings.ts";
 import { resolveRagflowKey } from "../ragflow/settings.ts";
 import { type DoctorDeps, type Finding, PYTHON_COMMANDS } from "./types.ts";
 
@@ -204,6 +206,13 @@ function featuresOn(config: UltrathinkConfig, env: DoctorDeps["env"]): Feature[]
 	if (shipOn(config, env)) want("greptile", "ship");
 	if (config.notion.dataSourceUrl) want("notion", "Notion tracking");
 	if (config.linear.team) want("linear", "Linear tracking");
+	if (planeConfigured(config.plane, env)) {
+		const address = checkServiceUrl(config.plane.baseUrl);
+		want(
+			"plane",
+			address.ok ? "Plane tracking" : `Plane tracking (plane.baseUrl refused: ${address.reason})`,
+		);
+	}
 	if (config.hindsight.enabled && env.ULTRATHINK_HINDSIGHT !== "0") {
 		want(
 			serviceBackend(config.hindsight.backend, env, HINDSIGHT_BACKEND_ENV) === "gateway"
@@ -289,6 +298,7 @@ export function checkCredentials(deps: DoctorDeps): Finding[] {
 		let source: string | undefined;
 		if (provider === "hindsight") source = resolveHindsightKey(path, env)?.source;
 		else if (provider === "ragflow") source = resolveRagflowKey(path, env)?.source;
+		else if (provider === "plane") source = resolvePlaneKey(path, env)?.source;
 		else if (hasUsableCredential(provider, path)) source = "store";
 		const present = source !== undefined;
 		const stored = PROVIDERS[provider].kind === "mcp" && store.providers[provider] !== undefined;

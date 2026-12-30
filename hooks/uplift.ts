@@ -38,6 +38,7 @@ import { detectHost } from "../src/host/detect.ts";
 import { selectEngine } from "../src/host/engine.ts";
 import { createGatewayTracker, trackCommand } from "../src/track/gateway.ts";
 import { isSubagentEnvelope, parseEnvelope } from "../src/host/envelope.ts";
+import { isHeadlessCompletion } from "../src/muse/headless.ts";
 import { isCorrelationId, mintCorrelationId } from "../src/workflow/correlation.ts";
 
 function log(message: string): void {
@@ -100,6 +101,12 @@ async function main(): Promise<void> {
 	const cwd = raw.cwd?.trim() || process.cwd();
 	const host = detectHost();
 	const stateDir = defaultStateDir();
+	// A program calling Muse for one completion is not a person asking for work: its prompt passes through untouched.
+	if (host === "muse" && isHeadlessCompletion()) {
+		noteSkip("headless-completion");
+		clearCarrier(stateDir);
+		return;
+	}
 	// Grok's rule reads this session's last-plan.<sessionId>.json every turn, so a turn that ends without a plan must
 	// not leave the previous prompt's carrier behind.
 	const grok = host === "grok-build";
@@ -137,19 +144,18 @@ async function main(): Promise<void> {
 	} catch {
 		// reason: fail-open: a throwing skill parser plans the prompt as written
 	}
+	let claimed = false;
 	if (grok) {
 		// Grok may dispatch this hook twice per turn (global hook file plus plugin hooks); only the
 		// first plans, and it owns the carrier: a duplicate must not clear the plan it writes.
 		const promptId = envelope.prompt_id ?? envelope.promptId;
 		const turnSessionId = typeof raw.session_id === "string" ? raw.session_id.trim() : "";
-		if (
-			typeof promptId === "string" &&
-			promptId.trim() &&
-			turnSessionId &&
-			!claimTurn(stateDir, `${turnSessionId}:${promptId.trim()}`)
-		) {
-			noteSkip("duplicate-hook");
-			return;
+		if (typeof promptId === "string" && promptId.trim() && turnSessionId) {
+			claimed = claimTurn(stateDir, `${turnSessionId}:${promptId.trim()}`);
+			if (!claimed) {
+				noteSkip("duplicate-hook");
+				return;
+			}
 		}
 	}
 	// Start the owned turn with no carrier: every exit below that plans nothing leaves none, because a reader takes the file
@@ -241,6 +247,7 @@ async function main(): Promise<void> {
 		correlationId,
 		trackingOff: trackingOff(config, state),
 		trackCommand: trackCommand(),
+		statechart: { claimed },
 	});
 	if (result.skipped) noteSkip(result.reason ?? result.skipped, stateDir);
 	// A Jev skip shows its notice only: no hookSpecificOutput, so the prompt reaches the model unchanged. Grok discards

@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { writeSession } from "../../../src/claude/state.ts";
 import type { SessionRecord } from "../../../src/claude/state.ts";
 import { type JournalMeta, journalDir, writeMeta } from "../../../src/host/grokbot.ts";
+import { appendSessionTransition } from "../../../src/host/session-transitions.ts";
 import { FALLBACK_GRAPH } from "../../../src/think/types.ts";
 import type { ThoughtGraph } from "../../../src/think/types.ts";
 import { redactText } from "../../../src/teach/redact.ts";
@@ -171,6 +172,34 @@ describe("listSessions", () => {
 		});
 	});
 
+	test("a client session's status and timestamp come from its transition ledger, never its file mtimes (ULTRATHINK-60)", () => {
+		const state = tmp();
+		const id = randomUUID();
+		// The meta still reads needs-model and is pinned OLD; the ledger
+		// records the session's real path to planned after it.
+		writeClient(state, id, "needs-model", 1_000_000);
+		const dir = journalDir(state, id);
+		appendSessionTransition(dir, {
+			to: "needs-model",
+			event: "run-started",
+			at: new Date(2_000_000),
+		});
+		appendSessionTransition(dir, {
+			to: "planned",
+			event: "plan-checked",
+			at: new Date(3_000_000),
+			evidence: "plan record",
+		});
+		// Even with the meta file touched far into the future, neither the
+		// status nor its timestamp may be derived from the file's mtime.
+		touch(join(dir, "meta.json"), 9_999_999_999);
+		const listed = listSessions(state);
+		const summary = listed.find((entry) => entry.sessionId === id);
+		expect(summary?.status).toBe("planned");
+		expect(summary?.mode).toBe("client");
+		expect(summary?.updatedAt).toBe(3_000_000);
+	});
+
 	test("a plan record with neither a job nor a journal is not listed and is never the newest planned session", () => {
 		const state = tmp();
 		const [recordOnly, served] = [randomUUID(), randomUUID()];
@@ -187,7 +216,7 @@ describe("listSessions", () => {
 		const state = tmp();
 		const ids: Record<string, string> = {};
 		let offset = 0;
-		for (const status of ["running", "planned", "failed", "invalid", "skipped"]) {
+		for (const status of ["running", "planned", "failed", "invalid", "skipped", "held"]) {
 			ids[status] = randomUUID();
 			writeJob(state, ids[status], status, NOW - offset++);
 		}
@@ -198,6 +227,7 @@ describe("listSessions", () => {
 			"failed",
 			"invalid",
 			"skipped",
+			"held",
 		]);
 		expect(list.every((s) => s.mode === "server")).toBe(true);
 	});

@@ -83,7 +83,8 @@ function openSession(): Session {
 		});
 
 		const host = createHost();
-		createOmpExtension()(host.pi);
+		// Pinned: the default is a live `omp --version` read, and a runner without omp refuses every command.
+		createOmpExtension({ observedVersion: "18.19.0" })(host.pi);
 
 		return {
 			host,

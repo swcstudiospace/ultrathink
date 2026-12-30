@@ -74,9 +74,7 @@ function offReason(ctx: TeachContext): string {
 
 /** Exact-id read through the existing noncreating store path. `missing` only when no record file exists. */
 type ExactRead =
-	| { kind: "found"; moment: TeachableMoment }
-	| { kind: "missing" }
-	| { kind: "unreadable" };
+	{ kind: "found"; moment: TeachableMoment } | { kind: "missing" } | { kind: "unreadable" };
 
 function readExactState(ctx: TeachContext, id: string): ExactRead {
 	try {

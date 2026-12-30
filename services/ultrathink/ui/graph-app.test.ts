@@ -112,7 +112,7 @@ function runIngest(
 		"calls",
 		"result",
 		[
-			"var STATUSES = { running: 1, planned: 1, failed: 1, invalid: 1, skipped: 1 };",
+			"var STATUSES = { running: 1, planned: 1, failed: 1, invalid: 1, skipped: 1, held: 1 };",
 			"var LABELS = {};",
 			...capConstants,
 			...normalizerSources,
@@ -366,6 +366,7 @@ describe("fixtures", () => {
 			"failed",
 			"invalid",
 			"skipped",
+			"held",
 			"nograph",
 			"plannedstart",
 		]) {

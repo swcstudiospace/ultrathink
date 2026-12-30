@@ -100,8 +100,7 @@ export interface FsmCoordOptions {
 }
 
 export type FsmVerdict =
-	| { status: "owner"; session: FsmSessionRecord }
-	| { status: "parked"; holder: FsmSessionRecord };
+	{ status: "owner"; session: FsmSessionRecord } | { status: "parked"; holder: FsmSessionRecord };
 
 export type FsmElectionVerdict =
 	| { status: "owner"; incumbent?: FsmSessionRecord }

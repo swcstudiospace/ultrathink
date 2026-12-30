@@ -12,6 +12,7 @@ using OpenDeepWiki.EFCore;
 using OpenDeepWiki.Entities;
 using OpenDeepWiki.Services.AI;
 using OpenDeepWiki.Services.Repositories;
+using OpenDeepWiki.Services.Wiki;
 
 namespace OpenDeepWiki.MCP;
 
@@ -31,7 +32,7 @@ public class McpRepositoryTools
         IOptions<RepositoryAnalyzerOptions> repoOptions,
         [Description("Search query or question to answer.")] string query,
         [Description("Maximum number of documents to return (default: 5, max: 20)")] int maxResults = 5,
-        [Description("Language code (default: en)")] string language = "en",
+        [Description("Language code (default: en-au)")] string language = "en-au",
         CancellationToken cancellationToken = default)
     {
         var repositoryScopeError = ValidateAndResolveRepositoryScope(mcpServer, out var resolvedOwner, out var resolvedName);
@@ -65,6 +66,22 @@ public class McpRepositoryTools
         var branchLanguage = await context.BranchLanguages
             .FirstOrDefaultAsync(bl => bl.RepositoryBranchId == branch.Id &&
                                        bl.LanguageCode == language && !bl.IsDeleted, cancellationToken);
+
+        // Language-fallback retry (mirrors McpGlobalTools.ReadDoc): legacy
+        // repositories only have an "en" (etc.) variant, so the default exact
+        // "en-au" filter must not return an empty result when any variant
+        // exists. Order is deterministic: the flagged default first, then the
+        // pinned en-AU variant, then oldest, then code (PR #606 F-2).
+        if (branchLanguage == null && !string.IsNullOrWhiteSpace(language))
+        {
+            branchLanguage = await context.BranchLanguages
+                .Where(bl => bl.RepositoryBranchId == branch.Id && !bl.IsDeleted)
+                .OrderByDescending(bl => bl.IsDefault)
+                .ThenByDescending(bl => bl.LanguageCode == WikiLanguageNames.DefaultLanguageCode)
+                .ThenBy(bl => bl.CreatedAt)
+                .ThenBy(bl => bl.LanguageCode)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
 
         if (branchLanguage == null)
             return JsonSerializer.Serialize(new { error = true, message = $"No documentation in language '{language}'" });
@@ -154,7 +171,7 @@ public class McpRepositoryTools
         {
             repository = $"{resolvedOwner}/{resolvedName}",
             branch = branch.BranchName,
-            language,
+            language = branchLanguage.LanguageCode,
             query,
             matchCount = matches.Count,
             results,

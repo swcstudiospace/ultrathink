@@ -14,16 +14,7 @@ import type { ToolCaller } from "../track/create.ts";
 const DEFAULT_TASK_GRAPH_TITLE = "Agent Task Graph";
 
 type OptionColor =
-	| "default"
-	| "gray"
-	| "brown"
-	| "orange"
-	| "yellow"
-	| "green"
-	| "blue"
-	| "purple"
-	| "pink"
-	| "red";
+	"default" | "gray" | "brown" | "orange" | "yellow" | "green" | "blue" | "purple" | "pink" | "red";
 
 interface TaskGraphColumn {
 	name: string;

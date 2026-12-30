@@ -35,8 +35,7 @@ interface PromptMessage {
 }
 
 export type PromptRender =
-	| { ok: true; description: string; messages: PromptMessage[] }
-	| { ok: false; message: string };
+	{ ok: true; description: string; messages: PromptMessage[] } | { ok: false; message: string };
 
 export interface PromptOptions {
 	/** True when the server plans with its own model. Default false: the chat model answers each planning prompt. */
@@ -112,7 +111,8 @@ const SERVER_INSTRUCTIONS = [
 	"1. Call ultrathink_uplift with prompt set to the request, verbatim. Keep the sessionId it returns and reuse it for every later call.",
 	"2. Call ultrathink_result with the sessionId until the status is planned, also when ultrathink_uplift already reports planned, because only ultrathink_result returns the plan. It waits for the plan and reports running again if the plan is not ready yet; call it again.",
 	"3. When the status is planned, the text of the result is the plan. Ask the user the questions in it that matter, or state the defaults you assume for the rest, then carry out the plan.",
-	"4. If the status is failed, invalid or skipped, report the status and the error in one line and stop.",
+	"4. If the status is held, the service stopped while it was planning: call ultrathink_uplift again with the same sessionId and prompt, then continue with step 2.",
+	"5. If the status is failed, invalid or skipped, report the status and the error in one line and stop.",
 	"",
 	"Use only tool results. Never invent a sessionId or status. Do not start a second session for the same request.",
 	"",

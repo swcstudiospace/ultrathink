@@ -11,6 +11,7 @@
  * (MUSE_FIX_ACTION_ID): GitHub renders it as a button on the check, and
  * clicking it delivers `check_run.requested_action` to the App webhook.
  */
+import { redactSecrets } from "../redact.ts";
 import { defaultRun } from "./run.ts";
 import { GREPTILE_MAX_SCORE, type ReviewResult, type Run } from "./types.ts";
 
@@ -114,7 +115,7 @@ export function postMuseCheck(input: {
 	/** owner/repo */
 	repo: string;
 	headSha: string;
-	review: Pick<ReviewResult, "score" | "comments">;
+	review: Pick<ReviewResult, "score" | "comments" | "error">;
 	/**
 	 * Session Lane escalation text (DESIGN §7): when the driver marks a work
 	 * order on this verdict, the text rides in the check output - the surface
@@ -134,7 +135,12 @@ export function postMuseCheck(input: {
 }): { ok: true } | { ok: false; error: string } {
 	const run = input.run ?? defaultRun;
 	const conclusion = museCheckConclusion(input.review.score);
-	const summary = museCheckSummary(input.review);
+	// A failed review says why on the check: the leg errors, redacted.
+	const failure =
+		input.review.score === null && input.review.error
+			? `\n\n${redactSecrets(input.review.error).slice(0, 2000)}`
+			: "";
+	const summary = `${museCheckSummary(input.review)}${failure}`;
 	const title =
 		input.review.score === null
 			? "Muse review failed"

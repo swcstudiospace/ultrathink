@@ -322,15 +322,19 @@ export async function runGraphify(
 			signal: killer.signal,
 		});
 		const [stdout, stderr] = await Promise.all([
-			readCapped(proc.stdout, CAP, () => latchCap("stdout")),
-			readCapped(proc.stderr, CAP, () => latchCap("stderr")),
+			// One byte past CAP, so output of exactly CAP bytes is not taken for cut output.
+			readCapped(proc.stdout, CAP + 1, () => latchCap("stdout")),
+			readCapped(proc.stderr, CAP + 1, () => latchCap("stderr")),
 		]);
 		const exited = await proc.exited;
-		// F-5: only a stdout cap that was the FIRST stop (ahead of timeout/external abort) is a
-		// truncated success. No signalCode check: whether it reads SIGTERM at this instant races
-		// proc.exited, and a natural exit 0 at the cap is already 0 below.
+		// F-5: a stdout cap that was the FIRST stop (ahead of timeout/external abort) is a
+		// truncated success only when the cap is what killed the child (it died by our abort
+		// signal). A child that exited by itself keeps its own status: a natural exit 0 at
+		// the cap is already 0 below, and a non-zero exit past the cap stays a failure.
 		const exitCode =
-			stopKind === "stdout" && !signal?.aborted ? 0 : exited;
+			stopKind === "stdout" && proc.signalCode === "SIGTERM" && !signal?.aborted
+				? 0
+				: exited;
 		const combined =
 			stderr.length > 0 ? `${stdout}${stdout.length > 0 ? "\n" : ""}${stderr}` : stdout;
 		// F-6: the combined text is bounded by CAP too. Two uncapped streams can each

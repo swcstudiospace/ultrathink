@@ -5,11 +5,11 @@ import { dirname } from "node:path";
 
 /**
  * Credential providers. MCP providers are remote MCP servers (relay, check, OAuth login); key providers only hold an
- * API key in the same store for a non-MCP client (OpenRouter's Decisions API, the Hindsight and RAGFlow HTTP APIs)
+ * API key in the same store for a non-MCP client (OpenRouter's Decisions API, the Hindsight, RAGFlow and Plane HTTP APIs)
  * and are never served or connected.
  */
 export type McpProviderId = "notion" | "linear" | "greptile";
-type KeyProviderId = "openrouter" | "hindsight" | "ragflow" | "coderabbit";
+type KeyProviderId = "openrouter" | "hindsight" | "ragflow" | "coderabbit" | "plane";
 export type ProviderId = McpProviderId | KeyProviderId;
 
 export interface McpProvider {
@@ -105,6 +105,14 @@ const KEY_PROVIDERS: Record<KeyProviderId, KeyProvider> = {
 		oauth: false,
 		envVar: "CODERABBIT_API_KEY",
 	},
+	plane: {
+		kind: "key",
+		id: "plane",
+		label: "Plane",
+		apiKey: true,
+		oauth: false,
+		envVar: "PLANE_API_KEY",
+	},
 };
 
 /** Every provider in table order: the MCP servers first, then the API-key-only providers. */
@@ -158,8 +166,7 @@ export function validateMcpUrl(raw: string): McpUrlResult {
 type McpEndpointReason = McpUrlReason | "unknown-selection";
 
 export type McpEndpointResult =
-	| { ok: true; endpoint: McpEndpoint }
-	| { ok: false; reason: McpEndpointReason };
+	{ ok: true; endpoint: McpEndpoint } | { ok: false; reason: McpEndpointReason };
 
 /**
  * Parses an MCP endpoint selection: `local` (any case) for the local relay, else an `http(s)` URL.
@@ -249,8 +256,7 @@ export type InitReviewer = "greptile" | "coderabbit" | "muse" | "skip";
 type InitReviewerReason = "empty" | "unknown-reviewer";
 
 export type InitReviewerResult =
-	| { ok: true; reviewer: InitReviewer }
-	| { ok: false; reason: InitReviewerReason };
+	{ ok: true; reviewer: InitReviewer } | { ok: false; reason: InitReviewerReason };
 
 const INIT_REVIEWERS: readonly InitReviewer[] = ["greptile", "coderabbit", "muse", "skip"];
 

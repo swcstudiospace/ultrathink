@@ -21,8 +21,9 @@ function stripNodePrefix(item: string, nodeId: string): string {
 	return item.startsWith(prefix) ? item.slice(prefix.length) : item;
 }
 
+/** Tracker identifiers and URLs never hold whitespace; one that does is free text and stays out of the spec. */
 function attr(name: string, value: string | undefined): string {
-	return value ? ` ${name}="${escapeXml(value)}"` : "";
+	return value && !/\s/.test(value) ? ` ${name}="${escapeXml(value)}"` : "";
 }
 
 function linkAttrs(ref: IssueRef | undefined, notionUrl: string | undefined): string {

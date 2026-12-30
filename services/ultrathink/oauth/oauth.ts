@@ -33,8 +33,11 @@ export const DEFAULT_REDIRECT_ORIGINS: readonly string[] = [
 
 const ACCESS_TTL_MS = 60 * 60 * 1000;
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-// A rotated refresh token stays on record only long enough to detect reuse.
-const SPENT_REFRESH_TTL_MS = 5 * 60 * 1000;
+/**
+ * A rotated refresh token keeps its record until it expires, so reuse is detected. A grant holding this many, 30 days
+ * of rotating every half hour, is refused further rotation: dropping a record would lose its reuse detection.
+ */
+const MAX_SPENT_REFRESH_RECORDS = 30 * 24 * 2;
 const CODE_TTL_MS = 60 * 1000;
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const SWEEP_INTERVAL_MS = 30 * 1000;
@@ -317,13 +320,16 @@ function consentPage(
 	message: string,
 	status: number,
 ): Response {
-	const redirectOrigin = new URL(redirectUri).origin;
+	const redirect = new URL(redirectUri);
+	const redirectOrigin = redirect.origin;
+	// A CSP source cannot name an IPv6 literal: a browser ignores it and blocks the redirect, so allow the scheme.
+	const redirectSource = redirect.hostname === "[::1]" ? redirect.protocol : redirectOrigin;
 	const alert = message === "" ? "" : `<p class="err">${encodeHtml(message)}</p>`;
 	const content =
 		`<p data-approval-state="PENDING_APPROVAL">Allow <strong>${encodeHtml(clientName)}</strong> to use the ultrathink planning tools on this server? Enter the owner password to approve.</p>` +
 		`<p data-client-unverified="true">The client name was supplied by the client and is not verified. If you approve, you are sent back to <strong data-redirect-origin="${encodeHtmlAttribute(redirectOrigin)}">${encodeHtml(redirectOrigin)}</strong>. Only approve if you recognize that address.</p>` +
 		`${alert}<form method="post" action="/oauth/authorize"><input type="hidden" name="req" value="${encodeHtmlAttribute(requestId)}"><input type="hidden" name="nonce" value="${encodeHtmlAttribute(nonce)}"><label>Owner password<input type="password" name="password" autocomplete="current-password" required></label><button type="submit">Approve</button></form>`;
-	return htmlPage(status, page("Authorize ultrathink", content), `'self' ${redirectOrigin}`);
+	return htmlPage(status, page("Authorize ultrathink", content), `'self' ${redirectSource}`);
 }
 
 function redirectWith(
@@ -883,12 +889,27 @@ export function createOAuth(options: OAuthOptions): OAuth {
 		return { key, request };
 	}
 
+	/** Token digests revoked in memory and not yet confirmed on disk. A retried revocation of one saves before its 200. */
+	const unsavedRevocations = new Set<string>();
+
 	function revokeGrant(grantId: string): void {
 		delete data.grants[grantId];
-		for (const [key, record] of Object.entries(data.tokens))
-			if (record.grantId === grantId) delete data.tokens[key];
+		for (const [key, record] of Object.entries(data.tokens)) {
+			if (record.grantId !== grantId) continue;
+			unsavedRevocations.add(key);
+			delete data.tokens[key];
+		}
 		for (const [key, record] of Object.entries(data.codes))
 			if (record.grantId === grantId) delete data.codes[key];
+	}
+
+	/** Unexpired spent refresh records a grant still holds. */
+	function spentRecords(grantId: string): number {
+		const t = now();
+		let count = 0;
+		for (const record of Object.values(data.tokens))
+			if (record.used && record.grantId === grantId && record.expiresAt > t) count += 1;
+		return count;
 	}
 
 	function sameResource(value: string | null): boolean {
@@ -1219,6 +1240,18 @@ export function createOAuth(options: OAuthOptions): OAuth {
 		return jsonResponse(200, issued.body);
 	}
 
+	/** Refresh rotation: presenting a spent refresh token revokes the whole grant. */
+	function revokeReusedGrant(grantId: string, clientId: string): Response {
+		revokeGrant(grantId);
+		try {
+			persist();
+		} catch (error) {
+			logger.error("refreshGrant: revocation save failed", { error: failureLabel(error) });
+		}
+		audit("refresh_reuse_detected", { clientId });
+		return invalidGrant("The refresh token was already used.");
+	}
+
 	function refreshGrant(form: URLSearchParams, clientId: string): Response {
 		const record = own(data.tokens, digest(form.get("refresh_token") ?? ""));
 		if (!record || record.kind !== "refresh") return invalidGrant("The refresh token is unknown.");
@@ -1228,26 +1261,20 @@ export function createOAuth(options: OAuthOptions): OAuth {
 		if (!grant || grant.clientId !== clientId || grant.resource !== record.resource) {
 			return invalidGrant("The grant is invalid or revoked.");
 		}
-		if (record.used) {
-			// Refresh rotation: presenting a spent refresh token revokes the whole grant.
-			revokeGrant(record.grantId);
-			try {
-				persist();
-			} catch (error) {
-				logger.error("refreshGrant: revocation save failed", { error: failureLabel(error) });
-			}
-			audit("refresh_reuse_detected", { clientId });
-			return invalidGrant("The refresh token was already used.");
-		}
+		if (record.used) return revokeReusedGrant(record.grantId, clientId);
 		if (record.expiresAt <= now()) return invalidGrant("The refresh token expired.");
 		const presented = form.get("resource");
 		if (presented !== null && presented !== "" && !sameResource(presented)) {
 			return oauthError(400, "invalid_target", "resource must be the ultrathink MCP endpoint.");
 		}
-		const previousExpiresAt = record.expiresAt;
+		if (spentRecords(record.grantId) >= MAX_SPENT_REFRESH_RECORDS) {
+			return oauthError(
+				429,
+				"temporarily_unavailable",
+				"This authorization was refreshed too often. Try again later or authorize again.",
+			);
+		}
 		record.used = true;
-		// Keep the spent token only for the reuse-detection window so prune() reclaims it.
-		record.expiresAt = Math.min(record.expiresAt, now() + SPENT_REFRESH_TTL_MS);
 		const issued = issueTokens(
 			record.grantId,
 			record.clientId,
@@ -1259,7 +1286,6 @@ export function createOAuth(options: OAuthOptions): OAuth {
 		} catch (error) {
 			logger.error("refreshGrant: state save failed", { error: failureLabel(error) });
 			record.used = false;
-			record.expiresAt = previousExpiresAt;
 			issued.undo();
 			return oauthError(500, "server_error", "OAuth state could not be saved.");
 		}
@@ -1481,16 +1507,21 @@ export function createOAuth(options: OAuthOptions): OAuth {
 		if (refused !== null) return refuseForm("/oauth/revoke", refused, ip);
 		const presented = form.get("token") ?? "";
 		if (presented === "") return oauthError(400, "invalid_request", "token is required.");
-		const record = own(data.tokens, digest(presented));
-		if (record !== undefined) {
-			const clientId = form.get("client_id") ?? "";
-			// Possession is enough, but a client that names itself must be the token's client.
-			if (clientId === "" || clientId === record.clientId) {
-				revokeGrant(record.grantId);
-				persist();
-				audit("token_revoked", { clientId: record.clientId });
-			}
+		const key = digest(presented);
+		const record = own(data.tokens, key);
+		const clientId = form.get("client_id") ?? "";
+		// Possession is enough, but a client that names itself must be the token's client.
+		const owned =
+			record !== undefined && (clientId === "" || clientId === record.clientId)
+				? record
+				: undefined;
+		if (owned !== undefined) revokeGrant(owned.grantId);
+		// A token whose revocation failed to save is unknown here, yet the file may still hold it.
+		if (owned !== undefined || unsavedRevocations.has(key)) {
+			persist();
+			unsavedRevocations.clear();
 		}
+		if (owned !== undefined) audit("token_revoked", { clientId: owned.clientId });
 		// RFC 7009: the answer never reveals whether the token existed.
 		return new Response(null, { status: 200, headers: API_HEADERS });
 	}

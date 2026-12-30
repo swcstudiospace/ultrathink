@@ -412,3 +412,32 @@ describe("hindsight check --roundtrip", () => {
 		expect(result.text).not.toContain("roundtrip");
 	});
 });
+
+describe("hindsight check on the gateway backend", () => {
+	const gatewayFetch = (async () =>
+		new Response(
+			JSON.stringify({ jsonrpc: "2.0", id: 1, result: { structuredContent: { results: [] } } }),
+		)) as unknown as typeof fetch;
+	const viaGateway = deps(
+		{ fetch: gatewayFetch },
+		{
+			config: { ...CONFIG, backend: "gateway" },
+			gateway: { url: "https://gw.example.test", seat: "lead", timeoutMs: 1000 },
+			env: { DESK_GATEWAY_TOKEN: "gw-token" },
+		},
+	);
+
+	test("--roundtrip says it was not run and why, and does not report success", async () => {
+		const result = await runHindsightCommand(["check", "--roundtrip"], viaGateway);
+		expect(result.code).toBe(1);
+		expect(result.text).toContain(
+			"Hindsight roundtrip: not run · not available through the gateway",
+		);
+		const json = await runHindsightCommand(["check", "--roundtrip", "--json"], viaGateway);
+		expect(json.code).toBe(1);
+		expect(JSON.parse(json.text)).toMatchObject({
+			ok: false,
+			roundtrip: { ok: false, reason: expect.stringContaining("gateway") },
+		});
+	});
+});

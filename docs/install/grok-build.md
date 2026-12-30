@@ -3,7 +3,7 @@
 ## Requirements
 
 - Grok Build 1.0.77 observed (`grok --version`). Minimum version: not documented.
-- Bun 1.2 or later (repo launcher); without it, hooks exit 0. Bun 1.3.3+ keeps repo `.env*` files out via `--no-env-file`; older Bun loads them.
+- Bun 1.2 or later (repo launcher); without it, hooks exit 0. The launcher keeps repo `.env*` files and `bunfig.toml` out on every Bun version.
 
 ## Install
 

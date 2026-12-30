@@ -73,7 +73,7 @@ public class UserSettingsDto
     /// <summary>
     /// 语言
     /// </summary>
-    public string Language { get; set; } = "zh";
+    public string Language { get; set; } = "en";
 
     /// <summary>
     /// 是否开启邮件通知

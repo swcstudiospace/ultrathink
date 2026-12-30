@@ -4,7 +4,8 @@
  * Pure install planning for the data-driven runtime installer. From one runtime descriptor and the names of the
  * Ultrathink skills and commands in the clone it resolves the runtime's config root and lists every file an install
  * writes: where it comes from, which form it is converted to and where it lands. Nothing here touches the file
- * system; the caller injects the one fact planning needs, whether a default config root already exists.
+ * system; the caller injects the two facts planning needs, whether a default config root already exists and whether
+ * it already holds an install.
  *
  * How a layout maps the sources:
  * - `skills`: each skill becomes `<skillsDir>/<name>/SKILL.md` (only its SKILL.md is installed).
@@ -40,6 +41,9 @@ export interface SourceInventory {
 	readonly commands: readonly string[];
 }
 
+/** What a manifest directory holds: this runtime's valid manifest, one that cannot be read, or neither. */
+export type InstallProbe = "installed" | "unreadable" | "none";
+
 export interface PlanContext {
 	/** Absolute path of the Ultrathink clone the sources are read from. */
 	readonly cloneRoot: string;
@@ -51,6 +55,8 @@ export interface PlanContext {
 	readonly sources: SourceInventory;
 	/** Whether an absolute path is an existing directory; picks the first default config root that is. */
 	readonly exists: (absolutePath: string) => boolean;
+	/** Whether `manifestDir` holds a valid install manifest the installer wrote for `runtime`. */
+	readonly installed: (manifestDir: string, runtime: string) => InstallProbe;
 }
 
 /** How a source file is rewritten: kept as a skill, rewritten as a Markdown command, or wrapped in a TOML command. */
@@ -169,7 +175,8 @@ function expandHome(value: string, home: string): string {
 }
 
 /**
- * Global scope: the first env var that is set, else the first default that exists, else the first default.
+ * Global scope: the first env var that is set, else the default that already holds an install, else the first default
+ * that exists, else the first default.
  * Local scope: the first workspace-relative default, resolved against the workspace; env vars never apply.
  */
 function resolveConfigRoot(
@@ -198,7 +205,15 @@ function resolveConfigRoot(
 	const globals = configRoot.defaults
 		.filter((candidate) => classify(candidate) === "global")
 		.map((candidate) => resolve(expandHome(candidate, ctx.home)));
-	const root = globals.find((candidate) => ctx.exists(candidate)) ?? globals[0];
+	// An install stays where it was written even after an earlier default appears.
+	// An unreadable manifest may be an install, so it is chosen only when no readable one exists: loading it then
+	// reports the error, and it never takes the place of a real install elsewhere.
+	const probes = globals.map((candidate) => ctx.installed(join(candidate, MANIFEST_DIR), id));
+	const root =
+		globals[probes.indexOf("installed")] ??
+		globals[probes.indexOf("unreadable")] ??
+		globals.find((candidate) => ctx.exists(candidate)) ??
+		globals[0];
 	return root === undefined ? fail(`${id} declares no global config root`) : { ok: true, root };
 }
 

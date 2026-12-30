@@ -83,6 +83,10 @@ function newClarification(
 	};
 }
 
+/** Shown when a record's seal does not verify under an existing key: nothing is read into it or written. */
+export const UNVERIFIED_ANSWERS_NOTICE =
+	"answers not recorded: this session's saved plan no longer matches its origin seal (changed outside Ultrathink, or saved before the seal key existed). The saved files are unchanged; plan the request again to record answers.";
+
 /**
  * Pure: folds an AskUserQuestion tool call plus its response into the clarification list.
  * Returns a new list (input untouched) and the items whose answer was set by this call.

@@ -88,14 +88,18 @@ def _is_planning_path(path: str) -> bool:
 
 def state_dir(env: dict[str, str] | None = None) -> Path:
 	"""Where the engine keeps control, sessions, specs and ``last-plan.<session>.json`` for Prime Agent, located the way
-	``src/host/paths.ts`` does: ``ULTRATHINK_STATE_DIR`` unless it points into a ``.planning`` tree, else
-	``${PRIME_AGENT_CODING_AGENT_DIR:-~/.prime/agent}/ultrathink``."""
+	``src/host/paths.ts`` does: ``ULTRATHINK_STATE_DIR`` only when it is an absolute path inside ``$HOME``, not ``$HOME``
+	itself and not in a ``.planning`` tree, else ``${PRIME_AGENT_CODING_AGENT_DIR:-~/.prime/agent}/ultrathink``."""
 	merged = _env(env)
+	user_home = merged.get("HOME") or str(Path.home())
 	override = merged.get("ULTRATHINK_STATE_DIR", "").strip()
-	if override and not _is_planning_path(override):
-		return Path(override).expanduser()
-	home = merged.get("PRIME_AGENT_CODING_AGENT_DIR", "").strip() or str(Path.home() / ".prime" / "agent")
-	return Path(home).expanduser() / "ultrathink"
+	if override and os.path.isabs(override) and not _is_planning_path(override):
+		path, inside = os.path.normpath(override), os.path.normpath(user_home)
+		if path != inside and path.startswith(inside.rstrip("/") + "/"):
+			return Path(path)
+	agent = merged.get("PRIME_AGENT_CODING_AGENT_DIR", "").strip() or os.path.join(user_home, ".prime", "agent")
+	# Like the engine: no "~" expansion, and a relative directory resolves in the clone the engine runs in.
+	return repo_root(env) / agent / "ultrathink"
 
 
 def session_id(env: dict[str, str] | None = None) -> str:
@@ -119,7 +123,7 @@ def _engine_command(root: Path, env: dict[str, str]) -> list[str] | None:
 		return None
 	bun = env.get("BUN", "").strip()
 	if bun:
-		return [bun, "--no-env-file", str(engine)]
+		return [bun, "--no-env-file", "--env-file=/dev/null", "--config=/dev/null", str(engine)]
 	runner = root / RUN_BUN_REL
 	if not runner.is_file():
 		return None
@@ -249,7 +253,8 @@ def plan(
 		return _skip("cancelled")
 	elapsed = round(time.monotonic() - started, 1)
 	# bin/run-bun exits 0 with no output when bun is missing (fail-open); the hint is on stderr.
-	line = next((entry for entry in reversed((stdout or "").splitlines()) if entry.strip().startswith("{")), "")
+	# Newlines only: JSON.stringify leaves U+2028, U+2029 and U+0085 unescaped, and str.splitlines() splits on them.
+	line = next((entry for entry in reversed((stdout or "").split("\n")) if entry.strip().startswith("{")), "")
 	try:
 		parsed = json.loads(line) if line else {}
 	except json.JSONDecodeError:

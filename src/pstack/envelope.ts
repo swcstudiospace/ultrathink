@@ -82,8 +82,7 @@ export interface EnvelopeEvent {
 
 /** Result of an envelope builder: the event, or the reason none could be built. Never a throw. */
 export type EnvelopeBuildResult =
-	| { ok: true; event: EnvelopeEvent }
-	| { ok: false; reason: string };
+	{ ok: true; event: EnvelopeEvent } | { ok: false; reason: string };
 
 function refused(reason: string): EnvelopeBuildResult {
 	return { ok: false, reason };

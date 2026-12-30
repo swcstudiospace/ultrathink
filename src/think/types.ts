@@ -25,10 +25,7 @@ export const TOT_BRANCHES: number = MIN_BRANCHES;
 
 /** How a node's selected branch was produced (SHAPE §5.4). */
 export type SelectorMode =
-	| "wave-bundled"
-	| "per-node"
-	| "single-survivor-skip"
-	| "selector-fallback";
+	"wave-bundled" | "per-node" | "single-survivor-skip" | "selector-fallback";
 
 /**
  * The ToT evidence a finished plan record retains for one node (SHAPE §5.4, the F5 fix):
@@ -112,6 +109,12 @@ export function isNodeKind(value: unknown): value is NodeKind {
 	return typeof value === "string" && NODE_KIND_SET.has(value);
 }
 
+/** A rationale sentence the install filter judged suspect, kept verbatim in the node's thinking and flagged here with the reasons it was judged (flag-and-keep, owner ruling 2026-12-29). Lives outside the counted steps: step counting reads `thinking` only. */
+export interface RationaleFlag {
+	sentence: string;
+	reasons: string[];
+}
+
 export interface ThoughtNode {
 	id: string;
 	title: string;
@@ -119,6 +122,8 @@ export interface ThoughtNode {
 	question: string;
 	dependsOn: string[];
 	thinking?: string;
+	/** Suspect sentences in `thinking`, flagged not removed (flag-and-keep); absent when nothing was flagged. */
+	rationaleFlags?: RationaleFlag[];
 	conclusion?: string;
 	/** Every successful branch candidate, in branch order; `lens` names the lens that produced it. */
 	branches?: Array<{ thinking: string; conclusion: string; lens?: string }>;

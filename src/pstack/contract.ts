@@ -57,8 +57,7 @@ export class EContractError extends Error {
 
 /** Result of {@link verifyDigestOrRefuse}: the verified workbook, or the typed refusal. */
 export type VerifyDigestResult =
-	| { ok: true; workbook: Workbook }
-	| { ok: false; error: EContractError };
+	{ ok: true; workbook: Workbook } | { ok: false; error: EContractError };
 
 const HEX64 = /^[0-9a-f]{64}$/;
 

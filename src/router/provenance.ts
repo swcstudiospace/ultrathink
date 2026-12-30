@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { isGenuineJevClassify } from "./jev-adapter.ts";
-import { CALL_ANYWHERE, LEADING_CALL, leadingComputedCall, MEMBER_STEP } from "./source-scan.ts";
+import { callsAnywhere, LEADING_CALL, leadingComputedCall, MEMBER_STEP } from "./source-scan.ts";
 
 /**
  * Internal provenance registry (not exported from the router barrel or
@@ -96,7 +96,7 @@ export const isPureDelegatingSource = (source: string): boolean => {
 			return s.slice(start, i);
 		};
 		const rhsTainted = (rhs: string): boolean =>
-			idsOf(rhs).some((id) => derived.has(id)) || CALL_ANYWHERE.test(rhs);
+			idsOf(rhs).some((id) => derived.has(id)) || callsAnywhere(rhs);
 		const splitTop = (s: string): string[] => {
 			const parts: string[] = [];
 			let depth = 0;
@@ -204,15 +204,15 @@ export const isPureDelegatingSource = (source: string): boolean => {
 				const valueIds = [...s.matchAll(/[A-Za-z_$][\w$]*/g)]
 					.filter((m) => s[(m.index ?? 0) + m[0].length] !== ":" && s[(m.index ?? 0) - 1] !== ".")
 					.map((m) => m[0] as string);
-				if (/^\s*[\[{]/.test(s) && !CALL_ANYWHERE.test(s)) {
+				if (/^\s*[\[{]/.test(s) && !callsAnywhere(s)) {
 					const uniq = [...new Set(valueIds)];
 					return uniq.length === 1 ? uniq[0] : undefined;
 				}
-				if (pureChain(s) && !CALL_ANYWHERE.test(s)) return valueIds[0];
+				if (pureChain(s) && !callsAnywhere(s)) return valueIds[0];
 				// F-5: sole-value-id RHS of any other call-free shape
 				// (`a || a`, `cond ? a : a` with one repeated id, `!a`):
 				// lhs derives from that sole identifier.
-				if (!CALL_ANYWHERE.test(s)) {
+				if (!callsAnywhere(s)) {
 					const uniq = [
 						...new Set(
 							valueIds.filter(
@@ -326,7 +326,7 @@ export const isPureDelegatingSource = (source: string): boolean => {
 			}
 			for (const decl of body.matchAll(/(?:const|let|var)\s*\{([^}]*)\}\s*=\s*/g)) {
 				const rhs = extractRhs(body, (decl.index ?? 0) + decl[0].length).trim();
-				if (!derived.has(rhs) && !CALL_ANYWHERE.test(rhs)) continue;
+				if (!derived.has(rhs) && !callsAnywhere(rhs)) continue;
 				for (const part of (decl[1] as string).split(",")) {
 					const name = part
 						.split(/[:=]/)
@@ -357,7 +357,7 @@ export const isPureDelegatingSource = (source: string): boolean => {
 			for (const decl of body.matchAll(/(?:const|let|var)\s*\[([^\]]*)\]\s*=\s*/g)) {
 				const rhs = extractRhs(body, (decl.index ?? 0) + decl[0].length).trim();
 				const rhsDerived = (rhs.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id));
-				if (!rhsDerived && !CALL_ANYWHERE.test(rhs)) continue;
+				if (!rhsDerived && !callsAnywhere(rhs)) continue;
 				for (const name of arrayBoundNames(decl[1] as string)) derived.add(name);
 			}
 			// F-2: bare array assignment `[r] = [await backend(x)]` derives r
@@ -366,7 +366,7 @@ export const isPureDelegatingSource = (source: string): boolean => {
 			for (const decl of body.matchAll(/(?<![\w$])\[([^\]]+)\]\s*=(?![=>])\s*/g)) {
 				const rhs = extractRhs(body, (decl.index ?? 0) + decl[0].length).trim();
 				const rhsDerived = (rhs.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id));
-				if (!rhsDerived && !CALL_ANYWHERE.test(rhs)) continue;
+				if (!rhsDerived && !callsAnywhere(rhs)) continue;
 				for (const name of arrayBoundNames(decl[1] as string)) derived.add(name);
 			}
 			// Nested/bare destructuring (F-2): balanced scan binds nested
@@ -597,7 +597,7 @@ export const isPureDelegatingSource = (source: string): boolean => {
 			}
 			const mutTainted = (args: string): boolean =>
 				(args.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id)) ||
-				CALL_ANYWHERE.test(args);
+				callsAnywhere(args);
 			// F-3: free variables (factory-closure mutators/aliases and
 			// string fragments bound outside this body) are unknown
 			// callees; a tainted call through one, or through a local
@@ -1086,7 +1086,7 @@ export const isPureDelegatingSource = (source: string): boolean => {
 			// F-1: a call anywhere in the returned expression delegates,
 			// even when nested (ternary branch, `[await backend(x)][0]`,
 			// field pick, spread): the result still comes from that call.
-			if (CALL_ANYWHERE.test(expr)) return true;
+			if (callsAnywhere(expr)) return true;
 		}
 		return false;
 	} catch {

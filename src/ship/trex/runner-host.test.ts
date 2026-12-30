@@ -2084,6 +2084,24 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 		}
 	});
 
+	test("a child program is read however its interpreter path is spaced", async () => {
+		const sandbox = host();
+		for (const path of ["process .execPath", "process. execPath", "process?.execPath"]) {
+			const load = "await import(process.argv[1] ?? 'node:path')";
+			const code = `import { spawnSync } from 'node:child_process'; spawnSync(${path}, ['-e', ${JSON.stringify(load)}]);`;
+			const handle = sandbox.acquire(source, { now: 0 });
+			await expect(
+				sandbox.run(handle, [BUN, "-e", code], { timeoutMs: 10_000, now: 1 }),
+			).rejects.toThrow("transport");
+			try {
+				sandbox.yield(handle);
+			} catch {
+				/* burned handle */
+			}
+			await sandbox.whenIdle();
+		}
+	}, 30_000);
+
 	test("a load hidden between quote characters of a regular expression is still pinned or refused", async () => {
 		const refused = [
 			"const q = /'/; await import(process.argv[1] ?? 'node:path'); const r = /'/;",

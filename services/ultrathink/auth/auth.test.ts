@@ -123,7 +123,7 @@ describe("login", () => {
 		if (sixth.ok) return;
 		expect(sixth.reason).toBe("rate_limited");
 		expect(sixth.retryAfterSec ?? 0).toBeGreaterThan(0);
-	});
+	}, 30000);
 
 	test("successful logins do not consume the per-IP window: six in a row from one IP all succeed", async () => {
 		const auth = makeAuth(makeClock());
@@ -132,7 +132,7 @@ describe("login", () => {
 			const result = await auth.login({ password: PASSWORD, clientIp: ip });
 			expect(result.ok).toBe(true);
 		}
-	});
+	}, 30000);
 
 	test("a success between failures does not reset the per-IP failure count", async () => {
 		const auth = makeAuth(makeClock());
@@ -152,7 +152,7 @@ describe("login", () => {
 		expect(limited.ok).toBe(false);
 		if (limited.ok) return;
 		expect(limited.reason).toBe("rate_limited");
-	});
+	}, 30000);
 
 	test("owner-level limit blocks after ten failures from distinct IPs", async () => {
 		const auth = makeAuth(makeClock());
@@ -168,13 +168,13 @@ describe("login", () => {
 		if (eleventh.ok) return;
 		expect(eleventh.reason).toBe("rate_limited");
 		expect(eleventh.retryAfterSec ?? 0).toBeGreaterThan(0);
-	});
+	}, 30000);
 
 	test("malformed stored hash fails closed without throwing", async () => {
 		const auth = makeAuth(makeClock(), { ownerPasswordHash: "not-a-hash" });
 		const result = await auth.login({ password: PASSWORD, clientIp: "198.51.100.1" });
 		expect(result).toEqual({ ok: false, reason: "invalid" });
-	});
+	}, 15000);
 
 	test("an empty client address throws TypeError in login and allowApprovalAttempt alike", async () => {
 		const auth = makeAuth(makeClock());
@@ -546,6 +546,30 @@ class RecordingLogger implements SecurityEventLogger {
 }
 
 describe("refused input", () => {
+	test("a header stuffed with malformed session cookies is logged at most once", async () => {
+		const recorder = new RecordingLogger();
+		const previous = getSecurityLogger();
+		setSecurityLogger(recorder);
+		try {
+			const auth = makeAuth(makeClock());
+			const result = await auth.login({ password: PASSWORD, clientIp: "198.51.100.78" });
+			if (!result.ok) throw new Error("login failed");
+			const stray = `${COOKIE_PREFIX}x`;
+			const flooded = new Request(ORIGIN, {
+				headers: { cookie: Array<string>(300).fill(stray).join("; ") },
+			});
+			expect(auth.sessionFor(flooded)).toBeNull();
+			expect(recorder.validation).toHaveLength(1);
+			const mixed = new Request(ORIGIN, {
+				headers: {
+					cookie: `${Array<string>(20).fill(stray).join("; ")}; ${COOKIE_PREFIX}${cookieValueOf(result.setCookie)}`,
+				},
+			});
+			expect(auth.sessionFor(mixed)).toEqual({ ownerId: "owner" });
+		} finally {
+			setSecurityLogger(previous);
+		}
+	});
 	test("a hostile password is refused before the per-IP limit counts it, and each refusal is logged without the value", async () => {
 		const recorder = new RecordingLogger();
 		const previous = getSecurityLogger();

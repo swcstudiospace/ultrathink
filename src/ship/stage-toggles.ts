@@ -39,10 +39,7 @@ const ON_VALUES: { [value: string]: boolean } = { on: true, "1": true, true: tru
 const OFF_VALUES: { [value: string]: boolean } = { off: true, "0": true, false: true, no: true };
 
 export type StageToggleEnvParse =
-	| { state: "unset" }
-	| { state: "on" }
-	| { state: "off" }
-	| { state: "malformed"; value: string };
+	{ state: "unset" } | { state: "on" } | { state: "off" } | { state: "malformed"; value: string };
 
 export function parseStageToggleEnv(value: string | undefined): StageToggleEnvParse {
 	if (value === undefined) return { state: "unset" };

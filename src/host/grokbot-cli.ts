@@ -459,6 +459,7 @@ async function cmdAnswers(rest: string[], { stateDir }: Ctx): Promise<Out> {
 			code: 1,
 			text: `unknown question id(s): ${outcome.unknownIds.join(", ")} (nothing recorded)`,
 		};
+	if (outcome.refused) return { code: 1, text: `HITL · ${outcome.refused}` };
 	const warning = outcome.warning ? `\nwarning: ${outcome.warning}` : "";
 	return {
 		code: 0,

@@ -677,4 +677,40 @@ describe("runGraphify options", () => {
 			setGraphifyBinForTests(null);
 		}
 	});
+
+	test("output past the cap does not turn a non-zero exit into success", async () => {
+		const root = mkdtempSync(join(tmpdir(), "graphify-cap-exit-"));
+		const bin = join(root, "graphify");
+		// Ignoring TERM lets the child finish with its own exit code after the cap stop.
+		writeFileSync(bin, "#!/bin/sh\ntrap '' TERM\nhead -c 9000 /dev/zero | tr '\\0' x\nexit 3\n");
+		chmodSync(bin, 0o755);
+		try {
+			setGraphifyBinForTests(bin);
+			const result = await runGraphify(root, ["query", "capped-failure"]);
+			expect(result.exitCode).not.toBe(0);
+		} finally {
+			setGraphifyBinForTests(null);
+		}
+	});
+
+	test("a child that exits by itself past the cap is marked as truncated and not cached", async () => {
+		const root = mkdtempSync(join(tmpdir(), "graphify-cap-ok-"));
+		const bin = join(root, "graphify");
+		// Ignoring TERM lets the child exit 0 on its own, as a fast one does before the cap stop lands.
+		writeFileSync(bin, "#!/bin/sh\ntrap '' TERM\nhead -c 9000 /dev/zero | tr '\\0' x\nexit 0\n");
+		chmodSync(bin, 0o755);
+		writeGraph(root, "graph", 1_700_000_000);
+		try {
+			setGraphifyBinForTests(bin);
+			for (let i = 0; i < 2; i++) {
+				const result = await runGraphify(root, ["query", "capped-ok"]);
+				expect(result.exitCode).toBe(0);
+				expect(result.cached).toBe(false);
+				expect(result.text).toEndWith("\n[graphify: output truncated]");
+				expect(result.text).toHaveLength(8000);
+			}
+		} finally {
+			setGraphifyBinForTests(null);
+		}
+	});
 });

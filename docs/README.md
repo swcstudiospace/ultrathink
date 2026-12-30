@@ -14,6 +14,7 @@ ultrathink plans every non-trivial prompt into a spec and a Graph of Thought bef
 
 - [Set up Notion](how-to/set-up-notion.md): log in, create or reuse the tracking database, verify.
 - [Set up Linear](how-to/set-up-linear.md): log in with OAuth or an API key, choose the team, verify.
+- [Set up Plane](how-to/set-up-plane.md): store an API key, name the workspace, and give agents Plane projects, issues and boards.
 - [Register the MCP gateway](how-to/register-mcp-gateway.md): give every host's agent the Notion, Linear and Greptile tools.
 - [Choose the engine](how-to/choose-engine.md): plan with your host's own engine (Claude, Grok or Muse, or on Omp the session's own model), name another one, and read the four planning model states.
 - [Work without paid inference](how-to/work-without-paid-inference.md): what keeps working with no paid model access, what needs a paid route and its exact message, the fallback order, and the owner actions that remain.
@@ -30,6 +31,7 @@ ultrathink plans every non-trivial prompt into a spec and a Graph of Thought bef
 - [Upgrade and move](how-to/upgrade-and-move.md): update each host and move the clone.
 - [Uninstall](how-to/uninstall.md): remove ultrathink from each host, plus its shared config, credentials and state.
 - [Use with Grok Bot](how-to/use-with-grok-bot.md): the native Grok Bot host (`bin/ultrathink-grokbot` plus skills; no prompt hook).
+- [Plan from Claude Duet](how-to/use-in-claude-duet.md): plan runs on your own server that a cloud session starts, reads and resumes by id (`bin/ultrathink-duet`).
 - [Use /ultrathink in Claude, Claude Code and Grok Chat](how-to/use-ultrathink-in-chat.md): connect the hosted connector or the local stdio server to each client, with what is and is not verified per client.
 - [Run pstack skills beside GSD in Cursor](how-to/use-pstack-with-cursor.md): install the Cursor hook, enable it in your user config, and check it with doctor.
 - [Self-host ultrathink](how-to/self-host.md): run the hosted service (`/mcp`, OAuth, the owner login, `/healthz` and `/readyz`) on a machine you control, with variables you supply.
@@ -43,6 +45,7 @@ ultrathink plans every non-trivial prompt into a spec and a Graph of Thought bef
 - [Realm](integration/realm.md): the read-only Realm seam, what it does and does not give you under Omp, and what ultrathink asks of Realm.
 - [Runbook: the hosted connector](ops/runbook-ultrathink.md): operate the hosted server, including the connector inventory, the log fields and the smoke checks (section 13).
 - [Evidence: connector commands and graph views](ops/evidence-connector-commands.md): what was run for the command surface, the graph views, the stdio server and the plugin bundle, and what was not.
+- [Continuum runs](continuum-runs.md): the runtime for work that must survive a crash: nodes, effects, the run log and how a run resumes.
 - [Tracking](tracking.md): the rows ultrathink creates in Notion and Linear, and when.
 - [Ship](ship.md): the done check, pull request, review loop and merge gate.
 - [Troubleshooting](troubleshooting.md): symptoms, causes and fixes.

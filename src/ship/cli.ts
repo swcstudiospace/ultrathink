@@ -9,6 +9,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import {
 	closeSync,
 	constants,
+	existsSync,
 	fsyncSync,
 	fstatSync,
 	linkSync,
@@ -74,7 +75,7 @@ import {
 } from "./muse-review.ts";
 import { reviewWithHierarchy, usesHierarchyReviewer } from "./review-hierarchy.ts";
 import { postMuseCheck } from "./muse-check.ts";
-import { runMuseFixLoop } from "./muse-fix-loop.ts";
+import { resolveFixLoopMaxRounds, runMuseFixLoop } from "./muse-fix-loop.ts";
 import type { MuseFixLoopOutcome } from "./muse-fix-loop.ts";
 import {
 	reviewWithCodeRabbit,
@@ -82,7 +83,7 @@ import {
 	usesNoReviewer,
 } from "./coderabbit-review.ts";
 import { createGithub } from "./github.ts";
-import type { Github, ReviewThreadsOptions } from "./github.ts";
+import type { Github, HeadReview, ReviewThreadsOptions } from "./github.ts";
 import { GREPTILE_SETUP, openThreadComments, runReview } from "./greptile.ts";
 import { isReviewWaiver, mergeGate, reviewPasses } from "./merge.ts";
 import { buildPr } from "./pr-body.ts";
@@ -187,6 +188,8 @@ const TERMINAL_MERGE_ERROR = new RegExp(
 const AGENT_MERGE_ERROR =
 	/conflict|not mergeable|out of date|behind|update the branch|head branch was modified|head commit/i;
 const MAX_POLL_MS = 60_000;
+/** How long a head must report no CI checks before that counts as "this repository runs none". */
+const NO_CHECKS_MIN_MS = 60_000;
 const MERGED_OUTSIDE = "PR was merged outside the ship flow before its review passed";
 
 /** The ship state write did not land: the step fails with this error, since its outcome is not recorded. */
@@ -892,6 +895,11 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 						: usesCodeRabbitReviewer(deps.config)
 							? await reviewWithCodeRabbit({
 									headSha: status.headSha,
+									reviewedHead: () =>
+										coderabbitHead(github, pr.number, status.headSha, {
+											deadlineMs: threadDeadline,
+											now: deps.now,
+										}),
 									reviewThreads: () =>
 										github.reviewThreads(pr.number, {
 											deadlineMs: threadDeadline,
@@ -1009,8 +1017,14 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 	}
 	// Reviewer "muse" fixes in-process: after each non-passing review the Omp-backed
 	// fixer applies the findings, commits them, and the new head is re-reviewed, until
-	// the loop converges (no round cap). Every other reviewer keeps today's single review.
+	// the loop converges under its hard round cap. Every other reviewer keeps today's single review.
 	let loop: MuseFixLoopOutcome | undefined;
+	// Rounds already written to the persisted ship state during this loop
+	// (identity-held), so a crash mid-loop resumes the cap count from
+	// ship.rounds instead of resetting it, and the post-loop writes below
+	// do not duplicate them.
+	const persistedRounds = new Set<ReviewResult>();
+	let fixerSkipped = false;
 	if (
 		usesMuseReviewer(deps.config) &&
 		!reusedRound &&
@@ -1018,32 +1032,59 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 		!reviewPasses(deps.config, result) &&
 		status.state === "OPEN"
 	) {
-		loop = await runMuseFixLoop({
-			run: deps.run,
-			cwd,
-			initial: result,
-			headSha: status.headSha,
-			now: deps.now,
-			review: (headSha) =>
-				reviewWithMuse({
-					run: deps.run,
-					cwd,
-					repo,
-					prNumber: pr.number,
-					headSha,
-					timeoutMs: MUSE_REVIEW_TIMEOUT_MS,
-					now: deps.now,
-				}),
-			passes: (round) => reviewPasses(deps.config, round),
-			detail: (round) =>
-				round.error ??
-				mergeGate({
-					config: deps.config,
-					status: { ...status, headSha: round.headSha ?? status.headSha },
-					latest: round,
-				}).reason,
-		});
-		result = loop.rounds.at(-1) ?? result;
+		// The fix loop restores, cleans and stages whole paths, so anything uncommitted would be lost or committed.
+		const tree = deps.run(["git", "status", "--porcelain", "--untracked-files=normal"], { cwd });
+		if (tree.exitCode !== 0 || tree.stdout.trim() !== "") fixerSkipped = true;
+		else {
+			// Persist the initial round before the loop starts and each
+			// re-review as it lands: ship.rounds is file-backed (readShip
+			// at stepReview entry), so a crash mid-loop resumes the cap
+			// count from those recorded rounds instead of resetting it.
+			if (!writeReviewRound(statePath, { result }, { pending: undefined }, deps.now()))
+				return { ...stateWriteFailed(), ready: false };
+			persistedRounds.add(result);
+			loop = await runMuseFixLoop({
+				// Same explicit resolution as the CI lane (no injection
+				// on this lane): env ULTRATHINK_REVIEW_MAX_ROUNDS or the
+				// shared default, fail-loud on a malformed value.
+				maxRounds: resolveFixLoopMaxRounds(),
+				// Cumulative per PR, seeded from this ship session's recorded
+				// rounds before this run (the local lane's ledger, mirroring the
+				// CI lane's startRound - 1): `result` is not yet in ship.rounds
+				// and the loop counts it itself, so re-invoking `review`
+				// resumes the count instead of resetting it.
+				priorRounds: ship.rounds.length,
+				run: deps.run,
+				cwd,
+				initial: result,
+				headSha: status.headSha,
+				now: deps.now,
+				review: async (headSha) => {
+					const round = await reviewWithMuse({
+						run: deps.run,
+						cwd,
+						repo,
+						prNumber: pr.number,
+						headSha,
+						timeoutMs: MUSE_REVIEW_TIMEOUT_MS,
+						now: deps.now,
+					});
+					if (!writeReviewRound(statePath, { result: round }, { pending: undefined }, deps.now()))
+						throw new Error(STATE_WRITE_ERROR);
+					persistedRounds.add(round);
+					return round;
+				},
+				passes: (round) => reviewPasses(deps.config, round),
+				detail: (round) =>
+					round.error ??
+					mergeGate({
+						config: deps.config,
+						status: { ...status, headSha: round.headSha ?? status.headSha },
+						latest: round,
+					}).reason,
+			});
+		}
+		result = loop?.rounds.at(-1) ?? result;
 	}
 	const now = deps.now();
 	const freshRounds = loop?.rounds ?? [result];
@@ -1118,6 +1159,7 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 	// so every reviewed head is recorded; the final write carries the step's phase.
 	if (loop !== undefined) {
 		for (const round of loop.rounds.slice(0, -1)) {
+			if (persistedRounds.has(round)) continue;
 			if (!writeReviewRound(statePath, { result: round }, { pending: undefined }, now))
 				return { ...stateWriteFailed(), ready: false };
 		}
@@ -1126,7 +1168,10 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 	if (
 		!writeReviewRound(
 			statePath,
-			{ result, replaces: reusedRound ? prior : undefined },
+			{
+				result,
+				replaces: reusedRound ? prior : persistedRounds.has(result) ? result : undefined,
+			},
 			{ phase, blockedReason, pending: undefined, reviewWaiver: undefined },
 			now,
 		)
@@ -1184,7 +1229,9 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 					? `stop: ${blockedReason}`
 					: failure
 						? `Greptile review ${failure}${errorSuffix}; run review again to re-trigger it (retry ${used} of ${retries})`
-						: NEXT_FIX;
+						: fixerSkipped
+							? `the local fixer needs a clean tree (commit, stash or remove local changes and untracked files); ${NEXT_FIX}`
+							: NEXT_FIX;
 	return {
 		ok: true,
 		ready: gate.ok || mergedPassing,
@@ -1431,7 +1478,6 @@ function confirmPhaseMerge(input: PhaseMergeInput): MergeStep | undefined {
 				at: new Date(now).toISOString(),
 				source: "ship",
 				traceId: `${sessionId}:open(HTIL)`,
-				recordRefusals: true,
 			},
 		);
 		const reconciled = store.load(sessionId);
@@ -1529,12 +1575,27 @@ function confirmPhaseMerge(input: PhaseMergeInput): MergeStep | undefined {
  * outside the flow, blocks; a stored review that does not pass goes back to the agent and never waits, even when the
  * PR cannot be read.
  */
+function coderabbitHead(
+	github: Github,
+	prNumber: number,
+	headSha: string,
+	opts: ReviewThreadsOptions,
+): HeadReview {
+	return (
+		github.coderabbitReviewed?.(prNumber, headSha, opts) ?? {
+			ok: false,
+			error: "cannot verify that CodeRabbit reviewed this head",
+		}
+	);
+}
+
 function mergeOnce(
 	config: ShipConfig,
 	github: Github,
 	ship: ShipState,
 	pr: PrRef,
 	confirm: (headSha: string) => MergeStep | undefined,
+	ciUnregistered: (headSha: string, checks: PrStatus["checks"]) => boolean,
 	threadOpts?: ReviewThreadsOptions,
 	approved = false,
 ): MergeStep {
@@ -1572,6 +1633,8 @@ function mergeOnce(
 		}
 		return { kind: "blocked", reason: MERGED_OUTSIDE, headSha, comment: false };
 	}
+	// Asked on every poll, so checks that appear in between restart the absence clock.
+	const awaitingCi = ciUnregistered(headSha, status.checks);
 	const waived = isReviewWaiver(config, waiver, headSha);
 	if (!waived) {
 		if (refusal || !latest) {
@@ -1583,6 +1646,10 @@ function mergeOnce(
 			return { kind: "needs-agent", reason, next: `${reason}; run review again`, headSha };
 		}
 		if (latest.source === "pr") {
+			const head: HeadReview =
+				config.reviewer === "coderabbit"
+					? coderabbitHead(github, pr.number, headSha, threadOpts ?? {})
+					: { ok: true, reviewed: true };
 			// Merge on the PR's current threads, never on the stored snapshot; an unreadable thread list refuses this poll.
 			const threads = github.reviewThreads(pr.number, {
 				...(threadOpts ?? {}),
@@ -1595,6 +1662,12 @@ function mergeOnce(
 					headSha,
 				};
 			const comments = openThreadComments(threads.threads);
+			if (comments.length === 0 && !(head.ok && head.reviewed)) {
+				const reason = head.ok
+					? "CodeRabbit has not finished reviewing this head"
+					: `could not verify the CodeRabbit review: ${head.error}`;
+				return { kind: "transient", reason, headSha };
+			}
 			latest = {
 				...latest,
 				comments,
@@ -1613,6 +1686,7 @@ function mergeOnce(
 			headSha,
 		};
 	if (!gate.ok) return classifyGateReason(gate.reason, headSha);
+	if (awaitingCi) return { kind: "transient", reason: "no CI checks reported yet", headSha };
 	// A passing local-CLI review (Claude or Muse) never merges on its own: the operator approves the merge with --approve.
 	if (usesLocalReviewer(config) && !approved) return { kind: "needs-approval", headSha };
 	// The phase record gates the merge: this head is confirmed there before GitHub is asked to merge.
@@ -1690,7 +1764,7 @@ function finishMerge(
 	const { deps, statePath } = ctx;
 	const cleanup: Output = {};
 	if (deps.config.deleteBranch) {
-		const deleted = github.deleteRemoteBranch(pr.head);
+		const deleted = github.deleteRemoteBranch(pr.head, merged.headSha);
 		// The merged head lets syncBase delete a squash/rebase-merged branch whose tip is exactly what landed.
 		const synced = github.syncBase({ base: pr.base, branch: pr.head, headSha: merged.headSha });
 		Object.assign(cleanup, { remoteDeleted: deleted.ok, synced: synced.ok });
@@ -1777,6 +1851,19 @@ async function stepMerge(
 		});
 	let waiting = ship.waiting;
 	let delay = config.pollMs;
+	// True while "no checks" may only mean GitHub has not registered them yet, or when that cannot be recorded.
+	const ciUnregistered = (headSha: string, checks: PrStatus["checks"]): boolean => {
+		const now = deps.now();
+		const same = waiting?.headSha === headSha ? waiting : undefined;
+		const since = checks === "none" ? (same?.noChecksSince ?? now) : undefined;
+		if (since !== same?.noChecksSince) {
+			// Kept only once written, so a failed write is retried and never ages into an established absence.
+			const next = { headSha, since: same?.since ?? now, noChecksSince: since };
+			if (!writeShip(statePath, { waiting: next }, now)) return true;
+			waiting = next;
+		}
+		return since !== undefined && now - since < NO_CHECKS_MIN_MS;
+	};
 	for (let polls = 1; ; polls++) {
 		const step = mergeOnce(
 			config,
@@ -1784,6 +1871,7 @@ async function stepMerge(
 			ship,
 			pr,
 			confirm,
+			ciUnregistered,
 			{ deadlineMs: started + budgetMs, now: deps.now },
 			ctx.approve,
 		);
@@ -1973,8 +2061,8 @@ function stepRepairRuntime(input: RepairInput): Output {
  * contiguity (seqs run without gaps or duplicates over the bounded ring, accounting
  * for eviction via `transitionStats`), `transitionStats` internal consistency
  * (`attempts == accepted + refused`; when `transitionSeq` is present,
- * `stats.attempts == transitionSeq`), and quarantined-vs-found reporting. Always
- * exits 0; only usage errors exit 2.
+ * `stats.attempts == transitionSeq`), that the transition log folds to a record, and
+ * quarantined-vs-found reporting. Always exits 0; only usage errors exit 2.
  */
 function stepVerifyPhase(input: { deps: ShipDeps; sessionId: string }): Output {
 	const { deps, sessionId } = input;
@@ -2088,10 +2176,19 @@ function stepVerifyPhase(input: { deps: ShipDeps; sessionId: string }): Output {
 								}),
 					};
 				})();
+	let logFault: string | undefined;
+	try {
+		store.rebuild?.(sessionId);
+	} catch (error) {
+		logFault = error instanceof Error ? error.message : String(error);
+	}
 	const checks = [
 		{ name: "record-present", ok: true, detail: "phase record found" },
 		seqCheck,
 		statsCheck,
+		...(logFault === undefined
+			? []
+			: [{ name: "log-rebuilds-record", ok: false, detail: logFault }]),
 	];
 	const ok = checks.every((check) => check.ok);
 	return { ok, verified: ok, sessionId, checks };
@@ -4901,7 +4998,23 @@ async function main(): Promise<number> {
 	// The session record lives at <stateDir>/sessions/<id>.json; without it the host's default state dir applies.
 	const stateFile = stateIndex >= 0 ? argv[stateIndex + 1] : undefined;
 	const stateDir = stateFile ? dirname(dirname(resolve(stateFile))) : defaultStateDir();
-	const config = loadConfig(claudeConfigPaths(cwd));
+	const configPaths = claudeConfigPaths(cwd);
+	// The loader skips a layer it cannot parse, which would drop that layer's opt-outs (autoMerge, deleteBranch).
+	for (const source of configPaths) {
+		const path = typeof source === "string" ? source : source.path;
+		if (!existsSync(path)) continue;
+		try {
+			// The loader also ignores a layer that parses to anything but an object.
+			const layer: unknown = JSON.parse(readFileSync(path, "utf8"));
+			if (typeof layer !== "object" || layer === null || Array.isArray(layer))
+				throw new Error("not a JSON object");
+		} catch (error) {
+			const message = `invalid config ${path}: ${error instanceof Error ? error.message : String(error)}`;
+			process.stdout.write(`${JSON.stringify({ ok: false, error: message })}\n`);
+			return 1;
+		}
+	}
+	const config = loadConfig(configPaths);
 	let client: McpClient | undefined;
 	const deps: ShipDeps = {
 		config: config.ship,

@@ -273,3 +273,136 @@ describe("ping receiver on 127.0.0.1 (port 0)", () => {
 		}
 	});
 });
+
+/** A POST whose body sends `bytes` bytes and then stalls. */
+function stalledPost(url: string, bytes = 1, signal?: AbortSignal): Promise<Response> {
+	return fetch(url, {
+		method: "POST",
+		body: new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new Uint8Array(bytes));
+			},
+		}),
+		duplex: "half",
+		signal,
+	} as RequestInit);
+}
+
+test("stalled bodies past the shared byte budget are dropped before their deadline", async () => {
+	const receiver = startPingReceiver({
+		dir: freshDir(),
+		secret: SECRET,
+		port: 0,
+		bodyTimeoutMs: 60_000,
+	});
+	const url = `http://127.0.0.1:${receiver.port}/kb/ping`;
+	try {
+		const stalled = Array.from({ length: 40 }, () => stalledPost(url, KB_PING_MAX_BODY_BYTES - 1));
+		expect((await Promise.race(stalled)).status).toBe(408);
+		for (const request of stalled) request.catch(() => undefined);
+	} finally {
+		receiver.stop();
+	}
+});
+
+test("a sender that goes away mid-body is logged as a reject", async () => {
+	const rejected = Promise.withResolvers<string>();
+	const receiver = startPingReceiver({
+		dir: freshDir(),
+		secret: SECRET,
+		port: 0,
+		log: (event) => rejected.resolve(event.code),
+	});
+	const sender = new AbortController();
+	try {
+		const url = `http://127.0.0.1:${receiver.port}/kb/ping`;
+		const request = stalledPost(url, 1, sender.signal).catch(() => undefined);
+		// A second round trip lets the server take up the first request before it is dropped.
+		await fetch(`${url}/health`);
+		sender.abort();
+		await request;
+		expect(await rejected.promise).toBe("body-aborted");
+	} finally {
+		receiver.stop();
+	}
+});
+
+test("stalled senders cannot lock a signed ping out", async () => {
+	const receiver = startPingReceiver({
+		dir: freshDir(),
+		secret: SECRET,
+		port: 0,
+		kick: () => undefined,
+		bodyTimeoutMs: 60_000,
+	});
+	const url = `http://127.0.0.1:${receiver.port}/kb/ping`;
+	try {
+		const stalled = Array.from({ length: 32 }, () => stalledPost(url));
+		const ping = envelope();
+		const signed = await fetch(url, {
+			method: "POST",
+			headers: {
+				[KB_PING_SIGNATURE_HEADER]: kbPingSignatureHeader(SECRET, ping),
+				[KB_PING_TIMESTAMP_HEADER]: String(ping.ts),
+				[KB_PING_NONCE_HEADER]: ping.nonce,
+			},
+			body: JSON.stringify(ping),
+		});
+		expect(signed.status).toBe(200);
+		for (const request of stalled) request.catch(() => undefined);
+	} finally {
+		receiver.stop();
+	}
+});
+
+test("a body that never finishes is given up on at the deadline", async () => {
+	// A real, short deadline: the timer under test lives inside the server's request handling.
+	const receiver = startPingReceiver({
+		dir: freshDir(),
+		secret: SECRET,
+		port: 0,
+		bodyTimeoutMs: 20,
+	});
+	try {
+		const response = await stalledPost(`http://127.0.0.1:${receiver.port}/kb/ping`);
+		expect(response.status).toBe(408);
+		expect(await response.json()).toEqual({ error: "body-timeout" });
+	} finally {
+		receiver.stop();
+	}
+});
+
+test("a chunked body over the cap is refused by the bounded reader before buffering", async () => {
+	const events: unknown[] = [];
+	const receiver = startPingReceiver({
+		dir: mkdtempSync(join(tmpdir(), "kb-ping-huge-")),
+		secret: "s",
+		port: 0,
+		log: (event) => events.push(event),
+	});
+	try {
+		// A stream body carries no Content-Length: only the bounded-reader
+		// (cancel-at-cap) path can refuse it, unlike a string body which
+		// fetch sends with a declared length taken by the early reject.
+		const chunk = new TextEncoder().encode("y".repeat(8192));
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				for (let sent = 0; sent < KB_PING_MAX_BODY_BYTES + 8192; sent += chunk.byteLength)
+					controller.enqueue(chunk);
+				controller.close();
+			},
+		});
+		const response = await fetch(`http://127.0.0.1:${receiver.port}/kb/ping`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: stream,
+			// Node's fetch requires duplex for stream bodies; Bun accepts it.
+			duplex: "half",
+		} as RequestInit);
+		expect(response.status).toBe(413);
+		expect(((await response.json()) as { error: unknown }).error).toBe("body-too-large");
+		expect(events).toEqual([{ event: "ping-reject", repo: "", code: "body-too-large" }]);
+	} finally {
+		receiver.stop();
+	}
+});

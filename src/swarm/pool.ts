@@ -11,16 +11,12 @@
  */
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { OmpAdapter } from "./omp-adapter.ts";
 /** Pool task outcome: host states plus the fail-closed routing verdict — a task
 whose stage has no exact skill on disk is `verification-failed`, never run on a fallback skill. */
 type PoolTaskStatus =
-	| "running"
-	| "degraded"
-	| "blocked"
-	| "stopped"
-	| "orphaned"
-	| "verification-failed";
+	"running" | "degraded" | "blocked" | "stopped" | "orphaned" | "verification-failed";
 
 /** Absolute pool-size bounds: a pool never runs 0 workers nor fans out unbounded. */
 export const POOL_MIN_SIZE = 1;
@@ -93,7 +89,7 @@ const VENDORED_SKILLS_SUFFIX = join("adapters", "pstack", "skills");
  * callers then report blocked, never fall back to a home-dir path.
  */
 export function resolveVendoredSkillsDir(
-	startDir: string = dirname(new URL(import.meta.url).pathname),
+	startDir: string = dirname(fileURLToPath(import.meta.url)),
 ): string | undefined {
 	let dir = startDir;
 	for (;;) {
@@ -305,7 +301,7 @@ export interface PoolAdapterRunOptions {
 export function buildPoolTaskPrompt(worker: PoolWorker, task: PoolTask, attempt: number): string {
 	const skillDir = dirname(worker.skillPath);
 	return (
-		`Read ${skillDir}/worker.md before anything else.\n` +
+		`Read ${join(dirname(skillDir), "poteto-mode", "worker.md")} before anything else.\n` +
 		`Skill: ${worker.skillPath}\n\n` +
 		`Verify task ${task.id} (stage ${task.stage}, skill ${worker.skill}, attempt ${attempt}).`
 	);
@@ -341,13 +337,12 @@ export function createAdapterPoolRun(opts: PoolAdapterRunOptions): PoolAsyncRun 
 
 /**
  * Run one task on one worker with bounded retries, async: the single-task
- * core of {@link drainPoolAsync}, exported so queue wrappers re-semanticize
- * scheduling without re-implementing routing. Fail-closed: a task whose
+ * core of {@link drainPoolAsync}. Fail-closed: a task whose
  * stage has no exact skill on disk is `verification-failed` with zero
  * attempts and `run` is never invoked; an absent worker is `blocked`. A
  * `false` from `run` retries up to `pool.maxAttempts`, then `degraded`.
  */
-export async function runPoolTaskAsync(
+async function runPoolTaskAsync(
 	pool: WorkerPool,
 	task: PoolTask,
 	worker: PoolWorker | undefined,

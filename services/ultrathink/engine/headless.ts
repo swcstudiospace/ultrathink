@@ -7,13 +7,15 @@
  *
  * The plan never reads the operator's personal config or control state: the plugin config is built here and handed
  * over captured, the env is built from scratch, and tracking, substrate, Hindsight, RAGFlow, shipping, lessons and
- * Jev stay off. The only outbound traffic is the `claude` CLI child (plus the `grok` CLI when the Grok fallback is
- * on), each with an allowlisted env.
+ * Jev stay off in the plan. Outbound traffic is the `claude` CLI child (plus the `grok` CLI when the Grok fallback is
+ * on), each with an allowlisted env, and, with `ULTRATHINK_DATAPLANE=1`, the planner's budget report and ceiling
+ * requests to Agent Substrate.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ClaudeCompleter } from "../../../src/claude/complete.ts";
+import type { AnswerStore } from "../../../src/claude/resumable-planning.ts";
 import { OMP_LOCK, readSession } from "../../../src/claude/state.ts";
 import { defaultConfig, type UltrathinkConfig as PluginConfig } from "../../../src/config.ts";
 import type { ModelResolution, SelectedEngine } from "../../../src/host/engine.ts";
@@ -28,7 +30,9 @@ import { redactSecrets } from "../../../src/redact.ts";
 import { isAbortError, type TimerPort } from "../../../src/shared.ts";
 import { type CompletionReport, readReport } from "../../../src/completion-report.ts";
 import { DEFAULT_PLAN_CONCURRENCY, type UltrathinkConfig } from "../config/config.ts";
-import { CeilingError, type Ledger, LedgerWriteError } from "../cost/ledger.ts";
+import { CEILING_RUN, CeilingError, type Ledger, LedgerWriteError } from "../cost/ledger.ts";
+import { reportDailyBudget } from "./budget-report.ts";
+import { requestCeiling } from "./ceiling-request.ts";
 import { currentRequestContext } from "../obs/context.ts";
 import {
 	type Admission,
@@ -39,18 +43,20 @@ import {
 import { failureLabel, type Logger } from "../obs/log.ts";
 import type { SpanSink } from "../obs/otel.ts";
 import { childSpan } from "../obs/trace.ts";
-import type { Store } from "../store/store.ts";
+import type { RunStatus, Store } from "../store/store.ts";
 import { writeAtomic } from "../worker/atomic.ts";
-import type { BreakerState, CircuitBreaker, ReleaseOutcome } from "./breaker.ts";
+import type { Acquire, BreakerState, CircuitBreaker, ReleaseOutcome } from "./breaker.ts";
 import type { GraphView } from "./graph-view.ts";
 import {
 	type JournalErrorCode,
 	type JournalResult,
+	type ResumeView,
 	type SessionView,
 	cleanText,
 	isSessionId,
 	isolatedConfigEnv,
 	fail,
+	resumeDegradedSession,
 } from "./journal.ts";
 import { clientPlanView, type ServerJobSnapshot, serverPlanView } from "./plan-view.ts";
 import {
@@ -62,7 +68,8 @@ import {
 } from "./plan.ts";
 import type { ChatQuestion } from "./render.ts";
 
-export type JobStatus = "running" | "planned" | "failed" | "invalid" | "skipped";
+/** `held`: the service stopped under the plan. Starting the same session with the same request resumes it. */
+export type JobStatus = "running" | "planned" | "failed" | "invalid" | "skipped" | "held";
 
 export interface JobUsage {
 	calls: number;
@@ -84,6 +91,8 @@ export interface ResultView {
 	/** Seconds a poller should wait before asking again; present while running. */
 	pollAfterSec?: number;
 	error?: string;
+	/** Rationale sentences flagged (never removed) by the install filter, with their reasons; present when any node of the plan carries flags. */
+	flaggedSentences?: Array<{ nodeId: string; sentence: string; reasons: string[] }>;
 }
 
 export interface StartView {
@@ -104,7 +113,7 @@ export type StartResult =
 	| { ok: true; data: StartView }
 	| { ok: false; code: StartRefusal; errors?: string[]; retryAfterSec?: number };
 
-/** What one finished job reports, once, when it reaches its final status; counts and timings only, never text. */
+/** What a job reports when it stops running: its final status, or `held`. Counts and timings only, never text. */
 export interface JobOutcome {
 	sessionId: string;
 	status: Exclude<JobStatus, "running">;
@@ -112,7 +121,7 @@ export interface JobOutcome {
 	calls: number;
 	inputTokens: number;
 	outputTokens: number;
-	/** Milliseconds from the job's creation to its final status, queue time excluded. */
+	/** Milliseconds from this start of the job to the end of its work, queue time excluded. */
 	ms: number;
 }
 
@@ -133,13 +142,19 @@ export interface HeadlessPlanner {
 	/** Null when the session is not a server job (including malformed ids, which the journal reports). */
 	status(input: { sessionId: unknown }): JournalResult<SessionView> | null;
 	/**
-	 * Ends a running job as failed "aborted" and frees its plan slot. A session that is unknown, finished or another
-	 * principal's answers not_found; never throws. Absent on a planner that cannot cancel.
+	 * Ends a running or held job as failed "aborted"; a running one frees its plan slot. A session that is unknown,
+	 * finished or another principal's answers not_found; never throws. Absent on a planner that cannot cancel.
 	 */
 	cancel?(input: { sessionId: unknown }): JournalResult<StartView>;
+	/**
+	 * The degraded-fill resume entry point (ULTRATHINK-75): re-runs only the degraded fills of a stored
+	 * client-driven session record against its existing skeleton (the journal replays stored answers, so the
+	 * fills that landed are never re-asked). A record with no degraded stages answers resumed: false.
+	 */
+	resumeFills?(input: { sessionId: unknown }): Promise<JournalResult<ResumeView>>;
 	/** Refuses every new plan (and every queued one) with not_ready; accepted jobs keep running until `shutdown`. */
 	beginDrain?(): void;
-	/** Aborts running jobs, waits up to 5 s, then marks what is left failed with error "interrupted". */
+	/** Aborts running jobs, waits up to 5 s for them, and holds each one (status "held", error "interrupted"). */
 	shutdown(): Promise<void>;
 	/** Upstream circuit breaker state and failure count for health reporting; undefined when the planner has no breaker. */
 	upstream(): { state: BreakerState; failures: number } | undefined;
@@ -197,6 +212,8 @@ interface JobFile {
 	promptSha256: string;
 	/** Principal of the admitted request that started the job; absent for an unadmitted start and for older files. */
 	principal?: string;
+	/** How often this job was started: 1, and one more for each resume. Absent in older files. */
+	attempts?: number;
 }
 
 type AbortReason = "timeout" | "shutdown" | "budget_exceeded" | "ledger_unavailable" | "aborted";
@@ -208,7 +225,13 @@ interface Job extends JobFile {
 	firstError?: string;
 	/** Set when the breaker refused a model call; the retry hint of the first refusal. */
 	refusal?: { retryAfterMs: number | undefined };
+	/** When this process started working on the job; `createdAt` is when the session began. */
+	startedAt: number;
 	seq: number;
+	/** Ceiling extensions asked for, the one now being waited on, and the latest granted one. */
+	extensions?: number;
+	extending?: Promise<boolean>;
+	grant?: { key: string; report: (tokens: number) => Promise<boolean> };
 	settled: boolean;
 	done: Promise<void>;
 	finish: () => void;
@@ -223,6 +246,18 @@ interface Job extends JobFile {
 interface Outcome {
 	status: Exclude<JobStatus, "running">;
 	error?: string;
+}
+
+/** How a job ends when the service stops under it. */
+const INTERRUPTED = { status: "held", error: "interrupted" } as const satisfies Outcome;
+
+/** The run row of a job that ended this way. Like a running job's row, a held one's is never claimed by a queue worker. */
+function runStateOf({ status, error }: Outcome): { status: RunStatus; reason: string | null } {
+	if (status === "planned") return { status: "complete", reason: null };
+	return {
+		status: status === "held" ? "paused-for-blocker" : "failed",
+		reason: error ?? status,
+	};
 }
 
 const START_WAIT_MS = 15_000;
@@ -247,6 +282,9 @@ const PLANNER_OWNER = "ultrathink-server-planner";
  * cap: a completion call without a cap sends no max_tokens.
  */
 const RESERVATION_ALLOWANCE_TOKENS = 16000;
+/** Ceiling extensions one job may ask for. */
+const MAX_CEILING_EXTENSIONS = 3;
+const CEILING_DECISION_SECONDS = 3600;
 /** Settled jobs whose file could not be written stay readable in memory up to this many; the oldest are dropped. */
 export const UNPERSISTED_JOBS_MAX = 50;
 /** Ids of evicted jobs whose file was never written are answered failed from memory; past this many the oldest go. */
@@ -257,6 +295,7 @@ const JOB_STATUSES: Record<string, true> = {
 	failed: true,
 	invalid: true,
 	skipped: true,
+	held: true,
 };
 /** Skips that mean the engine failed rather than that the request was declined. */
 const ENGINE_SKIPS: Record<string, true> = { "uplift-failed": true, "engine-error": true };
@@ -353,13 +392,28 @@ function isJobFile(value: unknown): value is JobFile {
 		typeof file.promptSha256 === "string" &&
 		typeof file.usage === "object" &&
 		file.usage !== null &&
-		(file.principal === undefined || typeof file.principal === "string")
+		(file.principal === undefined || typeof file.principal === "string") &&
+		(file.attempts === undefined || Number.isSafeInteger(file.attempts))
 	);
+}
+
+/** Where a job keeps the model answers of its unfinished plan, beside its file so that both age and are backed up together. */
+export function jobAnswersDir(jobsDir: string, sessionId: string): string {
+	return join(jobsDir, `${sessionId}.answers`);
+}
+
+/** The answers of one job. One that holds anything the redactor would mask stays out of the file. */
+function jobAnswers(jobsDir: string, sessionId: string): AnswerStore {
+	return {
+		dir: jobAnswersDir(jobsDir, sessionId),
+		storable: (answer) => redactSecrets(answer) === answer,
+	};
 }
 
 /**
  * The job files under `jobsDir`, one `<sessionId>.json` per job, each written atomically so a reader never sees half of
- * one. `recoverInterrupted` fails every job a previous process left running: nothing is left to finish it.
+ * one. `recoverInterrupted` holds every job a previous process left running. The file has only a hash of the request, so
+ * the caller resumes a held job by sending the request again.
  */
 function createJobFiles(options: {
 	jobsDir: string;
@@ -384,6 +438,7 @@ function createJobFiles(options: {
 			usage: { ...file.usage },
 			promptSha256: file.promptSha256,
 			...(file.principal === undefined ? {} : { principal: file.principal }),
+			...(file.attempts === undefined ? {} : { attempts: file.attempts }),
 		};
 		writeAtomic(jobsDir, `${file.sessionId}.json`, `${JSON.stringify(body)}\n`);
 	}
@@ -410,14 +465,14 @@ function createJobFiles(options: {
 			const file = readJobFile(name.slice(0, -".json".length));
 			if (file?.status !== "running") continue;
 			try {
-				persist({ ...file, status: "failed", error: "interrupted", updatedAt: now() });
+				persist({ ...file, ...INTERRUPTED, updatedAt: now() });
 			} catch (error) {
 				// reason: the file keeps its running status; the other jobs are still recovered.
 				logger?.error(`recoverInterrupted: ${failureLabel(error)}`);
 				continue;
 			}
 			try {
-				store.updateRun(file.runId, { status: "failed", reason: "interrupted" });
+				store.updateRun(file.runId, runStateOf(INTERRUPTED));
 			} catch (error) {
 				// reason: the run row is bookkeeping only.
 				logger?.error(`recoverInterrupted: ${failureLabel(error)}`);
@@ -621,30 +676,51 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 
 	/**
 	 * One model call behind the circuit breaker, recorded as one CLIENT span under a sampled request context.
-	 * No traceparent goes anywhere: the model is a CLI child, not an HTTP hop.
+	 * `call` runs `admit` right before the model is reached, so a call that waits for a slot meets the breaker as it is
+	 * then. No traceparent goes anywhere: the model is a CLI child, not an HTTP hop.
 	 */
-	async function guarded(model: string, call: () => Promise<string>): Promise<string> {
-		const slot = opts.breaker?.tryAcquire();
-		if (slot !== undefined && !slot.ok) throw new BreakerRefusal(slot.retryAfterMs);
+	async function guarded(
+		model: string,
+		call: (admit: () => void) => Promise<string>,
+	): Promise<string> {
 		const ctx = currentRequestContext();
 		const spanId =
 			ctx === undefined || ctx.sampled === false || opts.spans === undefined
 				? undefined
 				: childSpan({ traceId: ctx.traceId, spanId: ctx.spanId, sampled: true }).spanId;
-		const startWall = Date.now();
-		const startMono = performance.now();
+		let slot: Acquire | undefined;
+		let started: { wall: number; mono: number } | undefined;
+		let admitted = false;
+		const admit = (): void => {
+			// Once only: a second beforeSend must not overwrite (leaking) the first breaker slot or its start time.
+			if (admitted) return;
+			admitted = true;
+			slot = opts.breaker?.tryAcquire();
+			if (slot !== undefined && !slot.ok) throw new BreakerRefusal(slot.retryAfterMs);
+			started = { wall: Date.now(), mono: performance.now() };
+		};
 		let release: ReleaseOutcome = "ignored";
 		try {
-			const text = await call();
+			const text = await call(admit);
+			// An answer without admission means a model was reached past the breaker: a failed upstream call, so it is
+			// counted and charged like one. Checked here, after the await, so admitted calls gain no extra tick.
+			if (!admitted)
+				throw new PlanCompleterError(
+					"upstream",
+					"other",
+					new Error("plan backend answered without running beforeSend"),
+				);
 			release = "success";
 			return text;
 		} catch (error) {
 			release = releaseFor(failureCode(error));
+			// A backend that skipped admission and then failed still counts against the upstream.
+			if (!admitted && release === "failure") slot = opts.breaker?.tryAcquire();
 			throw error;
 		} finally {
-			slot?.release(release);
-			if (ctx !== undefined && spanId !== undefined) {
-				const startUnixNano = BigInt(startWall) * 1_000_000n;
+			if (slot?.ok) slot.release(release);
+			if (ctx !== undefined && spanId !== undefined && started !== undefined) {
+				const startUnixNano = BigInt(started.wall) * 1_000_000n;
 				try {
 					opts.spans?.record({
 						traceId: ctx.traceId,
@@ -654,7 +730,7 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 						kind: 3,
 						startUnixNano,
 						endUnixNano:
-							startUnixNano + BigInt(Math.round((performance.now() - startMono) * 1_000_000)),
+							startUnixNano + BigInt(Math.round((performance.now() - started.mono) * 1_000_000)),
 						attributes: {
 							"ultrathink.engine": "plan",
 							"ultrathink.model": model,
@@ -669,7 +745,59 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 		}
 	}
 
-	/** One model call, reserved before and settled after in the ledger; a ceiling ends the whole job. */
+	/** Asks for more run budget and waits for the decision; concurrent calls of a job share one request. */
+	function extendCeiling(job: Job, tokens: number): Promise<boolean> {
+		if (job.extending) return job.extending;
+		const epoch = job.extensions ?? 0;
+		if (epoch >= MAX_CEILING_EXTENSIONS) return Promise.resolve(false);
+		job.extensions = epoch + 1;
+		job.extending = requestCeiling({
+			env: opts.env ?? process.env,
+			ledger,
+			dailyTokenCeiling: config.dailyTokenCeiling,
+			runId: job.runId,
+			sessionId: job.sessionId,
+			host: GROKBOT_ENGINE_HOST,
+			epoch,
+			tokens,
+			deadlineSeconds:
+				config.planTimeoutMs > 0
+					? Math.max(
+							60,
+							Math.min(CEILING_DECISION_SECONDS, Math.floor(config.planTimeoutMs / 1000)),
+						)
+					: CEILING_DECISION_SECONDS,
+			signal: job.controller.signal,
+			now,
+			sleep,
+		})
+			.then((granted) => {
+				if (!granted) return false;
+				job.grant = {
+					key: granted.key,
+					report: (used) =>
+						granted.dataplane.report({
+							action: "ultrathink.stage.usage",
+							graphId: job.sessionId,
+							payload: { request: granted.key, tokens: used },
+						}),
+				};
+				return true;
+			})
+			.catch((error: unknown) => {
+				opts.logger?.error(`extendCeiling: ${failureLabel(error)}`);
+				return false;
+			})
+			.finally(() => {
+				job.extending = undefined;
+			});
+		return job.extending;
+	}
+
+	/**
+	 * One model call, reserved before and settled after in the ledger. A ceiling ends the whole job, unless the data
+	 * plane is on and the run ceiling is extended.
+	 */
 	function meteredCompleter(job: Job, model: string): ClaudeCompleter {
 		return async (system, user, signal) => {
 			if (signal?.aborted || job.controller.signal.aborted)
@@ -677,8 +805,7 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 			const inputEstimate = Math.ceil((system.length + user.length) / CHARS_PER_TOKEN);
 			let outputCap: number | undefined;
 			let estimated = 0;
-			let reservationId: number;
-			try {
+			const reserve = (): number => {
 				const budget = ledger.headroom(job.runId);
 				if (config.modelMaxOutputTokens > 0) {
 					outputCap = config.modelMaxOutputTokens;
@@ -688,18 +815,34 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 					outputCap = derived;
 				}
 				estimated = inputEstimate + (outputCap ?? RESERVATION_ALLOWANCE_TOKENS);
-				reservationId = ledger.reserve({
+				return ledger.reserve({
 					runId: job.runId,
 					phase: `model-${++job.seq}`,
-					attempt: 1,
+					attempt: job.attempts ?? 1,
 					estimatedTokens: estimated,
 				}).reservationId;
-			} catch (error) {
-				job.reason ??= error instanceof CeilingError ? "budget_exceeded" : "ledger_unavailable";
-				job.controller.abort();
-				if (error instanceof CeilingError || error instanceof LedgerWriteError) throw error;
-				throw new Error(`meteredCompleter: ${failureLabel(error)}`, { cause: error });
+			};
+			let reservationId: number;
+			for (;;) {
+				try {
+					reservationId = reserve();
+					break;
+				} catch (error) {
+					if (
+						error instanceof CeilingError &&
+						error.reason === CEILING_RUN &&
+						(opts.env ?? process.env).ULTRATHINK_DATAPLANE === "1" &&
+						(await extendCeiling(job, inputEstimate + RESERVATION_ALLOWANCE_TOKENS))
+					)
+						continue;
+					job.reason ??= error instanceof CeilingError ? "budget_exceeded" : "ledger_unavailable";
+					job.controller.abort();
+					if (error instanceof CeilingError || error instanceof LedgerWriteError) throw error;
+					throw new Error(`meteredCompleter: ${failureLabel(error)}`, { cause: error });
+				}
 			}
+			// The grant this call was reserved under, so a later extension cannot take over its usage report.
+			const { grant } = job;
 			const reported: { usage?: PlanUsage } = {};
 			const startedAt = now();
 			const emit = (outcome: string, usage?: PlanUsage, attempts?: number): void => {
@@ -737,36 +880,41 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 					// reason: the reservation keeps counting, which only errs on the safe side.
 				}
 			};
-			// False when the breaker refuses the call: nothing reached the backend, so nothing was spent.
+			// False while the call waits for a slot and when the breaker refuses it: nothing was sent, so nothing was spent.
 			let dispatched = false;
 			try {
-				const complete: ClaudeCompleter =
-					opts.completer ??
-					((planSystem, planUser, planSignal) =>
-						planBackend().complete(planSystem, planUser, planSignal, {
-							...(outputCap === undefined ? {} : { maxOutputTokens: outputCap }),
-							// One report per attempt: they add up, so a failed attempt plus an answering one bill both.
-							onUsage: (usage) => {
-								const sum = reported.usage ?? {};
-								const promptTokens = addCount(sum.promptTokens, usage.promptTokens);
-								const completionTokens = addCount(sum.completionTokens, usage.completionTokens);
-								reported.usage = {
-									...(promptTokens === undefined ? {} : { promptTokens }),
-									...(completionTokens === undefined ? {} : { completionTokens }),
-								};
-							},
-							onFailover: (summary) => {
-								job.failover ??= summary;
-							},
-						}));
-				const text = await guarded(model, () => {
-					dispatched = true;
-					return complete(system, user, signal);
+				const text = await guarded(model, (admit) => {
+					const beforeSend = (): void => {
+						admit();
+						dispatched = true;
+					};
+					if (opts.completer) {
+						beforeSend();
+						return opts.completer(system, user, signal);
+					}
+					return planBackend().complete(system, user, signal, {
+						beforeSend,
+						...(outputCap === undefined ? {} : { maxOutputTokens: outputCap }),
+						// One report per attempt: they add up, so a failed attempt plus an answering one bill both.
+						onUsage: (usage) => {
+							const sum = reported.usage ?? {};
+							const promptTokens = addCount(sum.promptTokens, usage.promptTokens);
+							const completionTokens = addCount(sum.completionTokens, usage.completionTokens);
+							reported.usage = {
+								...(promptTokens === undefined ? {} : { promptTokens }),
+								...(completionTokens === undefined ? {} : { completionTokens }),
+							};
+						},
+						onFailover: (summary) => {
+							job.failover ??= summary;
+						},
+					});
 				});
 				const { usage } = reported;
 				job.report = undefined;
 				emit("ok", usage);
 				bill(usage, reservationId);
+				await grant?.report((usage?.promptTokens ?? 0) + (usage?.completionTokens ?? 0));
 				return text;
 			} catch (error) {
 				const code = failureCode(error);
@@ -780,7 +928,9 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 				const report = readReport(error);
 				job.report = report;
 				emit(failure, cut, report?.attempts);
-				if (!dispatched) {
+				const aborted = code === undefined ? isAbortError(error) : code === "aborted";
+				// Without admission only a refusal or an abort proves nothing was sent; any other failure stays charged.
+				if (!dispatched && (aborted || error instanceof BreakerRefusal)) {
 					// A refusal spends no tokens: releasing it in full keeps an outage from eating the daily ceiling.
 					try {
 						ledger.settle(reservationId, 0);
@@ -789,6 +939,7 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 					}
 				} else if (cut) {
 					bill(cut, reservationId);
+					await grant?.report((cut.promptTokens ?? 0) + (cut.completionTokens ?? 0));
 				} else {
 					try {
 						ledger.abandon(reservationId);
@@ -796,7 +947,6 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 						// reason: the reservation keeps counting, which only errs on the safe side.
 					}
 				}
-				const aborted = code === undefined ? isAbortError(error) : code === "aborted";
 				if (error instanceof BreakerRefusal) job.refusal ??= { retryAfterMs: error.retryAfterMs };
 				else if (!aborted) job.firstError ??= code ?? "engine_error";
 				if (!aborted && code === undefined)
@@ -811,7 +961,7 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 			case "timeout":
 				return { status: "failed", error: "timeout" };
 			case "shutdown":
-				return { status: "failed", error: "interrupted" };
+				return INTERRUPTED;
 			case "budget_exceeded":
 				return { status: "failed", error: "budget_exceeded" };
 			case "ledger_unavailable":
@@ -913,12 +1063,7 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 			persistError = error;
 		}
 		try {
-			store.updateRun(
-				job.runId,
-				outcome.status === "planned"
-					? { status: "complete", reason: null }
-					: { status: "failed", reason: outcome.error ?? outcome.status },
-			);
+			store.updateRun(job.runId, runStateOf(outcome));
 		} catch (error) {
 			// reason: the run row is bookkeeping only; the job outcome is already set above.
 			opts.logger?.error(`finalize: ${failureLabel(error)}`);
@@ -940,7 +1085,7 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 				calls: job.usage.calls,
 				inputTokens: job.usage.inputTokens,
 				outputTokens: job.usage.outputTokens,
-				ms: Math.max(0, job.updatedAt - job.createdAt),
+				ms: Math.max(0, job.updatedAt - job.startedAt),
 			});
 		} catch {
 			// reason: telemetry must never affect the job.
@@ -975,6 +1120,7 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 				plannerEnv(),
 				{
 					stateDir,
+					answers: jobAnswers(jobsDir, job.sessionId),
 					signal: job.controller.signal,
 					config: pluginConfig(),
 					control: { enabled: true },
@@ -1004,6 +1150,38 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 			timer.abort();
 		}
 		finalize(job, outcome);
+		if (job.status !== "held") removeAnswers(job.sessionId);
+		await reportBudget(job.sessionId);
+	}
+
+	/** Drops the stored answers of a job that has nothing left to resume. */
+	function removeAnswers(sessionId: string): void {
+		try {
+			rmSync(jobAnswersDir(jobsDir, sessionId), { recursive: true, force: true });
+		} catch (error) {
+			// reason: the retention sweep removes them with the job.
+			opts.logger?.error(`removeAnswers: ${failureLabel(error)}`);
+		}
+	}
+
+	/** Reports the daily remainder on the job's plan, when it made one. Never changes the job. */
+	async function reportBudget(sessionId: string): Promise<void> {
+		const env = opts.env ?? process.env;
+		if (env.ULTRATHINK_DATAPLANE !== "1" || config.dailyTokenCeiling <= 0) return;
+		try {
+			const graphId = readSession(stateDir, sessionId)?.plan?.graphId;
+			if (graphId === undefined) return;
+			await reportDailyBudget({
+				env,
+				ledger,
+				dailyTokenCeiling: config.dailyTokenCeiling,
+				graphId,
+				host: GROKBOT_ENGINE_HOST,
+				now: now(),
+			});
+		} catch (error) {
+			opts.logger?.error(`reportBudget: ${failureLabel(error)}`);
+		}
 	}
 
 	async function waitFor(job: Job, ms: number): Promise<void> {
@@ -1041,7 +1219,7 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 		return signal?.aborted ? { ok: false, code: "aborted" } : undefined;
 	}
 
-	/** What an id's existing owner makes of a start: a conflict, or the job the start joins. */
+	/** What an id's existing owner makes of a start that it answers: a conflict, or the job the start joins. */
 	type Claim = { refusal: StartResult } | { join: JobFile; live: Job | undefined };
 
 	/**
@@ -1061,14 +1239,14 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 		sessionId: string,
 		promptSha256: string,
 		admission: Admission | undefined,
-	): Claim | undefined {
+	): Claim | { held: JobFile } | undefined {
 		const live = jobs.get(sessionId);
 		const existing = live ?? readJobFile(sessionId);
 		if (existing) {
 			// Another principal's claim reads as absent, as a hidden session does at the guard.
 			if (!claimVisibleTo(existing.principal, admission)) return { refusal: fail("not_found") };
 			if (existing.promptSha256 !== promptSha256) return { refusal: fail("session_conflict") };
-			return { join: existing, live };
+			return existing.status === "held" ? { held: existing } : { join: existing, live };
 		}
 		// The id already belongs to the client-driven loop.
 		if (readMeta(journalDir(stateDir, sessionId))) return { refusal: fail("session_conflict") };
@@ -1082,10 +1260,56 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 	}
 
 	/** An unadmitted caller (stdio, a test) and an owner may act on any job; a principal only on its own. */
-	function mayAct(job: Job): boolean {
+	function mayAct(job: JobFile): boolean {
 		const admission = currentRequestContext()?.admission;
 		if (admission === undefined || admission.class === "owner") return true;
 		return job.principal === admission.principal;
+	}
+
+	/** Gives up a held job: there is no work to stop, only its answers to drop. */
+	function cancelHeld(file: JobFile): JournalResult<StartView> {
+		const outcome = { status: "failed", error: "aborted" } as const;
+		const ended: JobFile = { ...file, ...outcome, updatedAt: now() };
+		try {
+			persist(ended);
+		} catch (error) {
+			opts.logger?.error(`cancelHeld: ${failureLabel(error)}`);
+			return fail("engine_error");
+		}
+		try {
+			store.updateRun(file.runId, runStateOf(outcome));
+		} catch (error) {
+			// reason: the run row is bookkeeping only; the job file already says how it ended.
+			opts.logger?.error(`cancelHeld: ${failureLabel(error)}`);
+		}
+		removeAnswers(file.sessionId);
+		return { ok: true, data: startView(ended) };
+	}
+
+	/**
+	 * The run row a start works under. A resumed job keeps its row, so what it spent before the interruption still counts
+	 * against the run ceiling; it gets a new one only when a database restore lost it.
+	 */
+	function openRun(sessionId: string, held: JobFile | undefined): string {
+		return store.db
+			.transaction(() => {
+				const kept = held && store.getRunForOwner(held.runId, PLANNER_OWNER)?.id;
+				const id =
+					kept ??
+					store.createRun({
+						ownerId: PLANNER_OWNER,
+						request: `server plan ${sessionId}`,
+						route: "server-planning",
+					}).id;
+				// A claimable status would let a queue worker adopt the row; paused-for-blocker is never claimed.
+				store.updateRun(id, {
+					status: "paused-for-blocker",
+					reason: "server_planning",
+					currentPhase: "plan",
+				});
+				return id;
+			})
+			.immediate();
 	}
 
 	function beginDrain(): void {
@@ -1115,7 +1339,7 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 
 			const promptSha256 = createHash("sha256").update(prompt).digest("hex");
 			const claimed = sessionClaim(sessionId, promptSha256, admission);
-			if (claimed) return answerClaimed(claimed);
+			if (claimed && !("held" in claimed)) return answerClaimed(claimed);
 			// An open breaker refuses before a run row, a job file or a slot exists.
 			const refused = breakerRefusal();
 			if (refused) return refused;
@@ -1134,43 +1358,32 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 			// Another start of this id may have run while this one waited. Nothing awaits between this check and
 			// jobs.set below, so exactly one start per id creates the job and the others answer from it.
 			const raced = sessionClaim(sessionId, promptSha256, admission);
-			if (raced) {
+			if (raced && !("held" in raced)) {
 				slotRelease();
 				return answerClaimed(raced);
 			}
 
+			const held = raced?.held;
+			// A resumed job stays with the principal that began it, also when an owner resumes it.
+			const principal = held ? held.principal : admission?.principal;
 			let job: Job;
 			let runId: string | undefined;
 			try {
 				mkdirSync(cwd, { recursive: true });
 				const at = now();
-				// A claimable status would let a queue worker adopt the row; paused-for-blocker is never claimed.
-				const run = store.db
-					.transaction(() => {
-						const created = store.createRun({
-							ownerId: PLANNER_OWNER,
-							request: `server plan ${sessionId}`,
-							route: "server-planning",
-						});
-						store.updateRun(created.id, {
-							status: "paused-for-blocker",
-							reason: "server_planning",
-							currentPhase: "plan",
-						});
-						return created;
-					})
-					.immediate();
-				runId = run.id;
+				runId = openRun(sessionId, held);
 				const { promise, resolve } = Promise.withResolvers<void>();
 				job = {
 					sessionId,
-					runId: run.id,
+					runId,
 					status: "running",
-					createdAt: at,
+					createdAt: held?.createdAt ?? at,
 					updatedAt: at,
-					usage: { calls: 0, inputTokens: 0, outputTokens: 0 },
+					usage: { ...(held?.usage ?? { calls: 0, inputTokens: 0, outputTokens: 0 }) },
 					promptSha256,
-					...(admission === undefined ? {} : { principal: admission.principal }),
+					...(principal === undefined ? {} : { principal }),
+					attempts: held ? (held.attempts ?? 1) + 1 : 1,
+					startedAt: at,
 					controller: new AbortController(),
 					seq: 0,
 					settled: false,
@@ -1186,7 +1399,10 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 				// A row that was created but whose job file could not be written must not stay paused for ever.
 				if (runId !== undefined) {
 					try {
-						store.updateRun(runId, { status: "failed", reason: "persist_failed" });
+						store.updateRun(
+							runId,
+							held ? runStateOf(INTERRUPTED) : { status: "failed", reason: "persist_failed" },
+						);
 					} catch (updateError) {
 						// reason: the run row is bookkeeping only; the failed start is already answered.
 						opts.logger?.error(`start: ${failureLabel(updateError)}`);
@@ -1212,12 +1428,30 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 			const { sessionId } = input;
 			if (!isSessionId(sessionId)) return fail("invalid_session_id");
 			const job = jobs.get(sessionId);
-			if (!job || job.settled || !mayAct(job)) return fail("not_found");
+			if (!job) {
+				const file = readJobFile(sessionId);
+				return file?.status === "held" && mayAct(file) ? cancelHeld(file) : fail("not_found");
+			}
+			if (job.settled || !mayAct(job)) return fail("not_found");
 			cancelJob(job);
 			return { ok: true, data: startView(job) };
 		},
 
 		beginDrain,
+
+		async resumeFills(input) {
+			// ULTRATHINK-75: the fill-only resume lives in the journal (stored answers replay; only the
+			// degraded fills are re-asked). The planner exposes it so every host surface reaches one entry point.
+			return resumeDegradedSession(
+				{
+					stateDir,
+					maxPromptChars: 0,
+					maxAnswerChars: 0,
+					...(opts.plan ? { plan: opts.plan } : {}),
+				},
+				{ sessionId: input.sessionId },
+			);
+		},
 
 		async result(input) {
 			const { sessionId } = input;
@@ -1280,7 +1514,7 @@ export function createHeadlessPlanner(opts: HeadlessOptions): HeadlessPlanner {
 			} finally {
 				wait.abort();
 			}
-			for (const job of running) finalize(job, { status: "failed", error: "interrupted" });
+			for (const job of running) finalize(job, INTERRUPTED);
 		},
 	};
 }

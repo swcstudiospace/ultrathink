@@ -43,6 +43,7 @@ import type { OmpTestHarness } from "./omp-test.helpers.ts";
 import { planPrompt } from "./plan.ts";
 import type { PlanResponse } from "./plan.ts";
 import type { ProgressEvent } from "./progress.ts";
+import { savedState } from "../claude/state-dir.helpers.ts";
 
 /** Timers the test fires by hand: the race and flight-limit timers arm here instead of on the real clock. */
 type ManualTimers = {
@@ -716,7 +717,7 @@ describe("flight lifecycle (D-12)", () => {
 					expect(rec.calls).toHaveLength(1);
 					expect(lookupSignal?.aborted).toBe(false);
 					expect(tracks).toBe(0);
-					expect(existsSync(stateDir)).toBe(false);
+					expect(savedState(stateDir)).toEqual([]);
 					// A real lifecycle observation has a fresh context; its Model beats the older runtime.current().
 					// Thinking is intentionally changed too: AD-5 observes that setting only at reentry.
 					level = "high" as Effort;

@@ -128,7 +128,7 @@ public class McpGlobalTools
     public static async Task<string> SearchRepositories(
         IContext context,
         [Description("User question or search query used to identify relevant repositories.")] string query,
-        [Description("Preferred wiki language code. Default: zh. Pass empty to search every language.")] string language = "zh",
+        [Description("Preferred wiki language code. Default: en-au. Pass empty to search every language.")] string language = "en-au",
         [Description("Maximum repositories to return. Default: 5, max: 20.")] int maxResults = 5,
         CancellationToken cancellationToken = default)
     {
@@ -166,7 +166,7 @@ public class McpGlobalTools
         [Description("User question or search query.")] string query,
         [Description("Optional repository owner/org. If omitted, relevant repositories are selected automatically.")] string? owner = null,
         [Description("Optional repository name. If omitted, relevant repositories are selected automatically.")] string? repo = null,
-        [Description("Preferred wiki language code. Default: zh. Pass empty to search every language.")] string language = "zh",
+        [Description("Preferred wiki language code. Default: en-au. Pass empty to search every language.")] string language = "en-au",
         [Description("Maximum routed repositories when owner/repo are omitted. Default: 5, max: 20.")] int maxRepositories = 5,
         [Description("Maximum document results. Default: 10, max: 50.")] int maxResults = 10,
         CancellationToken cancellationToken = default)
@@ -265,7 +265,7 @@ public class McpGlobalTools
         [Description("Repository owner/org, for example AIDotNet.")] string owner,
         [Description("Repository name.")] string repo,
         [Description("Wiki document path returned by SearchDocs.")] string path,
-        [Description("Preferred wiki language code. Default: zh. Pass empty to allow any language.")] string language = "zh",
+        [Description("Preferred wiki language code. Default: en-au. Pass empty to allow any language.")] string language = "en-au",
         [Description("Optional branch name. If omitted, the first matching processed branch is used.")] string? branch = null,
         CancellationToken cancellationToken = default)
     {

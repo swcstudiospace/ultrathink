@@ -16,6 +16,7 @@ import { createLogger, type Logger } from "../obs/log.ts";
 import { getSecurityLogger } from "../security/events.ts";
 import { StringValidator } from "../security/validation.ts";
 import { isRecord } from "../../../src/shared.ts";
+import { offerReceipt, type ReceiptSink } from "../../../src/substrate/tool-receipts.ts";
 import { redactSecrets } from "../../../src/redact.ts";
 
 /** Newest first: initialize answers with the requested version when listed here, otherwise the first. */
@@ -66,11 +67,22 @@ export type ToolOutcome =
  * inputSchema: required keys present, declared types, enums and bounds respected, no unknown keys.
  */
 export interface McpToolHost {
+	/** Another server spoken through this module (its own name, instructions and tools). Absent means the ultrathink connector. */
+	server?: McpServerProfile;
 	call(name: string, args: Record<string, unknown>): ToolOutcome | Promise<ToolOutcome>;
 	/** Absent means { serverPlanning: false }. */
 	capabilities?(): { serverPlanning: boolean };
 	/** The `ui://` documents the host serves. Absent means none: resources/list is empty and every read is not found. */
 	resources?: ResourceRegistry;
+	/** Takes a receipt of every tool call dispatched here. Absent means capture is off. */
+	receipts?: ReceiptSink;
+}
+
+/** What a server other than the ultrathink connector says about itself. Such a server offers tools only: no prompts, no UI. */
+interface McpServerProfile {
+	info: { name: string; version: string };
+	instructions: string;
+	tools: readonly ToolDefinition[];
 }
 
 export interface McpContext {
@@ -118,9 +130,9 @@ const TEXT_PARAMS: Record<string, { field: string; validator: StringValidator }>
 
 // Claude Code cuts server instructions at 4096 characters; each mode stays under the 3500 the tests pin.
 const CLIENT_PLANNING =
-	"ultrathink plans a request before work starts. When the user's message starts with /ultrathink, the request is everything after it, verbatim. If nothing follows, ask for a request and call no tool. Otherwise call ultrathink_plan with the request as prompt, answer each pending prompt with ultrathink_show and ultrathink_answer, then call ultrathink_plan again with the same sessionId and prompt until status is planned. Then call ultrathink_result with the sessionId, ask the user the questions in the plan that matter (or state the defaults you assume), and carry out the plan.";
+	"ultrathink plans a request before work starts. When the user's message starts with /ultrathink, the request is everything after it, verbatim. If nothing follows, ask for a request and call no tool. Otherwise call ultrathink_plan with the request as prompt, answer each pending prompt with ultrathink_show and ultrathink_answer, then call ultrathink_plan again with the same sessionId and prompt until status is planned. Then call ultrathink_result with the sessionId, ask the user the questions in the plan that matter (or state the defaults you assume), and carry out the plan. If the user gives up on a client-driven session, call ultrathink_abandon with its sessionId so it stops reporting needs-model.";
 const SERVER_PLANNING =
-	"ultrathink plans a request on the server before work starts. When the user's message starts with /ultrathink, the request is everything after it, verbatim. If nothing follows, ask for a request and call no tool. Otherwise call ultrathink_uplift with the request as prompt; the server does the thinking and needs no work from you. Then call ultrathink_result with the sessionId until its status is planned, also when ultrathink_uplift already reports planned, because only ultrathink_result returns the plan. Then ask the user the questions in the plan that matter (or state the defaults you assume), and carry out the plan.";
+	"ultrathink plans a request on the server before work starts. When the user's message starts with /ultrathink, the request is everything after it, verbatim. If nothing follows, ask for a request and call no tool. Otherwise call ultrathink_uplift with the request as prompt; the server does the thinking and needs no work from you. Then call ultrathink_result with the sessionId until its status is planned, also when ultrathink_uplift already reports planned, because only ultrathink_result returns the plan. Then ask the user the questions in the plan that matter (or state the defaults you assume), and carry out the plan. If the user gives up on a server plan, call ultrathink_cancel with its sessionId; for a client-driven session use ultrathink_abandon instead.";
 const COMMAND_ROUTING =
 	"A message that starts with /ultrathink- and a command name is that command, not a request to plan. /ultrathink-think [sessionId] calls ultrathink_graph with the sessionId when one follows (the newest planned session otherwise). /ultrathink-last calls ultrathink_graph with no arguments (newest planned session), then ultrathink_result with that sessionId. /ultrathink-status calls ultrathink_sessions with no arguments. /ultrathink-quick <message> is answered directly, with no ultrathink tool. Any other /ultrathink-<name> (for example /ultrathink-plan or /ultrathink-ship) calls ultrathink_command with command set to the name and args set to the rest of the message, verbatim; relay its message to the user and make the tool call it names in next. When a plan is ready, show its wave tree to the user first, unchanged, in a code block, and its mermaid diagram too only if your interface renders Mermaid.";
 const CLIENT_GRAPH_RULE =
@@ -477,24 +489,26 @@ async function dispatch(
 	switch (method) {
 		case "server/discover":
 			return protocolVersion === MODERN_PROTOCOL_VERSION
-				? rpcResult(id, discoveryResult(serverPlanning))
+				? rpcResult(id, discoveryResult(host.server, serverPlanning))
 				: rpcError(id, METHOD_NOT_FOUND, "method not found");
 		case "initialize":
 			return protocolVersion === MODERN_PROTOCOL_VERSION
 				? rpcError(id, METHOD_NOT_FOUND, "method not found")
-				: rpcResult(id, initializeResult(params, serverPlanning));
+				: rpcResult(id, initializeResult(params, host.server, serverPlanning));
 		case "ping":
 			return protocolVersion === MODERN_PROTOCOL_VERSION
 				? rpcError(id, METHOD_NOT_FOUND, "method not found")
 				: rpcResult(id, {});
 		case "tools/list":
-			return rpcResult(id, { tools: toolDefinitions(serverPlanning) });
+			return rpcResult(id, { tools: toolsOf(host, serverPlanning) });
 		case "tools/call":
 			return callTool(host, id, params, serverPlanning);
 		case "prompts/list":
-			return rpcResult(id, { prompts: promptDefinitions({ serverPlanning }) });
+			return rpcResult(id, { prompts: host.server ? [] : promptDefinitions({ serverPlanning }) });
 		case "prompts/get":
-			return getPrompt(id, params, serverPlanning);
+			return host.server
+				? rpcError(id, INVALID_PARAMS, "unknown prompt")
+				: getPrompt(id, params, serverPlanning);
 		case "resources/list":
 			return rpcResult(id, { resources: host.resources?.list() ?? [] });
 		case "resources/templates/list":
@@ -506,30 +520,45 @@ async function dispatch(
 	}
 }
 
-function discoveryResult(serverPlanning: boolean) {
+/** The tools a host serves: its own profile's, else the connector's. */
+function toolsOf(host: McpToolHost, serverPlanning: boolean): readonly ToolDefinition[] {
+	return host.server?.tools ?? toolDefinitions(serverPlanning);
+}
+
+function instructionsFor(server: McpServerProfile | undefined, serverPlanning: boolean): string {
+	if (server) return server.instructions;
+	return serverPlanning ? SERVER_INSTRUCTIONS : CLIENT_INSTRUCTIONS;
+}
+
+function discoveryResult(server: McpServerProfile | undefined, serverPlanning: boolean) {
 	return {
 		supportedVersions: TRANSPORT_PROTOCOL_VERSIONS,
-		capabilities: serverCapabilities(),
-		_meta: { "io.modelcontextprotocol/serverInfo": SERVER_INFO },
-		instructions: serverPlanning ? SERVER_INSTRUCTIONS : CLIENT_INSTRUCTIONS,
+		capabilities: serverCapabilities(server),
+		_meta: { "io.modelcontextprotocol/serverInfo": server?.info ?? SERVER_INFO },
+		instructions: instructionsFor(server, serverPlanning),
 	};
 }
 
-function serverCapabilities() {
+function serverCapabilities(server: McpServerProfile | undefined) {
+	if (server) return { tools: {} };
 	// claude.ai web renders MCP Apps without sending the extension itself.
 	return { tools: {}, prompts: {}, resources: {}, extensions: { [UI_EXTENSION]: {} } };
 }
 
-function initializeResult(params: unknown, serverPlanning: boolean) {
+function initializeResult(
+	params: unknown,
+	server: McpServerProfile | undefined,
+	serverPlanning: boolean,
+) {
 	const requested = isRecord(params) ? params.protocolVersion : undefined;
 	const protocolVersion =
 		SUPPORTED_PROTOCOL_VERSIONS.find((version) => version === requested) ??
 		SUPPORTED_PROTOCOL_VERSIONS[0];
 	return {
 		protocolVersion,
-		capabilities: serverCapabilities(),
-		serverInfo: SERVER_INFO,
-		instructions: serverPlanning ? SERVER_INSTRUCTIONS : CLIENT_INSTRUCTIONS,
+		capabilities: serverCapabilities(server),
+		serverInfo: server?.info ?? SERVER_INFO,
+		instructions: instructionsFor(server, serverPlanning),
 	};
 }
 
@@ -584,7 +613,7 @@ async function callTool(
 	const args = isRecord(params) && "arguments" in params ? given : {};
 	const tool =
 		typeof name === "string"
-			? toolDefinitions(serverPlanning).find((candidate) => candidate.name === name)
+			? toolsOf(host, serverPlanning).find((candidate) => candidate.name === name)
 			: undefined;
 	if (tool === undefined) {
 		// A name that is present but not a string is a refused request. A missing one is simply unknown.
@@ -599,9 +628,26 @@ async function callTool(
 			isError: true,
 		});
 	}
+	const startedAt = Date.now();
+	const report = (outcome?: ToolOutcome): void => {
+		if (!host.receipts) return;
+		const meta = isRecord(params) && isRecord(params._meta) ? params._meta : undefined;
+		offerReceipt(host.receipts, {
+			// Receipts name a server's tool as a client does, which is how Substrate tells whose it is.
+			tool: host.server ? `mcp__${host.server.info.name}__${tool.name}` : tool.name,
+			args,
+			callId: meta?.["claudecode/toolUseId"],
+			sessionId: args.sessionId ?? (outcome?.ok === true ? outcome.data.sessionId : undefined),
+			ok: outcome?.ok === true,
+			...(outcome?.ok === true ? { result: outcome.data } : {}),
+			startedAt,
+			endedAt: Date.now(),
+		});
+	};
 	const verdict = validatorFor(tool)(args);
 	if (!verdict.ok) {
 		refusedRequest("arguments", "INVALID_ARGUMENTS");
+		report();
 		return rpcResult(
 			id,
 			toolResult({
@@ -611,7 +657,15 @@ async function callTool(
 			}),
 		);
 	}
-	return rpcResult(id, toolResult(await host.call(tool.name, args)));
+	let outcome: ToolOutcome;
+	try {
+		outcome = await host.call(tool.name, args);
+	} catch (error) {
+		report();
+		throw error;
+	}
+	report(outcome);
+	return rpcResult(id, toolResult(outcome));
 }
 
 /** Maps a host outcome to an MCP tool result. Throws on a malformed outcome, which becomes -32603. */

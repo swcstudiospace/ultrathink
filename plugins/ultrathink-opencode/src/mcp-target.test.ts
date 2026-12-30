@@ -51,9 +51,15 @@ describe("defaultLocalCommand", () => {
 		expect(cmd).toEqual(["/plugin/src/../../bin/ultrathink-connector"]);
 	});
 
-	test("runs the stdio main under bun on Windows", () => {
+	test("runs the stdio main under bun on Windows, without the working directory's .env or bunfig.toml", () => {
 		const cmd = defaultLocalCommand("file:///plugin/src/mcp-target.ts", "win32");
-		expect(cmd).toEqual([process.execPath, "/plugin/src/../../services/ultrathink/stdio/main.ts"]);
+		expect(cmd).toEqual([
+			process.execPath,
+			"--no-env-file",
+			"--env-file=\\\\.\\nul",
+			"--config=\\\\.\\nul",
+			"/plugin/src/../../services/ultrathink/stdio/main.ts",
+		]);
 	});
 });
 

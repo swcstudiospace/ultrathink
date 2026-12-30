@@ -9,7 +9,7 @@ A variable that is empty or only whitespace counts as unset. A bad value is neve
 The order differs by setting family. Each line below is how the code resolves it today.
 
 - **Substrate URL.** `SUBSTRATE_URL` wins over `substrate.url` in the config file. `SUBSTRATE_DISABLED=1` beats both and no request is made.
-- **Substrate bearer.** `SUBSTRATE_TOKEN`, then the first line of the file named by `SUBSTRATE_TOKEN_FILE`, then the first line of `SUBSTRATE_TOKENS_DIR/<surface>`. There is no stored copy.
+- **Substrate bearer.** `SUBSTRATE_TOKEN`, then the first line of the file named by `SUBSTRATE_TOKEN_FILE`, then the first line of `SUBSTRATE_TOKENS_DIR/<surface>`. With `SUBSTRATE_TOKENS_DIR` unset, `/etc/substrate/tokens/<surface>` and then `~/.config/substrate/<surface>.token`. There is no other stored copy.
 - **Hindsight URL.** `hindsight.url` in the config file, then `HINDSIGHT_API_URL`, then `HINDSIGHT_URL`. This is the reverse of the Substrate URL: the config file wins here.
 - **Swarm root.** A non-empty `ULTRATHINK_SWARM_ROOT` wins; `SWARM_ROOT` is read only when it is empty.
 - **Secrets.** A key stored in the credential store (`bin/ultrathink-mcp auth set-key <provider> --stdin`) wins over its environment variable, for Hindsight (then `HINDSIGHT_API_KEY`, then `HINDSIGHT_API_TOKEN`), RAGFlow, the desk gateway and OpenRouter (`ULTRATHINK_OPENROUTER_KEY`).
@@ -33,10 +33,12 @@ Read by the hooks, `bin/ultrathink` and the other plugin commands, on every host
 | `ULTRATHINK_TRACK` | — | no | bool01 (disabled by 0) | — | Set to 0 so the planner creates no tracker rows in this process. |
 | `ULTRATHINK_SHIP` | — | no | bool01 (disabled by 0) | — | Set to 0 for no ship instruction in the plan and no ship nudge, even with ship.enabled. |
 | `ULTRATHINK_RAGFLOW` | — | no | bool01 (disabled by 0) | — | Set to 0 to send no RAGFlow request in this process; whitespace around the 0 is trimmed. |
+| `ULTRATHINK_PLANE` | — | no | bool01 (disabled by 0) | — | Set to 0 to send no Plane request in this process, even with plane.workspace set. |
 | `ULTRATHINK_TEACH` | — | no | bool01 (disabled by 0) | — | Set to 0 to turn Teachable Moments off for this process (no capture, recall or promote). |
 | `ULTRATHINK_GATEWAY` | — | no | bool01 (disabled by 0) | — | Set to 0 to force Hindsight, RAGFlow and the Substrate brief back to their direct backends. |
 | `ULTRATHINK_PSTACK` | — | no | bool01 (disabled by 0) | — | Set to 0 so the Cursor pstack hook injects nothing for this process. |
 | `ULTRATHINK_PSTACK_STRICT` | — | no | bool1 | — | Set to 1 to fail closed when the pstack fleet cannot be resolved; unset (default) fails open to vanilla. |
+| `ULTRATHINK_STATECHART` | — | no | enum (one of shadow) | — | Set to shadow to follow planning with the session statechart: it keeps snapshots, transitions and divergences under the state directory and changes nothing else. |
 | `ULTRATHINK_PREFLIGHT_LIVE` | — | no | bool1 | — | Set to 1 to allow the preflight live adapter mode; the fabric must also be allowlisted. Default deny. |
 | `ULTRATHINK_PREFLIGHT_ALLOWLIST` | — | no | string | — | Comma-separated fabric ids allowed to run the preflight live adapter mode. Names only, never values. |
 | `ULTRATHINK_HINDSIGHT_BACKEND` | — | no | enum (one of direct, gateway) | — | Chooses the Hindsight backend and wins over hindsight.backend unless ULTRATHINK_GATEWAY is 0. |
@@ -44,6 +46,7 @@ Read by the hooks, `bin/ultrathink` and the other plugin commands, on every host
 | `ULTRATHINK_SUBSTRATE_BACKEND` | — | no | enum (one of direct, gateway) | — | Chooses the Substrate brief backend and wins over substrate.backend unless ULTRATHINK_GATEWAY is 0. |
 | `RAGFLOW_URL` | — | no | url | — | RAGFlow base URL, used only when ragflow.url is empty. |
 | `RAGFLOW_API_KEY` | — | yes | string | — | RAGFlow API key, used when no ragflow key is stored. The stored key wins. |
+| `PLANE_API_KEY` | — | yes | string | — | Plane API key, used when no plane key is stored. The stored key wins. |
 | `DESK_GATEWAY_URL` | — | no | url | — | Desk gateway base URL. It wins over gateway.url in the config file. |
 | `DESK_GATEWAY_SEAT` | — | no | string | — | Desk gateway seat name; a name that does not match [a-z][a-z0-9-]{0,31} is ignored. |
 | `DESK_GATEWAY_TOKEN` | — | yes | string | — | Desk gateway token, used when no gateway token is stored. The stored token wins. |
@@ -76,6 +79,8 @@ Read only by the hosted service (`services/ultrathink`) at start. A bad value st
 
 | name | aliases | secret | kind | default | description |
 | --- | --- | --- | --- | --- | --- |
+| `ULTRATHINK_PROMPT_DB` | — | no | bool01 (disabled by 0) | — | Set to 0 to disable recording completed uplift sessions into the Substrate TimescaleDB prompt hypertables (W3, ULTRATHINK-163). Anything else, including unset, keeps recording on when a connection string resolves. |
+| `ULTRATHINK_PROMPT_PG_URL` | — | yes | string | — | Postgres connection string for the prompt hypertables. It wins over SUBSTRATE_PG_URL, which in turn wins over the SUBSTRATE_PG_URL line of /etc/substrate/substrate.env. |
 | `ULTRATHINK_PUBLIC_ORIGIN` | — | no | url | — | Public origin of the hosted service: https, or http for localhost and 127.0.0.1; scheme, host and port only. Required. |
 | `ULTRATHINK_OWNER_PASSWORD_HASH` | — | yes | string | — | Argon2 or bcrypt hash of the owner password, as Bun.password.hash makes it. Required. |
 | `ULTRATHINK_SESSION_SECRET` | — | yes | string | — | Session signing secret of at least 32 characters. Required. |
@@ -162,6 +167,10 @@ Read only by the hosted service (`services/ultrathink`) at start. A bad value st
 | `REALM_SOCKET` | — | no | string | — | Realm daemon socket path enabling live TREX sandbox execution in CI; absent records trex skipped. |
 | `ULTRATHINK_CI_UPLIFT` | — | no | string | — | Set to on to prepend the Ultrathink CI uplift prefix to review/fix prompts (no tracker writes from CI). |
 | `ULTRATHINK_WIKI_CONTEXT` | — | no | string | — | Set to on to give the CI reviewer the openwiki pages covering the pull request's files. |
+| `ULTRATHINK_KB_GENERATION_PROVIDER` | — | no | enum (one of session, subscription, api) | `session` | Which provider KB generation uses: session (Muse tokens via the loopback Muse CLI bridge; the default), subscription (a configured OpenAI-compatible route), or api (paid; refused for ingestion). |
+| `ULTRATHINK_KB_GENERATION_ENDPOINT` | — | no | url | — | OpenAI-compatible endpoint override for the selected KB generation provider. The session route must stay loopback; the subscription route has no default and requires this. |
+| `ULTRATHINK_KB_GENERATION_MODEL` | — | no | string | — | Model override for the selected KB generation provider (catalog and content passes). The subscription route has no default and requires this. |
+| `ULTRATHINK_KB_GENERATION_API_KEY` | — | yes | string | — | API key for the selected KB generation provider when its route needs one. Read by the generator instance on the server side; tooling reports presence only, never the value. |
 
 ## Stack variables
 
@@ -174,6 +183,9 @@ Settings for the five stack links: Substrate, Swarm, Realm, Decisions and Hindsi
 | `SUBSTRATE_DISABLED` | — | no | bool1 (disabled by 1) | — | Set to 1 to never contact Agent Substrate, even when SUBSTRATE_URL or substrate.url is set. |
 | `ULTRATHINK_REALM` | — | no | enum (disabled by off) | — | Set to off to skip the Realm probe; any other value leaves it on. |
 | `SUBSTRATE_URL` | — | no | url | — | Agent Substrate base URL. It wins over substrate.url in the config file. |
+| `ULTRATHINK_DATAPLANE` | — | no | bool1 | — | Set to 1 to report plan facts to Agent Substrate's data plane and ask it before starting or closing a node. Needs SUBSTRATE_URL or substrate.url. |
+| `SUBSTRATE_CAPTURE_TOOLS` | — | no | string | — | Set to 1, true, yes or on to report each MCP tool call to Agent Substrate as a tool.receipt (digests and argument key names only). Needs SUBSTRATE_URL. |
+| `ULTRATHINK_CONTINUUM_EVENTS` | — | no | bool01 (disabled by 0) | — | Set to 0 to disable publishing continuum transition events to the estate JetStream plane (W3, ULTRATHINK-163). Anything else, including unset, keeps publication on. |
 | `SUBSTRATE_TOKEN` | — | yes | string | — | Bearer sent to Agent Substrate. It wins over SUBSTRATE_TOKEN_FILE and the per-surface tokens directory. |
 | `SUBSTRATE_TOKEN_FILE` | — | no | path | — | File whose first line is the bearer when SUBSTRATE_TOKEN is empty. It wins over the per-surface tokens directory. |
 | `SUBSTRATE_TOKENS_DIR` | — | no | path | `/etc/substrate/tokens` | Directory of per-surface bearer files, read as DIR/SURFACE when neither SUBSTRATE_TOKEN nor SUBSTRATE_TOKEN_FILE gives one. The surface is the host name (claude-code, cursor, hermes, omp, muse, grok-build; prime-agent uses pi) and must match [a-z0-9][a-z0-9-]{0,63}. |

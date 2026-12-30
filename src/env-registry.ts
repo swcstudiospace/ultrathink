@@ -22,7 +22,8 @@
  * - Hindsight URL: `hindsight.url` in config, else `HINDSIGHT_API_URL`, else `HINDSIGHT_URL` (src/hindsight/settings.ts).
  * - Swarm root: a non-empty `ULTRATHINK_SWARM_ROOT` wins; `SWARM_ROOT` is read only when it is empty (src/swarm/teams.ts).
  * - Substrate bearer: `SUBSTRATE_TOKEN`, then the first line of `SUBSTRATE_TOKEN_FILE`, then the first line of
- *   `SUBSTRATE_TOKENS_DIR/<surface>` (src/substrate/surface.ts).
+ *   `SUBSTRATE_TOKENS_DIR/<surface>`; with that unset, the default directory and then
+ *   `~/.config/substrate/<surface>.token` (src/substrate/surface.ts).
  */
 import { isAbsolute } from "node:path";
 import { resolveDecisionsUrl } from "./decisions/client.ts";
@@ -142,6 +143,12 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 	),
 	killZero(
 		"plugin",
+		"ULTRATHINK_PLANE",
+		"Set to 0 to send no Plane request in this process, even with plane.workspace set.",
+		"trims",
+	),
+	killZero(
+		"plugin",
 		"ULTRATHINK_TEACH",
 		"Set to 0 to turn Teachable Moments off for this process (no capture, recall or promote).",
 	),
@@ -162,6 +169,14 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"ULTRATHINK_PSTACK_STRICT",
 		"Set to 1 to fail closed when the pstack fleet cannot be resolved; unset (default) fails open to vanilla.",
 		{ reader: "raw" },
+	),
+	row(
+		"plugin",
+		"statechart",
+		"enum",
+		"ULTRATHINK_STATECHART",
+		"Set to shadow to follow planning with the session statechart: it keeps snapshots, transitions and divergences under the state directory and changes nothing else.",
+		{ values: ["shadow"], reader: "raw" },
 	),
 	row(
 		"stack",
@@ -229,6 +244,45 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"SUBSTRATE_URL",
 		"Agent Substrate base URL. It wins over substrate.url in the config file.",
 		{ urlPolicy: "substrate" },
+	),
+	row(
+		"stack",
+		"substrate-dataplane",
+		"bool1",
+		"ULTRATHINK_DATAPLANE",
+		"Set to 1 to report plan facts to Agent Substrate's data plane and ask it before starting or closing a node. Needs SUBSTRATE_URL or substrate.url.",
+		{ reader: "raw" },
+	),
+	row(
+		"stack",
+		"substrate-dataplane",
+		"string",
+		"SUBSTRATE_CAPTURE_TOOLS",
+		"Set to 1, true, yes or on to report each MCP tool call to Agent Substrate as a tool.receipt (digests and argument key names only). Needs SUBSTRATE_URL.",
+	),
+	row(
+		"stack",
+		"substrate-dataplane",
+		"bool01",
+		"ULTRATHINK_CONTINUUM_EVENTS",
+		"Set to 0 to disable publishing continuum transition events to the estate JetStream plane (W3, ULTRATHINK-163). Anything else, including unset, keeps publication on.",
+		{ disableValue: "0", reader: "raw" },
+	),
+	row(
+		"service",
+		"prompt-db",
+		"bool01",
+		"ULTRATHINK_PROMPT_DB",
+		"Set to 0 to disable recording completed uplift sessions into the Substrate TimescaleDB prompt hypertables (W3, ULTRATHINK-163). Anything else, including unset, keeps recording on when a connection string resolves.",
+		{ disableValue: "0", reader: "raw" },
+	),
+	row(
+		"service",
+		"prompt-db",
+		"string",
+		"ULTRATHINK_PROMPT_PG_URL",
+		"Postgres connection string for the prompt hypertables. It wins over SUBSTRATE_PG_URL, which in turn wins over the SUBSTRATE_PG_URL line of /etc/substrate/substrate.env.",
+		{ secret: true },
 	),
 	row(
 		"stack",
@@ -303,6 +357,16 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"string",
 		"RAGFLOW_API_KEY",
 		"RAGFlow API key, used when no ragflow key is stored. The stored key wins.",
+		{ secret: true },
+	),
+
+	// Plane: src/plane/settings.ts.
+	row(
+		"plugin",
+		"plane",
+		"string",
+		"PLANE_API_KEY",
+		"Plane API key, used when no plane key is stored. The stored key wins.",
 		{ secret: true },
 	),
 
@@ -1214,6 +1278,38 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"string",
 		"ULTRATHINK_WIKI_CONTEXT",
 		"Set to on to give the CI reviewer the openwiki pages covering the pull request's files.",
+	),
+	// KB generation providers (src/kb/generation-provider.ts resolves them; ingestion excludes the paid route).
+	row(
+		"service",
+		"kb-generation",
+		"enum",
+		"ULTRATHINK_KB_GENERATION_PROVIDER",
+		"Which provider KB generation uses: session (Muse tokens via the loopback Muse CLI bridge; the default), subscription (a configured OpenAI-compatible route), or api (paid; refused for ingestion).",
+		{ default: "session", values: ["session", "subscription", "api"], reader: "trims" },
+	),
+	row(
+		"service",
+		"kb-generation",
+		"url",
+		"ULTRATHINK_KB_GENERATION_ENDPOINT",
+		"OpenAI-compatible endpoint override for the selected KB generation provider. The session route must stay loopback; the subscription route has no default and requires this.",
+		{ urlPolicy: "http" },
+	),
+	row(
+		"service",
+		"kb-generation",
+		"string",
+		"ULTRATHINK_KB_GENERATION_MODEL",
+		"Model override for the selected KB generation provider (catalog and content passes). The subscription route has no default and requires this.",
+	),
+	row(
+		"service",
+		"kb-generation",
+		"string",
+		"ULTRATHINK_KB_GENERATION_API_KEY",
+		"API key for the selected KB generation provider when its route needs one. Read by the generator instance on the server side; tooling reports presence only, never the value.",
+		{ secret: true },
 	),
 ];
 

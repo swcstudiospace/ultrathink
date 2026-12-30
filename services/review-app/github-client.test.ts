@@ -45,6 +45,27 @@ describe("createGitHubClient", () => {
 		);
 	});
 
+	test("marks installed repositories that hold open work", async () => {
+		const repo = (name: string, open_issues_count: number, archived = false) => ({
+			id: name.length,
+			full_name: `o/${name}`,
+			open_issues_count,
+			archived,
+		});
+		const client = createGitHubClient({
+			fetch: (async () =>
+				jsonResponse({
+					repositories: [repo("busy", 2), repo("quiet", 0), repo("archive", 3, true)],
+				})) as unknown as typeof fetch,
+		});
+		const repos = await client.listInstallationRepositories("token");
+		expect(repos.map((r) => [r.fullName, r.hasOpenWork])).toEqual([
+			["o/busy", true],
+			["o/quiet", false],
+			["o/archive", false],
+		]);
+	});
+
 	test("follows in-origin pagination for PR files and stops at a foreign next link", async () => {
 		const urls: string[] = [];
 		const client = createGitHubClient({

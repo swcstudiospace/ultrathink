@@ -8,7 +8,6 @@ using OpenDeepWiki.Sqlite;
 namespace OpenDeepWiki.Sqlite.Migrations
 {
     [DbContext(typeof(SqliteDbContext))]
-    [Migration("20261215000000_AddWikiIncrementalImpact")]
     public partial class AddWikiIncrementalImpact : Migration
     {
         protected override void Up(MigrationBuilder migrationBuilder)

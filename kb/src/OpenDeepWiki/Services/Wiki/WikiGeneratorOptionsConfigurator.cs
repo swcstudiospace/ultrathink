@@ -36,13 +36,12 @@ public static class WikiGeneratorOptionsConfigurator
             $"{WikiGeneratorOptions.SectionName}:TranslationModel",
             options.TranslationModel);
 
-        options.Languages = ResolveStringValue(
-            configuration,
-            "WIKI_LANGUAGES",
-            ResolveStringValue(
-                configuration,
-                $"{WikiGeneratorOptions.SectionName}:Languages",
-                options.Languages));
+        // The en-AU pin is deliberate and total (T-03): Languages is always
+        // the pinned default at binding, whatever WIKI_LANGUAGES or
+        // appsettings say, so no configuration value can mint a non-en-AU
+        // variant. (PR #606 F-1: the former discarded ResolveStringValue
+        // lookups here were dead code and are removed; the pin stands.)
+        options.Languages = WikiLanguageNames.DefaultLanguages;
 
         options.MaxConcurrentGenerations = ResolveIntValue(
             configuration,

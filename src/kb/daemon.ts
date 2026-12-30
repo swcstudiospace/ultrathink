@@ -45,7 +45,17 @@ import { dirname, join, resolve } from "node:path";
 import { buildUnifiedIndex } from "./code-index.ts";
 import { createEmbedClient, resolveEmbedConfig } from "./embed.ts";
 import { formatProvenance, indexDbPath, readIndexState } from "./lifecycle.ts";
-import { drainPingsIfWired } from "./ping-consumer.ts";
+import {
+	buildFreshness,
+	noteBuildFailure,
+	noteBuildParked,
+	noteBuildRunStart,
+	noteBuildSkippedLocked,
+	noteBuildSuccess,
+	noteBuildUnparked,
+	type BuildFreshness,
+} from "./build-node.ts";
+import { drainPingsIfWired, type DrainDeps } from "./ping-consumer.ts";
 
 /** A lock older than this (by heartbeat) is stale and reclaimed on start. */
 const DAEMON_STALE_AFTER_MS = 5 * 60 * 1000;
@@ -360,6 +370,8 @@ interface DaemonStatusReport {
 	intervalMs: number;
 	serving: { buildSha: string; builtAt: string; embedModel: string } | null;
 	servingLine: string;
+	/** The per-repo build node's freshness, from its phase records alone (ULTRATHINK-66). */
+	buildNode: BuildFreshness;
 }
 /** Best-effort holder label from a builder lock error; "" when absent. */
 function lockHolderOf(error: unknown): string {
@@ -460,6 +472,7 @@ export function daemonStatus(
 		intervalMs: opts.intervalMs ?? DAEMON_DEFAULT_INTERVAL_MS,
 		serving,
 		servingLine: formatProvenance(serving),
+		buildNode: buildFreshness(dir),
 	};
 }
 
@@ -488,6 +501,8 @@ export type DaemonLogEvent =
 	/** KB ping failures (Phase 191 §5): apply failure, incident surfaced, or a receiver reject (separate process, same shape). */
 	| { event: "ping-apply-fail"; repo: string; error: string }
 	| { event: "ping-incident"; repo: string; error: string }
+	| { event: "ping-unwired"; repo: string; error: string }
+	| { event: "follow-up-fail"; dir: string; error: string }
 	| { event: "ping-reject"; repo: string; code: string }
 	| { event: "skip-locked"; dir: string; holder: string; nextRunAt: string }
 	| { event: "parked"; dir: string; reason: string; resume: string }
@@ -540,7 +555,6 @@ interface DefaultDaemonBuildOptions {
 	dbPath?: string;
 	env?: Record<string, string | undefined>;
 	now?: () => Date;
-	pid?: number;
 }
 
 /**
@@ -559,7 +573,6 @@ export async function defaultDaemonBuild(
 		dbPath,
 		embed,
 		now: opts.now,
-		pid: opts.pid,
 	});
 	return {
 		buildSha: result.state.buildSha,
@@ -574,6 +587,8 @@ interface DaemonOptions {
 	build: DaemonBuild;
 	/** Optional pre-build sync (manifest repos); runs before every build cycle, fail-open. */
 	presync?: () => Promise<{ changedDocs: number }>;
+	/** Ping drain inputs (clone-URL manifest, env for embed and alerts). */
+	drain?: Omit<DrainDeps, "log">;
 	intervalMs?: number;
 	staleAfterMs?: number;
 	maxRetries?: number;
@@ -603,6 +618,7 @@ export class Daemon {
 	private readonly dir: string;
 	private readonly build: DaemonBuild;
 	private readonly presync: DaemonOptions["presync"];
+	private readonly drain: DaemonOptions["drain"];
 	private readonly intervalMs: number;
 	private readonly staleAfterMs: number;
 	private readonly maxRetries: number;
@@ -620,7 +636,8 @@ export class Daemon {
 	private heartbeatTimer: NodeJS.Timeout | null = null;
 	private pollTimer: NodeJS.Timeout | null = null;
 	private inFlight = false;
-	private pending = false;
+	/** A follow-up owed after the run in flight; "trigger" is a kick or ping, which also unparks. */
+	private pending: "due" | "trigger" | null = null;
 	private lastNotifySeenMs: number | null = null;
 	private deferred: NodeJS.Timeout[] = [];
 
@@ -628,6 +645,7 @@ export class Daemon {
 		this.dir = resolve(opts.dir);
 		this.build = opts.build;
 		this.presync = opts.presync;
+		this.drain = opts.drain;
 		this.intervalMs = opts.intervalMs ?? DAEMON_DEFAULT_INTERVAL_MS;
 		this.staleAfterMs = opts.staleAfterMs ?? DAEMON_STALE_AFTER_MS;
 		this.maxRetries = opts.maxRetries ?? DAEMON_DEFAULT_MAX_RETRIES;
@@ -713,6 +731,7 @@ export class Daemon {
 			clearInterval(this.pollTimer);
 			this.pollTimer = null;
 		}
+		this.pending = null;
 		for (const timer of this.deferred) clearTimeout(timer);
 		this.deferred = [];
 		this.stopHeartbeat();
@@ -731,7 +750,8 @@ export class Daemon {
 	/** Manual kick: unparks when parked, coalesces when a run is in flight, else runs soon. */
 	kick(trigger = "kick"): void {
 		const state = readDaemonState(this.dir) ?? initialDaemonState(this.now);
-		if (state.parked) {
+		const wasParked = state.parked;
+		if (wasParked) {
 			state.parked = false;
 			state.consecutiveFailures = 0;
 			state.parkedReason = "";
@@ -742,10 +762,14 @@ export class Daemon {
 			this.log({ event: "unparked", dir: this.dir, trigger });
 		}
 		if (this.inFlight) {
-			this.pending = true;
-			return;
+			this.pending = "trigger";
+		} else {
+			this.defer();
 		}
-		this.defer();
+		// The node's RESUME is recorded once the kick is fully applied -
+		// state written, follow-up scheduled - so the node never claims
+		// an unpark the daemon did not complete (PR #710 F-7).
+		if (wasParked) noteBuildUnparked(this.dir, this.now().toISOString());
 	}
 
 	/**
@@ -764,7 +788,11 @@ export class Daemon {
 			this.kick("notify");
 			return this.runOnce();
 		}
-		if (notifyFresh) return this.runOnce();
+		if (notifyFresh) {
+			// The notify mtime is consumed here, so a mid-run ping must be remembered.
+			if (this.inFlight) this.kick("notify");
+			return this.runOnce();
+		}
 		if (state.nextRunAt === null) return null;
 		if (Date.parse(state.nextRunAt) > this.now().getTime()) return null;
 		return this.runOnce();
@@ -776,19 +804,20 @@ export class Daemon {
 	 */
 	async runOnce(): Promise<DaemonRunOutcome> {
 		if (this.inFlight) {
-			this.pending = true;
+			this.pending ??= "due";
 			return { outcome: "coalesced" };
 		}
 		const state = readDaemonState(this.dir) ?? initialDaemonState(this.now);
 		if (state.parked) {
 			return { outcome: "parked", reason: state.parkedReason };
 		}
+		let outcome: DaemonRunOutcome;
 		this.inFlight = true;
 		try {
-			let outcome: DaemonRunOutcome;
 			const startedMs = this.now().getTime();
 			const attempt = state.consecutiveFailures + 1;
 			this.log({ event: "run-start", dir: this.dir, attempt });
+			noteBuildRunStart(this.dir, this.now().toISOString());
 			if (this.presync !== undefined) {
 				try {
 					await this.presync();
@@ -797,11 +826,9 @@ export class Daemon {
 				}
 			}
 			// Phase 191 (KB-42-02): drain `.kb-pings` through this single-flight
-			// funnel. The consumer is unwired-safe (no generations.ts before #508 -
-			// it leaves the queue untouched) and never throws, so ping handling can
-			// never take the build loop down; a failed apply keeps the last-known
-			// generation serving.
-			await drainPingsIfWired(this.dir, { log: (event) => this.log(event) });
+			// funnel. The consumer never throws, so ping handling can never take the
+			// build loop down; a failed apply keeps the last-known generation serving.
+			await drainPingsIfWired(this.dir, { ...this.drain, log: (event) => this.log(event) });
 			try {
 				const result = await this.build();
 				const durationMs = Math.max(0, this.now().getTime() - startedMs);
@@ -824,6 +851,7 @@ export class Daemon {
 					nextRunAt: next,
 					updatedAt: this.now().toISOString(),
 				});
+				noteBuildSuccess(this.dir, this.now().toISOString(), result.buildSha);
 				this.log({
 					event: "run-done",
 					dir: this.dir,
@@ -841,6 +869,7 @@ export class Daemon {
 					state.nextRunAt = next;
 					state.updatedAt = this.now().toISOString();
 					writeDaemonState(this.dir, state);
+					noteBuildSkippedLocked(this.dir, this.now().toISOString(), holder);
 					this.log({ event: "skip-locked", dir: this.dir, holder, nextRunAt: next });
 					outcome = { outcome: "skipped-locked", holder };
 				} else {
@@ -858,8 +887,13 @@ export class Daemon {
 						durationMs,
 						error: message,
 					};
+					noteBuildFailure(this.dir, this.now().toISOString(), {
+						error: message,
+						consecutiveFailures: failures,
+					});
 					if (failures >= this.maxRetries) {
 						const reason = `parked after ${failures} consecutive failures: ${message}`;
+						noteBuildParked(this.dir, this.now().toISOString(), reason);
 						writeDaemonState(this.dir, {
 							consecutiveFailures: failures,
 							parked: true,
@@ -907,19 +941,24 @@ export class Daemon {
 					}
 				}
 			}
-			if (this.pending && outcome.outcome !== "failed") {
-				this.pending = false;
-				return this.runOnce();
-			}
-			if (this.pending && outcome.outcome === "failed") {
-				const parked = readDaemonState(this.dir)?.parked ?? false;
-				this.pending = false;
-				if (!parked) return this.runOnce();
-			}
-			return outcome;
 		} finally {
 			this.inFlight = false;
 		}
+		// Only after `inFlight` is cleared, or the follow-up would coalesce into itself.
+		const pending = this.pending;
+		this.pending = null;
+		if (pending !== null) {
+			const parked = outcome.outcome === "failed" && (readDaemonState(this.dir)?.parked ?? false);
+			// A kick or ping unparks, the same as one arriving just after the park.
+			if (parked && pending === "trigger") this.kick("coalesced");
+			// Run the coalesced follow-up, but this call's caller observes THIS run's outcome.
+			// Its failure is its own: it must not replace this run's outcome.
+			else if (!parked)
+				await this.runOnce().catch((error: unknown) => {
+					this.log({ event: "follow-up-fail", dir: this.dir, error: oneLineError(error) });
+				});
+		}
+		return outcome;
 	}
 
 	/** Live status: lock presence from this instance when started, else from disk. */

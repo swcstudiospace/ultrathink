@@ -7,7 +7,7 @@
  *
  * `redactSecrets(text, ...exactSecrets)` masks the exact secrets first (a literal match, never a regex, so a live key is
  * gone whatever shape it has), then every supported key shape: `sk-or-`, `sk-ant-`, `vck_`, GitHub, Slack, AWS, Google,
- * Linear (`lin_api_`) and Notion (`ntn_`, `secret_`) key prefixes, argon2 hashes, `Bearer <token>`, JWTs, PEM private-key blocks (an unterminated block goes to the end), URL user-info,
+ * Linear (`lin_api_`), Plane (`plane_api_`) and Notion (`ntn_`, `secret_`) key prefixes, argon2 hashes, `Bearer <token>`, JWTs, PEM private-key blocks (an unterminated block goes to the end), URL user-info,
  * `Authorization`/`Cookie` style headers and `key=value` for secret-named keys. The `xai-` prefix is not a pattern: it also
  * names non-secret ids such as `xai-oauth` and `xai-grok-cli`, so an xAI key is masked only as an exact secret.
  *
@@ -43,6 +43,7 @@ export const SECRET_TOKEN_PATTERNS: readonly RegExp[] = [
 	/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
 	/\bAIza[0-9A-Za-z_-]{30,}/g,
 	/\blin_api_[A-Za-z0-9]{20,}/g,
+	/\bplane_api_[A-Za-z0-9]{16,}/g,
 	/\b(?:ntn|secret)_[A-Za-z0-9]{20,}/g,
 	/\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/g,
 	/\bglpat-[A-Za-z0-9_-]{20,}/g,

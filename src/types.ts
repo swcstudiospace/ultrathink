@@ -33,6 +33,4 @@ export interface UpliftState {
 }
 
 export type UpliftDecision =
-	| { action: "skip" }
-	| { action: "passthrough"; text: string }
-	| { action: "uplift"; text: string };
+	{ action: "skip" } | { action: "passthrough"; text: string } | { action: "uplift"; text: string };

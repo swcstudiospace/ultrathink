@@ -910,11 +910,13 @@ describe("model resolution on the bar (§9 path 4)", () => {
 });
 
 describe("substrate segment", () => {
+	const allUp = { total: 14, up: 14, down: 0, off: 0, unknown: 0 };
 	const ok: SubstrateSegment = {
 		state: "ok",
 		usage: "IN_USE",
 		coverage: { observed: 6, known: 10 },
 		planesDown: 0,
+		planes: allUp,
 		updatedAt: "10:42",
 		reason: null,
 	};
@@ -925,6 +927,7 @@ describe("substrate segment", () => {
 		omp: { req: 3, emit: 4, tool: 5 },
 		coverage: { observed: 6, known: 10 },
 		planesDown: 0,
+		planes: allUp,
 		updatedAt: "10:42",
 		reason: null,
 	};
@@ -932,6 +935,7 @@ describe("substrate segment", () => {
 		usage: "UNKNOWN",
 		coverage: null,
 		planesDown: null,
+		planes: null,
 		updatedAt: "",
 		reason: null,
 	};
@@ -947,6 +951,12 @@ describe("substrate segment", () => {
 
 	test("parseSubstrateStatus rejects other versions, states, shapes and counts", () => {
 		expect(parseSubstrateStatus({ ...payload, v: 2 })).toBeUndefined();
+		expect(parseSubstrateStatus({ ...payload, planesDown: undefined })).toBeUndefined();
+		expect(parseSubstrateStatus({ ...payload, planesDown: 1 })).toBeUndefined();
+		expect(parseSubstrateStatus({ ...payload, planesDown: null })).toEqual({
+			...ok,
+			planesDown: null,
+		});
 		expect(parseSubstrateStatus({ ...payload, state: "weird" })).toBeUndefined();
 		expect(parseSubstrateStatus({ ...payload, usage: "MAYBE" })).toBeUndefined();
 		expect(
@@ -955,7 +965,13 @@ describe("substrate segment", () => {
 		expect(
 			parseSubstrateStatus({ ...payload, coverage: { observed: 1.5, known: 10 } }),
 		).toBeUndefined();
-		expect(parseSubstrateStatus({ ...payload, planesDown: -1 })).toBeUndefined();
+		for (const planes of [
+			{ ...allUp, up: 15, down: -1 },
+			{ ...allUp, up: 13 },
+			{ total: 14, up: 14 },
+			14,
+		])
+			expect(parseSubstrateStatus({ ...payload, planes })).toBeUndefined();
 		expect(parseSubstrateStatus({ ...payload, updatedAt: 1020 })).toBeUndefined();
 		for (const value of ["ok", 42, null, undefined, [payload]])
 			expect(parseSubstrateStatus(value)).toBeUndefined();
@@ -972,11 +988,19 @@ describe("substrate segment", () => {
 		expect(parsed?.updatedAt).toBe("10:42:00");
 	});
 
+	test("an older extension without plane counts still shows coverage and planes down", () => {
+		const { planes: _added, ...older } = payload;
+		const parsed = parseSubstrateStatus({ ...older, planesDown: 2 });
+		expect(parsed).toEqual({ ...ok, planesDown: 2, planes: null });
+		expect(render(parsed)).toContain("clients 6/10 · 2 planes down");
+		expect(parseSubstrateStatus({ ...older, planesDown: "2" })).toBeUndefined();
+	});
+
 	test("ok IN_USE shows usage, coverage and planes", () => {
 		const line = render(ok);
 		expect(line).toContain("substrate IN_USE");
-		expect(line).toContain("6/10 observed");
-		expect(line).toContain("planes ok");
+		expect(line).toContain("clients 6/10 · planes 14/14 up");
+		expect(line).not.toMatch(/down|off|unknown/);
 	});
 
 	test("every state names itself in text", () => {
@@ -992,9 +1016,11 @@ describe("substrate segment", () => {
 				...ok,
 				usage: "NOT_OBSERVED_IN_WINDOW",
 				coverage: { observed: 0, known: 10 },
-				planesDown: 2,
+				planes: { total: 14, up: 9, down: 2, off: 2, unknown: 1 },
 			}),
-		).toContain("substrate NOT_OBSERVED_IN_WINDOW · 0/10 observed · 2 planes down");
+		).toContain(
+			"substrate NOT_OBSERVED_IN_WINDOW · clients 0/10 · planes 9/14 up · 2 down · 2 off · 1 unknown",
+		);
 	});
 
 	test("the label survives a width that drops the readiness segments", () => {
@@ -1003,7 +1029,7 @@ describe("substrate segment", () => {
 		store.delivered("inline", view, 1);
 		store.setSubstrate(ok);
 		const narrow = plain(renderBarLine(store.get(), fakeTheme(), 100, 1));
-		expect(narrow).toContain("substrate IN_USE · 6/10 observed");
+		expect(narrow).toContain("substrate IN_USE · clients 6/10");
 		expect(narrow).not.toContain("linear");
 	});
 
@@ -1711,5 +1737,100 @@ describe("token savings", () => {
 		const line = plain(renderBarLine(state, fakeTheme(), 50, 35_000));
 		expect(line).toContain("graph 3/5");
 		expect(line).toContain("saved");
+	});
+});
+
+describe("W7 displayed connections", () => {
+	test("mcp segment leads with plane when its readiness is published", () => {
+		const store = createBarStore();
+		store.setMcp({ plane: "ready", linear: "ready", notion: "login", greptile: "none" });
+		const line = plain(renderBarLine(store.get(), fakeTheme(), 300, 35_000));
+		expect(line).toContain("plane OK linear OK notion WW greptile ..");
+	});
+
+	test("track segment shows plane counts ahead of linear", () => {
+		const store = createBarStore();
+		store.begin(0);
+		store.apply({ type: "stage", at: 1, stage: "track", phase: "start" });
+		store.apply({
+			type: "track",
+			at: 2,
+			plane: { nodes: [5, 5], steps: [25, 25] },
+			linear: { nodes: [5, 5], steps: [25, 25] },
+		});
+		store.apply({ type: "stage", at: 3, stage: "track", phase: "end", ok: true });
+		const line = plain(renderBarLine(store.get(), fakeTheme(), 300, 10));
+		expect(line).toContain("track plane 5/5 · steps 25/25 · linear 5/5 · steps 25/25");
+	});
+
+	test("plane refs own the issue slot; notion refs never replace them", () => {
+		const store = createBarStore();
+		store.begin(1_000);
+		store.apply({ type: "begin", at: 1_000, sessionId: "s", engine: "grok" });
+		store.apply({
+			type: "graph",
+			at: 2_000,
+			total: 1,
+			nodes: [{ id: "a", title: "Design", kind: "analysis", dependsOn: [] }],
+		});
+		store.apply({ type: "issue", at: 2_100, provider: "notion", nodeId: "a", url: "https://n/1" });
+		store.apply({
+			type: "issue",
+			at: 2_200,
+			provider: "plane",
+			nodeId: "a",
+			identifier: "ULTRATHINK-167",
+			url: "https://plane/ULTRATHINK-167",
+		});
+		store.apply({ type: "issue", at: 2_300, provider: "notion", nodeId: "a", url: "https://n/2" });
+		const node = store.get().model?.nodes[0];
+		expect(node?.issue?.identifier).toBe("ULTRATHINK-167");
+		expect(node?.notion).toBe(true);
+	});
+
+	test("review segment names the reviewer, its state and its provider", () => {
+		const store = createBarStore();
+		store.setReview({ state: "active", reviewer: "muse", provider: "Muse subscription" });
+		const line = plain(renderBarLine(store.get(), fakeTheme(), 300, 35_000));
+		expect(line).toContain("review muse active · provider Muse subscription");
+		store.setReview({ state: "off", reviewer: "muse", provider: "" });
+		expect(plain(renderBarLine(store.get(), fakeTheme(), 300, 35_000))).toContain(
+			"review muse off",
+		);
+		store.setReview(null);
+		expect(plain(renderBarLine(store.get(), fakeTheme(), 300, 35_000))).not.toContain(
+			"review muse",
+		);
+	});
+
+	test("openwiki segment shows freshness with wiki provenance", () => {
+		const store = createBarStore();
+		store.setOpenWiki({ status: "fresh", wikiAt: "2026-12-30", wikiSha: "abc1234" });
+		expect(plain(renderBarLine(store.get(), fakeTheme(), 300, 35_000))).toContain(
+			"openwiki fresh · wiki abc1234 2026-12-30",
+		);
+		store.setOpenWiki({ status: "stale", wikiAt: null, wikiSha: null });
+		expect(plain(renderBarLine(store.get(), fakeTheme(), 300, 35_000))).toContain("openwiki stale");
+		store.setOpenWiki({ status: "missing", wikiAt: null, wikiSha: null });
+		expect(plain(renderBarLine(store.get(), fakeTheme(), 300, 35_000))).toContain(
+			"openwiki missing",
+		);
+	});
+
+	test("review and openwiki survive a new planning begin", () => {
+		const store = createBarStore();
+		store.setReview({ state: "active", reviewer: "muse", provider: "Muse subscription" });
+		store.setOpenWiki({ status: "fresh", wikiAt: "2026-12-30", wikiSha: "abc1234" });
+		store.begin(60_000);
+		expect(store.get().review).toEqual({
+			state: "active",
+			reviewer: "muse",
+			provider: "Muse subscription",
+		});
+		expect(store.get().openwiki).toEqual({
+			status: "fresh",
+			wikiAt: "2026-12-30",
+			wikiSha: "abc1234",
+		});
 	});
 });

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Retention for a connector's state directory. The directory grows by one file or folder per session in three
- * places (`jobs/<id>.json`, `sessions/<id>.json`, `journal/<id>/`) and nothing else ever removes them. A sweep
+ * Retention for a connector's state directory. The directory grows by one entry per session in three places
+ * (`jobs/<id>.json`, `sessions/<id>.json` with its `<id>.xml` spec, `journal/<id>/`) and nothing else ever removes them. A sweep
  * deletes the entries older than the retention window that no running work still needs: a job whose status is
  * `running` and a journal whose `meta.json` reports an in-progress session always survive, whatever their age.
  *
@@ -18,6 +18,7 @@ import { type Dir, lstatSync, opendirSync, readFileSync, rmSync, unlinkSync } fr
 import { join } from "node:path";
 import { platformTimers } from "../../../src/shared.ts";
 import { createLogger, failureLabel, type Logger } from "../obs/log.ts";
+import { jobAnswersDir } from "./headless.ts";
 import { isSessionId } from "./journal.ts";
 
 export interface SweepOptions {
@@ -74,6 +75,7 @@ const DEFAULT_MAX_ENTRIES = 5000;
 /** Larger job and meta files are not parsed; a record the planner wrote stays far below this. */
 const MAX_FILE_BYTES = 1024 * 1024;
 const JSON_SUFFIX = ".json";
+const XML_SUFFIX = ".xml";
 /**
  * A client journal still "in progress" after this many retention periods is stuck, not slow: the client that was driving
  * it is gone, so it is swept like a finished one. Server jobs that are running are never swept (the planner owns them).
@@ -215,7 +217,10 @@ function removeFile(path: string, tally: Tally, place: "jobs" | "sessions"): voi
 	}
 }
 
-/** Plan records: `sessions/<id>.json`, removed by file modification time alone. */
+/**
+ * Plan records: `sessions/<id>.json` and the `<id>.xml` spec beside it, one session, aged by the record's file
+ * modification time. A spec with no record is aged by its own.
+ */
 function sweepSessions(stateDir: string, walk: Walk): void {
 	const { tally } = walk;
 	const dir = subdir(stateDir, "sessions", tally);
@@ -226,12 +231,17 @@ function sweepSessions(stateDir: string, walk: Walk): void {
 		return;
 	}
 	for (const name of names) {
-		if (recordId(name) === undefined) {
+		const spec = name.endsWith(XML_SUFFIX);
+		const id = recordId(spec ? `${name.slice(0, -XML_SUFFIX.length)}${JSON_SUFFIX}` : name);
+		if (id === undefined) {
 			tally.skipped += 1;
 			continue;
 		}
 		const path = join(dir, name);
 		const { kind, mtime } = kindOf(path);
+		// A spec that has a record file goes with it; one already gone went with it earlier in this sweep.
+		if (spec && (kind === "missing" || kindOf(join(dir, `${id}${JSON_SUFFIX}`)).kind === "file"))
+			continue;
 		if (kind !== "file") {
 			tally.skipped += 1;
 			continue;
@@ -240,13 +250,25 @@ function sweepSessions(stateDir: string, walk: Walk): void {
 			tally.kept += 1;
 			continue;
 		}
+		const beside = spec ? undefined : join(dir, `${id}${XML_SUFFIX}`);
+		if (beside !== undefined && kindOf(beside).kind === "file") {
+			// Spec first: a sweep that fails or dies here leaves the old record, so the next one retries both.
+			try {
+				unlinkSync(beside);
+			} catch {
+				// reason: the failure is counted in tally.errors, which the sweep returns
+				tally.errors += 1;
+				continue;
+			}
+		}
 		removeFile(path, tally, "sessions");
 	}
 }
 
 /**
  * Server jobs: `jobs/<id>.json`, aged by the record's own `updatedAt` when it is a finite number, else by file
- * modification time. A job that is still `running` is kept whatever its age; a file that is not a JSON object with a
+ * modification time, together with the answers of an unfinished plan in `jobs/<id>.answers/`. A job that is still
+ * `running` is kept whatever its age, and one that is `held` goes like a finished one; a file that is not a JSON object with a
  * string status is skipped, never removed.
  */
 function sweepJobs(stateDir: string, walk: Walk): void {
@@ -259,7 +281,8 @@ function sweepJobs(stateDir: string, walk: Walk): void {
 		return;
 	}
 	for (const name of names) {
-		if (recordId(name) === undefined) {
+		const id = recordId(name);
+		if (id === undefined) {
 			tally.skipped += 1;
 			continue;
 		}
@@ -280,6 +303,14 @@ function sweepJobs(stateDir: string, walk: Walk): void {
 				: mtime;
 		if (time >= walk.cutoff || job.status === "running") {
 			tally.kept += 1;
+			continue;
+		}
+		// Answers first, as with a spec: a sweep that stops here leaves the job, so the next one retries both.
+		try {
+			rmSync(jobAnswersDir(dir, id), { recursive: true, force: true });
+		} catch {
+			// reason: the failure is counted in tally.errors, which the sweep returns
+			tally.errors += 1;
 			continue;
 		}
 		removeFile(path, tally, "jobs");

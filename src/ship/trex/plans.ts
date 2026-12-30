@@ -44,11 +44,7 @@ export interface RepoRunPlan {
 }
 
 export type RunPlanErrorKind =
-	| "bad-repo"
-	| "bad-steps"
-	| "bad-command"
-	| "bad-timeout"
-	| "bad-bytes";
+	"bad-repo" | "bad-steps" | "bad-command" | "bad-timeout" | "bad-bytes";
 
 export class RunPlanError extends Error {
 	constructor(

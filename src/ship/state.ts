@@ -872,13 +872,7 @@ function samePrSnapshot(a: PrRef, b: PrRef): boolean {
 }
 
 type BindShipOutcome =
-	| "bound"
-	| "updated"
-	| "refused"
-	| "mismatch"
-	| "unavailable"
-	| "invalid"
-	| "missing";
+	"bound" | "updated" | "refused" | "mismatch" | "unavailable" | "invalid" | "missing";
 
 export interface BindShipResult {
 	outcome: BindShipOutcome;

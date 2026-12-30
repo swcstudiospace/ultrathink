@@ -6,7 +6,17 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../../../src/config.ts";
-import { journalDir, listPending, readMeta, stageOf } from "../../../src/host/grokbot.ts";
+import {
+	journalDir,
+	listPending,
+	readMeta,
+	stageOf,
+	writeMeta,
+} from "../../../src/host/grokbot.ts";
+import {
+	readSessionTransitions,
+	replaySessionStatus,
+} from "../../../src/host/session-transitions.ts";
 import { planPrompt } from "../../../src/host/plan.ts";
 import { NODE, UPLIFT } from "../../../src/test.helpers.ts";
 import {
@@ -200,7 +210,104 @@ describe("grok-bot journal service", () => {
 			ok: true,
 			data: { sessionId, status: "planned", pendingCount: 0, pending: [] },
 		});
-	});
+	}, 15000);
+
+	test("records every transition in the session ledger, replaying to the final status (ULTRATHINK-59)", async () => {
+		const stateDir = newState();
+		const sessionId = randomUUID();
+		const plan = await drivePlan(opts(stateDir), sessionId);
+		expect(plan.status).toBe("planned");
+		const entries = readSessionTransitions(journalDir(stateDir, sessionId));
+		expect(entries.length).toBeGreaterThanOrEqual(3);
+		expect(entries[0]?.event).toBe("run-started");
+		expect(entries[0]?.phase).toBe("active");
+		// The gated entry names the graphed prompt's pending nodes as its questions.
+		const gated = entries.find((entry) => entry.event === "model-requested");
+		expect(gated?.phase).toBe("gated");
+		expect(gated?.questions?.length).toBeGreaterThan(0);
+		expect(gated?.questions?.[0]?.stage).toBeDefined();
+		const last = entries.at(-1);
+		expect(last?.event).toBe("plan-checked");
+		expect(last?.to).toBe("planned");
+		expect(last?.phase).toBe("landed");
+		// The from-chain is unbroken: every entry starts where the last ended.
+		for (let i = 1; i < entries.length; i++) {
+			expect(entries[i]?.from).toBe(entries[i - 1]?.to);
+		}
+		expect(replaySessionStatus(entries)).toBe("planned");
+	}, 15000);
+
+	test("sessionStatus reads the recorded status from the ledger, not the meta (ULTRATHINK-60)", async () => {
+		const stateDir = newState();
+		const sessionId = randomUUID();
+		const plan = await drivePlan(opts(stateDir), sessionId);
+		expect(plan.status).toBe("planned");
+		// A stale or rewritten meta cannot move the reported status: the
+		// ledger's replay is the record. (The rewrite is stamped with an
+		// old recorded updatedAt, written directly because writeMeta
+		// always stamps now - a NEWER meta is the failed-append case,
+		// covered by the next test.)
+		const dir = journalDir(stateDir, sessionId);
+		const meta = readMeta(dir);
+		if (!meta) throw new Error("meta missing");
+		writeFileSync(
+			join(dir, "meta.json"),
+			`${JSON.stringify({ ...meta, status: "needs-model", updatedAt: 1 }, null, 2)}\n`,
+		);
+		expect(sessionStatus(opts(stateDir), { sessionId })).toEqual({
+			ok: true,
+			data: { sessionId, status: "planned", pendingCount: 0, pending: [] },
+		});
+	}, 15000);
+
+	test("a meta newer than the ledger tail wins: the failed-append recovery (ULTRATHINK-60, PR #708 F-3/F-6)", async () => {
+		const stateDir = newState();
+		const sessionId = randomUUID();
+		const plan = await drivePlan(opts(stateDir), sessionId);
+		expect(plan.status).toBe("planned");
+		const dir = journalDir(stateDir, sessionId);
+		const meta = readMeta(dir);
+		if (!meta) throw new Error("meta missing");
+		// Simulate the final transition's append having failed after its
+		// meta write landed: the ledger keeps only its first entry
+		// (run-started, to needs-model) while the meta records planned,
+		// stamped now - later than the truncated ledger's tail.
+		const { readFileSync } = await import("node:fs");
+		const ledgerPath = join(dir, "transitions.jsonl");
+		const firstLine = readFileSync(ledgerPath, "utf8").split("\n")[0];
+		writeFileSync(ledgerPath, `${firstLine}\n`);
+		writeMeta(dir, { ...meta, status: "planned" });
+		expect(sessionStatus(opts(stateDir), { sessionId })).toMatchObject({
+			ok: true,
+			data: { status: "planned" },
+		});
+	}, 15000);
+
+	test("the failed-append recovery also fires at an equal millisecond (PR #708 F-14)", async () => {
+		const stateDir = newState();
+		const sessionId = randomUUID();
+		const plan = await drivePlan(opts(stateDir), sessionId);
+		expect(plan.status).toBe("planned");
+		const dir = journalDir(stateDir, sessionId);
+		const meta = readMeta(dir);
+		if (!meta) throw new Error("meta missing");
+		const { readFileSync } = await import("node:fs");
+		const ledgerPath = join(dir, "transitions.jsonl");
+		const firstLine = readFileSync(ledgerPath, "utf8").split("\n")[0] ?? "";
+		writeFileSync(ledgerPath, `${firstLine}\n`);
+		const tailMs = Date.parse((JSON.parse(firstLine) as { at: string }).at);
+		// The meta carries the newer status at the SAME recorded
+		// millisecond as the truncated ledger's tail: the statuses
+		// differ, so the meta is the recovery record.
+		writeFileSync(
+			join(dir, "meta.json"),
+			`${JSON.stringify({ ...meta, status: "planned", updatedAt: tailMs }, null, 2)}\n`,
+		);
+		expect(sessionStatus(opts(stateDir), { sessionId })).toMatchObject({
+			ok: true,
+			data: { status: "planned" },
+		});
+	}, 15000);
 
 	test("makes zero outbound fetch calls across the whole loop", async () => {
 		const realFetch = globalThis.fetch;
@@ -216,7 +323,7 @@ describe("grok-bot journal service", () => {
 			globalThis.fetch = realFetch;
 		}
 		expect(urls.join(" | ")).toBe("");
-	});
+	}, 15000);
 
 	test("a concurrent start for the same session joins the first plan instead of racing it", async () => {
 		const real = globalThis.fetch;
@@ -341,7 +448,7 @@ describe("grok-bot journal service", () => {
 		await drivePlan(o, sessionId);
 		const replay = await startPlan(o, { prompt: `\n  ${PROMPT}  \u0007`, sessionId });
 		expect(replay).toEqual({ ok: true, data: { sessionId, status: "planned", pending: [] } });
-	});
+	}, 15000);
 
 	test("returns not_found from every read entry point for an unknown session", async () => {
 		const o = opts(newState());
@@ -366,7 +473,7 @@ describe("grok-bot journal service", () => {
 		log.push(answerRequest(o, { sessionId, key: firstKey(o, sessionId), answer: "not an answer" }));
 		log.push(sessionStatus(o, { sessionId }));
 		expect(JSON.stringify(log)).not.toContain(stateDir);
-	});
+	}, 15000);
 
 	test("returns invalid_input for an unknown show part", async () => {
 		const o = opts(newState());

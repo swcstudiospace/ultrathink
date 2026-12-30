@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -407,12 +415,34 @@ describe("adapter-backed pool drain", () => {
 				{ id: "t1", stage: "execute" },
 				2,
 			);
-			expect(prompt.split("\n")[0]).toMatch(/^Read .*\/worker\.md before anything else\.\s*$/);
+			mkdirSync(join(dir, "poteto-mode"), { recursive: true });
+			writeFileSync(join(dir, "poteto-mode", "worker.md"), "# worker\n");
+			expect(prompt.split("\n")[0]).toBe(
+				`Read ${join(dir, "poteto-mode", "worker.md")} before anything else.`,
+			);
+			expect(existsSync(join(dir, "poteto-mode", "worker.md"))).toBe(true);
 			expect(prompt).toContain("t1");
 			expect(prompt).toContain("execute");
 			expect(prompt).toContain("tdd");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("vendored skills under a path with spaces", () => {
+	test("resolves the tree from the module's own directory", async () => {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "swarm pool é ")));
+		try {
+			const moduleDir = join(root, "src", "swarm");
+			const skills = join(root, "adapters", "pstack", "skills");
+			mkdirSync(moduleDir, { recursive: true });
+			mkdirSync(skills, { recursive: true });
+			copyFileSync(join(import.meta.dir, "pool.ts"), join(moduleDir, "pool.ts"));
+			const copy: typeof import("./pool.ts") = await import(join(moduleDir, "pool.ts"));
+			expect(copy.resolveVendoredSkillsDir()).toBe(skills);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
 		}
 	});
 });

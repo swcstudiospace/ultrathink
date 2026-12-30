@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	copyFileSync,
+	cpSync,
 	existsSync,
 	mkdirSync,
 	readFileSync,
@@ -108,7 +109,7 @@ describe("codex hook registration", () => {
 				],
 			},
 		});
-		expect(command()).toBe(join(clone, "hooks", "codex-prompt"));
+		expect(command()).toBe(`'${join(clone, "hooks", "codex-prompt")}'`);
 		const manifest = JSON.parse(
 			readFileSync(join(root(), "ultrathink-runtime", "manifest.json"), "utf8"),
 		) as { edits: { kind: string; file: string }[] };
@@ -185,6 +186,18 @@ describe("codex hook registration", () => {
 });
 
 describe("hooks/codex-prompt wrapper", () => {
+	test("the registered command runs through a shell from a clone path with a space and a quote", async () => {
+		const spaced = join(scratch, "Jane O'Doe", "clone");
+		cpSync(clone, spaced, { recursive: true });
+		put(join(spaced, "hooks", "codex-prompt"), "#!/bin/sh\nprintf ran\n");
+		chmodSync(join(spaced, "hooks", "codex-prompt"), 0o755);
+		await install({ cloneRoot: spaced });
+		const registered = readHooks().hooks.UserPromptSubmit?.[0]?.hooks[0]?.command ?? "";
+
+		const run = spawnSync("sh", ["-c", registered], { encoding: "utf8", input: "{}" });
+		expect(run.status).toBe(0);
+		expect(run.stdout).toBe("ran");
+	});
 	test("codex is an accepted host with its own state dir", () => {
 		expect(detectHost({ ULTRATHINK_HOST: "codex" })).toBe("codex");
 		expect(stateDirForHost("codex", { CODEX_HOME: "/codex-home" })).toBe(

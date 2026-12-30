@@ -17,8 +17,7 @@ const VERIFY_TIMEOUT_MS = 10_000;
 const RETRY_BACKOFF_MS = [500, 1000] as const;
 
 export type KeyCheck =
-	| { ok: true }
-	| { ok: false; reason: "format" | "rejected" | "unreachable"; message: string };
+	{ ok: true } | { ok: false; reason: "format" | "rejected" | "unreachable"; message: string };
 
 export interface VerifyDeps {
 	fetch?: typeof fetch;

@@ -600,9 +600,7 @@ export function claudeJsonPath(env: Record<string, string | undefined> = process
 }
 
 type UserEntry =
-	| { found: false }
-	| { found: true; type?: string; url?: string }
-	| { error: string };
+	{ found: false } | { found: true; type?: string; url?: string } | { error: string };
 
 /**
  * The user-scope entry for `name`. `claude mcp get` prints the entry that wins by precedence (local > project > user);

@@ -39,9 +39,7 @@ export interface GateResult {
  * step's check passed. A bare digest string cites passing evidence.
  */
 export type StepEvidence =
-	| string
-	| { digest: string; ok: boolean }
-	| { digest?: string; passed?: boolean };
+	string | { digest: string; ok: boolean } | { digest?: string; passed?: boolean };
 
 /**
  * The shared pass/rework/partial rule: no findings passes; any

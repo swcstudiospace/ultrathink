@@ -10,6 +10,7 @@
  *   ultrathink-kb gen status [--dir <path>] [--json]
  *   ultrathink-kb gen verify [--dir <path>] --against <path> [--json]
  *   ultrathink-kb gen status-view [--dir <path>] [--repo-root <path>] [--repo-head <sha>] [--out <path>] [--json]
+ *   ultrathink-kb reingest [--dir <path>] [--base-url <url>] [--manifest <path>] [--beside <path>] [--previous <path>] [--poll-ms <ms>] [--timeout-ms <ms>] [--json]
  *
  * `status` reports fresh/stale/missing/empty and exits 0 whatever the state (usage errors
  * exit 2). `sync` mirrors the kb catalog + docs into the local KB dir (see lifecycle.ts);
@@ -31,6 +32,9 @@
  * equivalence harness (see harness.ts) over the current generation against an
  * independent full-build DB and exits non-zero unless the verdict is
  * EQUIVALENT. `status-view` renders the chain status (see status-view.ts).
+ * `reingest` regenerates every manifest project through the fixed-English
+ * generator instance into a beside store and swaps it in only when every
+ * project passes the language gate (see reingest.ts).
  */
 import {
 	closeSync,
@@ -92,9 +96,15 @@ import {
 	type SyncAllKbResult,
 } from "./lifecycle.ts";
 import { buildStatusView, currentBundlePathForVerify } from "./status-view.ts";
+import {
+	createInstanceClient,
+	type ReingestFetch,
+	type ReingestProject,
+	runReingest,
+} from "./reingest.ts";
 
 const USAGE =
-	"usage: ultrathink-kb status [--dir path] [--json] | ultrathink-kb sync [--dir path] [--base-url url] [--repo org/name] [--branch name] [--daemon-notify] [--all] [--manifest path] | ultrathink-kb reconcile [--dir path] [--base-url url] [--repo org/name] [--branch name] [--manifest path] | ultrathink-kb daemon (start [--interval-ms ms] [--once] [--manifest path] | stop | status [--json]) [--dir path] | ultrathink-kb gen bootstrap [--dir path] [--repo-root path] | ultrathink-kb gen apply [--dir path] [--repo-root path] --base sha --head sha | ultrathink-kb gen status [--dir path] [--json] | ultrathink-kb gen verify [--dir path] --against path [--json] | ultrathink-kb gen status-view [--dir path] [--repo-root path] [--repo-head sha] [--out path] [--json]";
+	"usage: ultrathink-kb status [--dir path] [--json] | ultrathink-kb sync [--dir path] [--base-url url] [--repo org/name] [--branch name] [--daemon-notify] [--all] [--manifest path] | ultrathink-kb reconcile [--dir path] [--base-url url] [--repo org/name] [--branch name] [--manifest path] | ultrathink-kb daemon (start [--interval-ms ms] [--once] [--manifest path] | stop | status [--json]) [--dir path] | ultrathink-kb gen bootstrap [--dir path] [--repo-root path] | ultrathink-kb gen apply [--dir path] [--repo-root path] --base sha --head sha | ultrathink-kb gen status [--dir path] [--json] | ultrathink-kb gen verify [--dir path] --against path [--json] | ultrathink-kb gen status-view [--dir path] [--repo-root path] [--repo-head sha] [--out path] [--json] | ultrathink-kb reingest [--dir path] [--base-url url] [--manifest path] [--beside path] [--previous path] [--poll-ms ms] [--timeout-ms ms] [--json]";
 
 export interface KbCliDeps {
 	/** Ship-style synchronous exec for git; never throws. */
@@ -113,7 +123,7 @@ export interface KbCliDeps {
 }
 
 interface ParsedArgs {
-	command: "status" | "sync" | "reconcile" | "daemon" | "gen";
+	command: "status" | "sync" | "reconcile" | "daemon" | "gen" | "reingest";
 	daemonAction?: "start" | "stop" | "status";
 	genAction?: "bootstrap" | "apply" | "status" | "verify" | "status-view";
 	dir?: string;
@@ -128,6 +138,10 @@ interface ParsedArgs {
 	against?: string;
 	repoHead?: string;
 	out?: string;
+	beside?: string;
+	previous?: string;
+	pollMs?: number;
+	timeoutMs?: number;
 	intervalMs?: number;
 	daemonNotify?: boolean;
 	once?: boolean;
@@ -150,6 +164,10 @@ const VALUE_FLAGS: Record<string, true> = {
 	"--against": true,
 	"--repo-head": true,
 	"--out": true,
+	"--beside": true,
+	"--previous": true,
+	"--poll-ms": true,
+	"--timeout-ms": true,
 };
 
 /** F-20: the one `--name=value` splitter shared by the gen pre-action scan and the main parse, so the two passes cannot diverge on `=`-forms (incl. values containing `=` or equalling an action name). */
@@ -165,7 +183,8 @@ function parseArgs(argv: string[]): ParseOutcome {
 		command !== "sync" &&
 		command !== "reconcile" &&
 		command !== "daemon" &&
-		command !== "gen"
+		command !== "gen" &&
+		command !== "reingest"
 	)
 		return { ok: false, error: command ? `unknown command ${command}` : "missing command" };
 	const args: ParsedArgs = { command, json: false };
@@ -326,7 +345,19 @@ function parseArgs(argv: string[]): ParseOutcome {
 			else if (name === "--repo-head") args.repoHead = value;
 			else if (name === "--out") args.out = value;
 			else if (name === "--branch") args.branch = value;
-			else return { ok: false, error: `unknown argument ${name}` };
+			else if (name === "--beside") args.beside = value;
+			else if (name === "--previous") args.previous = value;
+			else if (name === "--poll-ms") {
+				const pollMs = Number(value);
+				if (!Number.isInteger(pollMs) || pollMs <= 0)
+					return { ok: false, error: `--poll-ms needs a positive integer of ms, got ${value}` };
+				args.pollMs = pollMs;
+			} else if (name === "--timeout-ms") {
+				const timeoutMs = Number(value);
+				if (!Number.isInteger(timeoutMs) || timeoutMs <= 0)
+					return { ok: false, error: `--timeout-ms needs a positive integer of ms, got ${value}` };
+				args.timeoutMs = timeoutMs;
+			} else return { ok: false, error: `unknown argument ${name}` };
 			continue;
 		}
 		if (arg === "--json") {
@@ -365,7 +396,19 @@ function parseArgs(argv: string[]): ParseOutcome {
 				args.intervalMs = intervalMs;
 			} else if (arg === "--manifest") args.manifest = value;
 			else if (arg === "--branch") args.branch = value;
-			else return { ok: false, error: `unknown argument ${arg}` };
+			else if (arg === "--beside") args.beside = value;
+			else if (arg === "--previous") args.previous = value;
+			else if (arg === "--poll-ms") {
+				const pollMs = Number(value);
+				if (!Number.isInteger(pollMs) || pollMs <= 0)
+					return { ok: false, error: `--poll-ms needs a positive integer of ms, got ${value}` };
+				args.pollMs = pollMs;
+			} else if (arg === "--timeout-ms") {
+				const timeoutMs = Number(value);
+				if (!Number.isInteger(timeoutMs) || timeoutMs <= 0)
+					return { ok: false, error: `--timeout-ms needs a positive integer of ms, got ${value}` };
+				args.timeoutMs = timeoutMs;
+			} else return { ok: false, error: `unknown argument ${arg}` };
 			continue;
 		}
 		// F-18: a bare token reaching here under `gen` is a second bare
@@ -445,11 +488,27 @@ function parseArgs(argv: string[]): ParseOutcome {
 		args.manifest !== undefined &&
 		args.all !== true &&
 		args.command !== "reconcile" &&
+		args.command !== "reingest" &&
 		!daemonStart
 	)
 		return { ok: false, error: "--manifest only applies with --all" };
 	if (args.manifest !== undefined && args.manifest.trim() === "")
 		return { ok: false, error: "--manifest needs a path" };
+	if (
+		(args.beside !== undefined ||
+			args.previous !== undefined ||
+			args.pollMs !== undefined ||
+			args.timeoutMs !== undefined) &&
+		args.command !== "reingest"
+	)
+		return {
+			ok: false,
+			error: "--beside, --previous, --poll-ms and --timeout-ms only apply to `reingest`",
+		};
+	if (args.command === "reingest" && args.repo !== undefined)
+		return { ok: false, error: "--repo does not apply to `reingest`" };
+	if (args.command === "reingest" && args.branch !== undefined)
+		return { ok: false, error: "--branch does not apply to `reingest`" };
 	if (args.all === true && args.repo !== undefined)
 		return { ok: false, error: "--all conflicts with --repo" };
 	if (args.command === "reconcile" && args.manifest !== undefined && args.repo !== undefined)
@@ -1488,7 +1547,7 @@ async function runSync(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<
 }
 
 type ManifestLoad =
-	| { entries: { repo: string; branch: string | null | undefined }[] }
+	| { entries: { repo: string; branch: string | null | undefined; url?: string }[] }
 	| { error: string };
 
 function loadManifest(manifestPath: string): ManifestLoad {
@@ -1509,19 +1568,21 @@ function loadManifest(manifestPath: string): ManifestLoad {
 	const rawRepos = "repos" in parsed ? parsed.repos : undefined;
 	if (!Array.isArray(rawRepos) || rawRepos.length === 0)
 		return { error: `manifest ${manifestPath} must list at least one repo under repos` };
-	const entries: { repo: string; branch: string | null | undefined }[] = [];
+	const entries: { repo: string; branch: string | null | undefined; url?: string }[] = [];
 	const seenRepos = new Set<string>();
 	for (const [i, item] of rawRepos.entries()) {
 		if (typeof item !== "object" || item === null || Array.isArray(item))
 			return { error: `manifest entry ${i} is not an object` };
 		const repo = "repo" in item ? item.repo : undefined;
 		const branch = "branch" in item ? item.branch : undefined;
+		const url = "url" in item ? item.url : undefined;
+		const entryUrl = typeof url === "string" && url.trim() !== "" ? url : undefined;
 		if (typeof repo !== "string" || !REPO_PATTERN.test(repo))
 			return { error: `manifest entry ${i} has invalid repo: expected org/name` };
 		if (seenRepos.has(repo)) continue;
 		seenRepos.add(repo);
 		if (branch === null || branch === undefined) {
-			entries.push({ repo, branch });
+			entries.push({ repo, branch, url: entryUrl });
 			continue;
 		}
 		if (
@@ -1531,9 +1592,117 @@ function loadManifest(manifestPath: string): ManifestLoad {
 			/\s/.test(branch)
 		)
 			return { error: `manifest entry ${i} (${repo}) has an invalid branch` };
-		entries.push({ repo, branch });
+		entries.push({ repo, branch, url: entryUrl });
 	}
 	return { entries };
+}
+
+/**
+ * A manifest entry's url is trusted as the submission gitUrl only when it
+ * is exactly the repo's GitHub https URL (a `.git` suffix or trailing
+ * slash aside): anything else could point the generator at an arbitrary
+ * repository or host.
+ */
+function isRepoGitUrl(url: string, repo: string): boolean {
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return false;
+	}
+	if (parsed.protocol !== "https:" || parsed.hostname !== "github.com") return false;
+	const path = parsed.pathname.replace(/\/+$/, "").replace(/\.git$/, "");
+	return path === `/${repo}`;
+}
+
+async function runReingestCommand(deps: KbCliDeps, args: ParsedArgs, dir: string) {
+	const manifestPath = resolve(
+		deps.cwd ?? process.cwd(),
+		args.manifest ?? join("kb", "repos.json"),
+	);
+	const loaded = loadManifest(manifestPath);
+	if ("error" in loaded) return usageError(deps, loaded.error);
+	const projects: ReingestProject[] = [];
+	const skipped: string[] = [];
+	for (const entry of loaded.entries) {
+		if (entry.url !== undefined && !isRepoGitUrl(entry.url, entry.repo))
+			return usageError(
+				deps,
+				`manifest url for ${entry.repo} must be its https://github.com/${entry.repo} URL`,
+			);
+		// Re-ingestion pins a branch per project; an entry without one
+		// (null or omitted) cannot be regenerated deterministically.
+		if (entry.branch === null || entry.branch === undefined) skipped.push(entry.repo);
+		else
+			projects.push({
+				repo: entry.repo,
+				branch: entry.branch,
+				gitUrl: entry.url ?? `https://github.com/${entry.repo}`,
+			});
+	}
+	const stderr = deps.stderr ?? deps.stdout;
+	if (skipped.length > 0) {
+		// A beside store missing a manifest project must never be swapped in.
+		stderr(
+			`ultrathink-kb: reingest refuses to run: no branch in manifest for ${skipped.join(", ")}\n`,
+		);
+		return 1;
+	}
+	const storePath = resolve(dir);
+	const besidePath = resolve(args.beside ?? `${dir}.next`);
+	const previousPath = resolve(args.previous ?? `${dir}.previous`);
+	const pathsCollide = (a: string, b: string): boolean =>
+		a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+	if (
+		pathsCollide(storePath, besidePath) ||
+		pathsCollide(storePath, previousPath) ||
+		pathsCollide(besidePath, previousPath)
+	)
+		return usageError(
+			deps,
+			"--dir, --beside and --previous must be three distinct paths, none inside another",
+		);
+	const baseUrl = args.baseUrl ?? DEFAULT_KB_BASE_URL;
+	const env = deps.env ?? process.env;
+	const fetchImpl = (deps.fetch ?? defaultFetch) as ReingestFetch;
+	const instance = createInstanceClient({
+		fetch: fetchImpl,
+		baseUrl,
+		token: env.ULTRATHINK_KB_TOKEN,
+	});
+	try {
+		const manifest = await runReingest(
+			{
+				env,
+				instance,
+				fetch: fetchImpl,
+				run: deps.run,
+				cwd: deps.cwd,
+				// In --json mode stdout carries the manifest alone; progress goes to stderr.
+				log: (line) => (args.json ? stderr(`${line}\n`) : deps.stdout(`${line}\n`)),
+			},
+			{
+				projects,
+				baseUrl,
+				storeDir: storePath,
+				besideDir: besidePath,
+				previousDir: previousPath,
+				pollMs: args.pollMs,
+				timeoutMs: args.timeoutMs,
+			},
+		);
+		if (args.json) {
+			deps.stdout(`${JSON.stringify(manifest)}\n`);
+		} else {
+			deps.stdout(
+				`reingest: ${manifest.projects.length} projects, ${manifest.failures.length} failures, swapped=${manifest.swapped}\n`,
+			);
+		}
+		return manifest.swapped ? 0 : 1;
+	} catch (error) {
+		stderr(`ultrathink-kb: ${errorLine(deps, error)}\n`);
+		return 1;
+	}
 }
 
 async function runSyncAll(deps: KbCliDeps, args: ParsedArgs, dir: string) {
@@ -1730,6 +1899,11 @@ async function runDaemon(deps: KbCliDeps, args: ParsedArgs, dir: string): Promis
 		daemon = new Daemon({
 			dir,
 			...(presync !== undefined ? { presync } : {}),
+			drain: {
+				manifestPath: resolve(deps.cwd ?? process.cwd(), args.manifest ?? join("kb", "repos.json")),
+				env: deps.env,
+				embed: deps.embedClient,
+			},
 			build: () =>
 				defaultDaemonBuild(dir, {
 					repoRoot: deps.cwd ?? process.cwd(),
@@ -2211,6 +2385,9 @@ export async function runKbCli(argv: string[], deps: KbCliDeps): Promise<number>
 	}
 	if (args.command === "gen") {
 		return runGen(deps, args, dir);
+	}
+	if (args.command === "reingest") {
+		return runReingestCommand(deps, args, dir);
 	}
 	if (args.command === "status") {
 		return runStatus(deps, args, dir, readGitInfo(deps.run, deps.cwd));

@@ -75,8 +75,7 @@ export class TemplateError extends Error {
 
 /** Result of {@link loadTemplate} and {@link validateTemplate}: the bundle, or the typed refusal. */
 export type TemplateLoadResult =
-	| { ok: true; template: LoopTemplate }
-	| { ok: false; error: TemplateError };
+	{ ok: true; template: LoopTemplate } | { ok: false; error: TemplateError };
 
 /** One field a run deviated from its template in. */
 type TemplateDeviationField = "phaseLoopShape" | "gateSet" | "htilPolicy" | "workbookSkeleton";
