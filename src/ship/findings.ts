@@ -993,51 +993,45 @@ export function readjudicateLedger(
 const MIN_CONSTRUCT_CHARS = 12;
 const CONSTRUCT_COMMENT_ONLY = /^(?:\/\/|\/\*|\*|#|<!--|--\s|;)/;
 
-/**
- * Extracts the mechanically checkable cited constructs from a finding: the
- * substantive lines of fenced code blocks and the inline `code` spans in
- * its `evidence` / `body`. Prose, short fragments and comment-only lines
- * yield nothing - a semantic or design claim has no construct to verify
- * and is never settled by this pass.
- */
-function citedConstructs(finding: Finding): string[] {
-	const constructs: string[] = [];
-	const push = (rawLine: string) => {
-		const line = rawLine.trim();
-		if (line.replace(/\s+/g, "").length < MIN_CONSTRUCT_CHARS) return;
-		if (CONSTRUCT_COMMENT_ONLY.test(line)) return;
-		if (!constructs.includes(line)) constructs.push(line);
-	};
-	for (const text of [finding.evidence, finding.body]) {
-		if (!text) continue;
-		for (const block of text.matchAll(/```[^\n]*\n([\s\S]*?)```/g))
-			for (const line of (block[1] ?? "").split("\n")) push(line);
-		for (const span of text.matchAll(/`([^`\n]+)`/g)) push(span[1] ?? "");
-	}
-	return constructs;
+/** Whitespace-collapsed form for construct matching: re-indentation, line-wrapping and line-splitting (routine formatter output) must not read as absence (F-2). */
+function normaliseConstructText(text: string): string {
+	return text.replace(/\s+/g, " ").trim();
 }
 
 /**
- * Re-verifies incumbent open findings' CLAIMS against the head file
- * contents (ledger carry-over fix, DESIGN §3.3): the stale-verified pass,
- * sibling to `readjudicateLedger`. `readjudicateLedger` re-checks a
- * finding's PATH against the head tree but is deliberately content-blind,
- * so an open finding whose cited file and line still exist while the
- * flagged construct was rewritten away in place is re-listed verbatim in
- * every round forever. This pass closes exactly that gap, and only it:
- * for each `open` finding WITH a location path AND line and a cited
- * construct (see `citedConstructs`), when the file exists at head
- * (`snapshot.fileContent` returns its content) and NO cited construct
- * survives in that content - neither as a whole line nor as a substring -
- * the finding is `superseded` with stale-verified evidence, reusing the
- * existing terminal status (no parse/serialise/scoring surface change).
- * Fails open toward listing, preserving the anti-laundering invariant:
- * no location, no line, no cited construct, an unreadable file, or any
- * construct still present -> the finding stays open and re-listed.
- * Disputed and already-closed findings are exempt (the open-only filter);
- * `decided` findings do not exist on main and are never touched.
- * Pure function of (ledger, snapshot), like `readjudicateLedger`.
+ * Extracts the mechanically checkable cited constructs from a finding.
+ * Fenced code blocks (``` or ~~~) in `evidence` / `body` are the citation
+ * of record: when any fenced construct exists, ONLY fenced constructs are
+ * used - inline `code` spans in free prose are mentions, not citations,
+ * and a renamed/reworded prose mention must never close a finding (F-1,
+ * F-3). Inline spans are the fallback only when no fenced construct
+ * exists. Each fenced block yields its substantive lines plus the whole
+ * block as one construct; matching is whitespace-normalised, so a
+ * construct survives reflow in either direction (F-4). Prose, short
+ * fragments and comment-only lines yield nothing - a semantic or design
+ * claim has no construct to verify and is never settled by this pass.
  */
+function citedConstructs(finding: Finding): string[] {
+	const fenced: string[] = [];
+	const inline: string[] = [];
+	const push = (list: string[], raw: string) => {
+		const line = normaliseConstructText(raw);
+		if (line.replace(/\s/g, "").length < MIN_CONSTRUCT_CHARS) return;
+		if (CONSTRUCT_COMMENT_ONLY.test(line)) return;
+		if (!list.includes(line)) list.push(line);
+	};
+	for (const text of [finding.evidence, finding.body]) {
+		if (!text) continue;
+		for (const block of text.matchAll(/(?:```|~~~)[^\n]*\n([\s\S]*?)(?:```|~~~)/g)) {
+			const blockText = block[1] ?? "";
+			for (const line of blockText.split("\n")) push(fenced, line);
+			push(fenced, blockText);
+		}
+		for (const span of text.matchAll(/`([^`\n]+)`/g)) push(inline, span[1] ?? "");
+	}
+	return fenced.length > 0 ? fenced : inline;
+}
+
 export function reverifyLedger(
 	ledger: FindingLedger,
 	snapshot: ReAdjudicationSnapshot,
@@ -1056,8 +1050,17 @@ export function reverifyLedger(
 		if (content === undefined) continue;
 		const constructs = citedConstructs(finding);
 		if (constructs.length === 0) continue;
-		const headLines = new Set(content.split("\n").map((l) => l.trim()));
-		if (constructs.some((c) => headLines.has(c) || content.includes(c))) continue;
+		// Whitespace-normalised comparison (F-2): cosmetic reformatting -
+		// re-indent, wrap, spacing - keeps the construct "present", so only
+		// a construct that is gone in substance, not just in layout, can
+		// settle the finding. Residual, recorded honestly: a semantics-
+		// preserving rewrite (rename, helper extraction) is indistinguishable
+		// from removal by ANY content check; the per-round fresh review is
+		// the layer that can re-raise those in later rounds. The design
+		// accepts that trade (handoff §2): the alternative - never settling
+		// on content absence - is the carry-over defect itself.
+		const normalisedContent = normaliseConstructText(content);
+		if (constructs.some((c) => normalisedContent.includes(c))) continue;
 		finding.disposition = {
 			status: "superseded",
 			round: input.round,

@@ -1748,3 +1748,58 @@ describe("driver ledger stale-verified re-verification (ledger carry-over fix, Â
 		expect(unreadable.findings[0]?.disposition.status).toBe("open");
 	});
 });
+
+describe("stale-verified pass - review round 1 regressions (PR #732 F-1..F-4)", () => {
+	const HEAD_B = "b".repeat(40);
+	const CONSTRUCT = "const result = computeUnsafeThing(input);";
+	const mk = (over: Partial<Finding> = {}): ReturnType<typeof createLedger> => {
+		const ledger = createLedger("acme/app", 7);
+		ledger.findings.push(
+			finding({
+				location: { path: "src/a.ts", lineStart: 12, side: "RIGHT" },
+				evidence: "flagged line:\n```ts\n" + CONSTRUCT + "\n```",
+				body: "the flagged construct runs unchecked",
+				...over,
+			}),
+		);
+		return ledger;
+	};
+	const snapWith = (content: string | undefined) => ({
+		changedFiles: ["src/a.ts"],
+		fileContent: () => content,
+	});
+
+	test("F-2: a re-indented, line-wrapped construct at head still counts as present", () => {
+		const ledger = mk();
+		const wrapped =
+			"export function run(input: string) {\n\t\tconst result =\n\t\t\tcomputeUnsafeThing(input);\n}\n";
+		expect(reverifyLedger(ledger, snapWith(wrapped), { round: 2, headSha: HEAD_B }).closed).toEqual(
+			[],
+		);
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+	});
+
+	test("F-1/F-3: fenced constructs govern; prose inline spans neither close nor block", () => {
+		// Fenced construct present at head, prose span renamed away -> stays open.
+		const present = mk({ body: "see `theOldHelperName` for context" });
+		expect(
+			reverifyLedger(present, snapWith(CONSTRUCT + "\n"), { round: 2, headSha: HEAD_B }).closed,
+		).toEqual([]);
+		// Fenced construct absent, prose span still present in file -> closes on the fenced citation.
+		const absent = mk({ body: "see `theOldHelperName` for context" });
+		const { closed } = reverifyLedger(absent, snapWith("call theOldHelperName(now);\n"), {
+			round: 2,
+			headSha: HEAD_B,
+		});
+		expect(closed.map((f) => f.id)).toEqual(["F-1"]);
+	});
+
+	test("F-4: tilde fences are recognised as citations", () => {
+		const ledger = mk({ evidence: "flagged line:\n~~~ts\n" + CONSTRUCT + "\n~~~" });
+		const { closed } = reverifyLedger(ledger, snapWith("const safe = 1;\n"), {
+			round: 2,
+			headSha: HEAD_B,
+		});
+		expect(closed.map((f) => f.id)).toEqual(["F-1"]);
+	});
+});
