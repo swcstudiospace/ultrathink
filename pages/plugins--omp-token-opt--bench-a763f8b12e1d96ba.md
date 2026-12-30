@@ -1,41 +1,37 @@
-<!-- openwiki:v1 {"module":"plugins/omp-token-opt/bench","sourcesHash":"67780446a456d06cc041d3508f00ecb0527aa155108eb907c9dcd9bf5d932841","sourceSha":"aa65293ccc1069cd371b7158a594ee31d0d3ed46","sources":["plugins/omp-token-opt/bench/blob-ab.ts","plugins/omp-token-opt/bench/bpe.ts","plugins/omp-token-opt/bench/micro.ts","plugins/omp-token-opt/bench/normalize-ab.ts","plugins/omp-token-opt/bench/record-flags-off.ts","plugins/omp-token-opt/bench/record.ts","plugins/omp-token-opt/bench/run.ts"]} -->
+<!-- openwiki:v1 {"module":"plugins/omp-token-opt/bench","sourcesHash":"d84b89126a070ccd91d0b67a4f93c2e2304e85bbd2f816fb07e4330d613b5b4c","sourceSha":"986c0f023b0a94150a9c50262d8c35cd9bca27e2","sources":["plugins/omp-token-opt/bench/blob-ab.ts","plugins/omp-token-opt/bench/bpe.ts","plugins/omp-token-opt/bench/micro.ts","plugins/omp-token-opt/bench/normalize-ab.ts","plugins/omp-token-opt/bench/record-flags-off.ts","plugins/omp-token-opt/bench/record.ts","plugins/omp-token-opt/bench/run.ts"]} -->
 # plugins/omp-token-opt/bench
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase measures token savings, latency, and recovery correctness for the token-optimisation transforms by replaying recorded tool-result fixtures through them.
+This module benchmarks the plugin's token-saving behaviour, records its fixtures and goldens, and gates individual optimisations against those fixtures.
 
-## Interface
+Interface
 
-- `plugins/omp-token-opt/bench/bpe.ts` exports `bpeCount(text)`, called by `measureTokens` in `plugins/omp-token-opt/bench/run.ts`.
-- `plugins/omp-token-opt/bench/record-flags-off.ts` exports `FixtureReplay`, `TOOL_RESULT_DIR`, `GOLDEN_DIR`, `listFixtureFiles()`, `replayFixtures(overrides)`, and `serializeGolden(replay)`; its own entry point under `import.meta.main` records goldens, or replays in-process when passed `--replay-child`.
-- `plugins/omp-token-opt/bench/blob-ab.ts`, `plugins/omp-token-opt/bench/normalize-ab.ts`, `plugins/omp-token-opt/bench/micro.ts`, and `plugins/omp-token-opt/bench/record.ts` export nothing; they run at load. `blob-ab.ts` and `normalize-ab.ts` print a JSON report or write it to the `--out` path. `micro.ts` prints a JSON array of timing stats. `record.ts` writes fixtures and prints a count line.
-- `plugins/omp-token-opt/bench/run.ts` exports nothing; it runs `run(parseArgs(process.argv.slice(2)))` at load, accepting `--flags none|all|name[,name...]` and `--out <​path>`, and writes the JSON report to stdout and optionally to the `--out` file.
+- Scripts run from the command line: `plugins/omp-token-opt/bench/run.ts` (`--flags none|all|name[,name...]`, `--out <​path>`), `plugins/omp-token-opt/bench/blob-ab.ts` and `plugins/omp-token-opt/bench/normalize-ab.ts` (`--out <​path>`), `plugins/omp-token-opt/bench/record.ts`, `plugins/omp-token-opt/bench/record-flags-off.ts`, and `plugins/omp-token-opt/bench/micro.ts`; all print JSON or a summary to stdout and optionally write `--out`.
+- `plugins/omp-token-opt/bench/bpe.ts` exports `bpeCount(text)`, called by `measureTokens` in `plugins/omp-token-opt/bench/run.ts` for the `tokensBpe` totals.
+- `plugins/omp-token-opt/bench/record-flags-off.ts` exports `FixtureReplay`, `TOOL_RESULT_DIR`, `GOLDEN_DIR`, `listFixtureFiles()`, `replayFixtures(overrides)`, and `serializeGolden(replay)`; its own `main` records goldens, and `replayFixtures` spawns itself as a child with `--replay-child`.
+- The extension under test is driven through a mock `pi` (`on`, `registerTool`, `registerCommand`, `events.emit`, stub `zod`) in `plugins/omp-token-opt/bench/run.ts` and `plugins/omp-token-opt/bench/record-flags-off.ts`, invoking `tool_call`, then `tool_result`, then `message_end` per fixture on one instance.
 
-## Contracts
+Contracts
 
-- `bpeCount` returns `0` for empty or non-string input and for any error thrown by `encode`; otherwise it returns the encoded length.
-- In `plugins/omp-token-opt/bench/blob-ab.ts`, `pipeline` applies `elideBlobs` only when the flag is on, then `shrinkToolText` at `DEFAULT_CAP`, using the shrunk text only when `saved > 0`. `recoversExactly` returns false if any marker span exceeds 199 line-steps or `DEFAULT_CAP` characters, if a multi-line span's character count does not match, if a one-line span cannot supply its stated character count, or if the rebuilt text differs from the input. A row passes when a blob-bearing fixture cuts tokens by at least 10% with exact recovery, or when a blob-free fixture's on output equals its off output; both also require latency within +5% or 0.05 ms.
-- `plugins/omp-token-opt/bench/normalize-ab.ts` passes a row only when the token cut is at least 10% under the same latency rule; every fixture read from `fixtures/tool-results` produces a row, including no-ops.
-- `plugins/omp-token-opt/bench/record.ts` throws when `src/index.ts` is under 4,000 characters, the repeat fixture is under 201 characters, the generated bash log is under 12,000 characters, or fewer than 8 questions exist. `writeIfChanged` skips files whose serialised bytes are unchanged, and `main` deletes `.json` files in the tool-results directory that are not in the wanted set.
-- `plugins/omp-token-opt/bench/record-flags-off.ts` throws when the fixture directory is missing or empty, when a fixture lacks a string `toolName`, object `input`, array `content`, or text blocks, when the extension does not register a required handler, when the replay child exits non-zero, or when the child has no `HOME`. `serializeGolden` sorts keys recursively with two-space indent and a trailing newline. `writeGoldens` deletes golden `.json` files not in the expected fixture set.
-- `plugins/omp-token-opt/bench/run.ts` throws on unknown arguments, missing `--flags`/`--out` values, `none` combined with flag names, unknown flags, missing or empty fixture and question files, malformed fixtures or questions, an invalid `prices.json`, a missing `graphify` binary, a failed `graphify update`, a missing generated `graph.json`, unregistered handlers or tools, graph query errors, and empty latency sample sets.
+- `bpeCount` returns `0` for empty or non-string input and on any encoder exception.
+- Gates: in `plugins/omp-token-opt/bench/blob-ab.ts`, a blob-carrying fixture passes only with `cut >= 0.1`, latency within `+5%` or `0.05 ms`, and exact recovery; a blob-free fixture passes only when flag-on output is byte-identical to flag-off. In `plugins/omp-token-opt/bench/normalize-ab.ts` every row passes only with `cut >= 0.1` and the same latency bound. Recovery in `blob-ab.ts` also requires each marker span to satisfy `end - start <​= 199` and `span.length <​= DEFAULT_CAP`, and the rebuilt text to equal the input byte for byte.
+- Loading is strict: missing or empty fixture directories, malformed fixtures or content blocks, a missing `graphify` binary, a failed `graphify update`, a missing `graph.json`, bad `prices.json`, unknown flags or arguments, and a non-zero replay child all throw. `measureGraphQuery` throws when a result is an error or matches `GRAPH_FAILURE`.
+- Determinism mechanisms in code: fixtures are read in sorted order, token counts use `estimateTokens`/`bpeCount`, goldens are serialised with recursively sorted keys, `at`/`updatedAt` fields are stripped from emitted events, and writers skip rewriting unchanged files. Latency uses medians: 200 interleaved off/on runs after 30 warm-ups in `blob-ab.ts`, 200 runs per arm in `normalize-ab.ts`, 15 runs in `micro.ts`, and 200 samples after 20 warm-ups plus 5 graph rounds in `run.ts`.
+- `record.ts` enforces minimum sizes (bash log, source, repeated fixture, question count) and throws below them; `run.ts` always sets every flag env var to `"1"`/`"0"` before dynamically importing the extension.
 
-## Connections
+Connections
 
-- `plugins/omp-token-opt/bench/blob-ab.ts` depends on `DEFAULT_CAP` and `shrinkToolText` from `../src/compress.ts`, `elideBlobs` from `../src/elide.ts`, and `estimateTokens` from `../src/estimate.ts`.
-- `plugins/omp-token-opt/bench/normalize-ab.ts` depends on the same compress and estimate modules plus `normalizeOutput` from `../src/normalize.ts`.
-- `plugins/omp-token-opt/bench/micro.ts` depends on `createLedger` and `SavingsPoint` from `../src/ledger.ts` and on `createSkimArchive` and `skimSource` from `../src/skim.ts`.
-- `plugins/omp-token-opt/bench/record-flags-off.ts` and `plugins/omp-token-opt/bench/run.ts` depend on the default export of `../src/index.ts` and on `../src/flags.ts`; `run.ts` also depends on `setGraphifyBinForTests` from `../src/graph.ts` and on `bpeCount`.
-- `plugins/omp-token-opt/bench/bpe.ts` depends on `gpt-tokenizer/encoding/cl100k_base`. All scripts use `node:fs`, `node:path`, and `node:url`; `record-flags-off.ts` and `run.ts` additionally spawn child processes and use `Bun.spawn`, `Bun.which`, and temporary directories.
+- Source under test: `../src/compress.ts` (`shrinkToolText`, `DEFAULT_CAP`), `../src/elide.ts`, `../src/normalize.ts`, `../src/estimate.ts`, `../src/ledger.ts` and `../src/skim.ts` (in `micro.ts`), plus `../src/index.ts`, `../src/flags.ts`, and `../src/graph.ts` (`setGraphifyBinForTests`) in `run.ts`/`record-flags-off.ts`.
+- External: `gpt-tokenizer/encoding/cl100k_base`, Node `node:fs`/`node:os`/`node:path`/`node:url`, `Bun.spawn`/`Bun.which`/`Bun.sleep`, the `graphify` binary, and on-disk inputs `fixtures/tool-results`, `fixtures/graph-questions.json`, `fixtures/flags-off`, and `prices.json`.
+- Isolation: `run.ts` and `record-flags-off.ts` use temporary `HOME` directories; the latter also gives the replay child an empty `PATH` directory and strips `TOKEN_OPT_*` and flag env vars before applying overrides.
 
-## Review notes
+Review notes
 
-- Check that marker format changes stay consistent between the `MARKER` regex in `plugins/omp-token-opt/bench/blob-ab.ts` and what `elideBlobs` emits, since `recoversExactly` parses path, start, end, and character counts positionally.
-- Check any change to `DEFAULT_CAP` or the 200-line span against both the `end - start > 199` check and the `span.length > DEFAULT_CAP` check in `recoversExactly`.
-- Check ordering assumptions: fixture files are sorted before replay in `blob-ab.ts`, `normalize-ab.ts`, `record-flags-off.ts`, and `run.ts`, and `record-flags-off.ts` reuses one extension instance across fixtures, so handler state carries between them.
-- Check environment handling in `record-flags-off.ts` and `run.ts`: flags are set on every `FLAG_ENV` variable before the extension loads, `HOME` and `PATH` are replaced for isolation, and temporary directories are removed in `finally` blocks.
-- Check that changes to golden output preserve `stripTime` removal of `at` and `updatedAt`, sorted-key serialisation, and deletion of stale goldens and stale fixtures.
+- Check that any change to flag env names, hook registration names, or fixture JSON shape is mirrored across `run.ts`, `record-flags-off.ts`, and `record.ts`, since each re-implements fixture parsing and the mock `pi`.
+- Check that golden-affecting changes regenerate `fixtures/flags-off` via `record-flags-off.ts`, and that stale-file deletion in `writeGoldens`/`record.ts` cannot remove files outside the expected set.
+- Check that a gate edit does not weaken the blob-free byte-identity check, the single-span recovery limits, or the latency bound shared by both A/B scripts.
+- Check that new latency measurements keep warm-up and fresh-instance behaviour, and that temp directories and async ledgers are still cleaned up or flushed in `finally` blocks.
 
 <!-- openwiki:generated -->
 
