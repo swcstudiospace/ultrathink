@@ -41,10 +41,10 @@ Check that any new stage re-checks cancellation at its boundary and does not con
 - `services/ultrathink/engine/graph-view.ts`
 - `services/ultrathink/engine/headless-resume.worker.ts`
 - `services/ultrathink/engine/headless.ts`
+- `services/ultrathink/engine/journal.ts`
 - `services/ultrathink/engine/plan-view.ts`
 - `services/ultrathink/engine/plan.ts`
 - `services/ultrathink/engine/prompt-store.ts`
-- `services/ultrathink/engine/render.ts`
 
 ## Files
 

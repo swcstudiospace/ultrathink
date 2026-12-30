@@ -1,42 +1,42 @@
-<!-- openwiki:v1 {"module":"src/host (7/8)","sourcesHash":"3fef652081dbeaa570ffdee17e702e5db7726cf37c1dc81996e0feb022137452","sourceSha":"2c2a32670c43c92e011796ebf63b1034da7f3930","sources":["src/host/omp.ts","src/host/paths.ts","src/host/plan-store.ts","src/host/plan.ts","src/host/progress.ts"]} -->
+<!-- openwiki:v1 {"module":"src/host (7/8)","sourcesHash":"fce0db9c90d6a38d2e37b3cf31d9592d8342de190c8eee8ec84c9af4a73cfbb3","sourceSha":"036184a2a32e8617cdcbeafefde88b5deac65292","sources":["src/host/omp.ts","src/host/paths.ts","src/host/plan-store.ts","src/host/plan.ts","src/host/progress.ts"]} -->
 # src/host (7/8)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part provides the Omp host extension together with shared host plumbing for state-directory resolution, durable plan storage, cross-host planning, and progress events.
+This part of the codebase adapts Ultrathink planning, state storage, progress reporting, and commands to host environments, principally the Omp extension shown in part 2 of `src/host/omp.ts`.
 
 ## Interface
 
-- `src/host/omp.ts` (part 2 of 2 only): the visible tail has `export default createOmpExtension();`. The shown code registers `pi.on` handlers for session, agent, turn, and tool events, `before_agent_start`, and commands including `ultrathink-*`, `ultrathink-ui`, `ultrathink-recall`, `ultrathink-skills`, and `ultrathink-swarm` through a routed command port. Dashboard, recall, swarm, flight, and gate helpers in this part are internal closures.
+- `src/host/omp.ts` (part 2 only): registers `pi.on` handlers for session, agent, turn, and tool events; registers `ultrathink-<​verb>`, `ultrathink-ui`, `ultrathink-recall`, `ultrathink-skills`, and `ultrathink-swarm` commands when `pi.registerCommand` exists; ends with `export default createOmpExtension()`. Internal planner flights, recall, insight-dashboard lifetimes, swarm lanes, and gate delivery are coordinated here.
 - `src/host/paths.ts`: exports `isPlanningPath`, `stateDirForHost`, `resolveStateDirDetail`, `resolveStateDir`, and `StateDirDetail`.
 - `src/host/plan-store.ts`: exports `StoredPlan`, `planKey`, `savePlan`, `loadPlan`, and `claimPlan`.
-- `src/host/plan.ts`: exports `PlanRequest`, `PlanResponse`, `PlanOptions`, `wouldSkipPlanning`, and `planPrompt`. The visible Omp code calls `wouldSkipPlanning`; no provided source calls `planPrompt`.
-- `src/host/progress.ts`: exports `StageName`, `ProgressEvent`, `ProgressSink`, `createFdProgressSink`, and `parseProgressLine`. `plan.ts` consumes `ProgressSink` through `PlanOptions.progress`.
+- `src/host/plan.ts`: exports `PlanRequest`, `PlanResponse`, `PlanOptions`, `wouldSkipPlanning`, and `planPrompt`; `wouldSkipPlanning`, `loadPlan`, `savePlan`, and `claimPlan` are called from the shown part of `src/host/omp.ts`.
+- `src/host/progress.ts`: exports `StageName`, `ProgressEvent`, `ProgressSink`, `createFdProgressSink`, and `parseProgressLine`.
 
 ## Contracts
 
-- `src/host/paths.ts`: an `ULTRATHINK_STATE_DIR` override is accepted only when trimmed, non-empty, absolute, lexically resolved inside the home directory, not the home directory itself, and not a `.planning` path. Otherwise `resolveStateDirDetail` returns the host default plus a `rejected` reason: `empty`, `relative`, `outside-home`, `home-directory`, or `planning-path`.
-- `src/host/plan-store.ts`: keys must match its URL-safe pattern. `planId` and `planHash` must appear together and must match `planGateHash(text)` and the derived `plan-<​hash-prefix>` id, on both save and load. Writes use a `wx` temp file with mode `0600` then rename, under a `0700` `plans` directory. `loadPlan` distinguishes missing (`absent`) from unreadable or malformed (`unreadable`); `claimPlan` deletes the record and returns `claimed`, `lost`, or `unwritable`.
-- `src/host/plan.ts`: skips, cancellations, and errors return empty `context`. Deterministic skip checks run before engine selection. `wouldSkipPlanning` is read-only and treats an armed skip-once as plannable. `planPrompt` clears the turn carrier after a skip except when the turn was cancelled or the host was invalid. An invalid host returns an `unresolved`/`unsupported-host` `ModelResolution` built from fixed fields.
-- `src/host/progress.ts`: the fd sink is created only for a numeric `ULTRATHINK_PROGRESS_FD` of at least 3; failed writes increment `dropped` instead of throwing. `parseProgressLine` accepts only known event types with a finite numeric `at` and the required fields for that type.
-- `src/host/omp.ts`: the insight dashboard has one active lifetime; `teardownInsight` is once-only via `disposed`, aborts its controller, clears its loading widget, and disposes its dashboard at most once. Session-scoped replies are suppressed after shutdown or session-id change. Dashboard open refuses when UI is disabled, in a subagent session, or without a session id. Only the latest refresh sequence updates `lastSnapshot`. Gate delivery deduplicates by released text or plan hash, keeps validated identity outside the plan body, and permits one gate aside per flight. Planner relaunches are capped at 3 and bounded by the remaining run budget.
+- `src/host/plan.ts`: deterministic skips, cancellation, selection failure, and planner errors produce empty context rather than throwing to the caller. `planPrompt` clears the session carrier after a skip except for cancelled turns and invalid hosts. An invalid host produces an unresolved `ModelResolution` with host `unknown`. A signal already aborted before engine selection selects nothing; an abort after planning suppresses carrier and context delivery.
+- `src/host/paths.ts`: `ULTRATHINK_STATE_DIR` is accepted only when absolute, resolved inside the home directory, not the home directory itself, and not a planning path. Otherwise `resolveStateDirDetail` returns the host default plus `rejected: {value, reason}` with reason `empty`, `relative`, `outside-home`, `home-directory`, or `planning-path`.
+- `src/host/plan-store.ts`: keys must match its URL-safe pattern. `savePlan` rejects mismatched or incomplete `planId`/`planHash` pairs and verifies both against `planGateHash(text)`. Writes use directory mode `0o700`, file mode `0o600`, and temp-file rename. `loadPlan` returns `absent` or `unreadable` for missing or invalid records; `claimPlan` deletes the record and returns `claimed`, `lost`, or `unwritable`. Pruning on save scans at most 200 entries, removes parseable records older than 24 hours, and removes orphan temp files only when their pid is dead and the file is at least 60 seconds old.
+- `src/host/progress.ts`: the fd sink requires `ULTRATHINK_PROGRESS_FD` to be an integer at least 3, writes JSON lines without throwing, retries `EAGAIN` with a bounded stall count, and exposes `dropped`. `parseProgressLine` returns `undefined` unless the line is a JSON object with a known `type`, finite numeric `at`, and that type's required fields.
+- Shown `src/host/omp.ts`: session switch and shutdown cancel flights, clear per-session `turns`/`resolutions` without live flights, and tear down the single active insight lifetime. `teardownInsight` is idempotent through `disposed`, aborts its controller, and disposes its dashboard once. Stale insight, recall, swarm, and session-text deliveries are suppressed when shutdown occurred or the live session id differs. Gate delivery deduplicates by released text or plan hash; a deferred plan gets at most one aside, and failed planner flights relaunch at most three times within `maxRunMs`.
 
 ## Connections
 
-- `src/host/paths.ts` depends on Node `os`/`path`, `detectHost` from `src/host/detect.ts`, and `HostId` from `src/host/types.ts`.
-- `src/host/plan-store.ts` depends on Node `crypto`/`fs`/`path`, `errorCode` from `src/claude/atomic.ts`, and `planGateHash` from `src/host/completion-gate.ts`.
-- `src/host/plan.ts` depends on config loading, `runPromptSubmit` and state helpers under `src/claude/`, engine selection, carrier and view helpers under `src/host/`, tracker creation under `src/track/`, and brief fetching under `src/substrate/`.
-- `src/host/progress.ts` depends on Node `fs`, `ModelResolution` from `src/host/engine.ts`, and `ActivityNotice` from `src/host/activity-notice.ts`.
-- `src/host/omp.ts`: the visible part calls the host `pi` API and names such as `readInsightSnapshot`, `createInsightDashboard`, `flightConfig`, `CompletionGate`, `spawnGuarded`, and `runControl`; their definitions and imports are not in the provided part.
+- `src/host/paths.ts` depends on `detectHost` and `HostId` from sibling host modules and on Node `os`/`path`.
+- `src/host/plan-store.ts` depends on `errorCode` from `src/claude/atomic.ts` and `planGateHash` from `src/host/completion-gate.ts`, plus Node `crypto`, `fs`, and `path`.
+- `src/host/plan.ts` depends on config loading, Claude hook/state/transcript modules, uplift detection and commands, substrate brief fetching, MCP and gateway tracking, engine selection, carrier writing, plan-view building, and correlation-id helpers.
+- `src/host/progress.ts` depends only on Node `fs` and the `ModelResolution` and `ActivityNotice` types.
+- The shown part of `src/host/omp.ts` calls insight, recall, swarm, phase, control, session-record, ship, and activity helpers whose definitions are outside this excerpt.
 
 ## Review notes
 
-- Check stale-session suppression in every new awaited Omp path: shutdown, session switch, insight epoch, and refresh sequence.
-- Check that any new dashboard close path still goes through the once-only teardown and does not touch planner flights.
-- Check plan-store changes against the key pattern, paired identity validation, atomic rename, claim deletion, 24-hour pruning, and orphan-temp rules.
-- Check `plan.ts` changes for carrier clearing on skips and for preserving the cancelled-turn exception.
-- Check state-dir changes against every rejection reason and every per-host environment variable.
-- Check progress changes for required-field validation and the sink's no-throw, dropped-count behaviour.
+- Check stale-session guards after every new `await`, especially insight refresh, recall, swarm spawn/status, and command replies.
+- Preserve insight teardown ordering: mark disposed, clear active lifetime, abort, then dispose once; do not let it touch planner flights.
+- Verify gate identity stays beside, not inside, plan text so rehashing still matches; check `savePlan`/`loadPlan` identity validation together.
+- Test state-dir overrides for each rejection reason and ensure no path resolves into `.planning`.
+- When changing carriers, retain the cancelled-turn and invalid-host exceptions to carrier clearing.
+- Treat progress input as untrusted: required-field validation must precede any cast to `ProgressEvent`.
 
 <!-- openwiki:generated -->
 

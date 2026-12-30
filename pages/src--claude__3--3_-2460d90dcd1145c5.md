@@ -45,10 +45,10 @@ When changing `src/claude/origin-seal.ts`, check every field added to `OriginFie
 - `services/ultrathink/engine/graph-view.ts`
 - `services/ultrathink/engine/headless-resume.worker.ts`
 - `services/ultrathink/engine/headless.ts`
+- `services/ultrathink/engine/journal.ts`
 - `services/ultrathink/engine/plan-view.ts`
 - `services/ultrathink/engine/plan.ts`
 - `services/ultrathink/engine/prompt-store.ts`
-- `services/ultrathink/engine/render.ts`
 
 ## Files
 
