@@ -172,3 +172,33 @@ describe("renderAdjudicationPacket", () => {
 		expect(a).toBe(b);
 	});
 });
+
+describe("renderAdjudicationPacket bounds (F-14/F-15)", () => {
+	test("truncates very long titles", () => {
+		const ledger = ledgerWith([finding({ id: "F-1", title: "x".repeat(500) })], 3);
+		const text = renderAdjudicationPacket(buildAdjudicationPacket({ ...baseInput, ledger }));
+		expect(text).toContain("…");
+		for (const line of text.split("\n")) {
+			expect(line.length).toBeLessThan(420);
+		}
+	});
+
+	test("accounts for findings past the listing limit by id", () => {
+		const many: Finding[] = [];
+		for (let i = 0; i < 105; i += 1) {
+			many.push(finding({ id: `F-${i + 1}`, title: `Problem ${i}` }));
+		}
+		const text = renderAdjudicationPacket(
+			buildAdjudicationPacket({ ...baseInput, ledger: ledgerWith(many, 3) }),
+		);
+		expect(text).toContain("5 further open finding(s)");
+		expect(text).toContain("F-105");
+	});
+
+	test("escapes ids interpolated into the churn line", () => {
+		const ledger = ledgerWith([finding({ id: "F-1](evil", roundRaised: 1 })], 4);
+		const text = renderAdjudicationPacket(buildAdjudicationPacket({ ...baseInput, ledger }));
+		expect(text).not.toContain("F-1](evil");
+		expect(text).toContain("F-1_(evil");
+	});
+});

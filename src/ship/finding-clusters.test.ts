@@ -6,9 +6,12 @@ import {
 	clusterSummaryLines,
 	compareFindingIds,
 	escapeInlineText,
+	openSeverity,
 	rootCauseKey,
+	severityRank,
 	titleSignature,
 	variantClusters,
+	type FindingCluster,
 } from "./finding-clusters.ts";
 import type { Finding } from "./findings.ts";
 
@@ -49,6 +52,14 @@ describe("titleSignature", () => {
 
 	test("keeps wording: different words are different signatures", () => {
 		expect(titleSignature("Missing guard")).not.toBe(titleSignature("Missing index"));
+	});
+});
+
+describe("severityRank (F-13)", () => {
+	test("pins the severity order the whole module derives from", () => {
+		expect(severityRank("blocker")).toBeLessThan(severityRank("major"));
+		expect(severityRank("major")).toBeLessThan(severityRank("minor"));
+		expect(severityRank("minor")).toBeLessThan(severityRank("nit"));
 	});
 });
 
@@ -273,7 +284,7 @@ describe("variantClusters ordering and overflow (F-9)", () => {
 		expect(lines.some((line) => line.includes("more cluster(s)"))).toBe(false);
 	});
 
-	test("an explicit cap still renders omitted clusters in full, never withholding them", () => {
+	test("an explicit cap accounts for omitted clusters compactly, never silently", () => {
 		const many: Finding[] = [];
 		for (let i = 0; i < 12; i += 1) {
 			many.push(
@@ -282,9 +293,57 @@ describe("variantClusters ordering and overflow (F-9)", () => {
 			);
 		}
 		const lines = clusterSummaryLines(clusterFindings(many), 10);
-		expect(lines.some((line) => line.includes("and 2 more cluster(s):"))).toBe(true);
-		const clusterLines = lines.filter((line) => line.startsWith("- Same-rule group:"));
-		// 10 under the cap + 2 past it, all in the same full format.
-		expect(clusterLines).toHaveLength(12);
+		const fullLines = lines.filter((line) => line.startsWith("- Same-rule group:"));
+		const compactLines = lines.filter((line) => line.startsWith("- Also:"));
+		expect(fullLines).toHaveLength(10);
+		expect(compactLines).toHaveLength(2);
+		// Every cluster is accounted for: full or compact, by id.
+		const text = lines.join("\n");
+		for (let i = 0; i < 12; i += 1) {
+			expect(text).toContain(`F-${100 + i * 2}`);
+		}
+	});
+
+	test("orders clusters by OPEN severity, not by a closed member (F-12)", () => {
+		const clusters = clusterFindings([
+			// Cluster A: its blocker is addressed; only minors remain open.
+			finding({
+				provenance: "opengrep:rule-a",
+				severity: "blocker",
+				disposition: { status: "addressed", round: 2 },
+			}),
+			finding({ provenance: "opengrep:rule-a", severity: "minor" }),
+			finding({ provenance: "opengrep:rule-a", severity: "minor" }),
+			// Cluster B: two open majors.
+			finding({ provenance: "opengrep:rule-b", severity: "major" }),
+			finding({ provenance: "opengrep:rule-b", severity: "major" }),
+		]);
+		const variants = variantClusters(clusters);
+		expect(openSeverity(variants[0] as FindingCluster)).toBe("major");
+		expect(openSeverity(variants[1] as FindingCluster)).toBe("minor");
+		const lines = clusterSummaryLines(clusters);
+		expect(lines.some((line) => line.includes("most severe: minor"))).toBe(true);
+	});
+
+	test("bounds the summary length under a pathological round (F-15)", () => {
+		const many: Finding[] = [];
+		const letters = "ghijklmnopqrstuvwxyz";
+		for (let i = 0; i < 60; i += 1) {
+			// Distinct WORDS (digits would be masked into one signature).
+			const word = `${letters[i % 20]}${letters[Math.floor(i / 20) % 20]}${letters[Math.floor(i / 400)]}`;
+			const title = `Cluster ${word} ` + "x".repeat(300);
+			many.push(
+				finding({ id: `F-${200 + i * 2}`, title, provenance: "incumbent" }),
+				finding({ id: `F-${201 + i * 2}`, title, provenance: "incumbent" }),
+			);
+		}
+		const lines = clusterSummaryLines(clusterFindings(many));
+		const text = lines.join("\n");
+		expect(text.length).toBeLessThan(26_000);
+		expect(text).toContain("Further variant clusters");
+		// Every cluster's representative id is accounted for somewhere.
+		for (let i = 0; i < 60; i += 1) {
+			expect(text).toContain(`F-${200 + i * 2}`);
+		}
 	});
 });

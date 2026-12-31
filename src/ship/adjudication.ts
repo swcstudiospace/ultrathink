@@ -40,6 +40,7 @@ import {
 	clusterFindings,
 	compareFindingIds,
 	escapeInlineText,
+	truncateInline,
 	variantClusters,
 } from "./finding-clusters.ts";
 import { GREPTILE_MAX_SCORE } from "./types.ts";
@@ -199,12 +200,12 @@ export function renderAdjudicationPacket(packet: AdjudicationPacket): string {
 	const churnParts: string[] = [];
 	if (packet.churn.longLivedOpenIds.length > 0) {
 		churnParts.push(
-			`${packet.churn.longLivedOpenIds.length} finding(s) open for two or more ledger rounds (${packet.churn.longLivedOpenIds.join(", ")})`,
+			`${packet.churn.longLivedOpenIds.length} finding(s) open for two or more ledger rounds (${packet.churn.longLivedOpenIds.map(escapeInlineText).join(", ")})`,
 		);
 	}
 	if (packet.churn.retargetedOpenIds.length > 0) {
 		churnParts.push(
-			`${packet.churn.retargetedOpenIds.length} open finding(s) retargeted across paths (${packet.churn.retargetedOpenIds.join(", ")})`,
+			`${packet.churn.retargetedOpenIds.length} open finding(s) retargeted across paths (${packet.churn.retargetedOpenIds.map(escapeInlineText).join(", ")})`,
 		);
 	}
 	if (churnParts.length > 0) {
@@ -216,8 +217,16 @@ export function renderAdjudicationPacket(packet: AdjudicationPacket): string {
 		for (const finding of packet.openFindings) {
 			clusterSizes.set(finding.clusterKey, (clusterSizes.get(finding.clusterKey) ?? 0) + 1);
 		}
+		// Bounded listing: titles are truncated and at most
+		// LIST_LIMIT findings render individually; the rest are
+		// accounted for by id below, so a pathological ledger cannot
+		// flood or break the halt comment (GitHub's 65,536-char cap)
+		// while no open finding goes unmentioned.
+		const LIST_LIMIT = 100;
 		let currentCluster = "";
+		let listed = 0;
 		for (const finding of packet.openFindings) {
+			if (listed >= LIST_LIMIT) break;
 			const size = clusterSizes.get(finding.clusterKey) ?? 1;
 			if (finding.clusterKey !== currentCluster) {
 				currentCluster = finding.clusterKey;
@@ -232,7 +241,14 @@ export function renderAdjudicationPacket(packet: AdjudicationPacket): string {
 			const where = finding.path ? ` — \`${escapeInlineText(finding.path)}\`` : "";
 			const indent = size > 1 ? "  " : "";
 			lines.push(
-				`${indent}- **${finding.id}** (${finding.severity}, ${escapeInlineText(finding.provenance)}, raised round ${finding.roundRaised}, open ${finding.roundsOpen} ledger round(s)): "${escapeInlineText(finding.title)}"${where}`,
+				`${indent}- **${escapeInlineText(finding.id)}** (${finding.severity}, ${escapeInlineText(finding.provenance)}, raised round ${finding.roundRaised}, open ${finding.roundsOpen} ledger round(s)): "${truncateInline(escapeInlineText(finding.title), 200)}"${where}`,
+			);
+			listed += 1;
+		}
+		if (packet.openFindings.length > listed) {
+			const rest = packet.openFindings.slice(listed);
+			lines.push(
+				`- …and ${rest.length} further open finding(s) (${truncateInline(rest.map((finding) => escapeInlineText(finding.id)).join(", "), 500)}) — full detail in the findings ledger.`,
 			);
 		}
 	}

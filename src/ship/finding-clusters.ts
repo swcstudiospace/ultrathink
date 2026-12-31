@@ -91,6 +91,11 @@ export function escapeInlineText(value: string): string {
 		.trim();
 }
 
+/** Truncates already-escaped inline text to `max` characters, marking the cut. */
+export function truncateInline(text: string, max: number): string {
+	return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
 /**
  * The normalised title signature two model-raised findings must share
  * (with kind) to count as variants of one root cause. Volatile tokens
@@ -143,7 +148,15 @@ export interface FindingCluster {
 	openCount: number;
 }
 
-function severityRank(severity: FindingSeverity): number {
+/**
+ * Severity rank: lower is more severe (blocker 0, major 1, minor 2,
+ * nit 3), derived from the declaration order of FINDING_SEVERITIES
+ * in findings.ts. This is the ONLY severity ordering in the module —
+ * member sorting, cluster ordering and labels all derive from it —
+ * and a test pins the order, so a future edit to that constant fails
+ * loudly instead of silently re-ranking severities.
+ */
+export function severityRank(severity: FindingSeverity): number {
 	return FINDING_SEVERITIES.indexOf(severity);
 }
 
@@ -196,27 +209,33 @@ export function clusterFindings(findings: readonly Finding[]): FindingCluster[] 
 	return clusters.sort((a, b) => a.key.localeCompare(b.key));
 }
 
-const SEVERITY_RANK: Readonly<Record<Finding["severity"], number>> = {
-	blocker: 4,
-	major: 3,
-	minor: 2,
-	nit: 1,
-};
+/**
+ * The most severe OPEN member's severity — the severity a cluster is
+ * ordered and labelled by. The representative (most severe member
+ * overall) is NOT used for this: a cluster whose blocker is already
+ * addressed but whose minors are still open is a minor problem now,
+ * and reporting it as a blocker problem would misdirect the reader.
+ * Open members are sorted most-severe-first, so this is the first
+ * open member's severity.
+ */
+export function openSeverity(cluster: FindingCluster): FindingSeverity {
+	return cluster.openMembers[0]?.severity ?? cluster.representative.severity;
+}
 
 /**
  * Clusters with more than one OPEN member — the variant groups worth
- * reporting. Ordered severity-first (the representative is the
- * cluster's most severe member), then open-variant count, then key:
- * a summary that truncates can therefore never push a blocker
- * cluster behind lower-severity noise, and the renderer names any
- * cluster it still has to omit.
+ * reporting. Ordered by open severity (most severe first), then
+ * open-variant count, then key: a summary that truncates can
+ * therefore never push a cluster with an open blocker behind
+ * lower-severity noise, and the renderer names any cluster it still
+ * has to omit.
  */
 export function variantClusters(clusters: readonly FindingCluster[]): FindingCluster[] {
 	return clusters
 		.filter((cluster) => cluster.openCount > 1)
 		.sort(
 			(a, b) =>
-				SEVERITY_RANK[b.representative.severity] - SEVERITY_RANK[a.representative.severity] ||
+				severityRank(openSeverity(a)) - severityRank(openSeverity(b)) ||
 				b.openCount - a.openCount ||
 				a.key.localeCompare(b.key),
 		);
@@ -259,6 +278,16 @@ export function clusterSummaryLines(
 		"",
 		`**Finding clusters:** ${openTotal} outstanding finding(s) form ${parts.join(" and ")}; ${variantTotal} of them are variants of a shared cause or rule.`,
 	];
+	// Rendering budgets (bounded bot comments). The full section is
+	// capped so a pathological round cannot flood or break the verdict
+	// comment (GitHub caps a comment at 65,536 chars and the verdict
+	// carries far more than this section); clusters past the full
+	// budget render compactly — representative id, open severity,
+	// title, open count, path count and first path — and clusters
+	// past even the compact budget are named by id, so every variant
+	// cluster is accounted for in the comment at any scale.
+	const FULL_BUDGET_CHARS = 16_000;
+	const COMPACT_BUDGET_CHARS = 24_000;
 	const lineFor = (cluster: FindingCluster): string => {
 		const openPaths = [
 			...new Set(
@@ -271,15 +300,54 @@ export function clusterSummaryLines(
 		const ids = cluster.openMembers.map((member) => member.id).join(", ");
 		const lead = cluster.basis === "rule" ? "Same-rule group" : "Root cause";
 		const label = cluster.openMembers[0]?.title ?? cluster.label;
-		return `- ${lead}: "${escapeInlineText(label)}" — ${cluster.openCount} open variants (${escapeInlineText(ids)})${where}; most severe: ${cluster.openMembers[0]?.severity ?? cluster.representative.severity}.`;
+		return `- ${lead}: "${escapeInlineText(label)}" — ${cluster.openCount} open variants (${escapeInlineText(ids)})${where}; most severe: ${openSeverity(cluster)}.`;
 	};
+	const compactLineFor = (cluster: FindingCluster): string => {
+		const openPaths = [
+			...new Set(
+				cluster.openMembers
+					.map((member) => member.location?.path)
+					.filter((path): path is string => path !== undefined),
+			),
+		].sort();
+		const where =
+			openPaths.length > 0
+				? ` across ${openPaths.length} file(s), first \`${escapeInlineText(openPaths[0] as string)}\``
+				: "";
+		const label = truncateInline(
+			escapeInlineText(cluster.openMembers[0]?.title ?? cluster.label),
+			80,
+		);
+		return `- Also: ${escapeInlineText(cluster.representative.id)} (${openSeverity(cluster)}, "${label}") — ${cluster.openCount} open variants${where}.`;
+	};
+	let used = lines.join("\n").length;
+	const deferred: FindingCluster[] = [];
 	for (const cluster of variants.slice(0, maxClusters)) {
-		lines.push(lineFor(cluster));
+		const line = lineFor(cluster);
+		if (used + line.length + 1 <= FULL_BUDGET_CHARS) {
+			lines.push(line);
+			used += line.length + 1;
+		} else {
+			deferred.push(cluster);
+		}
 	}
-	if (variants.length > maxClusters) {
-		lines.push(`- … and ${variants.length - maxClusters} more cluster(s):`);
-		for (const cluster of variants.slice(maxClusters)) {
-			lines.push(lineFor(cluster));
+	deferred.push(...variants.slice(maxClusters));
+	if (deferred.length > 0) {
+		lines.push("- Further variant clusters (compact; full detail in the findings ledger):");
+		const namedOnly: string[] = [];
+		for (const cluster of deferred) {
+			const line = compactLineFor(cluster);
+			if (used + line.length + 1 <= COMPACT_BUDGET_CHARS) {
+				lines.push(line);
+				used += line.length + 1;
+			} else {
+				namedOnly.push(cluster.representative.id);
+			}
+		}
+		if (namedOnly.length > 0) {
+			lines.push(
+				`- … and ${namedOnly.length} more variant cluster(s) named in the findings ledger: ${truncateInline(namedOnly.map(escapeInlineText).join(", "), 1_000)}`,
+			);
 		}
 	}
 	return lines;
