@@ -1,47 +1,46 @@
-<!-- openwiki:v1 {"module":"src/think (1/3)","sourcesHash":"54a17804338009857be94aa6080313b64becae2f3bf148549d0f8f1331bcd340","sourceSha":"b64d80162530635111a927dc63dac12ec9ab5027","sources":["src/think/acceptance.ts","src/think/causal.ts","src/think/compile.ts","src/think/double-uplift.ts","src/think/edge-review.ts","src/think/edge-types.ts","src/think/edge.ts","src/think/graph-expand.ts"]} -->
+<!-- openwiki:v1 {"module":"src/think (1/3)","sourcesHash":"f286b0fad192be0c7421abc3e6aada04b88bfd6f2c5c871442910399f115ab1f","sourceSha":"92655400a44010d1ed7ab68e116dcaebf9efc2c3","sources":["src/think/acceptance.ts","src/think/causal.ts","src/think/compile.ts","src/think/double-uplift.ts","src/think/edge-review.ts","src/think/edge-types.ts","src/think/edge.ts","src/think/federation.ts","src/think/graph-expand.ts"]} -->
 # src/think (1/3)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-`src/think` compiles thought graphs into execution plans and related artefacts, classifies and evaluates acceptance criteria, and provides advisory causal, governance, and persistence helpers around planning.
+This part of the codebase compiles thought graphs into execution plans and evaluates plans, criteria, edges, and blocked or federated graphs without a single shared runtime.
 
 ## Interface
 
-- `src/think/acceptance.ts`: `compileCriterion`, `compileAcceptanceCriteria`, and `evaluateAcceptance`, with `AcceptanceCheck`, `AcceptanceFacts`, `EvaluatedCheck`, and `AcceptanceSummary` types.
-- `src/think/causal.ts`: `validateSignal`, `shadowReorder`, `respectsHardEdges`, `analyzeBlocked`, `planUnblock`, `createCalibrationLedger`, `recordCalibration`, `calibrationError`, `evaluateGate`, and `replayCounterfactual`.
-- `src/think/compile.ts`: `compileGraph` and `CompileGraphInput`/`DurationEstimates`; its `CompiledGraph` result type is not exported.
-- `src/think/double-uplift.ts`: `promptAccounting`, `countXmlLines`, `buildStageMetrics`, `buildIssuesXml`, `injectIssuesXml`, `extractLinkedIssues`, `buildFinalPrompt`, `buildDispatchGate`, and async `runSecondUplift`.
-- `src/think/edge-types.ts`: `EDGE_TYPES`, `isEdgeType`, `validateEdge`, and `validateEdges`. `src/think/edge-review.ts`: `reviewEdges` and `verifyEdges`.
-- `src/think/edge.ts`: `createEdgeContext`, `recallMemory`, `planDigest`, `buildPlanDocument`, `retainPlan`, `salientTerms`, and `andaShadow`, all returning typed status slots where applicable.
-- `src/think/graph-expand.ts`: `parseGraphXml`, `validateGraphEdges`, `expandGraphXml`, `commitGraphPointer`, `validateExpansionIdempotence`, `sha256Hex`, `headerFor`, and `InvalidTransitionError`/`isInvalidTransitionError`.
-
-No external call sites are shown in the given source; internal use is described under Connections.
+- `src/think/acceptance.ts` exports `compileCriterion`, `compileAcceptanceCriteria`, and `evaluateAcceptance`, with `AcceptanceCheck`, `AcceptanceFacts`, `EvaluatedCheck`, and `AcceptanceSummary` types.
+- `src/think/causal.ts` exports `validateSignal`, `shadowReorder`, `respectsHardEdges`, `analyzeBlocked`, `planUnblock`, `createCalibrationLedger`, `recordCalibration`, `calibrationError`, `evaluateGate`, and `replayCounterfactual`.
+- `src/think/compile.ts` exports `compileGraph` and `CompileGraphInput`; internally it calls `validateEdge`, `reviewEdges`, `verifyEdges`, and `dependencyLevels`.
+- `src/think/double-uplift.ts` exports `promptAccounting`, `countXmlLines`, `buildStageMetrics`, `buildIssuesXml`, `injectIssuesXml`, `extractLinkedIssues`, `buildFinalPrompt`, `buildDispatchGate`, and `runSecondUplift`.
+- `src/think/edge-types.ts` exports `EDGE_TYPES`, `isEdgeType`, `validateEdge`, and `validateEdges`; `src/think/edge-review.ts` exports `reviewEdges` and `verifyEdges`.
+- `src/think/edge.ts` exports `createEdgeContext`, `recallMemory`, `planDigest`, `buildPlanDocument`, `retainPlan`, `salientTerms`, and `andaShadow`.
+- `src/think/federation.ts` exports `federateGraphs`. `src/think/graph-expand.ts` exports `parseGraphXml`, `validateGraphEdges`, `expandGraphXml`, `commitGraphPointer`, `validateExpansionIdempotence`, `sha256Hex`, `headerFor`, `InvalidTransitionError`, and `isInvalidTransitionError`. No callers outside these files are shown.
 
 ## Contracts
 
-- `src/think/acceptance.ts` classifies in order: backticked path, bare backticked test name, backticked command, named test with an internal separator or dotted suffix and no metric pattern, metric threshold truncated to 80 characters, otherwise `manual` with `target: null`. `evaluateAcceptance` maps present facts to `pass`, explicit negative facts to `fail`, and missing facts to `unrun`; commands pass only on exit code `0`, while metric and manual checks are keyed by exact criterion text.
-- `src/think/causal.ts` `validateSignal` returns `{ok: false, code: "INVALID_SIGNAL"}` rather than throwing for non-objects, blank `edgeKey`, negative or non-finite `cost`, `confidence` outside `[0, 1]`, or a `source` other than `synthetic`/`replay`. `recordCalibration` instead throws on the same provenance and range violations. `shadowReorder` silently drops invalid signals, derives scores as `confidence * 100 - cost` per target node, pins sealed nodes, and falls back to base topological order when its interleaving or re-sorted order would violate `dependsOn` or sealed positions. `evaluateGate` accumulates denial reasons, including hard-edge violations, moved sealed nodes, uncovered root blockers, fewer than `minCalibrationEntries` (default `1`), and mean calibration error above `maxCalibrationError` (default `0.5`) when entries exist. Returned objects and arrays are passed through `Object.freeze`.
-- `src/think/compile.ts` throws `TypeError` for non-positive or non-finite `defaultDurationHours`, negative or non-finite duration estimates, and invalid `typedEdges`. It folds nodes with at most one step into a single dependent to a fixpoint, excludes declared loop-back pairs from `dependsOn`, annotates cycles found by SCC, forces `blocks` endpoints into distinct waves with a `wave-conflict` annotation when base levelling co-locates them, and sums merged constituents' hours for duration and critical-path calculations.
-- `src/think/edge-types.ts` `validateEdge` never throws; it trims endpoints and optional `reason`, and refuses unknown types or blank `from`/`to` with `INVALID_EDGE`. `src/think/edge-review.ts` reports per-type cycles, `blocks` edges whose source wave is not strictly earlier, and `cites` edges with unknown endpoints only when `nodeIds` are supplied; `verifyEdges` marks every edge implicated by a finding, including all same-type edges inside a reported cycle, as `verified: false`.
-- `src/think/double-uplift.ts` `runSecondUplift` returns the issues-enriched first XML as a fallback for provider errors, empty replies, and failed `checkUpliftXml` results, mapping check reasons to distinct `fallbackReason` values; an `AbortError` from the completion callback is rethrown. With no issues it returns the fallback without calling `complete`. `injectIssuesXml` replaces an existing `<​ISSUES>` block and inserts before the last closing tag.
-- `src/think/edge.ts` `createEdgeContext`, `recallMemory`, `retainPlan`, and `andaShadow` catch failures and report `absent`/`disabled`/`failed`/`space-refused` slots rather than throwing, except that `raced` rejects with `Error("aborted")` when the context signal aborts. Recalled and retained text is redacted and length-bounded in code, and `buildPlanDocument` sanitises the session-derived document id.
-- `src/think/graph-expand.ts` in strict mode throws `InvalidTransitionError` before writing; with `strict: false` it returns `ExpandRefusal` and writes nothing. Parsing enforces closed attributes and elements, id and guard patterns, exactly the `merged` and `failed` terminals, acyclicity over edges plus `dependsOn`, and reachability of a terminal from every node. `commitGraphPointer` and `validateExpansionIdempotence` return `false` or a `missing`/`stale` status on mismatch or unreadable data instead of throwing.
+- In `src/think/acceptance.ts`, classification precedence is backticked path, bare test name, or command; then a name-shaped named test when no metric pattern matches; then metric; otherwise `manual`. `evaluateAcceptance` maps a present positive fact to `pass`, a present negative fact to `fail`, and absence to `unrun`; command checks pass only on exit code `0`.
+- In `src/think/causal.ts`, `validateSignal` returns `{ok:false, code:"INVALID_SIGNAL"}` rather than throwing for non-objects, blank `edgeKey`, negative or non-finite `cost`, `confidence` outside `[0,1]`, or a `source` other than `synthetic`/`replay`. `recordCalibration` instead throws on those conditions. `shadowReorder` drops invalid signals, keeps sealed ids at their base index, and falls back to base order when its candidate orders violate `dependsOn` or sealed placement. Outputs are passed through `Object.freeze`.
+- In `src/think/compile.ts`, invalid durations, a non-positive default, or an invalid typed edge throw `TypeError`. Trivial nodes (at most one step) with exactly one dependent are folded iteratively; loop-back dependencies are removed before levelling; cycles become annotations; `blocks` edges add dependencies before wave computation.
+- In `src/think/double-uplift.ts`, `runSecondUplift` returns the enriched first XML as a fallback for provider errors, empty replies, and failed `checkUpliftXml`, rethrows errors named `AbortError`, and makes no completion call when `issues` is empty.
+- In `src/think/edge.ts`, `recallMemory`, `retainPlan`, and `andaShadow` convert caught failures into typed status slots; `buildPlanDocument` sanitises the session-derived document id, flattens text, redacts, and truncates content.
+- In `src/think/federation.ts`, cross-links with an unknown endpoint go to `unresolved` and produce no edge; `crossRepo` is computed from endpoint prefixes.
+- In `src/think/graph-expand.ts`, strict mode throws `InvalidTransitionError` before writing; non-strict mode returns `ExpandRefusal`. `commitGraphPointer` and `validateExpansionIdempotence` catch failures and return `false` or a `missing`/`stale` result.
 
 ## Connections
 
-- `src/think/acceptance.ts` depends only on `criteriaLines` from `src/uplift/spec-quality.ts`.
-- `src/think/causal.ts` depends on `topoSort` and `ThoughtGraph` from `src/think/graph.ts` and `src/think/types.ts`.
-- `src/think/compile.ts` depends on `src/track/plan.ts`, `src/think/edge-review.ts`, `src/think/edge-types.ts`, `src/think/history.ts`, `src/think/graph.ts`, and `src/think/types.ts`.
-- `src/think/double-uplift.ts` depends on `src/think/graph.ts`, `src/think/shape.ts`, `src/think/types.ts`, and `escapeXmlText`/`checkUpliftXml` from `src/uplift/xml.ts`.
-- `src/think/edge.ts` depends on Node `crypto`, `src/anda/client.ts`, `src/anda/types.ts`, `src/gateway/types.ts`, `src/hindsight/settings.ts`, `src/hindsight/types.ts`, `src/ragflow/ground.ts`, and `src/redact.ts`.
-- `src/think/graph-expand.ts` depends on Node `crypto`, `fs`, and `path`, plus `NODE_KINDS` from `src/think/types.ts`.
+- `src/think/acceptance.ts` imports `criteriaLines` from `src/uplift/spec-quality.ts`.
+- `src/think/causal.ts` imports `topoSort` from `src/think/graph.ts` and `ThoughtGraph` from `src/think/types.ts`.
+- `src/think/compile.ts` imports from `src/track/plan.ts`, `src/think/edge-review.ts`, `src/think/edge-types.ts`, `src/think/history.ts`, and `src/think/graph.ts`.
+- `src/think/double-uplift.ts` depends on `src/think/graph.ts`, `src/think/shape.ts`, `src/think/types.ts`, and `src/uplift/xml.ts`.
+- `src/think/edge.ts` depends on `src/anda/client.ts`, `src/anda/types.ts`, `src/gateway/types.ts`, `src/hindsight/settings.ts`, `src/hindsight/types.ts`, `src/ragflow/ground.ts`, and `src/redact.ts`.
+- `src/think/graph-expand.ts` uses `node:crypto`, `node:fs`, and `node:path`.
 
 ## Review notes
 
-- Check classification precedence and regex changes in `src/think/acceptance.ts` and `src/think/graph-expand.ts` against ambiguous inputs, since small pattern changes reroute kinds, guards, and cycle detection.
-- Check any change to fact keys, sealed-node pinning, hard-edge fallback, calibration defaults, or freeze behaviour in `src/think/causal.ts` for silent `unrun`-to-pass or ordering regressions.
-- Check merge fixpoint order, `blocks` retargeting, and tie-breaks in `src/think/compile.ts`, and deterministic sorting, atomic write order, and digest checks in `src/think/graph-expand.ts`, for output drift on identical input.
-- Check fallback-reason mapping, abort propagation, and issues preservation in `src/think/double-uplift.ts`, and redaction, bounding, and abort racing in `src/think/edge.ts`, whenever provider or client interfaces change.
+- Check classification order and fact-key changes in `src/think/acceptance.ts`: metrics and manual checks are keyed by exact `criterion`, other kinds by `target`.
+- In `src/think/causal.ts`, check `edgeKey.split("->")` target extraction, tie-breaking, and every new gate denial reason.
+- In `src/think/compile.ts`, check merged-node step order, duration summation over `mergedFrom`, survivor remapping for `blocks` edges, and cycle handling.
+- In `src/think/double-uplift.ts`, check the ordered fallback chain in `promptAccounting` and the `fallbackReason` mapping in `runSecondUplift`.
+- In `src/think/graph-expand.ts`, check the closed attribute, guard, kind, and terminal sets, plus write ordering: `fsm-snapshot.json` first and `manifest.json` last.
 
 <!-- openwiki:generated -->
 
@@ -77,4 +76,5 @@ No external call sites are shown in the given source; internal use is described 
 - `src/think/edge-review.ts`
 - `src/think/edge-types.ts`
 - `src/think/edge.ts`
+- `src/think/federation.ts`
 - `src/think/graph-expand.ts`
