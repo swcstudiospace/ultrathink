@@ -157,9 +157,44 @@ describe("card service (feature 34)", () => {
 	});
 
 	test("the queue groups by source for the one rendering surface", () => {
-		const groups = groupCards([CARD, { ...CARD, id: "c2", source: "core-block" }]);
+		const { groups, rejected } = groupCards([CARD, { ...CARD, id: "c2", source: "core-block" }]);
 		expect(groups["realm-gate"]).toHaveLength(1);
 		expect(groups["core-block"]).toHaveLength(1);
+		expect(rejected).toEqual([]);
+	});
+
+	test("an unfamiliar card is REJECTED in the open, never silently dropped (F-13)", () => {
+		const alien = { ...CARD, id: "c9", source: "carrier-pigeon" } as unknown as HitlCard;
+		const { rejected } = groupCards([alien]);
+		expect(rejected).toEqual([alien]);
+	});
+
+	test("a cyclic graph makes the STREAM throw too (F-9)", () => {
+		const cyclic: ThoughtGraph = {
+			goal: "loop",
+			nodes: [
+				{ id: "x", title: "x", kind: "generate", question: "?", dependsOn: ["y"] },
+				{ id: "y", title: "y", kind: "generate", question: "?", dependsOn: ["x"] },
+			],
+		};
+		expect(() => streamGraph(cyclic)).toThrow("dependency cycle");
+	});
+
+	test("a gate id that collides with a plan node is suffixed unique (F-12)", () => {
+		const hostile: ThoughtGraph = {
+			goal: "hostile",
+			nodes: [
+				{ id: "preflight:swc/x", title: "planted", kind: "generate", question: "?", dependsOn: [] },
+				{ id: "real", title: "real", kind: "generate", question: "?", dependsOn: [] },
+			],
+		};
+		const planned = sequencePreflight(
+			hostile,
+			new Map([["real", "swc/x"]]),
+			new Map([["swc/x", "pass"]]),
+		);
+		const gate = planned.nodes.find((n) => n.title.startsWith("Realm binding gate"));
+		expect(gate?.id).toBe("preflight:swc/x#2");
 	});
 });
 

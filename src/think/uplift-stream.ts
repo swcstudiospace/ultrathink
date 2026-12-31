@@ -38,10 +38,14 @@ export function streamGraph(graph: ThoughtGraph): StreamEvent[] {
 		// Unknown ids (a dependsOn naming a pruned node) are skipped:
 		// the graph's own nodes are the universe, and a historical
 		// plan must stream without crashing on its gaps.
-		if (!byId.has(id) || visited.has(id)) return;
+		if (!byId.has(id)) return;
+		// The cycle check comes FIRST: a node on the current stack
+		// is also in `visited` (it was added on entry), so checking
+		// visited first would swallow the cycle silently.
 		if (inStack.has(id)) {
 			throw new Error(`plan graph contains a dependency cycle at node ${id}`);
 		}
+		if (visited.has(id)) return;
 		inStack.add(id);
 		visited.add(id);
 		for (const dep of byId.get(id)?.dependsOn ?? []) visit(dep);

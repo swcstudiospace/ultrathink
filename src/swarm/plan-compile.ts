@@ -71,7 +71,10 @@ export function compilePlanToSwarm(graph: ThoughtGraph): SwarmTaskGraph {
 		id: node.id,
 		title: node.title,
 		kind: node.kind,
-		dependsOn: [...node.dependsOn],
+		// Filtered to the graph's own tasks, exactly as the depth
+		// walk treats them: a compiled graph whose edges point at
+		// tasks that do not exist is not a graph, it is a rumour.
+		dependsOn: node.dependsOn.filter((dep) => byId.has(dep)),
 		proofRequirements: [...PROOF_BY_KIND[node.kind]],
 		wave: depthOf(node.id),
 	}));

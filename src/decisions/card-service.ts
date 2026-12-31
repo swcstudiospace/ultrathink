@@ -68,22 +68,29 @@ export function rulingToPrecedent(card: HitlCard, ruling: CardRuling): Ruling {
 
 const CARD_SOURCES: readonly CardSource[] = ["ultrathink-question", "core-block", "realm-gate"];
 
+export interface GroupedCards {
+	groups: Record<CardSource, HitlCard[]>;
+	/** Cards whose source is not one of the three known surfaces — returned, never silently dropped: a dropped card's default would take effect invisibly, which is a decision nobody made. */
+	rejected: HitlCard[];
+}
+
 /**
  * Group a card queue by source for the one surface that renders
- * them all. Total over runtime data: a card whose source is not
- * one of the three known surfaces is SKIPPED (never a throw) —
- * card data can arrive from outside the type system, and a queue
- * renderer must not die on an unfamiliar card. Typed callers
- * cannot produce one; untyped data loses the card, not the queue.
+ * them all. Total over runtime data: an unfamiliar card never
+ * throws and never vanishes — it lands in `rejected`, where the
+ * surface must show it as unrecognised work, not let its default
+ * slip through.
  */
-export function groupCards(cards: readonly HitlCard[]): Record<CardSource, HitlCard[]> {
+export function groupCards(cards: readonly HitlCard[]): GroupedCards {
 	const groups: Record<CardSource, HitlCard[]> = {
 		"ultrathink-question": [],
 		"core-block": [],
 		"realm-gate": [],
 	};
+	const rejected: HitlCard[] = [];
 	for (const card of cards) {
 		if (CARD_SOURCES.includes(card.source)) groups[card.source].push(card);
+		else rejected.push(card);
 	}
-	return groups;
+	return { groups, rejected };
 }

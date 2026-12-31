@@ -51,8 +51,17 @@ export function sequencePreflight(
 	if (reposInPlan.length === 0) return graph;
 	const gateIdByRepo = new Map<string, string>();
 	const gateNodes: ThoughtNode[] = [];
+	const existingIds = new Set(graph.nodes.map((n) => n.id));
 	for (const repo of reposInPlan) {
-		const gateId = `preflight:${repo}`;
+		// The gate id must not collide with a plan node's own id:
+		// downstream maps keyed by id resolve duplicates last-wins,
+		// which would let a plan node impersonate (or be replaced
+		// by) the gate. Suffix until unique.
+		let gateId = `preflight:${repo}`;
+		for (let suffix = 2; existingIds.has(gateId); suffix++) {
+			gateId = `preflight:${repo}#${suffix}`;
+		}
+		existingIds.add(gateId);
 		gateIdByRepo.set(repo, gateId);
 		const state = bindings.get(repo) ?? "unknown";
 		gateNodes.push({

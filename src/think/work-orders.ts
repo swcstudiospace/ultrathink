@@ -73,7 +73,10 @@ export function emitWorkOrders(graph: ThoughtGraph): WorkOrder[] {
 			const entryCriteria = new Set<string>();
 			for (const unit of units) {
 				for (const dep of byId.get(unit.nodeId)?.dependsOn ?? []) {
-					if (!unitIds.has(dep)) entryCriteria.add(dep);
+					// Only deps that EXIST in the graph can be entry
+					// criteria — a dangling id is not a thing a wave
+					// can wait for.
+					if (!unitIds.has(dep) && byId.has(dep)) entryCriteria.add(dep);
 				}
 			}
 			return {
