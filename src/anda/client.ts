@@ -53,6 +53,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** A well-formed envelope error: an object with string code and message. Anything else is a bad response. */
+function isKipErrorObject(value: unknown): boolean {
+	return isRecord(value) && typeof value.code === "string" && typeof value.message === "string";
+}
+
 function isKipResponse(body: unknown): body is KipResponse {
 	return (
 		isRecord(body) &&
@@ -157,6 +162,11 @@ export function createAndaClient(options: AndaClientOptions): AndaClient {
 			if (first && isSpaceRefusal(first.error))
 				return { ok: false, reason: "space-refused", detail: first.error?.message };
 		}
+		if (body.error !== undefined && !isKipErrorObject(body.error))
+			return { ok: false, reason: "bad-response", detail: "malformed envelope error" };
+		for (const op of body.results)
+			if (op.error !== undefined && !isKipErrorObject(op.error))
+				return { ok: false, reason: "bad-response", detail: "malformed operation error" };
 		// An envelope-level failure (400 failed execution, 409 epistemic refusal, 401/403) is a typed
 		// failure even when results ride along: never report a refused envelope as success.
 		if (body.error)

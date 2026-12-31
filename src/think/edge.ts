@@ -75,6 +75,8 @@ export interface EdgeDeps {
 export interface EdgeContext {
 	hindsight?: HindsightResolution;
 	anda?: AndaClient;
+	/** Caller signal carried for legs whose client cannot take one (a pre-built Anda client): raced in andaShadow. */
+	signal?: AbortSignal;
 }
 
 /** Resolve both legs once per plan. Never throws. */
@@ -97,6 +99,7 @@ export function createEdgeContext(deps: EdgeDeps): EdgeContext {
 		}
 	}
 	if (deps.anda) {
+		if (deps.anda.signal) ctx.signal = deps.anda.signal;
 		if (deps.anda.client) ctx.anda = deps.anda.client;
 		else {
 			const resolved = resolveAnda(deps.anda.env, {
@@ -142,7 +145,7 @@ export async function recallMemory(
 		for (const hit of found.value) {
 			// Recalled text is redacted, flattened and stripped of heading markers before it is folded in:
 			// it can never pose as a section of the prompt itself, and the framing above names it untrusted.
-			const clean = flattenText(redactSecrets(hit.text), 600).replace(/^#{1,6}\s+/, "");
+			const clean = flattenText(redactSecrets(hit.text), 600).replace(/(^|\s)#{1,6}\s+/g, "$1");
 			const bullet = `- ${clean}`;
 			if (text.length + bullet.length + 1 > MEMORY_SECTION_MAX_CHARS) break;
 			text += `\n${bullet}`;
@@ -193,7 +196,9 @@ export function buildPlanDocument(input: {
 				`  selected branch ${node.selectedBranch! + 1}${selected.lens ? ` (${flattenText(selected.lens, 40)})` : ""}: ${flattenText(selected.conclusion, 400)}`,
 			);
 	}
-	const content = lines.join("\n").slice(0, PLAN_DOC_MAX_CHARS);
+	// The retained document is a long-lived external store: secret shapes are redacted on the way in,
+	// exactly as they are on the recall path out.
+	const content = redactSecrets(lines.join("\n")).slice(0, PLAN_DOC_MAX_CHARS);
 	return { documentId, content, digest };
 }
 
@@ -253,6 +258,18 @@ function countRows(result: unknown): number {
  * The Anda governance check, SHADOW mode only: evidence write + governance probe at plan completion.
  * Never throws, never blocks or alters the plan; every outcome is the typed slot.
  */
+/** Race one Nexus call against the caller's signal (for pre-built clients that cannot take one). */
+async function raced<T>(ctx: EdgeContext, call: Promise<T>): Promise<T> {
+	if (!ctx.signal) return call;
+	if (ctx.signal.aborted) throw new Error("aborted");
+	return Promise.race([
+		call,
+		new Promise<never>((_resolve, reject) =>
+			ctx.signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true }),
+		),
+	]);
+}
+
 export async function andaShadow(
 	ctx: EdgeContext,
 	input: { graph: ThoughtGraph; finalXml: string; sessionId?: string },
@@ -260,28 +277,31 @@ export async function andaShadow(
 	const base = { mode: "shadow" as const, hits: 0 };
 	if (!ctx.anda) return { ...base, status: "absent", summary: "ANDA_NEXUS_URL is not configured" };
 	const { digest } = buildPlanDocument(input);
-	const payload = [
-		`ultrathink plan (shadow evidence)`,
-		`spec digest (sha256): ${digest}`,
-		...(input.sessionId ? [`session: ${input.sessionId}`] : []),
-		`goal: ${flattenText(input.graph.goal, 300)}`,
-		...input.graph.nodes.map(
-			(node) =>
-				`- [${node.id}] ${flattenText(node.title, 120)}: ${flattenText(node.conclusion ?? "", 300)}`,
-		),
-	]
-		.join("\n")
-		.slice(0, EVIDENCE_MAX_CHARS);
+	const payload = redactSecrets(
+		[
+			`ultrathink plan (shadow evidence)`,
+			`spec digest (sha256): ${digest}`,
+			...(input.sessionId ? [`session: ${input.sessionId}`] : []),
+			`goal: ${flattenText(input.graph.goal, 300)}`,
+			...input.graph.nodes.map(
+				(node) =>
+					`- [${node.id}] ${flattenText(node.title, 120)}: ${flattenText(node.conclusion ?? "", 300)}`,
+			),
+		].join("\n"),
+	).slice(0, EVIDENCE_MAX_CHARS);
 	try {
-		const written = await ctx.anda.execute(
-			ANDA_SPACE,
-			[
-				{
-					language: "KML",
-					command: `CREATE EVIDENCE ?e { CLIENT KEY "${escapeKipField(digest)}" SET FIELDS { evidence_class: "observation", payload: "${escapeKipField(payload)}" } }`,
-				},
-			],
-			{ idempotencyKey: digest, actor: "ultrathink" },
+		const written = await raced(
+			ctx,
+			ctx.anda.execute(
+				ANDA_SPACE,
+				[
+					{
+						language: "KML",
+						command: `CREATE EVIDENCE ?e { CLIENT KEY "${escapeKipField(digest)}" SET FIELDS { evidence_class: "observation", payload: "${escapeKipField(payload)}" } }`,
+					},
+				],
+				{ idempotencyKey: digest, actor: "ultrathink" },
+			),
 		);
 		if (!written.ok)
 			return {
@@ -299,17 +319,20 @@ export async function andaShadow(
 			};
 		const evidenceReceipt = writeOp.receipt?.tx_id;
 		const terms = salientTerms(input.graph);
-		const probe = await ctx.anda.execute(ANDA_SPACE, [
-			{ language: "META", command: `SEARCH CONCEPT "${escapeKipField(terms)}" LIMIT 5` },
-			{
-				language: "KQL",
-				command: `FIND(?c, ?c.name, ?c.summary, ?c.due_at) WHERE { ?c CONCEPT {type: "Commitment"} }`,
-			},
-			{
-				language: "KQL",
-				command: `FIND(?c, ?c.name, ?c.summary, ?c.due_at) WHERE { ?c CONCEPT {type: "Watch"} }`,
-			},
-		]);
+		const probe = await raced(
+			ctx,
+			ctx.anda.execute(ANDA_SPACE, [
+				{ language: "META", command: `SEARCH CONCEPT "${escapeKipField(terms)}" LIMIT 5` },
+				{
+					language: "KQL",
+					command: `FIND(?c, ?c.name, ?c.summary, ?c.due_at) WHERE { ?c CONCEPT {type: "Commitment"} }`,
+				},
+				{
+					language: "KQL",
+					command: `FIND(?c, ?c.name, ?c.summary, ?c.due_at) WHERE { ?c CONCEPT {type: "Watch"} }`,
+				},
+			]),
+		);
 		if (!probe.ok)
 			return {
 				...base,
