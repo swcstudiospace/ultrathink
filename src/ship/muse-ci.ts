@@ -168,11 +168,14 @@ import {
 	upsertVerdictComment,
 } from "./muse-verdict-comment.ts";
 import type { Cp02VerdictInfo } from "./cp02/export.ts";
+import { assessDiffRisk, routeReview, type DiffFileStat, type ReviewRoute } from "./diff-risk.ts";
+import { assessReadiness } from "./readiness.ts";
 import { defaultRun } from "./run.ts";
 import { applyScaWaivers } from "./sca.ts";
 import { runSecurityStages, type SecurityOutcome } from "./security.ts";
 import {
 	DEFAULT_SHIP_CONFIG,
+	GREPTILE_MAX_SCORE,
 	type PrStatus,
 	type ReviewComment,
 	type ReviewResult,
@@ -529,6 +532,43 @@ export function failedCheckNamesWithGh(input: {
 	try {
 		const parsed = JSON.parse(reply.stdout) as { statusCheckRollup?: unknown };
 		return failedCheckNames(parsed.statusCheckRollup);
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * Per-file diff stats for the PR (feature 24's shape source), via the
+ * same gh seam as the check rollup. Fail-open: an unreadable shape
+ * returns [] and the caller treats the route as uncomputed rather
+ * than routing on a partial read.
+ */
+export function prFileStatsWithGh(input: {
+	run: Run;
+	cwd: string;
+	timeoutMs?: number;
+	prNumber: number;
+}): DiffFileStat[] {
+	const reply = input.run(["gh", "pr", "view", String(input.prNumber), "--json", "files"], {
+		cwd: input.cwd,
+		timeoutMs: input.timeoutMs,
+	});
+	if (reply.exitCode !== 0) return [];
+	try {
+		const parsed = JSON.parse(reply.stdout) as { files?: unknown };
+		if (!Array.isArray(parsed.files)) return [];
+		return parsed.files.flatMap((entry) => {
+			if (typeof entry !== "object" || entry === null) return [];
+			const record = entry as { path?: unknown; additions?: unknown; deletions?: unknown };
+			if (typeof record.path !== "string") return [];
+			return [
+				{
+					path: record.path,
+					additions: typeof record.additions === "number" ? record.additions : 0,
+					deletions: typeof record.deletions === "number" ? record.deletions : 0,
+				},
+			];
+		});
 	} catch {
 		return [];
 	}
@@ -1008,6 +1048,21 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			if (prior.findingsReturn) ledger.findingsReturn = prior.findingsReturn;
 		}
 	}
+	// Diff-risk routing (feature 24): the route for this PR's change,
+	// read once, here, from the diff's shape and the just-seeded
+	// ledger's memory of the touched paths. Consumed below as DEFAULTS
+	// only — the fix-loop round budget (an explicitly configured cap
+	// wins), the panel lenses (an injected panel wins) — and recorded
+	// on the verdict. An unreadable diff shape leaves the route
+	// undefined and the run proceeds exactly as before.
+	const diffStats = prFileStatsWithGh({
+		run,
+		cwd: input.cwd,
+		timeoutMs,
+		prNumber: input.prNumber,
+	});
+	const reviewRoute: ReviewRoute | undefined =
+		diffStats.length > 0 ? routeReview(assessDiffRisk(diffStats, ledger)) : undefined;
 	// A record in the comment means the run before this one was killed inside its
 	// fix loop: this run goes on from its last saved round. One that names a
 	// passing round is not the driver's, and a return leaves only the scoring pass.
@@ -1761,6 +1816,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				round,
 				headSha: result.headSha ?? head,
 				changedFiles: getPrFiles(),
+				...(reviewRoute ? { panelLenses: reviewRoute.panelLenses } : {}),
 				incumbentRaws: shadowRaws,
 				incumbentStageRuns: [{ stage: "incumbent", status: "ran" }, ...security.stageRuns],
 				confidence: result.confidence,
@@ -2096,6 +2152,51 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			} catch (err) {
 				console.error(`muse-ci: CP02 summary failed (section omitted): ${String(err)}`);
 			}
+			// Ship-readiness oracle (feature 25): the one pre-merge
+			// verdict over this run's own final state — the gate
+			// score, CI as the outcome found it, the ledger, the
+			// round budget, and the binding status the run's
+			// environment declares (ULTRATHINK_BINDING_STATUS;
+			// undeclared reads "unknown", never an assumed pass).
+			// Advisory record on the verdict comment; it changes no
+			// gate behaviour.
+			const openForScoring = ledger.findings.filter(isOpenForScoring);
+			const outcomeMerged = outcome.status === "merged" || outcome.status === "armed";
+			const failingChecks = outcomeMerged
+				? []
+				: failedCheckNamesWithGh({
+						run,
+						cwd: input.cwd,
+						timeoutMs,
+						prNumber: input.prNumber,
+					});
+			const bindingDeclared = (process.env.ULTRATHINK_BINDING_STATUS ?? "").toLowerCase();
+			const readiness = assessReadiness({
+				gate: { score: latest.score, threshold: GREPTILE_MAX_SCORE },
+				ci: outcomeMerged
+					? { state: "green", failingChecks: [] }
+					: failingChecks.length > 0
+						? { state: "red", failingChecks }
+						: { state: "unknown", failingChecks: [] },
+				ledger: {
+					openBlockers: openForScoring.filter((f) => f.severity === "blocker").length,
+					openMajors: openForScoring.filter((f) => f.severity === "major").length,
+					openTotal: openForScoring.length,
+				},
+				budget: {
+					roundsUsed: rounds.length,
+					maxRounds:
+						input.maxRounds !== undefined
+							? resolveFixLoopMaxRoundsInput(input.maxRounds)
+							: (reviewRoute?.maxRounds ?? resolveFixLoopMaxRoundsInput(undefined)),
+				},
+				binding: {
+					status:
+						bindingDeclared === "pass" || bindingDeclared === "fail" || bindingDeclared === "off"
+							? bindingDeclared
+							: "unknown",
+				},
+			});
 			const verdict = postVerdict({
 				run,
 				cwd: input.cwd,
@@ -2105,6 +2206,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					...verdictSoFar(),
 					outcome,
 					...(cp02 ? { cp02 } : {}),
+					readiness,
+					...(reviewRoute ? { reviewRoute } : {}),
 					kb: {
 						requestedParts: kbRequestedParts,
 						...(kbPack ? { pack: kbPack } : {}),
@@ -2697,7 +2800,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 	};
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
-		...(input.maxRounds !== undefined ? { maxRounds: input.maxRounds } : {}),
+		...(input.maxRounds !== undefined
+			? { maxRounds: input.maxRounds }
+			: reviewRoute
+				? { maxRounds: reviewRoute.maxRounds }
+				: {}),
 		// startRound is this run's first round (1-based, ledger lastRound + 1), or the
 		// first of the killed run it continues; priorRounds excludes it, since the loop
 		// counts `resumed` and `initial` itself.
