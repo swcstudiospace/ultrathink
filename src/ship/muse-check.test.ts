@@ -289,6 +289,56 @@ describe("postMuseCheck gateScore (one truth, ULTRATHINK-56)", () => {
 		expect(JSON.parse(calls[0]?.stdin ?? "{}").conclusion).toBe("failure");
 	});
 
+	test("F-19: shadow mode fails closed even at a self-assessed 5/5", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [] },
+			gateScore: 5,
+			gateScoreSource: "reviewer",
+			gateMode: "shadow",
+		});
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
+		expect(payload.conclusion).toBe("failure");
+		expect(payload.output.title).toContain("shadow - fails closed");
+		expect(payload.output.summary).toContain("shadow mode: this check fails closed");
+	});
+
+	test("F-19: shadow mode fails closed whatever the judged score, driver 5 included", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [] },
+			gateScore: 5,
+			gateScoreSource: "driver",
+			gateMode: "shadow",
+		});
+		expect(JSON.parse(calls[0]?.stdin ?? "{}").conclusion).toBe("failure");
+	});
+
+	test("F-19: gate mode named explicitly still judges the driver score (5 succeeds)", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 4, comments: [] },
+			gateScore: 5,
+			gateScoreSource: "driver",
+			gateMode: "gate",
+		});
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
+		expect(payload.conclusion).toBe("success");
+		expect(payload.output.summary).not.toContain("fails closed");
+	});
+
 	test("a gate score omitted at runtime (undefined) fails closed as null, never as the self-assessed score", () => {
 		const { run, calls } = fakeRun();
 		postMuseCheck({

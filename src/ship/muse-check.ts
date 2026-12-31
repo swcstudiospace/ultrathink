@@ -11,7 +11,13 @@
  * score, so the status context can never carry a different number from
  * the gate's; any divergence from the reviewer's self-assessed score is
  * named in the summary and the finding count follows the ledger the
- * judged score was computed from, never the raw comments alone. `parseMuseScore` reads a
+ * judged score was computed from, never the raw comments alone. F-19
+ * (owner ruling, 2026-12-31): shadow mode fails closed - when the caller
+ * names the mode as shadow, the conclusion is failure whatever the judged
+ * score, because in shadow that score is the reviewer's self-assessed
+ * number and it is never posted as a passing check; the shadow switch
+ * itself stays (SPE-47511), and the driver score remains on the run log.
+ * `parseMuseScore` reads a
  * Muse review body back into a score with the same `d / 5` shape as Greptile's
  * `parseScore`; anything unparseable is null, never a guess. A failing review
  * with findings carries the Fix with Muse check-run action
@@ -152,6 +158,18 @@ export function postMuseCheck(input: {
 	 */
 	gateScoreSource?: "driver" | "reviewer" | null;
 	/**
+	 * The driver-score gate mode the judged score was produced under
+	 * (`driverScoreGateMode` in merge.ts), named by the caller under the
+	 * same env that produced the score. F-19 (owner ruling, 2026-12-31):
+	 * "shadow" fails this check closed - the conclusion is failure
+	 * whatever the judged score, because in shadow mode that score is
+	 * the reviewer's self-assessed score, and the self-assessed number
+	 * is never posted as a passing check. Absent names no mode and keeps
+	 * the score-judged behaviour (the typed callers in muse-ci/cli
+	 * always pass it).
+	 */
+	gateMode?: "gate" | "shadow";
+	/**
 	 * The gate's open-comments condition (`ShipConfig.requireNoComments`),
 	 * forwarded by the caller so the check mirrors the gate exactly
 	 * (F-18): with it set, a review carrying open comments fails this
@@ -184,6 +202,10 @@ export function postMuseCheck(input: {
 	// untyped caller that omits it passes undefined at runtime: normalise
 	// to the fail-closed null, never to the reviewer's self-assessed score.
 	const judgedScore = input.gateScore ?? null;
+	// F-19 (owner ruling, 2026-12-31): shadow mode fails closed. In
+	// shadow the judged score is the reviewer's self-assessed score;
+	// it is logged on the run log, never posted as a passing check.
+	const shadowClosed = input.gateMode === "shadow";
 	// F-20: a genuinely score-less verdict review (a native verdict with
 	// no score of either kind) is judged by its verdict at the gate -
 	// the same shape `isScoreLessVerdictReview` confines the verdict
@@ -198,8 +220,9 @@ export function postMuseCheck(input: {
 			: undefined;
 	// F-18: the gate's open-comments condition, mirrored.
 	const commentsBlock = input.requireNoComments === true && input.review.comments.length > 0;
-	const conclusion =
-		verdictJudged !== undefined
+	const conclusion = shadowClosed
+		? "failure"
+		: verdictJudged !== undefined
 			? verdictJudged === "pass" && !commentsBlock
 				? "success"
 				: "failure"
@@ -243,13 +266,16 @@ export function postMuseCheck(input: {
 		(verdictJudged !== undefined
 			? `Muse review: verdict ${verdictJudged} (no score), ${input.review.comments.length} finding${input.review.comments.length === 1 ? "" : "s"}${failure}`
 			: `${museCheckSummary(summaryInput)}${divergence}${failure}`) +
-		(commentsBlock ? " - open comments block the gate (requireNoComments)" : "");
+		(commentsBlock ? " - open comments block the gate (requireNoComments)" : "") +
+		(shadowClosed
+			? " - shadow mode: this check fails closed (owner ruling, F-19); the judged score is the reviewer's self-assessed score, which is never posted as a passing check"
+			: "");
 	const title =
 		verdictJudged !== undefined
-			? `Muse review verdict: ${verdictJudged}`
+			? `Muse review verdict: ${verdictJudged}${shadowClosed ? " (shadow - fails closed)" : ""}`
 			: judgedScore === null
 				? "Muse review failed"
-				: `Muse review ${judgedScore}/${GREPTILE_MAX_SCORE}`;
+				: `Muse review ${judgedScore}/${GREPTILE_MAX_SCORE}${shadowClosed ? " (shadow - fails closed)" : ""}`;
 	const checkText = [input.workOrderText, input.kbRequestText]
 		.filter((text) => text !== undefined && text.length > 0)
 		.join("\n");

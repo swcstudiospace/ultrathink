@@ -56,12 +56,16 @@ export function driverScoreGateMode(
 
 /** The score the verdict CHECK judges (ULTRATHINK-56): exactly the score
  * the merge gate judges (`gatingScore`), in gate and shadow modes alike.
- * The check is the surface branch protection acts on, so its conclusion
- * must never diverge from the gate's decision in the same run: in shadow
- * mode both judge the reviewer's self-assessed score (driver score
- * logged only), in gate mode both judge the driver-computed score.
- * Fail-closed like the gate: a review that produced no self-assessed
- * score has no judged score, however the ledger scored it. */
+ * The check is the surface branch protection acts on, so in gate mode
+ * its conclusion never diverges from the gate's decision in the same
+ * run: both judge the driver-computed score. Shadow mode is the one
+ * deliberate divergence, by owner ruling (F-19, 2026-12-31): the gate
+ * still judges the reviewer's self-assessed score (driver score logged
+ * only), but the check fails closed - postMuseCheck posts a failure
+ * conclusion in shadow, so the self-assessed number is never posted as
+ * a passing check. Fail-closed like the gate: a review that produced
+ * no self-assessed score has no judged score, however the ledger
+ * scored it. */
 export function checkScore(
 	config: Pick<ShipConfig, "driverScoreGate">,
 	review: Pick<ReviewResult, "score" | "driverScore">,

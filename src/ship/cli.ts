@@ -85,7 +85,14 @@ import {
 import { createGithub } from "./github.ts";
 import type { Github, HeadReview, ReviewThreadsOptions } from "./github.ts";
 import { GREPTILE_SETUP, openThreadComments, runReview } from "./greptile.ts";
-import { checkScore, gatingScoreSource, isReviewWaiver, mergeGate, reviewPasses } from "./merge.ts";
+import {
+	checkScore,
+	driverScoreGateMode,
+	gatingScoreSource,
+	isReviewWaiver,
+	mergeGate,
+	reviewPasses,
+} from "./merge.ts";
 import { buildPr } from "./pr-body.ts";
 import { defaultRun } from "./run.ts";
 import { collectSignals, gatherDiff } from "./signals.ts";
@@ -1214,6 +1221,7 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 			// if one ever reaches this flow.
 			gateScore: checkScore(deps.config, result, process.env),
 			gateScoreSource: gatingScoreSource(deps.config, result, process.env),
+			gateMode: driverScoreGateMode(deps.config, process.env),
 			requireNoComments: deps.config.requireNoComments,
 		});
 		checkPost = posted.ok ? { ok: true } : { ok: false, error: posted.error };

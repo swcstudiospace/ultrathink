@@ -1020,7 +1020,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const record =
 		priorVerdict && !ledger.findingsReturn ? parseFixLoopRecord(priorVerdict, ledger) : undefined;
 	const interrupted: ResumePoint | undefined = record && resumePoint(record, head);
-	const resume = interrupted?.rounds.some(({ result }) => reviewPasses(config, result))
+	const resume = interrupted?.rounds.some(({ result }) =>
+		reviewPasses(config, result, undefined, env),
+	)
 		? undefined
 		: interrupted;
 	const resumed: readonly ReviewedRound[] = resume?.rounds ?? [];
@@ -1793,7 +1795,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const fixable =
 			standing.status === "completed" &&
 			standing.comments.length > 0 &&
-			!reviewPasses(config, standing);
+			!reviewPasses(config, standing, undefined, env);
 		return fixable ? standing : undefined;
 	};
 	const pushed = resume?.pushed;
@@ -1857,9 +1859,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// exactly the score this run's merge gate judges
 			// (`checkScore` == `gatingScore`): driver-computed in
 			// gate mode, self-assessed in shadow mode - in shadow the
-			// driver score is logged (gateScoreLogLine), never judged.
+			// driver score is logged (gateScoreLogLine), never judged -
+			// and the check itself fails closed in shadow (F-19, owner
+			// ruling 2026-12-31): a self-assessed score is never posted
+			// as a passing check.
 			gateScore: checkScore(config, latest, env),
 			gateScoreSource: gatingScoreSource(config, latest, env),
+			gateMode: driverScoreGateMode(config, env),
 			requireNoComments: config.requireNoComments,
 			...(workOrder ? { workOrderText: buildWorkOrderCheckText(workOrder) } : {}),
 			...(kbRequest ? { kbRequestText: buildKbRequestMarker(kbRequest) } : {}),
@@ -2041,7 +2047,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			...(input.reviewerSha ? { reviewerSha: input.reviewerSha } : {}),
 			ledger,
 			...(driverScore ? { driverScore } : {}),
-			driverScoreGate: driverScoreGateMode(config),
+			driverScoreGate: driverScoreGateMode(config, env),
 			...(lastStageRuns.length > 0 ? { stages: lastStageRuns } : {}),
 			...(lastCiSuitesInfo ? { ciSuites: lastCiSuitesInfo } : {}),
 			...(readjudicatedThisRun.length > 0 ? { readjudicated: readjudicatedThisRun } : {}),
