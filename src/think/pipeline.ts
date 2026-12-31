@@ -1768,6 +1768,9 @@ async function repairPass(
 /** Budget for both edge completion legs together at plan completion (F-1): a finished plan is never held longer than this by a slow memory/governance endpoint. */
 const EDGE_COMPLETION_BUDGET_MS = 10_000;
 
+/** Budget for the planning-start recall leg (F-10): the graph stage is never held longer than this by a slow Hindsight. */
+const EDGE_RECALL_BUDGET_MS = 10_000;
+
 export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	const minNodes = opts.minNodes ?? MIN_NODES;
 	const maxNodes = opts.maxNodes ?? MAX_NODES;
@@ -1804,12 +1807,17 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 
 	// Edge layer (Wave 3): Hindsight recall at planning start, folded into the graph stage's payload.
 	// Fail-open: every outcome is a typed slot; the plan proceeds identically when the leg is off or down.
-	// The recall leg rides the caller's own signal, so a cancelled or expired flight never waits on Hindsight.
+	// The recall leg rides the caller's own signal AND an edge-level deadline, so a cancelled or
+	// expired flight — or a hanging Hindsight — never holds the graph stage longer than the budget.
+	const recallDeadline = AbortSignal.timeout(EDGE_RECALL_BUDGET_MS);
+	const recallSignal = opts.signal
+		? AbortSignal.any([opts.signal, recallDeadline])
+		: recallDeadline;
 	const edgeCtx = opts.edge
 		? createEdgeContext({
 				...opts.edge,
 				hindsight: opts.edge.hindsight
-					? { ...opts.edge.hindsight, signal: opts.edge.hindsight.signal ?? opts.signal }
+					? { ...opts.edge.hindsight, signal: opts.edge.hindsight.signal ?? recallSignal }
 					: undefined,
 				anda: opts.edge.anda
 					? { ...opts.edge.anda, signal: opts.edge.anda.signal ?? opts.signal }

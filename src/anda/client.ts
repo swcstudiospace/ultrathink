@@ -6,6 +6,7 @@
  * Read-only callers and the shadow governance leg use this; nothing here provisions a Space, retries a
  * refusal, or treats a missing Space as anything but the typed `space-refused` outcome.
  */
+import { checkServiceUrl } from "../net/safe-url.ts";
 import {
 	ANDA_API_KEY_ENV,
 	ANDA_NEXUS_URL_ENV,
@@ -134,6 +135,9 @@ export function createAndaClient(options: AndaClientOptions): AndaClient {
 		try {
 			body = await response.json();
 		} catch {
+			// A bare HTTP 404 (non-JSON or empty body) is still a missing Space, not a bad response.
+			if (response.status === 404)
+				return { ok: false, reason: "space-refused", detail: "HTTP 404" };
 			return {
 				ok: false,
 				reason: "bad-response",
@@ -157,6 +161,18 @@ export function createAndaClient(options: AndaClientOptions): AndaClient {
 		// failure even when results ride along: never report a refused envelope as success.
 		if (body.error)
 			return { ok: false, reason: "failed", detail: `${body.error.code}: ${body.error.message}` };
+		if (response.status >= 400 && body.status !== "partial") {
+			const first = body.results[0];
+			if (first && isSpaceRefusal(first.error))
+				return { ok: false, reason: "space-refused", detail: first.error?.message };
+			return {
+				ok: false,
+				reason: "failed",
+				detail: first?.error
+					? `${first.error.code}: ${first.error.message}`
+					: `HTTP ${response.status}`,
+			};
+		}
 		if (body.status === "failed") {
 			const first = body.results[0];
 			if (first && isSpaceRefusal(first.error))
@@ -195,13 +211,17 @@ export function resolveAnda(
 	env: NodeJS.ProcessEnv,
 	deps: { fetch?: typeof fetch; timeoutMs?: number; signal?: AbortSignal } = {},
 ): { state: "absent" } | { state: "ready"; client: AndaClient } {
-	const url = env[ANDA_NEXUS_URL_ENV]?.trim() ?? "";
-	if (url === "") return { state: "absent" };
+	const rawUrl = env[ANDA_NEXUS_URL_ENV]?.trim() ?? "";
+	if (rawUrl === "") return { state: "absent" };
+	// The URL policy every other service client obeys: the API key is only ever borne to a URL that
+	// passes it (loopback / tailnet http, or https). A non-conforming URL resolves absent, never a client.
+	const checked = checkServiceUrl(rawUrl);
+	if (!checked.ok) return { state: "absent" };
 	const apiKey = env[ANDA_API_KEY_ENV]?.trim() || undefined;
 	return {
 		state: "ready",
 		client: createAndaClient({
-			url,
+			url: checked.url,
 			...(apiKey ? { apiKey } : {}),
 			fetch: deps.fetch,
 			timeoutMs: deps.timeoutMs,

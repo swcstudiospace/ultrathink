@@ -131,7 +131,10 @@ export async function recallMemory(
 		return { slot: { status: "absent", count: 0 }, section: "" };
 	if (query.trim() === "") return { slot: { status: "ok", count: 0 }, section: "" };
 	try {
-		const found = await client.recall({ query: query.slice(0, RECALL_QUERY_MAX_CHARS) });
+		// The query gets the same hygiene as the hits: redacted and flattened before it leaves the process.
+		const found = await client.recall({
+			query: flattenText(redactSecrets(query), RECALL_QUERY_MAX_CHARS),
+		});
 		if (!found.ok) return { slot: { status: "failed", count: 0 }, section: "" };
 		if (found.value.length === 0) return { slot: { status: "ok", count: 0 }, section: "" };
 		let text = `${MEMORY_SECTION_TITLE}\n${MEMORY_FRAMING}\n`;

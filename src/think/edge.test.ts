@@ -238,7 +238,7 @@ describe("anda shadow governance", () => {
 			]);
 		});
 		const ctx = createEdgeContext({
-			anda: { env: { ANDA_NEXUS_URL: "http://nexus.lan" }, fetch: fakeFetch },
+			anda: { env: { ANDA_NEXUS_URL: "http://127.0.0.1:8399" }, fetch: fakeFetch },
 		});
 		const slot = await andaShadow(ctx, { graph, finalXml: "<x/>", sessionId: "sess-1" });
 		expect(slot.status).toBe("ok");
@@ -289,7 +289,7 @@ describe("anda shadow governance", () => {
 			},
 		}));
 		const ctx = createEdgeContext({
-			anda: { env: { ANDA_NEXUS_URL: "http://nexus.lan" }, fetch: fakeFetch },
+			anda: { env: { ANDA_NEXUS_URL: "http://127.0.0.1:8399" }, fetch: fakeFetch },
 		});
 		const slot = await andaShadow(ctx, { graph, finalXml: "<x/>", sessionId: "sess-1" });
 		expect(slot.status).toBe("space-refused");
@@ -300,9 +300,9 @@ describe("anda shadow governance", () => {
 		const failingFetch = (async () => {
 			throw new Error("connection refused");
 		}) as unknown as typeof fetch;
-		const client = createAndaClient({ url: "http://nexus.lan", fetch: failingFetch });
+		const client = createAndaClient({ url: "http://127.0.0.1:8399", fetch: failingFetch });
 		const ctx = createEdgeContext({
-			anda: { env: { ANDA_NEXUS_URL: "http://nexus.lan" }, client },
+			anda: { env: { ANDA_NEXUS_URL: "http://127.0.0.1:8399" }, client },
 		});
 		const slot = await andaShadow(ctx, { graph, finalXml: "<x/>" });
 		expect(slot.status).toBe("failed");
@@ -399,7 +399,7 @@ describe("review fixes (PR #742 round 1)", () => {
 				error: { code: "EpistemicRefusal", category: "governance", message: "refused" },
 			},
 		}));
-		const client = createAndaClient({ url: "http://nexus.lan", fetch: fakeFetch });
+		const client = createAndaClient({ url: "http://127.0.0.1:8399", fetch: fakeFetch });
 		const sent = await client.execute("sub-ultrathink", [
 			{ language: "META", command: "DESCRIBE PRIMER" },
 		]);
