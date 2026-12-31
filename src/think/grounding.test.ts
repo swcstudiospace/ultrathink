@@ -100,6 +100,26 @@ describe("groundingMarker", () => {
 		).toBe("absent");
 	});
 
+	test("caller cancellation propagates instead of reading as degraded (F-1)", async () => {
+		const controller = new AbortController();
+		controller.abort(new Error("cancelled"));
+		await expect(
+			groundQuery(
+				{ config, env: {}, signal: controller.signal, lookup: async () => used("d.md", "x") },
+				"q",
+			),
+		).rejects.toThrow("cancelled");
+	});
+
+	test("absent and degraded hits never alias a shared marker (F-2)", async () => {
+		const none: GroundOutcome = { status: "none", chunks: [], chars: 0, ms: 1, datasets: 1 };
+		const a = await groundQuery({ config, env: {}, lookup: async () => none }, "q");
+		const b = await groundQuery({ config, env: {}, lookup: async () => none }, "q");
+		expect(a.marker).toEqual(b.marker);
+		expect(a.marker).not.toBe(b.marker);
+		expect(a.marker.sources).not.toBe(b.marker.sources);
+	});
+
 	test("a throwing lookup is a degraded hit, never a throw", async () => {
 		const hit = await groundQuery(
 			{

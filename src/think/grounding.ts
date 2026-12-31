@@ -20,6 +20,7 @@
  * ThinkResult.grounding and per node on ThoughtNode.grounding.
  */
 import type { GatewayConfig } from "../gateway/types.ts";
+import { redactSecrets } from "../redact.ts";
 import { formatDocsSection, groundDocs } from "../ragflow/ground.ts";
 import type { GroundOutcome, RagflowConfig } from "../ragflow/types.ts";
 import type { GroundingMarker, ThoughtNode } from "./types.ts";
@@ -62,12 +63,35 @@ export function groundingMarker(outcome: GroundOutcome): GroundingMarker {
 	return { status: "absent", sources: [] };
 }
 
-const ABSENT: GroundingHit = { marker: { status: "absent", sources: [] }, section: "" };
-const DEGRADED: GroundingHit = { marker: { status: "degraded", sources: [] }, section: "" };
+// Fresh objects per hit (never shared constants): markers are stamped onto plan and node records
+// that callers may annotate, so two records must never alias the same marker or sources array.
+const absentHit = (): GroundingHit => ({ marker: { status: "absent", sources: [] }, section: "" });
+const degradedHit = (): GroundingHit => ({
+	marker: { status: "degraded", sources: [] },
+	section: "",
+});
 
-/** One grounding lookup. Never throws: a throwing lookup is a degraded outcome, never a failed plan. */
+/**
+ * Defence-in-depth on the rendered section (on top of ground.ts's flattening, capping and untrusted
+ * framing): secrets are redacted, and heading markers on excerpt lines are stripped so retrieved text
+ * cannot pose as a section of the prompt itself. The section's own title line is kept.
+ */
+function sanitizeSection(section: string): string {
+	const lines = redactSecrets(section).split("\n");
+	return lines
+		.map((line, index) => (index === 0 ? line : line.replace(/^#{1,6}\s+/, "")))
+		.join("\n");
+}
+
+/**
+ * One grounding lookup. Never throws for lookup failures: a throwing lookup is a degraded outcome,
+ * never a failed plan. Caller cancellation is NOT a lookup failure: when the caller's signal has
+ * aborted, the abort propagates so an aborted plan is never mislabeled degraded and no further
+ * grounding work runs after it.
+ */
 export async function groundQuery(deps: GroundingDeps, query: string): Promise<GroundingHit> {
-	if (query.trim() === "") return ABSENT;
+	if (deps.signal?.aborted) throw deps.signal.reason ?? new Error("aborted");
+	if (query.trim() === "") return absentHit();
 	try {
 		const outcome = deps.lookup
 			? await deps.lookup(query, deps.signal)
@@ -80,12 +104,14 @@ export async function groundQuery(deps: GroundingDeps, query: string): Promise<G
 					fetch: deps.fetch,
 					signal: deps.signal,
 				});
+		if (deps.signal?.aborted) throw deps.signal.reason ?? new Error("aborted");
 		const marker = groundingMarker(outcome);
-		if (marker.status !== "ok") return marker.status === "degraded" ? DEGRADED : ABSENT;
+		if (marker.status !== "ok") return marker.status === "degraded" ? degradedHit() : absentHit();
 		const section = formatDocsSection(outcome, deps.config.groundChars);
-		return section ? { marker, section } : ABSENT;
-	} catch {
-		return DEGRADED;
+		return section ? { marker, section: sanitizeSection(section) } : absentHit();
+	} catch (error) {
+		if (deps.signal?.aborted) throw error;
+		return degradedHit();
 	}
 }
 
@@ -100,6 +126,7 @@ export async function groundNodes(
 ): Promise<Map<string, string>> {
 	const sections = new Map<string, string>();
 	for (const node of nodes.slice(0, MAX_GROUNDED_NODES_PER_PLAN)) {
+		if (deps.signal?.aborted) throw deps.signal.reason ?? new Error("aborted");
 		const hit = await groundQuery(deps, node.question);
 		node.grounding = hit.marker;
 		if (hit.section) sections.set(node.id, hit.section);
