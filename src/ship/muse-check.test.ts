@@ -68,6 +68,7 @@ describe("postMuseCheck", () => {
 				repo: "acme/app",
 				headSha: "abc123",
 				review: { score: 5, comments: [] },
+				gateScore: 5,
 			}),
 		).toEqual({ ok: true });
 		const passPayload = JSON.parse(passing.calls[0]?.stdin ?? "{}");
@@ -96,6 +97,7 @@ describe("postMuseCheck", () => {
 				repo: "acme/app",
 				headSha: "abc123",
 				review: { score: 4, comments: [{ body: "race in cache write" }] },
+				gateScore: 4,
 			}),
 		).toEqual({ ok: true });
 		const failPayload = JSON.parse(failing.calls[0]?.stdin ?? "{}");
@@ -112,6 +114,7 @@ describe("postMuseCheck", () => {
 			repo: "acme/app",
 			headSha: "abc123",
 			review: { score: 4, comments: [{ body: "race in cache write" }] },
+			gateScore: 4,
 		});
 		const failPayload = JSON.parse(failing.calls[0]?.stdin ?? "{}");
 		expect(failPayload.actions).toEqual([
@@ -128,6 +131,7 @@ describe("postMuseCheck", () => {
 			repo: "acme/app",
 			headSha: "abc123",
 			review: { score: 5, comments: [] },
+			gateScore: 5,
 		});
 		expect(JSON.parse(passing.calls[0]?.stdin ?? "{}").actions).toBeUndefined();
 	});
@@ -141,9 +145,70 @@ describe("postMuseCheck", () => {
 				repo: "acme/app",
 				headSha: "abc123",
 				review: { score: null, comments: [] },
+				gateScore: null,
 			}),
 		).toEqual({ ok: true });
 		expect(JSON.parse(calls[0]?.stdin ?? "{}").conclusion).toBe("failure");
+	});
+
+	test("open comments fail the check at 5/5 when the gate requires none (F-18)", () => {
+		const blocked = fakeRun();
+		postMuseCheck({
+			run: blocked.run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [{ body: "nit" }] },
+			gateScore: 5,
+			requireNoComments: true,
+		});
+		const blockedPayload = JSON.parse(blocked.calls[0]?.stdin ?? "{}");
+		expect(blockedPayload.conclusion).toBe("failure");
+		expect(blockedPayload.output.summary).toContain("open comments block the gate");
+		const allowed = fakeRun();
+		postMuseCheck({
+			run: allowed.run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [{ body: "nit" }] },
+			gateScore: 5,
+		});
+		expect(JSON.parse(allowed.calls[0]?.stdin ?? "{}").conclusion).toBe("success");
+	});
+
+	test("a score-less verdict review is judged by its verdict (F-20)", () => {
+		const pass = fakeRun();
+		postMuseCheck({
+			run: pass.run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: null, comments: [], verdict: "pass" },
+			gateScore: null,
+		});
+		expect(JSON.parse(pass.calls[0]?.stdin ?? "{}").conclusion).toBe("success");
+		const fail = fakeRun();
+		postMuseCheck({
+			run: fail.run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: null, comments: [], verdict: "fail" },
+			gateScore: null,
+		});
+		expect(JSON.parse(fail.calls[0]?.stdin ?? "{}").conclusion).toBe("failure");
+		const blocked = fakeRun();
+		postMuseCheck({
+			run: blocked.run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: null, comments: [{ body: "finding" }], verdict: "pass" },
+			gateScore: null,
+			requireNoComments: true,
+		});
+		expect(JSON.parse(blocked.calls[0]?.stdin ?? "{}").conclusion).toBe("failure");
 	});
 
 	test("a gh api failure returns ok:false", () => {
@@ -154,9 +219,225 @@ describe("postMuseCheck", () => {
 			repo: "acme/app",
 			headSha: "abc123",
 			review: { score: 5, comments: [] },
+			gateScore: 5,
 		});
 		expect(result.ok).toBe(false);
 		if (!result.ok) expect(result.error).toContain("Validation Failed");
+	});
+});
+
+describe("postMuseCheck gateScore (one truth, ULTRATHINK-56)", () => {
+	function fakeRun() {
+		const calls: { argv: string[]; stdin?: string }[] = [];
+		const run: Run = (argv, opts) => {
+			calls.push({ argv, stdin: opts?.stdin });
+			return { exitCode: 0, stdout: "{}", stderr: "" };
+		};
+		return { run, calls };
+	}
+
+	test("self-assessed 5/5 with a driver score below 5 concludes failure, matching the gate", () => {
+		const { run, calls } = fakeRun();
+		expect(
+			postMuseCheck({
+				run,
+				cwd: "/repo",
+				repo: "acme/app",
+				headSha: "abc123",
+				review: { score: 5, comments: [{ body: "unfixed major" }] },
+				gateScore: 4.5,
+			}),
+		).toEqual({ ok: true });
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
+		expect(payload.conclusion).toBe("failure");
+		expect(payload.output.title).toContain("4.5/5");
+		expect(payload.output.summary).toContain("4.5/5");
+		// F-4: count/text stay coherent under divergence (self 5 + 1 comment
+		// vs judged 4.5): the count names the comment, and the divergent
+		// self-assessment is labeled as such, never presented as the verdict.
+		expect(payload.output.summary).toContain("1 finding");
+		expect(payload.output.summary).toContain("reviewer self-assessed 5/5");
+		expect(payload.actions?.[0]?.identifier).toBe(MUSE_FIX_ACTION_ID);
+	});
+
+	test("self-assessed below 5 with a driver score of 5 concludes success", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 4, comments: [] },
+			gateScore: 5,
+		});
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
+		expect(payload.conclusion).toBe("success");
+		expect(payload.output.title).toContain("5/5");
+		expect(payload.actions).toBeUndefined();
+	});
+
+	test("a null gate score concludes failure even when the reviewer self-assessed 5", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [] },
+			gateScore: null,
+		});
+		expect(JSON.parse(calls[0]?.stdin ?? "{}").conclusion).toBe("failure");
+	});
+
+	test("F-19: shadow mode fails closed even at a self-assessed 5/5", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [] },
+			gateScore: 5,
+			gateScoreSource: "reviewer",
+			gateMode: "shadow",
+		});
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
+		expect(payload.conclusion).toBe("failure");
+		expect(payload.output.title).toContain("shadow - fails closed");
+		expect(payload.output.summary).toContain("shadow mode: this check fails closed");
+	});
+
+	test("F-19: shadow mode fails closed whatever the judged score, driver 5 included", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [] },
+			gateScore: 5,
+			gateScoreSource: "driver",
+			gateMode: "shadow",
+		});
+		expect(JSON.parse(calls[0]?.stdin ?? "{}").conclusion).toBe("failure");
+	});
+
+	test("F-19: gate mode named explicitly still judges the driver score (5 succeeds)", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 4, comments: [] },
+			gateScore: 5,
+			gateScoreSource: "driver",
+			gateMode: "gate",
+		});
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
+		expect(payload.conclusion).toBe("success");
+		expect(payload.output.summary).not.toContain("fails closed");
+	});
+
+	test("a gate score omitted at runtime (undefined) fails closed as null, never as the self-assessed score", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [] },
+			gateScore: undefined as unknown as number,
+		});
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
+		expect(payload.conclusion).toBe("failure");
+		expect(payload.output.title).toBe("Muse review failed");
+		expect(payload.output.summary).toContain("no score");
+		expect(payload.output.summary).not.toContain("undefined");
+		expect(payload.output.title).not.toContain("undefined");
+	});
+
+	test("a null gate score with a non-null self-assessed score still appends the failure reason", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [], error: "review leg exploded" },
+			gateScore: null,
+		});
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
+		expect(payload.output.title).toBe("Muse review failed");
+		expect(payload.output.summary).toContain("review leg exploded");
+	});
+
+	test("F-4: judged by the ledger, the count is the ledger open count - not raw comments", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			// Self-assessed 5/5, no reviewer comments, but the ledger that
+			// produced the judged 4.5 carries 1 open minor.
+			review: {
+				score: 5,
+				comments: [],
+				driverScore: {
+					score: 4.5,
+					rubricVersion: "v2",
+					openBlockers: 0,
+					openMajors: 0,
+					openMinors: 1,
+					openNits: 0,
+					minorDeduction: 0.5,
+					caps: [],
+					missingStages: [],
+					stagesComplete: true,
+				},
+			},
+			gateScore: 4.5,
+			gateScoreSource: "driver",
+		});
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
+		expect(payload.conclusion).toBe("failure");
+		expect(payload.output.summary).toContain("4.5/5");
+		expect(payload.output.summary).toContain("1 finding");
+		expect(payload.output.summary).not.toContain("0 finding");
+		expect(payload.actions?.[0]?.identifier).toBe(MUSE_FIX_ACTION_ID);
+	});
+
+	test("F-8: a reviewer score equal by value to the driver score takes the comment count, not the ledger count", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: {
+				score: 4,
+				comments: [{ body: "a" }, { body: "b" }],
+				driverScore: {
+					score: 4,
+					rubricVersion: "v2",
+					openBlockers: 0,
+					openMajors: 0,
+					openMinors: 3,
+					openNits: 0,
+					minorDeduction: 1,
+					caps: [],
+					missingStages: [],
+					stagesComplete: true,
+				},
+			},
+			gateScore: 4,
+			gateScoreSource: "reviewer",
+		});
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
+		expect(payload.output.summary).toContain("4/5");
+		expect(payload.output.summary).toContain("2 findings");
+		expect(payload.output.summary).not.toContain("3 findings");
 	});
 });
 
@@ -239,6 +520,7 @@ describe("postMuseCheck work order text", () => {
 			repo: "acme/app",
 			headSha: "a".repeat(40),
 			review: { score: 3, comments: [{ body: "bad" }] },
+			gateScore: 3,
 			workOrderText: "Escalated.\n\n<!-- muse:work-order:v1 {} -->",
 		});
 		expect(posted.ok).toBe(true);
@@ -256,6 +538,7 @@ describe("postMuseCheck work order text", () => {
 			repo: "acme/app",
 			headSha: "a".repeat(40),
 			review: { score: 5, comments: [] },
+			gateScore: 5,
 			kbRequestText: '<!-- muse:kb-request:v1 {"repo":"acme/app"} -->',
 		});
 		expect(posted.ok).toBe(true);
@@ -273,6 +556,7 @@ describe("postMuseCheck work order text", () => {
 			repo: "acme/app",
 			headSha: "a".repeat(40),
 			review: { score: 5, comments: [] },
+			gateScore: 5,
 		});
 		const payload = JSON.parse(calls[0]?.stdin ?? "{}") as { output?: object };
 		expect(payload.output).not.toHaveProperty("text");

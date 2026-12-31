@@ -1957,7 +1957,7 @@ describe("mergeGate", () => {
 		"%s blocks merge",
 		(_name, reviewPatch, statusPatch, reason) => {
 			const latest = reviewPatch === undefined ? undefined : { ...review, ...reviewPatch };
-			const gate = mergeGate({ config, status: { ...status, ...statusPatch }, latest });
+			const gate = mergeGate({ env: {}, config, status: { ...status, ...statusPatch }, latest });
 			expect(gate.ok).toBe(false);
 			expect(gate.reason).toContain(reason);
 		},
@@ -1965,11 +1965,13 @@ describe("mergeGate", () => {
 
 	test("comments allowed when requireNoComments is off; ok case", () => {
 		const latest = { ...review, comments: [{ body: "nit" }] };
-		expect(mergeGate({ config: { ...config, requireNoComments: false }, status, latest })).toEqual({
+		expect(
+			mergeGate({ env: {}, config: { ...config, requireNoComments: false }, status, latest }),
+		).toEqual({
 			ok: true,
 			reason: "ready to merge",
 		});
-		expect(mergeGate({ config, status, latest: review })).toEqual({
+		expect(mergeGate({ env: {}, config, status, latest: review })).toEqual({
 			ok: true,
 			reason: "ready to merge",
 		});

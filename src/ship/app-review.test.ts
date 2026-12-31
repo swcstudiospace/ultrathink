@@ -73,7 +73,7 @@ describe("reviewWithApp", () => {
 			headSha: HEAD,
 			at: 42,
 		});
-		expect(reviewPasses(config, result)).toBe(false);
+		expect(reviewPasses(config, result, undefined, {})).toBe(false);
 	});
 
 	test("a canonical 5/5 artifact completes with its own score and no comments", async () => {
@@ -92,7 +92,7 @@ describe("reviewWithApp", () => {
 			signalSource: APP_REVIEW_SIGNAL,
 			comments: [],
 		});
-		expect(reviewPasses(config, result)).toBe(true);
+		expect(reviewPasses(config, result, undefined, {})).toBe(true);
 	});
 
 	test("deducting findings become comments and cannot pass", async () => {
@@ -129,7 +129,7 @@ describe("reviewWithApp", () => {
 				severity: "major",
 			},
 		]);
-		expect(reviewPasses(config, result)).toBe(false);
+		expect(reviewPasses(config, result, undefined, {})).toBe(false);
 	});
 
 	test("a tampered artifact fails instead of being trusted", async () => {

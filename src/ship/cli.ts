@@ -85,7 +85,14 @@ import {
 import { createGithub } from "./github.ts";
 import type { Github, HeadReview, ReviewThreadsOptions } from "./github.ts";
 import { GREPTILE_SETUP, openThreadComments, runReview } from "./greptile.ts";
-import { isReviewWaiver, mergeGate, reviewPasses } from "./merge.ts";
+import {
+	checkScore,
+	driverScoreGateMode,
+	gatingScoreSource,
+	isReviewWaiver,
+	mergeGate,
+	reviewPasses,
+} from "./merge.ts";
 import { buildPr } from "./pr-body.ts";
 import { defaultRun } from "./run.ts";
 import { collectSignals, gatherDiff } from "./signals.ts";
@@ -212,8 +219,9 @@ const isFailedReview = (round: ReviewResult) =>
 
 /** Rounds counted toward ship.maxRounds: completed reviews that did not pass. Failed or timed-out reviews never count. */
 function countFailedRounds(config: ShipConfig, rounds: ReviewResult[]): number {
-	return rounds.filter((round) => round.status === "completed" && !reviewPasses(config, round))
-		.length;
+	return rounds.filter(
+		(round) => round.status === "completed" && !reviewPasses(config, round, undefined, process.env),
+	).length;
 }
 
 /** Minutes with one decimal, for messages. */
@@ -779,7 +787,7 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 			at: now,
 			reason: 'review skipped: ship.reviewer is "none" (explicit waiver; no review performed)',
 		};
-		const gate = mergeGate({ config: deps.config, status, waiver });
+		const gate = mergeGate({ env: process.env, config: deps.config, status, waiver });
 		const mergedPassing = status.state === "MERGED";
 		const waiting = !gate.ok && status.state === "OPEN";
 		const blockedReason =
@@ -1029,7 +1037,7 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 		usesMuseReviewer(deps.config) &&
 		!reusedRound &&
 		result.status === "completed" &&
-		!reviewPasses(deps.config, result) &&
+		!reviewPasses(deps.config, result, undefined, process.env) &&
 		status.state === "OPEN"
 	) {
 		// The fix loop restores, cleans and stages whole paths, so anything uncommitted would be lost or committed.
@@ -1074,10 +1082,11 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 					persistedRounds.add(round);
 					return round;
 				},
-				passes: (round) => reviewPasses(deps.config, round),
+				passes: (round) => reviewPasses(deps.config, round, undefined, process.env),
 				detail: (round) =>
 					round.error ??
 					mergeGate({
+						env: process.env,
 						config: deps.config,
 						status: { ...status, headSha: round.headSha ?? status.headSha },
 						latest: round,
@@ -1091,9 +1100,9 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 	const rounds: ReviewResult[] = reusedRound
 		? [...ship.rounds.slice(0, -1), result]
 		: [...ship.rounds, ...freshRounds];
-	const gate = mergeGate({ config: deps.config, status, latest: result });
+	const gate = mergeGate({ env: process.env, config: deps.config, status, latest: result });
 	const failedRounds = countFailedRounds(deps.config, rounds);
-	const passed = reviewPasses(deps.config, result);
+	const passed = reviewPasses(deps.config, result, undefined, process.env);
 	// A failed or timed-out review is re-triggered up to reviewRetries times per head; `used` includes this one.
 	const failure = isFailedReview(result)
 		? result.status === "timeout"
@@ -1205,6 +1214,15 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 			repo,
 			headSha: result.headSha ?? status.headSha,
 			review: result,
+			// The local flow computes no driver score, so this is the
+			// review's own score today - forwarded explicitly so the check
+			// judges by the caller's judged score at every call site
+			// (ULTRATHINK-56, F-2), and by the driver score automatically
+			// if one ever reaches this flow.
+			gateScore: checkScore(deps.config, result, process.env),
+			gateScoreSource: gatingScoreSource(deps.config, result, process.env),
+			gateMode: driverScoreGateMode(deps.config, process.env),
+			requireNoComments: deps.config.requireNoComments,
 		});
 		checkPost = posted.ok ? { ok: true } : { ok: false, error: posted.error };
 	}
@@ -1308,7 +1326,7 @@ function storedReviewRefusal(
 	// Captured before the guard, whose false branch narrows `waiver` away: a non-waiving waiver's head still names the gated head below.
 	const waiverHeadSha = waiver?.headSha;
 	if (isReviewWaiver(config, waiver)) return undefined;
-	if (latest && reviewPasses(config, latest)) return undefined;
+	if (latest && reviewPasses(config, latest, undefined, process.env)) return undefined;
 	// The review side of the gate alone: a mergeable, check-free stand-in for the PR at the stored head.
 	const standIn: PrStatus = {
 		state: "OPEN",
@@ -1317,7 +1335,7 @@ function storedReviewRefusal(
 		checks: "none",
 		url,
 	};
-	return mergeGate({ config, status: standIn, latest, waiver }).reason;
+	return mergeGate({ env: process.env, config, status: standIn, latest, waiver }).reason;
 }
 
 /** The phase record id of the review of `headSha`: the audit a merge of that head cites (LIFE-02). */
@@ -1677,8 +1695,14 @@ function mergeOnce(
 			};
 		}
 	}
-	const gate = mergeGate({ config, status, latest, waiver: waived ? waiver : undefined });
-	if (!reviewPasses(config, latest, waived ? waiver : undefined))
+	const gate = mergeGate({
+		env: process.env,
+		config,
+		status,
+		latest,
+		waiver: waived ? waiver : undefined,
+	});
+	if (!reviewPasses(config, latest, waived ? waiver : undefined, process.env))
 		return {
 			kind: "needs-agent",
 			reason: gate.reason,
