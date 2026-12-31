@@ -21,6 +21,16 @@
  * asserted. The rulings corpus is supplied by the caller (the
  * Substrate recorded-rulings source maps onto this shape); this
  * module owns the matching, not the storage.
+ *
+ * COMPOSITION WITH COST ROUTING (feature 11): precedent is
+ * consulted FIRST. An exact hit is the owner's own prior ruling on
+ * this very question — it settles the question, and routing it to
+ * the frontier for a second opinion would be exactly the re-ask
+ * this feature exists to prevent. Routing governs the questions
+ * precedent does NOT settle: misses (and similar hits the caller
+ * declines) go through blast-radius routing before anyone is
+ * asked. The two modules are deliberately separate so each
+ * contract stays auditable on its own.
  */
 
 /** One recorded ruling: a question that was asked once and settled. */

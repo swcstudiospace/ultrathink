@@ -18,6 +18,14 @@
  * routing record naming the signals that scored it, the route it
  * took, and (for defaulted questions) the default it took. A
  * routing nobody can read back is a routing nobody can trust.
+ *
+ * Signals are DECLARED by the calling programme — this module
+ * cannot attest them, and does not pretend to. The accountability
+ * surface is the routing record itself: a caller that declares
+ * "easily corrected" for an irreversible act writes that claim
+ * into its own audit log, next to the route it bought. The hard
+ * floor (irreversible / standing-rule changes) exists so the two
+ * costliest lies cannot buy a default at any declared discount.
  */
 
 export type BlastRadius = "high" | "medium" | "low";
