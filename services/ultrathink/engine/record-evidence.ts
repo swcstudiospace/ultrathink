@@ -238,10 +238,15 @@ export function buildBranchEvidence(record: SessionRecord): BranchEvidence | und
  */
 const CANONICAL_MAX_DEPTH = 32;
 const CANONICAL_TEXT_BUDGET = 4 * 1024 * 1024;
+/** The budget counts visited values as well as string characters, so node count is bounded too. */
 
 /** Recursively key-sorted copy of a JSON-shaped value (arrays keep their order; `undefined` values drop). Returns `undefined` past the depth/text bounds. */
 function canonicalise(value: unknown, depth: number, budget: { left: number }): unknown {
 	if (depth > CANONICAL_MAX_DEPTH) return undefined;
+	// Every visited value costs budget, not only strings: a flat array of millions of
+	// numbers must exhaust the budget exactly like a single huge string would.
+	budget.left -= 1;
+	if (budget.left < 0) return undefined;
 	if (typeof value === "string") {
 		budget.left -= value.length;
 		return budget.left < 0 ? undefined : value;
@@ -270,8 +275,8 @@ function canonicalise(value: unknown, depth: number, budget: { left: number }): 
 }
 
 /**
- * The canonical plan text the provenance digest covers: the final spec XML plus the graph, serialised as
- * key-sorted JSON. Following the graph-expand manifest precedent (`sha256Hex` over the written bytes), the
+ * The canonical plan text the provenance digest covers: the final spec XML plus the graph, and the
+ * correlation id and stage metrics the payload surfaces beside the digest, serialised as key-sorted JSON. Following the graph-expand manifest precedent (`sha256Hex` over the written bytes), the
  * digest is the SHA-256 of exactly this text, so any holder of the record can recompute it. Absent when the
  * record holds neither a spec XML nor a graph — a digest over nothing attests nothing.
  */
@@ -279,9 +284,22 @@ export function canonicalPlanText(record: SessionRecord): string | undefined {
 	const xml = typeof record.result?.xml === "string" ? record.result.xml : "";
 	const graph = isRecord(record.graph) ? record.graph : undefined;
 	if (xml === "" && !graph) return undefined;
-	const canonical = canonicalise({ specXml: xml, ...(graph ? { graph } : {}) }, 0, {
-		left: CANONICAL_TEXT_BUDGET,
-	});
+	// F-5 (review): the digest also covers the correlation id and stage metrics the result
+	// payload surfaces beside it, so the provenance block cannot be re-paired with a
+	// different id or metrics without the digest changing.
+	const correlationId =
+		(isCorrelationId(record.correlationId) ? record.correlationId : undefined) ??
+		specRootCorrelationId(record);
+	const canonical = canonicalise(
+		{
+			specXml: xml,
+			...(graph ? { graph } : {}),
+			...(correlationId !== undefined ? { correlationId } : {}),
+			...(isRecord(record.stageMetrics) ? { stageMetrics: record.stageMetrics } : {}),
+		},
+		0,
+		{ left: CANONICAL_TEXT_BUDGET },
+	);
 	return canonical === undefined ? undefined : JSON.stringify(canonical);
 }
 
