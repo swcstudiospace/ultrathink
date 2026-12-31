@@ -4,12 +4,16 @@ import { describe, expect, test } from "bun:test";
 import { createRunnerProvenanceVerifier } from "./runner-provenance.ts";
 
 const HEAD = "a".repeat(40);
+const TREE = "c".repeat(40);
 const ENV = { REPO: "acme/app", PR_NUMBER: "41", GH_TOKEN: "token-by-name-only" };
 
 interface GitState {
 	head: string;
 	porcelain: string;
 	inside: boolean;
+	tree?: string;
+	lsFiles?: string;
+	replace?: string;
 }
 
 function gitStub(state: GitState) {
@@ -19,7 +23,17 @@ function gitStub(state: GitState) {
 			return { status: state.inside ? 0 : 128, stdout: state.inside ? "true\n" : "" };
 		}
 		if (joined === "rev-parse HEAD") return { status: 0, stdout: `${state.head}\n` };
+		if (joined === "rev-parse HEAD^{tree}") {
+			return { status: 0, stdout: `${state.tree ?? TREE}\n` };
+		}
 		if (joined === "status --porcelain") return { status: 0, stdout: state.porcelain };
+		if (joined === "ls-files -v") {
+			return { status: 0, stdout: state.lsFiles ?? "H src/ship/trex/repo-plans.ts\n" };
+		}
+		if (joined === "replace -l") return { status: 0, stdout: state.replace ?? "" };
+		if (joined === "rev-parse --git-path info/grafts") {
+			return { status: 0, stdout: ".git/info/grafts\n" };
+		}
 		throw new Error(`unexpected git call: ${joined}`);
 	};
 }
@@ -31,6 +45,7 @@ function fetchStub(options: { fork?: boolean; failPath?: string } = {}) {
 		}
 		if (path === "/repos/acme/app") return { default_branch: "main" };
 		if (path === "/repos/acme/app/branches/main") return { commit: { sha: HEAD } };
+		if (path === `/repos/acme/app/commits/${HEAD}`) return { commit: { tree: { sha: TREE } } };
 		if (path === "/repos/acme/app/pulls/41") {
 			return {
 				head: { repo: { full_name: options.fork ? "attacker/app" : "acme/app" } },
@@ -90,6 +105,50 @@ describe("createRunnerProvenanceVerifier", () => {
 		expect(verdict.ok).toBe(false);
 		if (verdict.ok) throw new Error("expected failure");
 		expect(verdict.reason).toContain("same-repo");
+	});
+
+	test("an index masking flag (skip-worktree) fails even with clean porcelain", async () => {
+		const verify = verifier({
+			head: HEAD,
+			porcelain: "",
+			inside: true,
+			lsFiles: "S src/ship/trex/repo-plans.ts\n",
+		});
+		const verdict = await verify({ ...ENV });
+		expect(verdict.ok).toBe(false);
+		if (verdict.ok) throw new Error("expected failure");
+		expect(verdict.reason).toContain("masking flag");
+	});
+
+	test("an assume-unchanged index bit planted after verification is caught by recheckTree", async () => {
+		const state: GitState = { head: HEAD, porcelain: "", inside: true };
+		const verify = verifier(state);
+		const verdict = await verify({ ...ENV });
+		expect(verdict.ok).toBe(true);
+		if (!verdict.ok) throw new Error("expected ok");
+		state.lsFiles = "h src/ship/trex/repo-plans.ts\n";
+		expect(await verdict.recheckTree()).toContain("masking flag");
+	});
+
+	test("a committed tree that differs from the API tree fails", async () => {
+		const verify = verifier({ head: HEAD, porcelain: "", inside: true, tree: "d".repeat(40) });
+		const verdict = await verify({ ...ENV });
+		expect(verdict.ok).toBe(false);
+		if (verdict.ok) throw new Error("expected failure");
+		expect(verdict.reason).toContain("committed tree does not match");
+	});
+
+	test("git replace refs fail closed", async () => {
+		const verify = verifier({
+			head: HEAD,
+			porcelain: "",
+			inside: true,
+			replace: `${"e".repeat(40)}\n`,
+		});
+		const verdict = await verify({ ...ENV });
+		expect(verdict.ok).toBe(false);
+		if (verdict.ok) throw new Error("expected failure");
+		expect(verdict.reason).toContain("replace refs");
 	});
 
 	test("missing lookup coordinates fail closed without any lookup", async () => {

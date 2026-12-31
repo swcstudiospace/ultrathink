@@ -58,7 +58,11 @@ import {
 	type RealmTransport,
 } from "./realm-host.ts";
 import { createRunnerSandboxHost } from "./runner-host.ts";
-import { defaultVerifyRunnerProvenance, type VerifyRunnerProvenance } from "./runner-provenance.ts";
+import {
+	defaultVerifyRunnerProvenance,
+	type RunnerProvenanceVerdict,
+	type VerifyRunnerProvenance,
+} from "./runner-provenance.ts";
 import { isRecord } from "../../shared.ts";
 
 export type { RunnerProvenanceVerdict, VerifyRunnerProvenance } from "./runner-provenance.ts";
@@ -159,6 +163,13 @@ export interface TrexHostSeams {
 	 * tests inject verdicts.
 	 */
 	verifyRunnerProvenance?: VerifyRunnerProvenance;
+	/**
+	 * Overall deadline for one provenance verification (test/embedder
+	 * override). Production callers leave it unset: the default bounds
+	 * the verifier's sequential git + API calls so a hanging lookup
+	 * cannot stall the round (review F-6).
+	 */
+	provenanceDeadlineMs?: number;
 }
 
 /** Outcome of host resolution: a live host, or the reason none exists. */
@@ -230,6 +241,36 @@ async function loadBundledRealmClientFactory(): Promise<
  * fails closed: the socket failure is the reported reason and is
  * never discarded in favour of the runner rung.
  */
+/** Production bound for one provenance verification (review F-6). */
+const PROVENANCE_DEADLINE_MS = 60_000;
+
+/**
+ * Races a provenance verification against an overall deadline; expiry
+ * is an ordinary unverified verdict, never a hang and never a throw.
+ * The verifier itself is read-only, so the losing call is simply
+ * abandoned.
+ */
+async function verifyWithDeadline(
+	verify: VerifyRunnerProvenance,
+	env: Record<string, string | undefined>,
+	deadlineMs: number,
+): Promise<RunnerProvenanceVerdict> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			verify(env),
+			new Promise<RunnerProvenanceVerdict>((resolveRace) => {
+				timer = setTimeout(
+					() => resolveRace({ ok: false, reason: "provenance verification timed out" }),
+					deadlineMs,
+				);
+			}),
+		]);
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
+
 export async function resolveTrexHost(
 	env: Record<string, string | undefined>,
 	seams: TrexHostSeams = {},
@@ -263,7 +304,11 @@ export async function resolveTrexHost(
 	const rungEnabled = seams.runnerRungEnabled ?? RUNNER_HOST_RUNG_ENABLED;
 	if (rungEnabled && env.GITHUB_ACTIONS === "true" && env.RUNNER_ENVIRONMENT === "github-hosted") {
 		const verify = seams.verifyRunnerProvenance ?? defaultVerifyRunnerProvenance;
-		const verdict = await verify(env);
+		const verdict = await verifyWithDeadline(
+			verify,
+			env,
+			seams.provenanceDeadlineMs ?? PROVENANCE_DEADLINE_MS,
+		);
 		if (!verdict.ok) {
 			return {
 				reason: `realm-transport-missing: runner-host provenance unverified (${verdict.reason})`,

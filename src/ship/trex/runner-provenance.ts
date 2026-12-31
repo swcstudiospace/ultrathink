@@ -13,8 +13,11 @@
  *    driver module (in CI: `.trusted-driver`, the default-branch
  *    checkout the workflow runs the driver from) is a git worktree,
  *    pristine (`git status --porcelain` empty - no modified or
- *    untracked files), whose HEAD equals the repository default
- *    branch's head SHA **as resolved from the GitHub API**. Env
+ *    untracked files, and no index masking flags: a skip-worktree /
+ *    assume-unchanged bit would hide a tampered file from porcelain),
+ *    with no replace refs or grafts, whose HEAD and committed tree
+ *    equal the repository default branch's head SHA and tree SHA
+ *    **as resolved from the GitHub API**. Env
  *    supplies only the lookup coordinates (repo, PR number, token);
  *    the answer comes from GitHub's servers, and a planted or
  *    modified driver tree fails the check whatever env claims.
@@ -32,7 +35,8 @@
  * is published from a tampered tree.
  */
 import { spawnSync } from "node:child_process";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isRecord } from "../../shared.ts";
 
@@ -105,6 +109,15 @@ function sanitisedGitEnv(): Record<string, string> {
 	env.GIT_CONFIG_GLOBAL = devNull;
 	env.GIT_NO_REPLACE_OBJECTS = "1";
 	env.GIT_TERMINAL_PROMPT = "0";
+	// Local config is part of the tree under verification, so it must not
+	// steer the verifier's own git: env-carried config outranks local
+	// config, pinning the two keys that could make git execute planted
+	// code (fsmonitor) or hooks during a status call (review F-9).
+	env.GIT_CONFIG_COUNT = "2";
+	env.GIT_CONFIG_KEY_0 = "core.fsmonitor";
+	env.GIT_CONFIG_VALUE_0 = "false";
+	env.GIT_CONFIG_KEY_1 = "core.hooksPath";
+	env.GIT_CONFIG_VALUE_1 = devNull;
 	return env;
 }
 
@@ -159,8 +172,8 @@ export function createRunnerProvenanceVerifier(
 	const git = seams.git ?? defaultGit;
 	const fetchJson = seams.fetchJson ?? defaultFetchJson;
 
-	/** Driver-tree half: pristine worktree at the expected head. Detail or undefined. */
-	const treeProblem = (expectedHead: string): string | undefined => {
+	/** Driver-tree half: pristine worktree at the expected head + tree. Detail or undefined. */
+	const treeProblem = (expectedHead: string, expectedTree: string): string | undefined => {
 		try {
 			const inside = git(["rev-parse", "--is-inside-work-tree"], treeRoot);
 			if (inside.status !== 0 || inside.stdout.trim() !== "true") {
@@ -171,10 +184,41 @@ export function createRunnerProvenanceVerifier(
 			if (head.stdout.trim() !== expectedHead) {
 				return "the executing driver tree HEAD does not match the default-branch head resolved from the GitHub API";
 			}
+			const tree = git(["rev-parse", "HEAD^{tree}"], treeRoot);
+			if (tree.status !== 0) return "the executing driver tree has no readable HEAD tree";
+			if (tree.stdout.trim() !== expectedTree) {
+				return "the executing driver tree committed tree does not match the default-branch tree resolved from the GitHub API";
+			}
 			const status = git(["status", "--porcelain"], treeRoot);
 			if (status.status !== 0) return "the executing driver tree status is unreadable";
 			if (status.stdout.trim() !== "") {
 				return `the executing driver tree is not pristine: ${short(status.stdout)}`;
+			}
+			// Porcelain trusts the index: a skip-worktree / assume-unchanged
+			// bit hides a tampered file from it (review F-3/F-10). Every
+			// tracked entry must carry the plain cached tag "H".
+			const flags = git(["ls-files", "-v"], treeRoot);
+			if (flags.status !== 0) return "the executing driver tree index is unreadable";
+			for (const line of flags.stdout.split("\n")) {
+				if (line !== "" && !line.startsWith("H ")) {
+					return `the executing driver tree index carries a masking flag: ${short(line)}`;
+				}
+			}
+			// Object-graph substitutions (review F-5): replace refs and
+			// grafts rewrite what HEAD names without moving HEAD itself.
+			const replacements = git(["replace", "-l"], treeRoot);
+			if (replacements.status !== 0) {
+				return "the executing driver tree replace refs are unreadable";
+			}
+			if (replacements.stdout.trim() !== "") {
+				return "the executing driver tree carries git replace refs";
+			}
+			const graftsPath = git(["rev-parse", "--git-path", "info/grafts"], treeRoot);
+			if (graftsPath.status === 0 && graftsPath.stdout.trim() !== "") {
+				const graftsFile = resolve(treeRoot, graftsPath.stdout.trim());
+				if (existsSync(graftsFile) && readFileSync(graftsFile, "utf8").trim() !== "") {
+					return "the executing driver tree carries git grafts";
+				}
 			}
 			return undefined;
 		} catch (error) {
@@ -215,7 +259,18 @@ export function createRunnerProvenanceVerifier(
 			if (!expectedHead) {
 				return { ok: false, reason: "the GitHub API did not resolve the default-branch head" };
 			}
-			const problem = treeProblem(expectedHead);
+			const commitInfo = await fetchJson(`/repos/${repo}/commits/${expectedHead}`, token);
+			const expectedTree =
+				isRecord(commitInfo) &&
+				isRecord(commitInfo.commit) &&
+				isRecord(commitInfo.commit.tree) &&
+				typeof commitInfo.commit.tree.sha === "string"
+					? commitInfo.commit.tree.sha
+					: undefined;
+			if (!expectedTree) {
+				return { ok: false, reason: "the GitHub API did not resolve the default-branch tree" };
+			}
+			const problem = treeProblem(expectedHead, expectedTree);
 			if (problem) return { ok: false, reason: problem };
 			const pr = await fetchJson(`/repos/${repo}/pulls/${prNumber}`, token);
 			const headRepo =
@@ -234,7 +289,7 @@ export function createRunnerProvenanceVerifier(
 			}
 			return {
 				ok: true,
-				recheckTree: async () => treeProblem(expectedHead),
+				recheckTree: async () => treeProblem(expectedHead, expectedTree),
 			};
 		} catch (error) {
 			return {

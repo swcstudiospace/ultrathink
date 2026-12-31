@@ -191,6 +191,19 @@ describe("resolveTrexHost", () => {
 		}
 	});
 
+	test("a hanging provenance verification is bounded by the deadline", async () => {
+		const resolved = await resolveTrexHost(
+			{ ...runnerEnv },
+			{
+				verifyRunnerProvenance: () => new Promise<never>(() => {}),
+				provenanceDeadlineMs: 25,
+			},
+		);
+		expect(resolved.host).toBeUndefined();
+		expect(resolved.reason).toContain("runner-host provenance unverified");
+		expect(resolved.reason).toContain("timed out");
+	});
+
 	test("each context signal missing or different in turn falls through to realm-transport-missing", async () => {
 		for (const env of [
 			{ GITHUB_ACTIONS: "true" },
