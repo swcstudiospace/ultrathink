@@ -234,3 +234,43 @@ describe("clusterSummaryLines", () => {
 		expect(variantLine).not.toContain("F-3");
 	});
 });
+
+describe("escapeInlineText autolinks (F-10)", () => {
+	test("breaks bare URL autolinks while keeping the text readable", () => {
+		const out = escapeInlineText("see https://evil.example/collect and www.evil.example");
+		expect(out).not.toContain("https://");
+		expect(out).toContain("https:\u200b//evil.example/collect");
+		expect(out).not.toContain("www.evil");
+		expect(out).toContain("www.\u200bevil.example");
+	});
+});
+
+describe("variantClusters ordering and overflow (F-9)", () => {
+	test("orders severity before size so a blocker cluster cannot be buried", () => {
+		const clusters = clusterFindings([
+			finding({ provenance: "opengrep:decoy", severity: "minor" }),
+			finding({ provenance: "opengrep:decoy", severity: "minor" }),
+			finding({ provenance: "opengrep:decoy", severity: "minor" }),
+			finding({ provenance: "opengrep:decoy", severity: "minor" }),
+			finding({ title: "The real blocker", severity: "blocker" }),
+			finding({ title: "The real blocker", severity: "blocker" }),
+		]);
+		const variants = variantClusters(clusters);
+		expect(variants[0]?.representative.severity).toBe("blocker");
+	});
+
+	test("the summary names clusters omitted by the cap", () => {
+		const many: Finding[] = [];
+		for (let i = 0; i < 12; i += 1) {
+			many.push(
+				finding({ id: `F-${100 + i * 2}`, provenance: `opengrep:rule-${i}` }),
+				finding({ id: `F-${101 + i * 2}`, provenance: `opengrep:rule-${i}` }),
+			);
+		}
+		const lines = clusterSummaryLines(clusterFindings(many), 10);
+		const overflow = lines.find((line) => line.includes("more cluster(s)"));
+		expect(overflow).toBeDefined();
+		expect(overflow).toContain("represented by:");
+		expect(overflow).toContain("2 open");
+	});
+});

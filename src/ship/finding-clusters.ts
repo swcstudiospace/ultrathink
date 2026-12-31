@@ -72,9 +72,12 @@ export function compareFindingIds(a: string, b: string): number {
  * neither ping a user or team nor render as a link, image or tag.
  * Parentheses are deliberately kept: link and image syntax is
  * bracket-led, so with `[` and `]` neutralised a parenthesised URL
- * is inert text, and prose like "(5/5)" stays readable.
- * Applied to every title, provenance and path the reporting modules
- * render.
+ * is inert text, and prose like "(5/5)" stays readable. Bare URLs
+ * are de-linked separately: GitHub autolinks a bare `https://…` or
+ * `www.…` even inside quotes, so the scheme separator and the
+ * `www.` prefix are broken with a zero-width space — readable, but
+ * not clickable. Applied to every title, provenance and path the
+ * reporting modules render.
  */
 export function escapeInlineText(value: string): string {
 	return value
@@ -82,6 +85,8 @@ export function escapeInlineText(value: string): string {
 		.replace(/<!--|--!?>/g, "_")
 		.replace(/[`*_[\]<>\\|#~"]/g, "_")
 		.replace(/@/g, "@\u200b")
+		.replace(/:\/\//g, ":\u200b//")
+		.replace(/\bwww\./gi, "www.\u200b")
 		.replace(/\s+/g, " ")
 		.trim();
 }
@@ -191,14 +196,30 @@ export function clusterFindings(findings: readonly Finding[]): FindingCluster[] 
 	return clusters.sort((a, b) => a.key.localeCompare(b.key));
 }
 
+const SEVERITY_RANK: Readonly<Record<Finding["severity"], number>> = {
+	blocker: 4,
+	major: 3,
+	minor: 2,
+	nit: 1,
+};
+
 /**
  * Clusters with more than one OPEN member — the variant groups worth
- * reporting — largest first, ties broken by key.
+ * reporting. Ordered severity-first (the representative is the
+ * cluster's most severe member), then open-variant count, then key:
+ * a summary that truncates can therefore never push a blocker
+ * cluster behind lower-severity noise, and the renderer names any
+ * cluster it still has to omit.
  */
 export function variantClusters(clusters: readonly FindingCluster[]): FindingCluster[] {
 	return clusters
 		.filter((cluster) => cluster.openCount > 1)
-		.sort((a, b) => b.openCount - a.openCount || a.key.localeCompare(b.key));
+		.sort(
+			(a, b) =>
+				SEVERITY_RANK[b.representative.severity] - SEVERITY_RANK[a.representative.severity] ||
+				b.openCount - a.openCount ||
+				a.key.localeCompare(b.key),
+		);
 }
 
 /**
@@ -250,7 +271,13 @@ export function clusterSummaryLines(
 		);
 	}
 	if (variants.length > maxClusters) {
-		lines.push(`- … and ${variants.length - maxClusters} more cluster(s)`);
+		const omitted = variants
+			.slice(maxClusters)
+			.map((cluster) => `${cluster.representative.id} (${cluster.openCount} open)`)
+			.join(", ");
+		lines.push(
+			`- … and ${variants.length - maxClusters} more cluster(s), represented by: ${omitted}`,
+		);
 	}
 	return lines;
 }
