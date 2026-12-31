@@ -56,9 +56,14 @@ export interface RoutingRecord {
 	auditLine: string;
 }
 
-const SIGNAL_LABELS: { key: keyof QuestionSignals; label: string; weight: number }[] = [
-	{ key: "irreversible", label: "irreversible", weight: 3 },
-	{ key: "changesStandingRule", label: "changes a standing rule or gate", weight: 3 },
+const SIGNAL_LABELS: {
+	key: keyof QuestionSignals;
+	label: string;
+	weight: number;
+	hard?: boolean;
+}[] = [
+	{ key: "irreversible", label: "irreversible", weight: 3, hard: true },
+	{ key: "changesStandingRule", label: "changes a standing rule or gate", weight: 3, hard: true },
 	{ key: "spendsMoney", label: "spends money", weight: 2 },
 	{ key: "crossProgramme", label: "binds other programmes", weight: 2 },
 	{ key: "blocking", label: "blocks waiting work", weight: 1 },
@@ -68,14 +73,23 @@ const SIGNAL_LABELS: { key: keyof QuestionSignals; label: string; weight: number
 /** Score a question's blast radius from its declared signals. */
 export function blastRadius(signals: QuestionSignals): { radius: BlastRadius; fired: string[] } {
 	let score = 0;
+	let hardFired = false;
 	const fired: string[] = [];
-	for (const { key, label, weight } of SIGNAL_LABELS) {
+	for (const { key, label, weight, hard } of SIGNAL_LABELS) {
 		if (signals[key]) {
 			score += weight;
 			fired.push(label);
+			if (hard) hardFired = true;
 		}
 	}
-	const radius: BlastRadius = score >= 3 ? "high" : score >= 1 ? "medium" : "low";
+	// HARD FLOOR: an irreversible act or a standing-rule change is
+	// high blast radius BY KIND — the "easily corrected" discount
+	// may soften arithmetic on soft signals, but it can never talk
+	// a hard-gated question down to a logged default. (An act that
+	// is truly both irreversible and easily corrected is a
+	// contradiction in the signals; the floor resolves it toward
+	// the frontier, which is the safe direction.)
+	const radius: BlastRadius = hardFired || score >= 3 ? "high" : score >= 1 ? "medium" : "low";
 	return { radius, fired };
 }
 
@@ -101,6 +115,6 @@ export function routeQuestion(question: DecisionQuestion): RoutingRecord {
 		route: "logged-default",
 		firedSignals: fired,
 		defaultTaken: question.defaultAnswer,
-		auditLine: `routing: ${question.questionKey} scored ${radius.toUpperCase()} blast radius — logged default taken, no model spent`,
+		auditLine: `routing: ${question.questionKey} scored ${radius.toUpperCase()} blast radius (${fired.length > 0 ? fired.join(", ") : "no signals fired"}) — logged default taken, no model spent`,
 	};
 }

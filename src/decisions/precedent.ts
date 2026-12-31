@@ -72,9 +72,9 @@ function terms(text: string): Set<string> {
 /**
  * Consult the rulings before asking. Exact beats similar; among
  * similar hits the highest overlap wins, ties broken by the most
- * recent ruling. Scope, when both sides name one, must match — a
- * ruling given for one programme does not settle another's
- * question by resemblance.
+ * recent ruling. Scope matches strictly — a ruling given for one
+ * programme does not settle another's question by resemblance,
+ * and an unscoped query never inherits a scoped ruling.
  */
 export function consultPrecedent(
 	rulings: readonly Ruling[],
@@ -82,21 +82,28 @@ export function consultPrecedent(
 	question: string,
 	scope?: string,
 ): PrecedentConsultation {
-	const candidates = rulings.filter(
-		(r) =>
-			r.questionKey === questionKey &&
-			(scope === undefined || r.scope === undefined || r.scope === scope),
-	);
+	// Scope matches STRICTLY: a scoped ruling is admissible only for
+	// a query in the same scope, and an unscoped query admits only
+	// unscoped rulings. A caller who omits scope must never inherit
+	// a ruling that was given inside one.
+	const candidates = rulings.filter((r) => r.questionKey === questionKey && r.scope === scope);
 	const wanted = normalise(question);
+	let exact: Ruling | null = null;
 	for (const ruling of candidates) {
-		if (normalise(ruling.question) === wanted) {
-			return {
-				questionKey,
-				consulted: true,
-				hit: { ruling, grade: "exact", similarity: 1 },
-				auditLine: `precedent: EXACT hit — settled ${ruling.ruledAt} by ${ruling.ruledBy}; not re-asked`,
-			};
+		if (
+			normalise(ruling.question) === wanted &&
+			(exact === null || ruling.ruledAt > exact.ruledAt)
+		) {
+			exact = ruling;
 		}
+	}
+	if (exact !== null) {
+		return {
+			questionKey,
+			consulted: true,
+			hit: { ruling: exact, grade: "exact", similarity: 1 },
+			auditLine: `precedent: EXACT hit — settled ${exact.ruledAt} by ${exact.ruledBy}; not re-asked`,
+		};
 	}
 	const wantedTerms = terms(question);
 	let best: PrecedentHit | null = null;

@@ -42,6 +42,28 @@ describe("routeQuestion (feature 11)", () => {
 		expect(blastRadius({ ...CALM, spendsMoney: true, blocking: true }).radius).toBe("high");
 	});
 
+	test("a hard signal floors at HIGH — 'easily corrected' cannot demote it (F-3)", () => {
+		const record = routeQuestion({
+			questionKey: "ship",
+			question: "Merge to main now?",
+			defaultAnswer: "Wait.",
+			signals: { ...CALM, irreversible: true, easilyCorrected: true },
+		});
+		expect(record.blastRadius).toBe("high");
+		expect(record.route).toBe("frontier");
+	});
+
+	test("the default route's audit line names its signals too (F-4)", () => {
+		const record = routeQuestion({
+			questionKey: "blocking",
+			question: "Spend the small budget?",
+			defaultAnswer: "Yes.",
+			signals: { ...CALM, spendsMoney: true },
+		});
+		expect(record.route).toBe("logged-default");
+		expect(record.auditLine).toContain("spends money");
+	});
+
 	test("the audit line names the signals that fired", () => {
 		const record = routeQuestion({
 			questionKey: "blocking",

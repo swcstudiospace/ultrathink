@@ -54,6 +54,36 @@ describe("consultPrecedent (feature 10)", () => {
 		expect(result.auditLine).toContain("surfaced, not silently applied");
 	});
 
+	test("an unscoped query never inherits a scoped ruling (F-1)", () => {
+		const result = consultPrecedent(
+			RULINGS,
+			"risky",
+			"Is merging without all-green CI acceptable for the sweep?",
+		);
+		expect(result.hit).toBeNull();
+	});
+
+	test("a re-ruled question takes the MOST RECENT ruling (F-2)", () => {
+		const reruled: Ruling[] = [
+			{
+				questionKey: "ship",
+				question: "Ship on Fridays?",
+				ruling: "No.",
+				ruledBy: "owner",
+				ruledAt: "2026-12-01",
+			},
+			{
+				questionKey: "ship",
+				question: "Ship on Fridays?",
+				ruling: "Yes, with the checklist.",
+				ruledBy: "owner",
+				ruledAt: "2026-12-20",
+			},
+		];
+		const result = consultPrecedent(reruled, "ship", "Ship on Fridays?");
+		expect(result.hit?.ruling.ruling).toContain("checklist");
+	});
+
 	test("an unsettled question is a clean miss", () => {
 		const result = consultPrecedent(RULINGS, "teachable", "Is this worth teaching?");
 		expect(result.hit).toBeNull();
