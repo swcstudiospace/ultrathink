@@ -333,11 +333,20 @@ def _new_round_dir(state):
 
 def _current_round_dir(state):
     current = state.get("currentJournalRound")
-    if current and Path(current).exists():
-        if Path(current).is_symlink():
-            raise SystemExit(
-                f"refusing symlinked journal round dir: {current}")
-        return Path(current)
+    if current:
+        candidate = Path(current)
+        if candidate.exists() and not candidate.is_symlink():
+            # The path comes from the state file, which is data,
+            # not authority: accept it only as a direct child of
+            # this session's own journal dir (review F-7). A
+            # crafted state file must not steer journal writes
+            # into an arbitrary directory.
+            try:
+                if candidate.resolve().parent \
+                        == journal_dir(state).resolve():
+                    return candidate
+            except OSError:
+                pass
     return _new_round_dir(state)
 
 
@@ -738,8 +747,19 @@ def submit_and_replan(state, answers):
     retries = 0
     logged = []
     flushed = {"answersSubmitted": 0, "rejections": 0, "retries": 0}
+    last_snapshot = []
 
     def record_and_flush():
+        # Identical consecutive snapshots are not re-journaled:
+        # several call sites below can flush for one submission
+        # (immediate flush on a recovered rejection, a fatal path,
+        # the final flush), and each DISTINCT state is one record.
+        snapshot = (tuple(submitted), tuple(skipped),
+                    len(rejections), retries)
+        if last_snapshot and last_snapshot[0] == snapshot:
+            return
+        last_snapshot.clear()
+        last_snapshot.append(snapshot)
         journal_submit(state, answers, submitted, skipped, rejections)
         # Fold only the delta since the last flush (review F-4):
         # record_and_flush can run more than once for one
@@ -759,36 +779,48 @@ def submit_and_replan(state, answers):
                            "retryOutcome": record["retryOutcome"]})
             logged.append(record)
 
-    for key, answer in answers.items():
-        if key not in pending:
-            continue
-        args = {"sessionId": state["sessionId"], "key": key,
-                "answer": str(answer)}
-        try:
-            call("ultrathink_answer", args)
-            submitted.append(key)
-            continue
-        except SystemExit as exc:
-            record = {"key": key, "error": str(exc)[:300],
-                      "at": time.strftime("%Y-%m-%dT%H:%M:%SZ",
-                                          time.gmtime())}
-        retries += 1
-        try:
-            call("ultrathink_answer", args)
-            record["retryOutcome"] = "recovered"
-            submitted.append(key)
-        except SystemExit as exc:
-            record["retryOutcome"] = "failed"
-            record["retryError"] = str(exc)[:300]
-            rejections.append(record)
-            record_and_flush()
-            raise
-        rejections.append(record)
     try:
+        for key, answer in answers.items():
+            if key not in pending:
+                continue
+            args = {"sessionId": state["sessionId"], "key": key,
+                    "answer": str(answer)}
+            try:
+                call("ultrathink_answer", args)
+                submitted.append(key)
+                continue
+            except SystemExit as exc:
+                record = {"key": key, "error": str(exc)[:300],
+                          "at": time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                              time.gmtime())}
+            retries += 1
+            try:
+                call("ultrathink_answer", args)
+                record["retryOutcome"] = "recovered"
+                submitted.append(key)
+            except SystemExit as exc:
+                record["retryOutcome"] = "failed"
+                record["retryError"] = str(exc)[:300]
+                rejections.append(record)
+                record_and_flush()
+                raise
+            rejections.append(record)
+            # Flush a recovered rejection immediately (review F-4):
+            # it is durable in the journal and the metrics before
+            # any later key can fail the submission.
+            record_and_flush()
         call("ultrathink_plan",
              {"prompt": state["prompt"], "sessionId": state["sessionId"]})
-    except SystemExit:
-        record_and_flush()
+    except BaseException:
+        # Whatever ended the submission - a second rejection, a
+        # replan failure, a transport error - the work already
+        # accepted and the rejections already seen are journaled
+        # before the failure propagates (review F-4). Best-effort:
+        # a journal failure here never masks the original error.
+        try:
+            record_and_flush()
+        except Exception:
+            pass
         raise
     if skipped:
         state["lastSubmitSkipped"] = skipped

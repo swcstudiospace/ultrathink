@@ -1001,6 +1001,62 @@ class TestWave4JournalInstrumentation(LoopTestCase):
                 state, {"k1": {"system": "s", "user": "u"}}, self.META1)
         self.assertEqual(list(target.iterdir()), [])
 
+    def test_crafted_current_round_dir_not_trusted(self):
+        # Review F-7: a state file pointing currentJournalRound
+        # outside the session's journal dir is ignored - the
+        # submission lands in a fresh round dir inside the journal.
+        state = self._state()
+        loop.write_bundle_files(
+            state, {"k1": {"system": "s", "user": "u"}}, self.META1)
+        outside = self.state_dir / "outside"
+        outside.mkdir()
+        state["currentJournalRound"] = str(outside)
+        loop.call = self._flaky_call(fail_times=0)
+        loop.submit_and_replan(state, {"k1": "the answer"})
+        self.assertEqual(list(outside.iterdir()), [])
+        round_dir = Path(state["currentJournalRound"])
+        self.assertEqual(round_dir.parent, Path(state["journalDir"]))
+        self.assertTrue((round_dir / "submit.json").exists())
+
+    def test_recovered_rejection_durable_before_later_failure(self):
+        # Review F-4: a recovered rejection is journaled at once;
+        # a later key's non-SystemExit failure cannot lose it.
+        state = self._state()
+        loop.write_bundle_files(
+            state,
+            {"k1": {"system": "s", "user": "u"},
+             "k2": {"system": "s", "user": "u"}},
+            self.META1 + [{"key": "k2", "stage": "uplift",
+                           "nodeId": None, "nodeKind": None,
+                           "nodeTitle": None}])
+        attempts = {"k1": 0}
+
+        def fake(name, arguments):
+            if name == "ultrathink_pending":
+                return result_of(sc={"pending": [
+                    {"key": "k1", "stage": "uplift", "nodeId": None,
+                     "nodeKind": None, "nodeTitle": None},
+                    {"key": "k2", "stage": "uplift", "nodeId": None,
+                     "nodeKind": None, "nodeTitle": None}]})
+            if name == "ultrathink_answer":
+                if arguments["key"] == "k1":
+                    attempts["k1"] += 1
+                    if attempts["k1"] == 1:
+                        raise SystemExit("rejected once")
+                    return result_of(text="ok")
+                raise RuntimeError("transport died")
+            raise AssertionError(f"unexpected call {name}")
+        loop.call = fake
+        with self.assertRaises(RuntimeError):
+            loop.submit_and_replan(state, {"k1": "a1", "k2": "a2"})
+        round_dir = Path(state["currentJournalRound"])
+        submit = json.loads((round_dir / "submit.json").read_text())
+        self.assertEqual(submit["submitted"], ["k1"])
+        self.assertEqual(submit["rejections"][0]["retryOutcome"],
+                         "recovered")
+        self.assertEqual(state["metrics"]["answersSubmitted"], 1)
+        self.assertEqual(state["metrics"]["rejections"], 1)
+
     def _flaky_call(self, fail_times):
         attempts = {"n": 0}
 
