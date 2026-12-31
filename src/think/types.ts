@@ -115,6 +115,13 @@ export interface RationaleFlag {
 	reasons: string[];
 }
 
+/** Citation record of one RAGFlow grounding lookup (Wave 3, enhancement 6): status + source document names, never document text. */
+export interface GroundingMarker {
+	status: "ok" | "absent" | "degraded";
+	/** Document names the grounding hits came from; empty unless `status` is "ok". */
+	sources: string[];
+}
+
 export interface ThoughtNode {
 	id: string;
 	title: string;
@@ -143,6 +150,8 @@ export interface ThoughtNode {
 	selectionAttempts?: number;
 	/** Where the decision that shaped this node came from (`jev` / `default` / `local-rubric`), set by `attachProvenance`. Absent on nodes written before U2. */
 	decisionProvenance?: DecisionProvenance;
+	/** RAGFlow grounding for this node's question (Wave 3, enhancement 6): which documents its branch payloads were grounded in. Absent on nodes written before grounding, on nodes past the per-plan grounding cap, and when no grounding deps were given. */
+	grounding?: GroundingMarker;
 }
 
 export interface ThoughtGraph {

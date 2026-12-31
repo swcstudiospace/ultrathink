@@ -64,6 +64,7 @@ import {
 	TOT_LENSES,
 	type ShapeBlock,
 } from "./shape.ts";
+import { type GroundingDeps, groundNodes, groundQuery } from "./grounding.ts";
 import {
 	MAX_BRANCHES,
 	MAX_NODES,
@@ -72,6 +73,7 @@ import {
 	MIN_NODES,
 	MIN_STEPS,
 	type BranchProvenance,
+	type GroundingMarker,
 	type RationaleFlag,
 	type SelectorMode,
 	type ThoughtGraph,
@@ -86,6 +88,8 @@ export interface ThinkResult extends UpliftResult {
 	memoryWriteback?: MemoryWritebackSlot;
 	/** Edge layer (Wave 3): Anda governance check, SHADOW mode only; present only with `edge`. Never alters the plan. */
 	andaGovernance?: AndaGovernanceSlot;
+	/** Grounding layer (Wave 3, enhancement 6): the uplift grounding lookup for the request; present only when `RunThinkOptions.grounding` was given. */
+	grounding?: GroundingMarker;
 	/** Shape block (SHAPE §7.2): node/branch counts, dependency levels and record-only shape flags. */
 	shape?: ShapeBlock;
 	promptAccounting?: string;
@@ -137,6 +141,12 @@ export interface RunThinkOptions {
 	edge?: EdgeDeps;
 	/** Bounded memory section folded into the graph stage's payload; set by runThink from the edge recall, not by callers. */
 	memoryContext?: string;
+	/** Grounding layer (Wave 3, enhancement 6): RAGFlow grounding seams. Absent: no grounding lookup runs and no slot is recorded. */
+	grounding?: GroundingDeps;
+	/** Bounded docs section folded into the graph stage's payload; set by runThink from the uplift grounding, not by callers. */
+	groundingContext?: string;
+	/** Per-node docs sections keyed by node id; set by runThink from node grounding, read by the branch payload assembly. */
+	nodeGrounding?: ReadonlyMap<string, string>;
 	/** Test seams for the retry backoff. */
 	sleep?: typeof abortableSleep;
 	random?: () => number;
@@ -304,9 +314,15 @@ function xmlWithoutOriginal(xml: string): string {
 	return xml.replace(/<ORIGINAL>[\s\S]*?<\/ORIGINAL>\n?/g, "");
 }
 
-function graphUserPayload(uplift: UpliftResult, memoryContext?: string): string {
-	const base = `<original>${escapeXml(uplift.original)}</original>\n\n${xmlWithoutOriginal(uplift.xml)}`;
-	return memoryContext ? `${base}\n\n${memoryContext}` : base;
+function graphUserPayload(
+	uplift: UpliftResult,
+	memoryContext?: string,
+	groundingContext?: string,
+): string {
+	let payload = `<original>${escapeXml(uplift.original)}</original>\n\n${xmlWithoutOriginal(uplift.xml)}`;
+	if (memoryContext) payload = `${payload}\n\n${memoryContext}`;
+	if (groundingContext) payload = `${payload}\n\n${groundingContext}`;
+	return payload;
 }
 
 /** The branch lenses live in shape.ts (SHAPE §3.1): five base lenses plus second-pass variants, in branch order. */
@@ -361,9 +377,10 @@ function totBranchUserPayload(
 	graph: ThoughtGraph,
 	node: ThoughtNode,
 	branchIndex: number,
+	groundingSection?: string,
 ): string {
 	const lens = TOT_LENSES[branchIndex]!;
-	return [
+	const parts = [
 		`<original>${escapeXml(uplift.original)}</original>`,
 		"",
 		xmlWithoutOriginal(uplift.xml),
@@ -382,7 +399,9 @@ function totBranchUserPayload(
 		"</current_node>",
 		"",
 		`<branch index="${branchIndex + 1}" of="${branchCountFor(node)}" lens="${escapeXml(lens.name)}">${escapeXml(lens.instruction)}</branch>`,
-	].join("\n");
+	];
+	if (groundingSection) parts.push("", groundingSection);
+	return parts.join("\n");
 }
 
 /**
@@ -524,7 +543,7 @@ async function buildGraph(
 	const once = async () => {
 		const raw = await opts.complete(
 			GRAPH_SYSTEM_PROMPT,
-			graphUserPayload(opts.uplift, opts.memoryContext),
+			graphUserPayload(opts.uplift, opts.memoryContext, opts.groundingContext),
 			opts.signal,
 		);
 		const graph = normalizeGraph(extractJsonObject(raw), opts.uplift.original, minNodes, maxNodes);
@@ -676,7 +695,7 @@ async function attemptBranch(
 		rawCompletion(
 			opts,
 			TOT_BRANCH_SYSTEM_PROMPT,
-			totBranchUserPayload(opts.uplift, graph, node, branchIndex),
+			totBranchUserPayload(opts.uplift, graph, node, branchIndex, opts.nodeGrounding?.get(node.id)),
 			stageSignal,
 		),
 	);
@@ -1831,7 +1850,24 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 		memoryRecall = recalled.slot;
 		memorySection = recalled.section;
 	}
-	const graphOpts = memorySection ? { ...opts, memoryContext: memorySection } : opts;
+	// Grounding layer (Wave 3, enhancement 6): one RAGFlow lookup for the request at planning start,
+	// alongside the edge recall. Fail-closed on injection: hits fold into the graph payload; absent or
+	// degraded outcomes inject nothing and are carried forward as the typed slot on the result.
+	let grounding: GroundingMarker | undefined;
+	let groundingSection = "";
+	if (opts.grounding) {
+		const grounded = await groundQuery(
+			{ ...opts.grounding, signal: opts.grounding.signal ?? opts.signal },
+			opts.uplift.original,
+		);
+		grounding = grounded.marker;
+		groundingSection = grounded.section;
+	}
+	const graphOpts = {
+		...opts,
+		...(memorySection ? { memoryContext: memorySection } : {}),
+		...(groundingSection ? { groundingContext: groundingSection } : {}),
+	};
 
 	ctx.progress("Graph of Thought…");
 	const built = await buildGraph(graphOpts, minNodes, maxNodes);
@@ -1849,6 +1885,17 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 			dependsOn: [...node.dependsOn],
 		})),
 	});
+
+	// Grounding layer (Wave 3, enhancement 6): one bounded lookup per node for its question, stamped
+	// on the node record and folded into that node's branch payloads via ctx.opts. Skipped when the
+	// graph call failed (fills are skipped too, so grounding would be spend without a consumer).
+	if (opts.grounding && built.failure === undefined) {
+		const nodeGrounding = await groundNodes(
+			{ ...opts.grounding, signal: opts.grounding.signal ?? opts.signal },
+			graph.nodes,
+		);
+		if (nodeGrounding.size > 0) ctx.opts = { ...ctx.opts, nodeGrounding };
+	}
 
 	const repaired: string[] = [];
 	try {
@@ -1912,6 +1959,7 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 			...(repaired.length > 0 ? { repaired } : {}),
 		},
 	};
+	if (grounding) result.grounding = grounding;
 	// Edge layer (Wave 3) at plan completion: retain the settled decisions to Hindsight and run the Anda
 	// governance check in SHADOW mode. Both legs are fail-open and typed; neither alters the plan.
 	if (edgeCtx && opts.edge) {
