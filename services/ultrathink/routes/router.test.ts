@@ -631,10 +631,11 @@ describe("MCP endpoint", () => {
 		expect(response.headers.get("x-content-type-options")).toBe("nosniff");
 	});
 
-	test("tools/list returns the six journal tools and the three connector tools when server planning is off", async () => {
+	test("tools/list returns the six journal tools and the four connector tools when server planning is off", async () => {
 		const list = await mcp(rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" }), PEER_IP);
 		const listBody = (await list.json()) as { result: { tools: { name: string }[] } };
 		expect(listBody.result.tools.map((tool) => tool.name).sort()).toEqual([
+			"ultrathink_abandon",
 			"ultrathink_answer",
 			"ultrathink_command",
 			"ultrathink_graph",

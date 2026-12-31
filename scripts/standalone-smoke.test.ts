@@ -34,6 +34,7 @@ const EXPECTED_VERSION = pkg.version;
 const TEST_TIMEOUT_MS = 60_000;
 const SIGNAL_EXIT_DEADLINE_MS = 30_000;
 const EXPECTED_TOOLS = [
+	"ultrathink_abandon",
 	"ultrathink_answer",
 	"ultrathink_command",
 	"ultrathink_graph",
@@ -173,7 +174,7 @@ describe("stdio connector, clean room", () => {
 				"child env is exactly the clean set",
 				"exit code 0",
 				"exactly 4 reply lines",
-				"tools/list is the 9 client-driven tools",
+				"tools/list is the 10 client-driven tools",
 				"stderr carries no request text",
 			]);
 			// A version other than package.json's is a failure too, never silently accepted.
@@ -197,6 +198,7 @@ describe("stdio connector, clean room", () => {
 				"ultrathink_graph",
 				"ultrathink_sessions",
 				"ultrathink_command",
+				"ultrathink_abandon",
 			];
 			const withTools = (names: string[]): StdioSmokeResult => ({
 				...result,
@@ -213,10 +215,10 @@ describe("stdio connector, clean room", () => {
 
 			expect(failedChecks(withTools(serverOrder))).toEqual([]);
 			expect(failedChecks(withTools(serverOrder.slice(1)))).toEqual([
-				"tools/list is the 9 client-driven tools",
+				"tools/list is the 10 client-driven tools",
 			]);
 			expect(failedChecks(withTools([...serverOrder, "ultrathink_extra"]))).toEqual([
-				"tools/list is the 9 client-driven tools",
+				"tools/list is the 10 client-driven tools",
 			]);
 		},
 		TEST_TIMEOUT_MS,
