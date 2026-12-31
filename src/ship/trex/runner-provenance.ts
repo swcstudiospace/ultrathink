@@ -10,15 +10,24 @@
  * trust boundary. This module is what the rung verifies instead:
  *
  * 1. **Driver-tree integrity.** The checkout containing the executing
- *    driver module (in CI: `.trusted-driver`, the default-branch
- *    checkout the workflow runs the driver from) is a git worktree,
+ *    driver module (in CI: `.trusted-driver`, the pinned checkout the
+ *    workflow runs the driver from) is a git worktree,
  *    pristine (`git status --porcelain` empty - no modified or
  *    untracked files, and no index masking flags: a skip-worktree /
  *    assume-unchanged bit would hide a tampered file from porcelain),
  *    with no replace refs or grafts, whose HEAD and committed tree
- *    equal the repository default branch's head SHA and tree SHA
- *    **as resolved from the GitHub API**. Env
- *    supplies only the lookup coordinates (repo, PR number, token);
+ *    equal the default branch's head SHA and tree SHA **of the driver
+ *    tree's own repository** - resolved from the tree's `origin`
+ *    remote - **as resolved from the GitHub API**. Two repositories
+ *    are in play and must not be conflated (the first TREX pilot,
+ *    2026-12-31, failed closed on exactly this): in the caller
+ *    topology the driver tree is a checkout of the reviewer
+ *    repository (e.g. `swcstudiospace/ultrathink` at the pin), while
+ *    env `REPO` names the *reviewed* repository (e.g.
+ *    `swcstudiospace/agent-substrate`). The head/tree comparison
+ *    belongs to the driver repository; env `REPO` is used only for
+ *    the same-repo PR check in point 2. Env
+ *    supplies only the lookup coordinates (PR number, token);
  *    the answer comes from GitHub's servers, and a planted or
  *    modified driver tree fails the check whatever env claims.
  * 2. **Event facts from the API.** The PR under review is resolved
@@ -160,6 +169,38 @@ function short(text: string): string {
 	return text.replace(/\s+/g, " ").trim().slice(0, 200) || "unknown error";
 }
 
+const REPO_SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/**
+ * Resolves a git remote URL to its `owner/repo` slug, but only for
+ * github.com remotes in the shapes `actions/checkout` and ordinary
+ * clones produce. Anything else (another host, embedded credentials,
+ * a local path) returns undefined and the caller fails closed: the
+ * driver repository must be a GitHub repository the API can speak for.
+ */
+export function parseGitHubRemoteUrl(url: string): string | undefined {
+	const trimmed = url.trim();
+	// https and ssh forms only (PR #747 review F-1): the unauthenticated
+	// git:// form is deliberately not accepted.
+	const patterns = [
+		/^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/,
+		/^ssh:\/\/git@github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/,
+		/^git@github\.com:([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/,
+	];
+	for (const pattern of patterns) {
+		const match = pattern.exec(trimmed);
+		if (!match) continue;
+		const slug = `${match[1]}/${match[2]}`;
+		// "." / ".." components are not GitHub names and would turn the
+		// API path into a traversal (PR #747 review F-7).
+		if (match[1] === "." || match[1] === ".." || match[2] === "." || match[2] === "..") {
+			return undefined;
+		}
+		return REPO_SLUG.test(slug) ? slug : undefined;
+	}
+	return undefined;
+}
+
 /**
  * Local git configuration the verifier's own git calls must never
  * honour (review F-3/F-16): filter drivers are commands git runs
@@ -180,6 +221,9 @@ function localConfigProblem(stdout: string): string | undefined {
 		}
 		if (key === "core.attributesfile" || key === "core.excludesfile") {
 			return `the executing driver tree local git config redirects git metadata: ${key}`;
+		}
+		if (key.startsWith("url.") && /\.(insteadof|pushinsteadof)$/.test(key)) {
+			return `the executing driver tree local git config rewrites remote URLs: ${key}`;
 		}
 		if (/^diff\..*\.(command|textconv)$/.test(key) || /^merge\..*\.driver$/.test(key)) {
 			return `the executing driver tree local git config defines an executable driver: ${key}`;
@@ -280,16 +324,71 @@ export function createRunnerProvenanceVerifier(
 		if (!token) {
 			return { ok: false, reason: "GH_TOKEN coordinate missing" };
 		}
+		// The head/tree comparison belongs to the driver tree's OWN
+		// repository, resolved from its origin remote - never to
+		// env.REPO, which names the reviewed repository and coincides
+		// with the driver repository only in the dogfood topology.
+		// The origin of the trusted checkout is set by the workflow's
+		// checkout step (its `repository:` input), not by tree content;
+		// two anchors keep the resolution from being self-asserted by a
+		// tampered tree (PR #747 review F-3/F-5): the remote must be a
+		// github.com https/ssh remote, and the driver repository must
+		// sit in the SAME owner/org as the reviewed repository - the
+		// estate's reviewer is always the org's own repository, so a
+		// tree repointed at an attacker-controlled repository under a
+		// different owner fails closed here.
+		let driverRepo: string | undefined;
+		let remoteStatus: number | null = null;
+		let remoteReadable = false;
 		try {
-			const repoInfo = await fetchJson(`/repos/${repo}`, token);
+			// Read the RAW configured URL (`git config --get`), never
+			// `git remote get-url`: the latter expands url.<base>.insteadOf
+			// rewrites, so a planted local config could make it report a
+			// different repository than the one configured (PR #747
+			// review F-3, round 2). The sanitised git env pins global /
+			// system config to the empty file, so this reads the tree's
+			// local config only; treeProblem additionally fails the tree
+			// outright if that config carries an insteadOf rewrite.
+			const remote = git(["config", "--local", "--get", "remote.origin.url"], treeRoot);
+			remoteStatus = remote.status;
+			if (remote.status === 0) {
+				remoteReadable = true;
+				driverRepo = parseGitHubRemoteUrl(remote.stdout);
+			}
+		} catch {
+			remoteReadable = false;
+		}
+		if (!remoteReadable) {
+			return {
+				ok: false,
+				reason: `the executing driver tree origin remote is unreadable (git config --get remote.origin.url exited ${remoteStatus ?? "with an error"})`,
+			};
+		}
+		if (!driverRepo) {
+			return {
+				ok: false,
+				reason:
+					"the executing driver tree origin remote does not resolve to a GitHub repository",
+			};
+		}
+		// GitHub owner names are case-insensitive (PR #747 review F-6).
+		if (driverRepo.split("/")[0]?.toLowerCase() !== repo.split("/")[0]?.toLowerCase()) {
+			return {
+				ok: false,
+				reason:
+					"the executing driver tree origin does not name a repository in the reviewed repository's owner/org",
+			};
+		}
+		try {
+			const repoInfo = await fetchJson(`/repos/${driverRepo}`, token);
 			if (!isRecord(repoInfo) || typeof repoInfo.default_branch !== "string") {
 				return {
 					ok: false,
-					reason: "the GitHub API did not resolve the repository default branch",
+					reason: "the GitHub API did not resolve the driver repository default branch",
 				};
 			}
 			const branch = await fetchJson(
-				`/repos/${repo}/branches/${encodeURIComponent(repoInfo.default_branch)}`,
+				`/repos/${driverRepo}/branches/${encodeURIComponent(repoInfo.default_branch)}`,
 				token,
 			);
 			const branchCommit = isRecord(branch) ? branch.commit : undefined;
@@ -300,7 +399,7 @@ export function createRunnerProvenanceVerifier(
 			if (!expectedHead) {
 				return { ok: false, reason: "the GitHub API did not resolve the default-branch head" };
 			}
-			const commitInfo = await fetchJson(`/repos/${repo}/commits/${expectedHead}`, token);
+			const commitInfo = await fetchJson(`/repos/${driverRepo}/commits/${expectedHead}`, token);
 			const expectedTree =
 				isRecord(commitInfo) &&
 				isRecord(commitInfo.commit) &&
