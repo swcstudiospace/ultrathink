@@ -76,11 +76,15 @@ export function compareFindingIds(a: string, b: string): number {
  * are de-linked separately: GitHub autolinks a bare `https://…` or
  * `www.…` even inside quotes, so the scheme separator and the
  * `www.` prefix are broken with a zero-width space — readable, but
- * not clickable. Applied to every title, provenance and path the
- * reporting modules render.
+ * not clickable. `&` is escaped first, so HTML character references
+ * a crafted title smuggles in (&#64; for @, &#58; for :) cannot be
+ * decoded back into mention or autolink tokens by the renderer.
+ * Applied to every title, provenance and path the reporting modules
+ * render.
  */
 export function escapeInlineText(value: string): string {
 	return value
+		.replace(/&/g, "&amp;")
 		.replace(/[\0-\x1f\x7f]+/g, " ")
 		.replace(/<!--|--!?>/g, "_")
 		.replace(/[`*_[\]<>\\|#~"]/g, "_")

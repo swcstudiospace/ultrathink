@@ -202,3 +202,17 @@ describe("renderAdjudicationPacket bounds (F-14/F-15)", () => {
 		expect(text).toContain("F-1_(evil");
 	});
 });
+
+describe("renderAdjudicationPacket churn bound (F-17)", () => {
+	test("caps the ids rendered per churn list while keeping counts exact", () => {
+		const many: Finding[] = [];
+		for (let i = 0; i < 25; i += 1) {
+			many.push(finding({ id: `F-${i + 1}`, title: `Old problem ${i}`, roundRaised: 1 }));
+		}
+		const text = renderAdjudicationPacket(
+			buildAdjudicationPacket({ ...baseInput, ledger: ledgerWith(many, 4) }),
+		);
+		expect(text).toContain("25 finding(s) open for two or more ledger rounds");
+		expect(text).toContain("(+5 more)");
+	});
+});

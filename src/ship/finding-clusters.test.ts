@@ -347,3 +347,11 @@ describe("variantClusters ordering and overflow (F-9)", () => {
 		}
 	});
 });
+
+describe("escapeInlineText character references (F-16)", () => {
+	test("escapes & first so smuggled character references stay inert", () => {
+		expect(escapeInlineText("&#64;org/team")).toBe("&amp;_64;org/team");
+		expect(escapeInlineText("Fish & Chips")).toBe("Fish &amp; Chips");
+		expect(escapeInlineText("a&#58;//b")).not.toContain("&#58;");
+	});
+});

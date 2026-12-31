@@ -198,14 +198,24 @@ export function renderAdjudicationPacket(packet: AdjudicationPacket): string {
 		`**Open at halt:** ${packet.openFindings.length} finding(s) in ${packet.clusterCount} cluster(s) (${packet.variantFindingCount} of them variants of a shared cause or rule). **Ledger dispositions:** ${dispositions}.`,
 	];
 	const churnParts: string[] = [];
+	// Each churn list renders at most CHURN_ID_LIMIT ids (the counts
+	// in the sentence stay exact); a pathological ledger cannot push
+	// the halt comment past GitHub's cap through the churn line.
+	const CHURN_ID_LIMIT = 20;
+	const idList = (ids: readonly string[]): string => {
+		const shown = ids.slice(0, CHURN_ID_LIMIT).map(escapeInlineText).join(", ");
+		return ids.length > CHURN_ID_LIMIT
+			? `${shown}, … (+${ids.length - CHURN_ID_LIMIT} more)`
+			: shown;
+	};
 	if (packet.churn.longLivedOpenIds.length > 0) {
 		churnParts.push(
-			`${packet.churn.longLivedOpenIds.length} finding(s) open for two or more ledger rounds (${packet.churn.longLivedOpenIds.map(escapeInlineText).join(", ")})`,
+			`${packet.churn.longLivedOpenIds.length} finding(s) open for two or more ledger rounds (${idList(packet.churn.longLivedOpenIds)})`,
 		);
 	}
 	if (packet.churn.retargetedOpenIds.length > 0) {
 		churnParts.push(
-			`${packet.churn.retargetedOpenIds.length} open finding(s) retargeted across paths (${packet.churn.retargetedOpenIds.map(escapeInlineText).join(", ")})`,
+			`${packet.churn.retargetedOpenIds.length} open finding(s) retargeted across paths (${idList(packet.churn.retargetedOpenIds)})`,
 		);
 	}
 	if (churnParts.length > 0) {
