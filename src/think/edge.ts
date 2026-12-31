@@ -27,6 +27,7 @@ import type { GatewayConfig } from "../gateway/types.ts";
 import { resolveHindsight } from "../hindsight/settings.ts";
 import type { HindsightConfig, HindsightResolution } from "../hindsight/types.ts";
 import { flattenText } from "../ragflow/ground.ts";
+import { redactSecrets } from "../redact.ts";
 import type { ThoughtGraph } from "./types.ts";
 
 export interface MemoryRecallSlot {
@@ -64,6 +65,8 @@ export interface EdgeDeps {
 		env: NodeJS.ProcessEnv;
 		fetch?: typeof fetch;
 		timeoutMs?: number;
+		/** Caller cancellation for env-resolved clients (a pre-built `client` carries its own signal). */
+		signal?: AbortSignal;
 		/** Test seam: a pre-built client (e.g. over a fake fetch); env resolution is skipped. */
 		client?: AndaClient;
 	};
@@ -99,6 +102,7 @@ export function createEdgeContext(deps: EdgeDeps): EdgeContext {
 			const resolved = resolveAnda(deps.anda.env, {
 				fetch: deps.anda.fetch,
 				timeoutMs: deps.anda.timeoutMs,
+				signal: deps.anda.signal,
 			});
 			if (resolved.state === "ready") ctx.anda = resolved.client;
 		}
@@ -133,7 +137,10 @@ export async function recallMemory(
 		let text = `${MEMORY_SECTION_TITLE}\n${MEMORY_FRAMING}\n`;
 		let count = 0;
 		for (const hit of found.value) {
-			const bullet = `- ${flattenText(hit.text, 600)}`;
+			// Recalled text is redacted, flattened and stripped of heading markers before it is folded in:
+			// it can never pose as a section of the prompt itself, and the framing above names it untrusted.
+			const clean = flattenText(redactSecrets(hit.text), 600).replace(/^#{1,6}\s+/, "");
+			const bullet = `- ${clean}`;
 			if (text.length + bullet.length + 1 > MEMORY_SECTION_MAX_CHARS) break;
 			text += `\n${bullet}`;
 			count += 1;
@@ -159,10 +166,14 @@ export function buildPlanDocument(input: {
 	sessionId?: string;
 }): { documentId: string; content: string; digest: string } {
 	const digest = planDigest(input.finalXml);
-	const documentId =
-		input.sessionId && input.sessionId.trim() !== ""
-			? `plan-${input.sessionId.trim()}`
-			: `plan-${digest.slice(0, 32)}`;
+	// The session id is sanitised to an allow-listed charset and capped before it can reach a document id
+	// (it is interpolated into downstream URLs); an id with nothing usable left falls back to the digest.
+	const sessionKey = (input.sessionId ?? "")
+		.trim()
+		.replace(/[^A-Za-z0-9._-]+/g, "-")
+		.slice(0, 64)
+		.replace(/^[-.]+|[-.]+$/g, "");
+	const documentId = sessionKey !== "" ? `plan-${sessionKey}` : `plan-${digest.slice(0, 32)}`;
 	const lines: string[] = [
 		`Plan for: ${flattenText(input.graph.goal, 300)}`,
 		`Spec digest (sha256): ${digest}`,

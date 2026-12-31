@@ -1765,6 +1765,9 @@ async function repairPass(
 	}
 }
 
+/** Budget for both edge completion legs together at plan completion (F-1): a finished plan is never held longer than this by a slow memory/governance endpoint. */
+const EDGE_COMPLETION_BUDGET_MS = 10_000;
+
 export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	const minNodes = opts.minNodes ?? MIN_NODES;
 	const maxNodes = opts.maxNodes ?? MAX_NODES;
@@ -1801,7 +1804,18 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 
 	// Edge layer (Wave 3): Hindsight recall at planning start, folded into the graph stage's payload.
 	// Fail-open: every outcome is a typed slot; the plan proceeds identically when the leg is off or down.
-	const edgeCtx = opts.edge ? createEdgeContext(opts.edge) : undefined;
+	// The recall leg rides the caller's own signal, so a cancelled or expired flight never waits on Hindsight.
+	const edgeCtx = opts.edge
+		? createEdgeContext({
+				...opts.edge,
+				hindsight: opts.edge.hindsight
+					? { ...opts.edge.hindsight, signal: opts.edge.hindsight.signal ?? opts.signal }
+					: undefined,
+				anda: opts.edge.anda
+					? { ...opts.edge.anda, signal: opts.edge.anda.signal ?? opts.signal }
+					: undefined,
+			})
+		: undefined;
 	let memoryRecall: MemoryRecallSlot | undefined;
 	let memorySection = "";
 	if (edgeCtx && opts.edge) {
@@ -1893,10 +1907,21 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	// Edge layer (Wave 3) at plan completion: retain the settled decisions to Hindsight and run the Anda
 	// governance check in SHADOW mode. Both legs are fail-open and typed; neither alters the plan.
 	if (edgeCtx && opts.edge) {
+		// Completion legs get a FRESH context bounded by the caller's signal and a short deadline: a slow
+		// or hanging endpoint can delay a finished plan by at most EDGE_COMPLETION_BUDGET_MS, never longer.
+		const deadline = AbortSignal.timeout(EDGE_COMPLETION_BUDGET_MS);
+		const completionSignal = opts.signal ? AbortSignal.any([opts.signal, deadline]) : deadline;
+		const completionCtx = createEdgeContext({
+			...opts.edge,
+			hindsight: opts.edge.hindsight
+				? { ...opts.edge.hindsight, signal: completionSignal }
+				: undefined,
+			anda: opts.edge.anda ? { ...opts.edge.anda, signal: completionSignal } : undefined,
+		});
 		const doc = buildPlanDocument({ graph, finalXml, sessionId: opts.edge.sessionId });
 		result.memoryRecall = memoryRecall;
-		result.memoryWriteback = await retainPlan(edgeCtx, doc);
-		result.andaGovernance = await andaShadow(edgeCtx, {
+		result.memoryWriteback = await retainPlan(completionCtx, doc);
+		result.andaGovernance = await andaShadow(completionCtx, {
 			graph,
 			finalXml,
 			sessionId: opts.edge.sessionId,

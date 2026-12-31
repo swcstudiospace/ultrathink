@@ -21,6 +21,8 @@ export interface AndaClientOptions {
 	apiKey?: string;
 	timeoutMs?: number;
 	fetch?: typeof fetch;
+	/** Caller cancellation: combined with the per-call timeout, so a cancelled caller never waits on the Nexus. */
+	signal?: AbortSignal;
 }
 
 export interface AndaClient {
@@ -108,6 +110,8 @@ export function createAndaClient(options: AndaClientOptions): AndaClient {
 			params: envelope,
 		};
 		nextId += 1;
+		const budget = AbortSignal.timeout(Math.max(1, timeoutMs));
+		const signal = options.signal ? AbortSignal.any([options.signal, budget]) : budget;
 		let response: Response;
 		try {
 			response = await doFetch(`${base}/kip`, {
@@ -117,7 +121,7 @@ export function createAndaClient(options: AndaClientOptions): AndaClient {
 					...(options.apiKey ? { authorization: `Bearer ${options.apiKey}` } : {}),
 				},
 				body: JSON.stringify(request),
-				signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
+				signal,
 			});
 		} catch (error) {
 			const name = error instanceof Error ? error.name : "";
@@ -149,6 +153,22 @@ export function createAndaClient(options: AndaClientOptions): AndaClient {
 			if (first && isSpaceRefusal(first.error))
 				return { ok: false, reason: "space-refused", detail: first.error?.message };
 		}
+		// An envelope-level failure (400 failed execution, 409 epistemic refusal, 401/403) is a typed
+		// failure even when results ride along: never report a refused envelope as success.
+		if (body.error)
+			return { ok: false, reason: "failed", detail: `${body.error.code}: ${body.error.message}` };
+		if (body.status === "failed") {
+			const first = body.results[0];
+			if (first && isSpaceRefusal(first.error))
+				return { ok: false, reason: "space-refused", detail: first.error?.message };
+			return {
+				ok: false,
+				reason: "failed",
+				detail: first?.error
+					? `${first.error.code}: ${first.error.message}`
+					: `HTTP ${response.status}`,
+			};
+		}
 		return { ok: true, value: body.results };
 	}
 
@@ -173,7 +193,7 @@ export function createAndaClient(options: AndaClientOptions): AndaClient {
  */
 export function resolveAnda(
 	env: NodeJS.ProcessEnv,
-	deps: { fetch?: typeof fetch; timeoutMs?: number } = {},
+	deps: { fetch?: typeof fetch; timeoutMs?: number; signal?: AbortSignal } = {},
 ): { state: "absent" } | { state: "ready"; client: AndaClient } {
 	const url = env[ANDA_NEXUS_URL_ENV]?.trim() ?? "";
 	if (url === "") return { state: "absent" };
@@ -185,6 +205,7 @@ export function resolveAnda(
 			...(apiKey ? { apiKey } : {}),
 			fetch: deps.fetch,
 			timeoutMs: deps.timeoutMs,
+			signal: deps.signal,
 		}),
 	};
 }
