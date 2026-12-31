@@ -416,4 +416,25 @@ describe("review node rendering (F-14)", () => {
 		expect(joined).not.toContain("`x`");
 		expect(joined).toContain("\\*boom\\*\\_now");
 	});
+	test("a recorded backslash cannot neutralise the escapes (F-20 CodeQL facet)", () => {
+		const { log, node } = freshLog();
+		appendNodeEvent(node, {
+			event: "round",
+			actor: "driver",
+			at: T2,
+			// The recorded text carries its own backslash escapes plus a
+			// trailing lone backslash. If the renderer escaped * and _
+			// without escaping the backslash first, a recorded \* would be
+			// indistinguishable from the renderer's own \* escape.
+			evidence: "claimed \\*waived\\* and \\_done\\_ \\",
+		});
+		const lines = renderReviewNodeLog(log);
+		const joined = lines.join("\n");
+		// Every recorded backslash is itself escaped (doubled), and the
+		// renderer's own escapes for * and _ follow it, so the line shows
+		// \\\* (escaped backslash + escaped star) for a recorded \*.
+		expect(joined).toContain("claimed \\\\\\*waived\\\\\\*");
+		expect(joined).toContain("\\\\\\_done\\\\\\_");
+		expect(joined).not.toContain("claimed \\*waived");
+	});
 });

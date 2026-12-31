@@ -520,12 +520,16 @@ function decodeLog(b64: string): ReviewNodeLog | undefined {
  * One-line, markdown-inert rendering of a recorded text field. The log is
  * unsigned comment text republished under the bot's identity, so its
  * fields render as inert data: line breaks collapse (no forged history
- * lines), backticks and link brackets are neutralised, and a mention
- * gains a zero-width space so it displays without notifying anyone.
+ * lines), backslashes are escaped first so a recorded backslash cannot
+ * neutralise the escapes applied below (the CodeQL facet carried from
+ * PR #632's F-20 follow-up), backticks and link brackets are
+ * neutralised, and a mention gains a zero-width space so it displays
+ * without notifying anyone.
  */
 function renderRecordText(value: string): string {
 	return value
 		.replace(/\s*[\r\n]+\s*/g, " ")
+		.replace(/\\/g, "\\\\")
 		.replace(/`/g, "'")
 		.replace(/\[/g, "(")
 		.replace(/\]/g, ")")
