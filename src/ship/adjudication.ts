@@ -248,7 +248,9 @@ export function renderAdjudicationPacket(packet: AdjudicationPacket): string {
 					);
 				}
 			}
-			const where = finding.path ? ` — \`${escapeInlineText(finding.path)}\`` : "";
+			const where = finding.path
+				? ` — \`${truncateInline(escapeInlineText(finding.path), 120)}\``
+				: "";
 			const indent = size > 1 ? "  " : "";
 			lines.push(
 				`${indent}- **${escapeInlineText(finding.id)}** (${finding.severity}, ${escapeInlineText(finding.provenance)}, raised round ${finding.roundRaised}, open ${finding.roundsOpen} ledger round(s)): "${truncateInline(escapeInlineText(finding.title), 200)}"${where}`,

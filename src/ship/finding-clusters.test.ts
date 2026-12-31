@@ -355,3 +355,11 @@ describe("escapeInlineText character references (F-16)", () => {
 		expect(escapeInlineText("a&#58;//b")).not.toContain("&#58;");
 	});
 });
+
+describe("escapeInlineText www after punctuation (F-18)", () => {
+	test("de-links www. even when punctuation became an underscore before it", () => {
+		const out = escapeInlineText('"www.evil.example"');
+		expect(out).not.toContain("www.evil");
+		expect(out).toContain("www.\u200bevil.example");
+	});
+});

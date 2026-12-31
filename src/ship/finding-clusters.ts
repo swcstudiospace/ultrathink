@@ -90,7 +90,7 @@ export function escapeInlineText(value: string): string {
 		.replace(/[`*_[\]<>\\|#~"]/g, "_")
 		.replace(/@/g, "@\u200b")
 		.replace(/:\/\//g, ":\u200b//")
-		.replace(/\bwww\./gi, "www.\u200b")
+		.replace(/www\./gi, "www.\u200b")
 		.replace(/\s+/g, " ")
 		.trim();
 }
@@ -316,7 +316,7 @@ export function clusterSummaryLines(
 		].sort();
 		const where =
 			openPaths.length > 0
-				? ` across ${openPaths.length} file(s), first \`${escapeInlineText(openPaths[0] as string)}\``
+				? ` across ${openPaths.length} file(s), first \`${truncateInline(escapeInlineText(openPaths[0] as string), 120)}\``
 				: "";
 		const label = truncateInline(
 			escapeInlineText(cluster.openMembers[0]?.title ?? cluster.label),
