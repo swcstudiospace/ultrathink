@@ -138,12 +138,12 @@ function kbToken(value: string): string {
  * per-accepted figure renders as "not computable", never as $0.
  */
 function cp02Line(cp02: Cp02VerdictInfo): string {
-	// F-6 guard (VEYRA Wave 2, deferred finding on PR #545): every count
-	// is rendered only through a non-negative-safe-integer check. The
-	// seam value is read back from a parsed artifact, so a count that is
-	// negative, fractional, NaN or beyond the safe-integer range must
-	// never reach the verdict verbatim; any invalid count omits the
-	// whole counts/figure section instead of rendering a partial line.
+	// Every count is rendered only through a non-negative-safe-integer
+	// check. The seam value is read back from a parsed artifact, so a
+	// count that is negative, fractional, NaN or beyond the safe-integer
+	// range must never reach the verdict verbatim; any invalid count
+	// omits the whole counts/figure section instead of rendering a
+	// partial line.
 	const counts = [
 		cp02.attemptCount,
 		cp02.acceptedTasks,
@@ -183,11 +183,13 @@ function cp02Line(cp02: Cp02VerdictInfo): string {
 			: cp02.billingComplete
 				? "USD per accepted task not computable (billing complete, but no accepted tasks)"
 				: "USD per accepted task not computable (billing incomplete for the declared scope)";
+	const [attemptCount, acceptedTasks, contestedTasks, missingBilling, missingTokens, runningAttempts] =
+		counts;
 	return (
-		`**CP02 reconciliation (descriptive, not a gate):** ${counts[0]} attempt(s) reconciled; ` +
-		`${counts[1]} accepted, ${counts[2]} contested; ` +
-		`missing billing on ${counts[3]} attempt(s), missing tokens on ${counts[4]} attempt(s), ` +
-		`${counts[5]} running; ${perAccepted}.`
+		`**CP02 reconciliation (descriptive, not a gate):** ${attemptCount} attempt(s) reconciled; ` +
+		`${acceptedTasks} accepted, ${contestedTasks} contested; ` +
+		`missing billing on ${missingBilling} attempt(s), missing tokens on ${missingTokens} attempt(s), ` +
+		`${runningAttempts} running; ${perAccepted}.`
 	);
 }
 
