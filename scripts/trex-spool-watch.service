@@ -11,10 +11,11 @@ Type=simple
 ExecStart=/usr/local/bin/trex-spool-watch.sh
 Restart=always
 RestartSec=5
-# Detached +10s/+60s follow-up snapshots must survive a restart
-# of the main watcher; stopping the service still reaps them via
-# their short lifetimes (<=60s).
-KillMode=process
+# Follow-up snapshots run as independent transient timer units
+# (see schedule_followups in the script), so the default
+# control-group kill mode is correct: stopping this service reaps
+# the inotify pipeline with it, and pending follow-ups — separate
+# units, not children — still fire.
 UMask=0077
 NoNewPrivileges=true
 ProtectSystem=strict
