@@ -44,7 +44,7 @@ export interface ReplayAssessment {
 	unprobed: number;
 	/** Node ids that transitively depend on a missing node (excluding the missing nodes themselves). */
 	blastRadius: string[];
-	/** The plan can be re-run as drawn: nothing missing, nothing tainted. */
+	/** The plan can be re-run as drawn: nothing missing, nothing tainted, and every node probed. */
 	replayableAsDrawn: boolean;
 	/** Structural diff against a fresh derivation, when one was supplied. */
 	graphDiff?: GraphDiff;
@@ -90,10 +90,15 @@ export function assessReplay(
 	const changed = count("changed");
 	const missingCount = count("missing");
 	const unprobed = count("unprobed");
-	const replayableAsDrawn = missingCount === 0 && blast.size === 0;
+	// "Replays as drawn" is a claim about the whole plan: a node
+	// nobody probed makes it UNVERIFIED, not valid — the same
+	// absence-is-not-evidence rule the acceptance compiler runs on.
+	const replayableAsDrawn = missingCount === 0 && blast.size === 0 && unprobed === 0;
 	const summary = replayableAsDrawn
 		? `Replay: ${present} node(s) still stand, ${changed} changed, none missing — the plan replays as drawn.`
-		: `Replay: ${missingCount} node(s) missing, ${blast.size} more tainted through them, ${changed} changed, ${present} still standing — the plan does NOT replay as drawn.`;
+		: unprobed > 0 && missingCount === 0 && blast.size === 0
+			? `Replay: ${present} node(s) still stand, ${changed} changed, none missing — but ${unprobed} node(s) were never probed, so the replay is UNVERIFIED, not clean.`
+			: `Replay: ${missingCount} node(s) missing, ${blast.size} more tainted through them, ${changed} changed, ${present} still standing — the plan does NOT replay as drawn.`;
 	return {
 		nodes,
 		present,

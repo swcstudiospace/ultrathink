@@ -32,6 +32,12 @@ describe("federateGraphs (feature 38)", () => {
 		expect(fed.cycles).toEqual([]);
 	});
 
+	test("a declared link inside one repo is an internal edge (F-4)", () => {
+		const fed = federateGraphs("g", PARTS, [{ from: "api:route", to: "api:schema" }]);
+		const link = fed.edges.find((e) => e.from === "api:route" && e.to === "api:schema");
+		expect(link?.crossRepo).toBe(false);
+	});
+
 	test("unresolved links are named, never silently dropped", () => {
 		const fed = federateGraphs("g", PARTS, [{ from: "web:page", to: "api:nope" }]);
 		expect(fed.unresolved).toEqual([{ from: "web:page", to: "api:nope" }]);

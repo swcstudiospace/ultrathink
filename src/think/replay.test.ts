@@ -46,6 +46,12 @@ describe("assessReplay (feature 35)", () => {
 		expect(replay.unprobed).toBe(3);
 	});
 
+	test("an unprobed plan is UNVERIFIED, never 'replays as drawn' (F-1)", () => {
+		const replay = assessReplay(GRAPH, new Map());
+		expect(replay.replayableAsDrawn).toBe(false);
+		expect(replay.summary).toContain("UNVERIFIED");
+	});
+
 	test("a fresh graph rides along as a structural diff", () => {
 		const fresh: ThoughtGraph = {
 			goal: "historical plan",

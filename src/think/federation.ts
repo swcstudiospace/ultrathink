@@ -79,7 +79,12 @@ export function federateGraphs(
 	const unresolved: CrossLink[] = [];
 	for (const link of crossLinks) {
 		if (known.has(link.from) && known.has(link.to)) {
-			edges.push({ from: link.from, to: link.to, crossRepo: true });
+			// A link DECLARED as cross-repo whose endpoints sit in the
+			// same repo is an internal edge — the flag is computed
+			// from the endpoints, never from which list carried it.
+			const fromRepo = link.from.slice(0, link.from.indexOf(":"));
+			const toRepo = link.to.slice(0, link.to.indexOf(":"));
+			edges.push({ from: link.from, to: link.to, crossRepo: fromRepo !== toRepo });
 		} else {
 			unresolved.push(link);
 		}

@@ -99,7 +99,11 @@ export function forecastPlan(
 	const perNode: NodeForecast[] = graph.nodes.map((node) => {
 		const kindStat = byKind.get(node.kind);
 		if (kindStat) {
-			if (kindStat.p90Hours >= kindStat.medianHours * 2 && kindStat.samples >= 3) {
+			if (
+				kindStat.medianHours > 0 &&
+				kindStat.p90Hours >= kindStat.medianHours * 2 &&
+				kindStat.samples >= 3
+			) {
 				flags.push(
 					`node ${node.id} (${node.kind}) is historically volatile: p90 ${kindStat.p90Hours}h vs median ${kindStat.medianHours}h across ${kindStat.samples} samples — overrun risk flagged at plan time`,
 				);
@@ -131,13 +135,27 @@ export function forecastPlan(
 	const anyNull = perNode.some((n) => n.estimatedHours === null);
 	const effortHours = anyNull ? null : perNode.reduce((sum, n) => sum + (n.estimatedHours ?? 0), 0);
 
-	// Critical path: longest estimated chain through dependsOn.
+	// Critical path: longest estimated chain through dependsOn. A
+	// dependency CYCLE has no longest path — it is detected first
+	// and reported, never silently counted once (the memoised walk
+	// below is then a plain DAG longest-path, path-independent by
+	// construction).
 	const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+	const colour = new Map<string, "visiting" | "done">();
+	let hasCycle = false;
+	const detect = (id: string): void => {
+		colour.set(id, "visiting");
+		for (const dep of byId.get(id)?.dependsOn ?? []) {
+			if (!byId.has(dep)) continue;
+			if (colour.get(dep) === "visiting") hasCycle = true;
+			else if (!colour.has(dep)) detect(dep);
+		}
+		colour.set(id, "done");
+	};
+	for (const node of graph.nodes) if (!colour.has(node.id)) detect(node.id);
 	const memo = new Map<string, number | null>();
-	const chainHours = (id: string, seen: Set<string>): number | null => {
+	const chainHours = (id: string): number | null => {
 		if (memo.has(id)) return memo.get(id) ?? null;
-		if (seen.has(id)) return estimates.get(id) ?? null; // cycle guard: count the node once
-		seen.add(id);
 		const own = estimates.get(id);
 		if (own === null || own === undefined) {
 			memo.set(id, null);
@@ -145,7 +163,7 @@ export function forecastPlan(
 		}
 		let best = 0;
 		for (const dep of byId.get(id)?.dependsOn ?? []) {
-			const depHours = chainHours(dep, seen);
+			const depHours = chainHours(dep);
 			if (depHours === null) {
 				memo.set(id, null);
 				return null;
@@ -157,13 +175,20 @@ export function forecastPlan(
 		return total;
 	};
 	let wallClockHours: number | null = 0;
-	for (const node of graph.nodes) {
-		const chain = chainHours(node.id, new Set());
-		if (chain === null) {
-			wallClockHours = null;
-			break;
+	if (hasCycle) {
+		wallClockHours = null;
+		flags.push(
+			"the plan graph has a dependency cycle — no critical path exists to forecast against",
+		);
+	} else {
+		for (const node of graph.nodes) {
+			const chain = chainHours(node.id);
+			if (chain === null) {
+				wallClockHours = null;
+				break;
+			}
+			wallClockHours = Math.max(wallClockHours, chain);
 		}
-		wallClockHours = Math.max(wallClockHours, chain);
 	}
 
 	const totalSamples = stats.reduce((sum, s) => sum + s.samples, 0);
@@ -212,10 +237,10 @@ function terms(text: string): Set<string> {
 
 /**
  * Rank past plans for a new prompt. Score = goal-term overlap
- * (Jaccard) + kind-profile overlap, with a small preference for
- * plans that shipped. An injected scorer (the estate's embedding
- * source, when it lands) replaces the lexical score wholesale and
- * says so in the basis.
+ * (Jaccard), plus a small preference for plans that shipped when
+ * they are relevant at all. An injected scorer (the estate's
+ * embedding source, when it lands) replaces the lexical score
+ * wholesale and says so in the basis.
  */
 export function retrievePlans(
 	query: string,

@@ -59,6 +59,19 @@ describe("forecastPlan (feature 39)", () => {
 		expect(forecast.unforecastable.join(" ")).toContain("review rounds");
 	});
 
+	test("a dependency cycle has no critical path — reported, not papered over (F-2)", () => {
+		const cyclic: ThoughtGraph = {
+			goal: "loop",
+			nodes: [
+				{ id: "x", title: "x", kind: "generate", question: "?", dependsOn: ["y"] },
+				{ id: "y", title: "y", kind: "critique", question: "?", dependsOn: ["x"] },
+			],
+		};
+		const forecast = forecastPlan(cyclic, HISTORY);
+		expect(forecast.wallClockHours).toBeNull();
+		expect(forecast.flags.join(" ")).toContain("cycle");
+	});
+
 	test("no history at all: estimates are null and the forecast says partial", () => {
 		const forecast = forecastPlan(GRAPH, []);
 		expect(forecast.effortHours).toBeNull();
