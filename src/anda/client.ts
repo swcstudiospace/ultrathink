@@ -164,9 +164,12 @@ export function createAndaClient(options: AndaClientOptions): AndaClient {
 		}
 		if (body.error !== undefined && !isKipErrorObject(body.error))
 			return { ok: false, reason: "bad-response", detail: "malformed envelope error" };
-		for (const op of body.results)
+		for (const op of body.results) {
+			if (!isRecord(op) || typeof op.status !== "string")
+				return { ok: false, reason: "bad-response", detail: "malformed operation result" };
 			if (op.error !== undefined && !isKipErrorObject(op.error))
 				return { ok: false, reason: "bad-response", detail: "malformed operation error" };
+		}
 		// An envelope-level failure (400 failed execution, 409 epistemic refusal, 401/403) is a typed
 		// failure even when results ride along: never report a refused envelope as success.
 		if (body.error)

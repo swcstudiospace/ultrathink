@@ -75,8 +75,23 @@ export interface EdgeDeps {
 export interface EdgeContext {
 	hindsight?: HindsightResolution;
 	anda?: AndaClient;
-	/** Caller signal carried for legs whose client cannot take one (a pre-built Anda client): raced in andaShadow. */
+	/**
+	 * Caller signal carried for legs whose client cannot take one (a pre-built Anda client, a pre-resolved
+	 * Hindsight client): every edge call is raced against it, so the deadline binds regardless of the client.
+	 */
 	signal?: AbortSignal;
+}
+
+/** Race one edge call against the context's signal (for clients that cannot take one themselves). */
+async function raced<T>(ctx: EdgeContext, call: Promise<T>): Promise<T> {
+	if (!ctx.signal) return call;
+	if (ctx.signal.aborted) throw new Error("aborted");
+	return Promise.race([
+		call,
+		new Promise<never>((_resolve, reject) =>
+			ctx.signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true }),
+		),
+	]);
 }
 
 /** Resolve both legs once per plan. Never throws. */
@@ -98,6 +113,7 @@ export function createEdgeContext(deps: EdgeDeps): EdgeContext {
 			};
 		}
 	}
+	if (deps.hindsight?.signal) ctx.signal = deps.hindsight.signal;
 	if (deps.anda) {
 		if (deps.anda.signal) ctx.signal = deps.anda.signal;
 		if (deps.anda.client) ctx.anda = deps.anda.client;
@@ -135,9 +151,12 @@ export async function recallMemory(
 	if (query.trim() === "") return { slot: { status: "ok", count: 0 }, section: "" };
 	try {
 		// The query gets the same hygiene as the hits: redacted and flattened before it leaves the process.
-		const found = await client.recall({
-			query: flattenText(redactSecrets(query), RECALL_QUERY_MAX_CHARS),
-		});
+		const found = await raced(
+			ctx,
+			client.recall({
+				query: flattenText(redactSecrets(query), RECALL_QUERY_MAX_CHARS),
+			}),
+		);
 		if (!found.ok) return { slot: { status: "failed", count: 0 }, section: "" };
 		if (found.value.length === 0) return { slot: { status: "ok", count: 0 }, section: "" };
 		let text = `${MEMORY_SECTION_TITLE}\n${MEMORY_FRAMING}\n`;
@@ -215,13 +234,16 @@ export async function retainPlan(
 	if (readiness.state === "off") return { status: "disabled" };
 	if (readiness.state !== "ready" || !client) return { status: "absent" };
 	try {
-		const retained = await client.retain({
-			documentId: doc.documentId,
-			content: doc.content,
-			context: "ultrathink settled plan decisions",
-			tags: ["ultrathink", "plan"],
-			metadata: { digest: doc.digest },
-		});
+		const retained = await raced(
+			ctx,
+			client.retain({
+				documentId: doc.documentId,
+				content: doc.content,
+				context: "ultrathink settled plan decisions",
+				tags: ["ultrathink", "plan"],
+				metadata: { digest: doc.digest },
+			}),
+		);
 		if (!retained.ok) return { status: "failed", documentId: doc.documentId };
 		return { status: "ok", documentId: retained.value.documentId };
 	} catch {
@@ -258,18 +280,6 @@ function countRows(result: unknown): number {
  * The Anda governance check, SHADOW mode only: evidence write + governance probe at plan completion.
  * Never throws, never blocks or alters the plan; every outcome is the typed slot.
  */
-/** Race one Nexus call against the caller's signal (for pre-built clients that cannot take one). */
-async function raced<T>(ctx: EdgeContext, call: Promise<T>): Promise<T> {
-	if (!ctx.signal) return call;
-	if (ctx.signal.aborted) throw new Error("aborted");
-	return Promise.race([
-		call,
-		new Promise<never>((_resolve, reject) =>
-			ctx.signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true }),
-		),
-	]);
-}
-
 export async function andaShadow(
 	ctx: EdgeContext,
 	input: { graph: ThoughtGraph; finalXml: string; sessionId?: string },
