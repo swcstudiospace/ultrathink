@@ -1,43 +1,25 @@
-<!-- openwiki:v1 {"module":"src/claude (2/3)","sourcesHash":"ddbf2346c06aad0ebe7cb87a24fc005981891bbad3db06c66496386c135a3f1c","sourceSha":"a701a36dc242aabdc0cba1cc66c63d0cd358ec4b","sources":["src/claude/hook.ts"]} -->
+<!-- openwiki:v1 {"module":"src/claude (2/3)","sourcesHash":"f88840a900b32e1116230c9095c1f6dc728254d3f5bf47366ea75cba5a981e8b","sourceSha":"32a1c851773b08993459180da774524d0d52d2a8","sources":["src/claude/hook.ts"]} -->
 # src/claude (2/3)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module in `src/claude/hook.ts` orchestrates one `UserPromptSubmit` planning flight and the related post-tool recall, closeout, compaction, and skills-command handlers.
+This module orchestrates one `UserPromptSubmit` planning turn in `src/claude/hook.ts`, from uplift decision through thinking, tracking, persistence, and hook-context output, plus related tool-result recall handlers.
 
-Interface (exported names and what calls them)
+## Interface
 
-- `runPromptSubmit(input: PromptSubmitInput, deps: HookDeps): Promise<​PromptSubmitResult>` is the main entry; it returns `output`, `record`, `skipped`/`reason`/`notice`, `decisions`, or `panels`. `planTurn` is its internal planning implementation, invoked through `runResumablePlanning`.
-- `HookDeps` injects `config`, `control`, `complete`, `engine`, `stateDir` and optional seams for `think`, `clarify`, `brief`, `emit`, `loopRecall`, `graphHealth`, `realmProbe`, `track`, `closeSubIssue`, knowledge/recall/ground/skills lookups, `pendingStore`, `pendingInjector`, `pendingForceStopSeam`, git, conversation, progress, timers, logging, `signal`, and `stateLock`.
-- `completePendingComposition`, `queuePendingInput`, and `cancelPending` operate on a `PendingStore`; `completePendingComposition` is called by `planTurn` after `syncTodos` succeeds.
-- `savePlanRecord(stateDir, sessionId, record, log?, lock?)` writes the session JSON and spec XML and returns the saved record plus paths; `planTurn` calls it through its local `persist`.
-- `isErrorToolResult`, `runToolResultRecall`, `runTodoWriteRecall`, `runCompactionReset`, and `runSkillsPrompt` handle `ToolResultInput`/`CompactionInput`; their dependency surface is the narrower `ToolResultDeps`.
-- Exported types include `PromptSubmitInput`, `PromptSubmitResult`, `PendingCompositionOutcome`, `TodoWriteTodo`, `ToolResultRecall`, and `ToolResultDeps`.
+Exported entry points in `src/claude/hook.ts` are `runPromptSubmit` (`PromptSubmitInput`, `HookDeps` → `PromptSubmitResult`), `savePlanRecord`, `completePendingComposition`, `queuePendingInput`, `cancelPending`, `isErrorToolResult`, `runToolResultRecall`, `runTodoWriteRecall`, `runCompactionReset`, and `runSkillsPrompt`. Exported types include `PromptSubmitInput`, `HookDeps`, `PromptSubmitResult`, `PendingCompositionOutcome`, `TodoWriteTodo`, `ToolResultInput`, `ToolResultRecall`, `ToolResultDeps`, and `CompactionInput`. `HookDeps` injects configuration, control state, the completer, engine label, state directory, and optional seams for clarification, thinking, git, brief/emit, loop recall, graph health, tracking, knowledge, recall, grounding, skills, pending-store injection, progress, timers, logging, and cancellation. Internal helpers call these seams; external callers are not shown in this source.
 
-Contracts (invariants and failure behaviour the code enforces)
+## Contracts
 
-- If `decideUplift` does not return `uplift`, `runPromptSubmit` returns a skip result without planning; an armed skip-once flag is cleared only when the skip reason is `skip-once`.
-- Caller/provider cancellation is converted by `throwIfCancelled`/`rethrowCancellation` to an `AbortError`; budget expiry uses a separate `budgetController` so a partial plan can still be delivered by `runResumablePlanning` when `finished` accepts it.
-- `bounded` gives each lookup its own abort signal, a timeout plus `LOOKUP_GRACE_MS` (150 ms), parent-abort release, and a fallback value on rejection or timeout; lookup query text is truncated to `LOOKUP_QUERY_CHARS` (1,500) and derived from the original prompt.
-- Tracking rows are built only when `result.source === "llm"` and the graph is neither a fallback graph nor absent after a throwing think stage; `deterministicGraphId` hashes session, original prompt digest, repository, and ordered node fields into `ut-<​10 hex>-<​8 hex>`.
-- `savePlanRecord` runs under `withFileLock`; late answered clarifications are overlaid only when the prior record is not `priorUnverified`, repo/ship provenance from an unverified prior is dropped, and `originSeal` is stamped on the final merged object or removed when no stamp is produced.
-- `completePendingComposition` checks invocation id and epoch, then proceeds in order: bind prompt/TODOs, `PlanReady`, inject, `Injected`, `syncValidatedTodos`, `forceStopFinishOff`, `HandedOff`. A missing injector, non-`injected` result, failed sync, or missing force-stop primitive returns a stage-tagged non-`ok` outcome without throwing; mismatched identity returns `stage: "pass-through"`.
-- `runToolResultRecall` and `runTodoWriteRecall` return empty audit/reasons when recall is disabled or the session id is absent; `runTodoWriteRecall` still computes closeout context before that gate, matches finished steps only on `in_progress` → `completed`, and returns an HTIL hold line when one finished todo matches more than one Sub Issue.
+`runPromptSubmit` returns a deterministic skip when `decideUplift` does not choose uplift, spending the skip-once flag only for `skip-once` skips, and returns a Jev skip when `planGate` refuses planning. Caller cancellation is converted by `throwIfCancelled` to an `AbortError` and checked at stage boundaries; the separate budget controller aborts `lifetime` without being treated as caller cancellation. Lookups run through `bounded`, which returns a fallback on parent abort, timeout after a 150 ms grace period, or rejection. `deterministicGraphId` derives tracker identity from session, original prompt, repository, and ordered graph node fields. `savePlanRecord` performs its read-modify-write under `withFileLock`, drops carried ship/mismatch/late-answer provenance when a keyed prior seal does not verify, overlays verified late clarifications by normalized question, re-stamps or removes `originSeal`, and writes spec XML and session JSON. Pending composition validates invocation ID/epoch, then proceeds `PlanReady` → injection → todo sync → force-stop → `HandedOff`, returning stage-specific failure instead of throwing. A `TrackPlan` is built and tracked only for LLM results with a non-fallback graph. Recall handlers return empty audit results when recall is disabled or the session ID is absent; todo snapshots distinguish forward transitions `pending→in_progress` and `in_progress→completed`, and ambiguous Sub Issue matches produce a hold line rather than a closure.
 
-Connections (what it depends on)
+## Connections
 
-- Decisions and gating: `../decisions/gate.ts`, `../decisions/health.ts`, `./plan-gate.ts`, `./resumable-planning.ts`.
-- Planning stages: `../uplift/detect.ts`, `../uplift/run.ts`, `../think/pipeline.ts`, `../think/graph.ts`, `../think/double-uplift.ts`, `../hitl/pipeline.ts`, `../hitl/format.ts`.
-- State and persistence: `./state.ts`, `./atomic.ts`, `./origin-seal.ts`, `../workflow/phase-loop.ts`, `../workflow/phase-loop-store.ts`, `../retention/prune.ts`.
-- External evidence and tracking: `../substrate/brief.ts`, `../substrate/dataplane-lifecycle.ts`, `../gateway/loop-recall.ts`, `../gateway/prior-graphs.ts`, `../track/plan.ts`, `../track/gateway.ts`, `../track/sync-todos.ts`, `../track/pending.ts`, `../kb/local-knowledge.ts`, `../ragflow/ground.ts`, `../teach/*`, `../recall/*`, `../pstack/*`, `../host/*`.
+`src/claude/hook.ts` imports `src/decisions/gate.ts` and `src/claude/plan-gate.ts` for gating, `src/uplift/run.ts` and `src/think/pipeline.ts` for uplift and Graph of Thought, `src/hitl/pipeline.ts` for clarification, `src/track/plan.ts`, `src/track/gateway.ts`, and `src/track/pending.ts` for tracking, `src/claude/state.ts`, `src/claude/atomic.ts`, and `src/claude/origin-seal.ts` for persistence, `src/recall/engine.ts` and related recall modules for mid-session recall, `src/teach/*` and `src/ragflow/ground.ts` for lessons/skills/docs, `src/substrate/*` and `src/gateway/*` for briefs and lifecycle events, and `src/pstack/*` for the subagent roster.
 
-Review notes (what to check when it changes)
+## Review notes
 
-- Check every new `await` after `decide` for cancellation handling: `throwIfCancelled(cancellation)` placement, `rethrowCancellation` on catches, and no state/tracker/delivery writes after an abort.
-- Check any change to `deterministicGraphId` inputs, since changing the hash changes tracker-row adoption for resubmitted prompts.
-- Check `savePlanRecord` seal logic against all prior-record cases: key present/absent, seal valid/invalid/absent, and late-answer overlay; the anchor key must remain a single captured read.
-- Check pending changes for legal state transitions, epoch checks on every write, and that failures leave the session out of `SwarmGated`.
-- Check recall updates under `updateRecall` preserve unrelated fields (`lastScope`, `lastTodos`, `lastFailure`) and that snapshot diffing still keys step identity on todo `content`.
+Check that cancellation and budget-abort paths remain distinct, that any new stage checks `throwIfCancelled` before side effects, and that fail-open catches do not swallow cancellation. Verify graph-ID inputs whenever node fields or repository resolution change, since tracker adoption depends on byte-identical derivation. Review seal/key handling in `savePlanRecord` for prune-versus-carry changes, pending epoch checks for superseded flights, and recall state writes for lock and snapshot preservation.
 
 <!-- openwiki:generated -->
 

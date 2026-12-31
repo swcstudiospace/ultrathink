@@ -1,42 +1,46 @@
-<!-- openwiki:v1 {"module":"src/think (2/3)","sourcesHash":"56b9be621bbbc09700d14e93ee14319b7c9a0f2d44a58f362ccdbe0e8801a481","sourceSha":"a701a36dc242aabdc0cba1cc66c63d0cd358ec4b","sources":["src/think/graph.ts","src/think/history.ts","src/think/pipeline.ts","src/think/prompts.ts","src/think/reuplift-diff.ts"]} -->
+<!-- openwiki:v1 {"module":"src/think (2/3)","sourcesHash":"e7a107dfc33ae2e479af2f7037c96e957194743f6eac80a75c21d3be45d44e0e","sourceSha":"32a1c851773b08993459180da774524d0d52d2a8","sources":["src/think/graph.ts","src/think/grounding.ts","src/think/history.ts","src/think/pipeline.ts","src/think/prompts.ts","src/think/reuplift-diff.ts"]} -->
 # src/think (2/3)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase builds a graph-of-thought plan from model completions, fills and selects per-node branches, renders the result as XML, and provides graph-history and re-uplift diff utilities.
+`src/think` builds and executes a Graph-of-Thought plan: it normalises a model-supplied thought graph, fills each node through branched completions with selection, grounds nodes in retrieved documents, and serialises the result.
 
 ## Interface
 
-- `src/think/graph.ts` exports `validateThoughtGraphEdges`, re-exports `validateGraphEdges` and `ExpandRefusal`, and provides `extractTag`, `extractJsonObject`, `normalizeGraph`, `isFallbackGraph`, `topoSort`, `dependencyLevels`, `workflowWaves`, `readNodeText`, `parseNodeFill`, `matchesSqueezed`, `parseSelectionReply`, `parseBranchSelection`, `parseBranchSelectionReason`, `graphToXml`, `injectGraphXml`, and `graphSketch`, plus `WorkflowWave` and `NodeFill` types. Within the shown sources, `src/think/pipeline.ts` is the principal caller.
-- `src/think/pipeline.ts` exports `runThink`, `RunThinkOptions`, and `ThinkResult`. `runThink` drives graph construction, branch fills, selection, optional repair, and optional edge legs through the caller-supplied `complete` callback in `RunThinkOptions`.
-- `src/think/history.ts` exports `GraphHistoryRecord`, `HistorySource`, `localHistorySource`, `waveSignature`, `GraphTemplate`, `extractTemplates`, `TemplateMatch`, `matchTemplate`, `MIN_DISTRIBUTION_SAMPLES`, `DurationDistribution`, and `durationDistribution`. No caller is shown in these sources.
-- `src/think/prompts.ts` exports `PromptValidationError`, `buildGraphSystemPrompt`, `GRAPH_SYSTEM_PROMPT`, `buildTotBranchSystemPrompt`, `TOT_BRANCH_SYSTEM_PROMPT`, `buildTotSelectorSystemPrompt`, `TOT_SELECTOR_SYSTEM_PROMPT`, `buildThinkAddendum`, `THINK_ADDENDUM`, and `THINK_ADDENDUM_UNTRACKED`. `src/think/pipeline.ts` uses the three prompt constants.
-- `src/think/reuplift-diff.ts` exports `DiffNode`, `DiffGraph`, and `diffGraphs`. No caller is shown in these sources.
+- `src/think/graph.ts` exports `validateThoughtGraphEdges`, re-exports `validateGraphEdges` and `ExpandRefusal`, and provides `extractTag`, `extractJsonObject`, `normalizeGraph`, `isFallbackGraph`, `topoSort`, `dependencyLevels`, `workflowWaves`, `readNodeText`, `parseNodeFill`, `matchesSqueezed`, `parseSelectionReply`, `parseBranchSelection`, `parseBranchSelectionReason`, `graphToXml`, `injectGraphXml`, and `graphSketch`, plus types `WorkflowWave` and `NodeFill`. `src/think/pipeline.ts` calls most of these.
+- `src/think/pipeline.ts` exports `ThinkResult`, `RunThinkOptions`, and `runThink`, the orchestration entry point visible in the given source; no external caller is shown.
+- `src/think/grounding.ts` exports `MAX_GROUNDED_NODES_PER_PLAN` (8), `GroundingDeps`, `GroundingHit`, `groundingMarker`, `groundQuery`, and `groundNodes`; `runThink` calls the latter two.
+- `src/think/history.ts` exports `GraphHistoryRecord`, `HistorySource`, `localHistorySource`, `waveSignature`, `GraphTemplate`, `extractTemplates`, `TemplateMatch`, `matchTemplate`, `MIN_DISTRIBUTION_SAMPLES`, `DurationDistribution`, and `durationDistribution`. No caller is shown in the given source.
+- `src/think/prompts.ts` exports `PromptValidationError`, builders `buildGraphSystemPrompt`, `buildTotBranchSystemPrompt`, `buildTotSelectorSystemPrompt`, `buildThinkAddendum`, and constants `GRAPH_SYSTEM_PROMPT`, `TOT_BRANCH_SYSTEM_PROMPT`, `TOT_SELECTOR_SYSTEM_PROMPT`, `THINK_ADDENDUM`, `THINK_ADDENDUM_UNTRACKED`. `runThink` consumes the three system-prompt constants.
+- `src/think/reuplift-diff.ts` exports `DiffNode`, `DiffGraph`, and `diffGraphs`; `ChangedEdge` and `GraphDiff` are not exported. No caller is shown.
 
 ## Contracts
 
-- `normalizeGraph` in `src/think/graph.ts` accepts only node ids matching `^[A-Za-z0-9_-]{1,64}$` that are not `Object.prototype` keys, replaces invalid or duplicate handling with positional `n<​k>` ids, rewrites `dependsOn` through renames, drops dependencies not strictly earlier in node order, truncates excess nodes by splicing before the last node, forces the last node to kind `synthesize` with every leaf as a dependency, and returns a cloned `FALLBACK_GRAPH` when fewer than `minNodes` parse. `isFallbackGraph` matches goal, node count, and per-node `id`/`kind`/`question` against `FALLBACK_GRAPH`.
-- `parseNodeFill` returns `ok: false` with empty fields unless `readNodeText` yields non-empty rationale and conclusion text and `splitRationaleSteps` yields between `MIN_STEPS` and `MAX_STEPS` steps. `parseSelectionReply` accepts only a whole reply (optionally one code fence) matching a single `<​selection><​selected>N<​/selected><​reason>...<​/reason><​/selection>` shape with a non-empty reason and an in-range index; `parseBranchSelection` and `parseBranchSelectionReason` instead read from the last `<​selection>` block via `selectionBlock`.
-- `dependencyLevels` slices input to 2048 nodes, caps each node's dependency list at 2048 entries, trims ids, keeps the first occurrence per trimmed id, and emits each levelled node once. `topoSort` appends nodes left unordered by its Kahn pass at the end, in input order.
-- `extractTemplates`, `matchTemplate`, and `durationDistribution` in `src/think/history.ts` consider only records whose trimmed lowercase `outcome` is `shipped`. `matchTemplate` requires equal wave counts and width distance at most 2. `durationDistribution` skips non-finite or negative hours and returns `undefined` when no samples remain.
-- `runThink` retries the graph call once only when `isProviderFailure` is false, stamps branch allocation before filling, fills level by level from `dependencyLevels`, skips all fills after a provider graph failure, runs one repair pass unless `repair: false` or every node failed, and on abort attaches the partial graph to the thrown error via `attachPartialGraph`. Branch and selection launches are gated on in-flight reservations against `BRANCH_BUDGET`; settled completer-reported attempt counts are charged via `chargeCalls`.
-- `buildTotBranchSystemPrompt` and `buildThinkAddendum` throw `PromptValidationError` on invalid step ranges or a non-boolean `tracked` value.
-- `diffGraphs` builds sorted, deduplicated dependency lists per node and reports sorted added/removed node ids, per-node edge changes, and nodes whose content and transitive dependency closure match on both sides.
+- `normalizeGraph` in `src/think/graph.ts` keeps only ids matching `^[A-Za-z0-9_-]{1,64}$` that are not `Object.prototype` keys, otherwise assigning positional ids that skip reserved and used ids; duplicate ids are dropped, `dependsOn` references to renamed ids are rewritten, dependencies at or after the node's own position are dropped, titles are collapsed to one line, and unknown kinds default to `understand` for index 0 else `generate`. Overflow truncates from the middle, preserving the last node; below `minNodes` it returns a copy of `FALLBACK_GRAPH`. The last node is forced to kind `synthesize` and gains every leaf node as a dependency.
+- `parseNodeFill` returns an all-empty `ok: false` result unless both rationale and conclusion tags are present and `splitRationaleSteps` yields between `MIN_STEPS` and `MAX_STEPS` steps. `parseSelectionReply` accepts only a whole reply (optionally code-fenced) of one `<​selection>` block with a numeric `<​selected>` and non-empty `<​reason>`, mapping the 1-based value to 0-based or to a position in a presented-indices array, else `undefined`.
+- `topoSort` appends any node not reached by Kahn's algorithm at the end, in input order. `dependencyLevels` caps input at 2048 nodes and 2048 dependencies per node, trims ids, keeps the first occurrence per id, ignores unknown and self dependencies, levels acyclic nodes by Kahn's algorithm, and assigns cycle remnants using Kosaraju SCC detection; emitted levels drop non-string-id and duplicate-id entries.
+- `groundQuery` returns an absent hit for a blank query, propagates caller abort, converts a throwing lookup to a degraded hit, and returns a section only when the marker status is `ok` and `formatDocsSection` is non-empty. `groundNodes` looks up nodes sequentially in graph order, up to the cap, stamping `node.grounding` on each looked-up node.
+- `extractTemplates` and `durationDistribution` in `src/think/history.ts` consider only records whose outcome trims and lowercases to `shipped`; templates are grouped by wave signature and sorted by uses descending then signature. `matchTemplate` requires equal wave counts and width distance at most 2, else returns `undefined`. `durationDistribution` skips non-finite or negative hours and returns `undefined` when no samples exist.
+- In `src/think/pipeline.ts`, a failed fill leaves `thinking` and `conclusion` empty and marks the node degraded; an unusable selector reply degrades the node rather than installing a deterministic pick. Branch and selection launches are gated on in-flight reservations against `BRANCH_BUDGET`, while settled calls charge completer-reported attempt counts without capping at that budget. A graph-call provider failure skips all fills; abort attaches the partial graph to the thrown error via a non-enumerable `partial` property.
+- `buildTotBranchSystemPrompt` and `buildThinkAddendum` in `src/think/prompts.ts` throw `PromptValidationError` for non-positive-integer or inverted step ranges and for a non-boolean `tracked`, respectively.
+- `diffGraphs` does not mutate its inputs, sorts all output id lists lexicographically, and marks a node an unchanged subgraph only when title, kind, question, and sorted dependencies match and every dependency is recursively unchanged.
 
 ## Connections
 
-- `src/think/graph.ts` depends on `src/track/plan.ts` (`splitRationaleSteps`), `src/uplift/xml.ts` (`escapeXml`), `src/workflow/correlation.ts` (`isCorrelationId`), `src/think/types.ts` constants and types, and `src/think/graph-expand.ts`.
-- `src/think/history.ts` depends only on the `NodeKind` type from `src/think/types.ts` among shown imports.
-- `src/think/pipeline.ts` depends on `src/redact.ts`, `src/resilience/limits.ts`, `src/resilience/retry.ts`, `src/resilience/sleep.ts`, `src/resilience/throttle.ts`, `src/shared.ts`, `src/track/plan.ts`, `src/think/double-uplift.ts`, `src/completion-report.ts`, `src/types.ts`, `src/think/edge.ts`, `src/uplift/xml.ts`, `src/think/graph.ts`, `src/think/prompts.ts`, `src/think/shape.ts`, and `src/think/types.ts`.
-- `src/think/prompts.ts` depends on `MIN_STEPS` and `MAX_STEPS` from `src/think/types.ts`. `src/think/reuplift-diff.ts` has no imports in the shown source.
+- `src/think/graph.ts` depends on `splitRationaleSteps` from `src/track/plan.ts`, `escapeXml` from `src/uplift/xml.ts`, `isCorrelationId` from `src/workflow/correlation.ts`, and `./types.ts` and `./graph-expand.ts` within `src/think`.
+- `src/think/grounding.ts` depends on `groundDocs` and `formatDocsSection` from `src/ragflow/ground.ts`, types from `src/ragflow/types.ts` and `src/gateway/types.ts`, and `redactSecrets` from `src/redact.ts`.
+- `src/think/history.ts` depends only on `NodeKind` from `./types.ts` and performs no I/O in the given source.
+- `src/think/pipeline.ts` depends on resilience helpers (`src/resilience/limits.ts`, `retry.ts`, `sleep.ts`, `throttle.ts`), `src/redact.ts`, `src/shared.ts`, `src/track/plan.ts`, `src/completion-report.ts`, `src/types.ts`, and within `src/think` on `./graph.ts`, `./prompts.ts`, `./shape.ts`, `./grounding.ts`, `./edge.ts`, `./double-uplift.ts`, and `./types.ts`.
+- `src/think/prompts.ts` depends only on `MIN_STEPS` and `MAX_STEPS` from `./types.ts`; `src/think/reuplift-diff.ts` has no imports.
 
 ## Review notes
 
-- Check changes to `normalizeGraph` id replacement, middle truncation, and leaf fan-in against `topoSort`, `dependencyLevels`, and `workflowWaves` ordering, since later stages consume that order directly.
-- Check any change to `parseSelectionReply`, `selectionBlock`, or `flagRationaleSentences` in `src/think/pipeline.ts` against both selection entry points, because they accept different reply shapes.
-- Check branch/selection accounting changes across `attemptBranch`, `attemptSelection`, `chargeCalls`, `fillNode`, and `repairPass` together: launch gating, settlement stamping, abort handling, and pool separation are split across them.
-- Check `parseBranchSelectionReason` entity decoding and clipping together, since clipping operates on escaped width per character.
-- Check `extractTemplates` and `durationDistribution` outcome filtering together; both define the shipped-only teaching set.
+- Check any change to id validation, renaming, or dependency filtering in `normalizeGraph` against prototype-key ids, duplicate ids, forward references, and graphs exactly at `minNodes`/`maxNodes`.
+- Check changes to `dependencyLevels` or `topoSort` with duplicate, padded, unknown, and cyclic ids, and with inputs above the 2048 caps, since downstream waves and accounting derive from their output.
+- Check changes to fill, selection, and retry classification in `src/think/pipeline.ts` for attempt-count stamping on abort, late settlement, selector failure, and budget exhaustion, and for whether a degraded node can leak a conclusion or evidence.
+- Check changes to `parseBranchSelectionReason` for entity decoding, control/bidi replacement, and clipping, since its output is spliced into plan artefacts.
+- Check changes to `groundQuery`/`groundNodes` for abort propagation versus degraded conversion, and for markers or sections being recorded when a lookup returns no hits.
+- Check changes to `diffGraphs` for mutation of inputs and for cycles in dependencies, which the `visiting` set guards.
 
 <!-- openwiki:generated -->
 
@@ -66,6 +70,7 @@ This part of the codebase builds a graph-of-thought plan from model completions,
 ## Files
 
 - `src/think/graph.ts`
+- `src/think/grounding.ts`
 - `src/think/history.ts`
 - `src/think/pipeline.ts`
 - `src/think/prompts.ts`
