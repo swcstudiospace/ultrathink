@@ -46,7 +46,7 @@ function gitStub(state: GitState) {
 		if (joined === "config --local --null --list") {
 			return { status: 0, stdout: state.config ?? "" };
 		}
-		if (joined === "remote get-url origin") {
+		if (joined === "config --local --get remote.origin.url") {
 			if (state.remoteUrl === "") return { status: 128, stdout: "" };
 			return { status: 0, stdout: `${state.remoteUrl ?? "https://github.com/acme/app.git"}\n` };
 		}
@@ -312,6 +312,19 @@ describe("createRunnerProvenanceVerifier", () => {
 		expect(verdict.ok).toBe(false);
 		if (verdict.ok) throw new Error("expected failure");
 		expect(verdict.reason).toContain("does not resolve to a GitHub repository");
+	});
+
+	test("a url.insteadOf rewrite in local git config fails verification", async () => {
+		const verify = verifier({
+			head: HEAD,
+			porcelain: "",
+			inside: true,
+			config: "url.https://github.com/acme/app.git.insteadof\ngit@github.com:\n\0",
+		});
+		const verdict = await verify({ ...ENV });
+		expect(verdict.ok).toBe(false);
+		if (verdict.ok) throw new Error("expected failure");
+		expect(verdict.reason).toContain("rewrites remote URLs");
 	});
 
 	test("a driver repo under a different owner than the reviewed repo fails closed", async () => {

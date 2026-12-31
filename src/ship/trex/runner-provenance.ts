@@ -217,6 +217,9 @@ function localConfigProblem(stdout: string): string | undefined {
 		if (key === "core.attributesfile" || key === "core.excludesfile") {
 			return `the executing driver tree local git config redirects git metadata: ${key}`;
 		}
+		if (key.startsWith("url.") && /\.(insteadof|pushinsteadof)$/.test(key)) {
+			return `the executing driver tree local git config rewrites remote URLs: ${key}`;
+		}
 		if (/^diff\..*\.(command|textconv)$/.test(key) || /^merge\..*\.driver$/.test(key)) {
 			return `the executing driver tree local git config defines an executable driver: ${key}`;
 		}
@@ -333,7 +336,15 @@ export function createRunnerProvenanceVerifier(
 		let remoteStatus: number | null = null;
 		let remoteReadable = false;
 		try {
-			const remote = git(["remote", "get-url", "origin"], treeRoot);
+			// Read the RAW configured URL (`git config --get`), never
+			// `git remote get-url`: the latter expands url.<base>.insteadOf
+			// rewrites, so a planted local config could make it report a
+			// different repository than the one configured (PR #747
+			// review F-3, round 2). The sanitised git env pins global /
+			// system config to the empty file, so this reads the tree's
+			// local config only; treeProblem additionally fails the tree
+			// outright if that config carries an insteadOf rewrite.
+			const remote = git(["config", "--local", "--get", "remote.origin.url"], treeRoot);
 			remoteStatus = remote.status;
 			if (remote.status === 0) {
 				remoteReadable = true;
@@ -345,7 +356,7 @@ export function createRunnerProvenanceVerifier(
 		if (!remoteReadable) {
 			return {
 				ok: false,
-				reason: `the executing driver tree origin remote is unreadable (git remote get-url origin exited ${remoteStatus ?? "with an error"})`,
+				reason: `the executing driver tree origin remote is unreadable (git config --get remote.origin.url exited ${remoteStatus ?? "with an error"})`,
 			};
 		}
 		if (!driverRepo) {
