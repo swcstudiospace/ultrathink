@@ -45,6 +45,16 @@ import { dirname, join, resolve } from "node:path";
 import { buildUnifiedIndex } from "./code-index.ts";
 import { createEmbedClient, resolveEmbedConfig } from "./embed.ts";
 import { formatProvenance, indexDbPath, readIndexState } from "./lifecycle.ts";
+import {
+	buildFreshness,
+	noteBuildFailure,
+	noteBuildParked,
+	noteBuildRunStart,
+	noteBuildSkippedLocked,
+	noteBuildSuccess,
+	noteBuildUnparked,
+	type BuildFreshness,
+} from "./build-node.ts";
 import { drainPingsIfWired, type DrainDeps } from "./ping-consumer.ts";
 
 /** A lock older than this (by heartbeat) is stale and reclaimed on start. */
@@ -360,6 +370,8 @@ interface DaemonStatusReport {
 	intervalMs: number;
 	serving: { buildSha: string; builtAt: string; embedModel: string } | null;
 	servingLine: string;
+	/** The per-repo build node's freshness, from its phase records alone (ULTRATHINK-66). */
+	buildNode: BuildFreshness;
 }
 /** Best-effort holder label from a builder lock error; "" when absent. */
 function lockHolderOf(error: unknown): string {
@@ -460,6 +472,7 @@ export function daemonStatus(
 		intervalMs: opts.intervalMs ?? DAEMON_DEFAULT_INTERVAL_MS,
 		serving,
 		servingLine: formatProvenance(serving),
+		buildNode: buildFreshness(dir),
 	};
 }
 
@@ -737,7 +750,8 @@ export class Daemon {
 	/** Manual kick: unparks when parked, coalesces when a run is in flight, else runs soon. */
 	kick(trigger = "kick"): void {
 		const state = readDaemonState(this.dir) ?? initialDaemonState(this.now);
-		if (state.parked) {
+		const wasParked = state.parked;
+		if (wasParked) {
 			state.parked = false;
 			state.consecutiveFailures = 0;
 			state.parkedReason = "";
@@ -749,9 +763,13 @@ export class Daemon {
 		}
 		if (this.inFlight) {
 			this.pending = "trigger";
-			return;
+		} else {
+			this.defer();
 		}
-		this.defer();
+		// The node's RESUME is recorded once the kick is fully applied -
+		// state written, follow-up scheduled - so the node never claims
+		// an unpark the daemon did not complete (PR #710 F-7).
+		if (wasParked) noteBuildUnparked(this.dir, this.now().toISOString());
 	}
 
 	/**
@@ -799,6 +817,7 @@ export class Daemon {
 			const startedMs = this.now().getTime();
 			const attempt = state.consecutiveFailures + 1;
 			this.log({ event: "run-start", dir: this.dir, attempt });
+			noteBuildRunStart(this.dir, this.now().toISOString());
 			if (this.presync !== undefined) {
 				try {
 					await this.presync();
@@ -832,6 +851,7 @@ export class Daemon {
 					nextRunAt: next,
 					updatedAt: this.now().toISOString(),
 				});
+				noteBuildSuccess(this.dir, this.now().toISOString(), result.buildSha);
 				this.log({
 					event: "run-done",
 					dir: this.dir,
@@ -849,6 +869,7 @@ export class Daemon {
 					state.nextRunAt = next;
 					state.updatedAt = this.now().toISOString();
 					writeDaemonState(this.dir, state);
+					noteBuildSkippedLocked(this.dir, this.now().toISOString(), holder);
 					this.log({ event: "skip-locked", dir: this.dir, holder, nextRunAt: next });
 					outcome = { outcome: "skipped-locked", holder };
 				} else {
@@ -866,8 +887,13 @@ export class Daemon {
 						durationMs,
 						error: message,
 					};
+					noteBuildFailure(this.dir, this.now().toISOString(), {
+						error: message,
+						consecutiveFailures: failures,
+					});
 					if (failures >= this.maxRetries) {
 						const reason = `parked after ${failures} consecutive failures: ${message}`;
+						noteBuildParked(this.dir, this.now().toISOString(), reason);
 						writeDaemonState(this.dir, {
 							consecutiveFailures: failures,
 							parked: true,

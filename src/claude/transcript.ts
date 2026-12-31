@@ -31,6 +31,11 @@ export function isNoise(text: string): boolean {
 	);
 }
 
+/** A turn's text as the conversation shows it. */
+export function clipMessage(text: string): string {
+	return text.length > MAX_MESSAGE_CHARS ? `${text.slice(0, MAX_MESSAGE_CHARS)}…` : text;
+}
+
 export function conversationFromJsonl(
 	jsonl: string,
 	maxChars = DEFAULT_CONVERSATION_CHARS,
@@ -57,8 +62,7 @@ export function conversationFromJsonl(
 			message.role === "assistant" ? "Assistant" : rec.type === "assistant" ? "Assistant" : "User";
 		const text = textParts(message.content);
 		if (!text || isNoise(text)) continue;
-		const clipped = text.length > MAX_MESSAGE_CHARS ? `${text.slice(0, MAX_MESSAGE_CHARS)}…` : text;
-		chunks.push(`${role}: ${clipped}`);
+		chunks.push(`${role}: ${clipMessage(text)}`);
 	}
 	if (chunks.length === 0) return "";
 	const combined = chunks.reverse().join("\n\n");

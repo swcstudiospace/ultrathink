@@ -14,7 +14,7 @@ import {
 } from "./normalize.ts";
 import { estimateTokens } from "./estimate.ts";
 import { type Flags, readFlags } from "./flags.ts";
-import { createSkimArchive, skimSource } from "./skim.ts";
+import { SkimArchive, skimSource } from "./skim.ts";
 import { runGraphify } from "./graph.ts";
 import type {
 	Host,
@@ -1465,7 +1465,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	/** One `rtk gain` at a time; hook-driven calls are rate limited and a skipped one schedules a trailing read, /token-status forces a fresh read. */
 	const refreshRtkDelta = createTrailingRefresh(readRtkDelta, RTK_REFRESH_MIN_MS);
 	const seenResults = new Map<string, BoundedSet>();
-	const skimArchive = createSkimArchive();
+	/** Hashes of text this core's own read_span emitted (F-12 provenance): only these skip the toolResult pass. */
+	const ownSpanEmissions = new BoundedSet(SEEN_MAX_ENTRIES);
+	const spanEmissionHash = (text: string): string =>
+		createHash("sha256").update(text).digest("hex");
+	// Per instance: a subagent session mounts its own core and must not touch this one's archive.
+	const skimArchive = new SkimArchive();
 	let turnStartedAt: number | null = null;
 	let lastMessageEndAt: number | null = null;
 	let budget: BudgetState | null = null;
@@ -1482,7 +1487,20 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	function beginSession(event: SessionStartEvent): void {
 		prefixHash = null;
 		toolsHash = null;
-		seenResults.clear();
+		// Drop this session's dedupe set, keyed as repeatPointer keys it: by the active
+		// (ledger snapshot) session before the switch and by the target after it (F-2).
+		// An event with no parseable id cannot name its set, so drop every set, as the
+		// old clear() did; a parseable id drops target + previously active.
+		const parseable =
+			typeof event.sessionId === "string" && isValidSessionId(event.sessionId);
+		if (!parseable) seenResults.clear();
+		else {
+			seenResults.delete(sessionIdOf(event));
+			seenResults.delete(activeSession());
+		}
+		// Provenance is per-session: an earlier session's emission must not make a
+		// later foreign/replayed read_span result skip processing here (F-3).
+		ownSpanEmissions.clear();
 		skimArchive.clear();
 		budget = openBudget();
 		try {
@@ -1609,6 +1627,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				trySpendBudget(emittedText);
 			}
 		} else trySpendBudget(emittedText);
+	}
+
+	/** Single booking helper for read_span emissions (F-3/F-10): bookTelescoped guards every step and spends exactly once internally, so no fallback spend here (a catch-retry could double-charge). */
+	function bookSpanEmission(baseline: number, normalizedTokens: number, emittedText: string): void {
+		bookTelescoped(baseline, normalizedTokens, emittedText);
 	}
 
 	function capNow(): number {
@@ -1826,6 +1849,52 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		return ledger.snapshot()?.sessionId ?? "default";
 	}
 
+	/**
+	 * The line to send in place of a long result this session still has in context, or null (and the result is remembered) the first time.
+	 * `hashText` (F-2) is hashed instead of the capped `text` when supplied, so spans that only differ beyond the cap are not false repeats.
+	 */
+	const DEDUPE_SUBJECT_CAP = 80;
+
+	function repeatPointer(
+		toolName: string,
+		text: string,
+		subject: string,
+		hashText?: string,
+		subjectCap: number = DEDUPE_SUBJECT_CAP,
+	): string | null {
+		// Small results are still recorded (below) so a later identical one is known;
+		// only the pointer is size-gated for generic tools. read_span passes hashText and
+		// always gets loop protection, even for spans at/under the cap (F-3).
+		const sessionId = activeSession();
+		let seen = seenResults.get(sessionId);
+		if (!seen) {
+			seen = new BoundedSet(SEEN_MAX_ENTRIES);
+			seenResults.set(sessionId, seen);
+		}
+		const hash = createHash("sha256")
+			.update(sessionId)
+			.update("\0")
+			.update(toolName)
+			.update("\0")
+			.update(hashText ?? text)
+			.digest("hex");
+		if (!seen.has(hash)) {
+			// Small generic results are never recorded (F-8): recording them would fill
+			// the bounded set and evict hashes of large results. read_span (hashText)
+			// keeps recording at any size for loop protection.
+			if (hashText !== undefined || text.length > DEDUPE_MIN_CHARS) seen.add(hash);
+			return null;
+		}
+		if (text.length <= DEDUPE_MIN_CHARS && hashText === undefined) return null;
+		// Name the call so the model can re-run it after the original result left its context.
+		const named = flags.normalizeOutput ? normalizeBounded(subject, capNow()) : subject;
+		const cap =
+			Number.isSafeInteger(subjectCap) && subjectCap > 0 ? subjectCap : DEDUPE_SUBJECT_CAP;
+		const slice = graphemeSafeSlice(named, cap);
+		const shown = named.length > slice.length ? `${slice}…` : slice;
+		return `token-opt: repeated ${toolName} result omitted (${text.length} chars)${named.length > 0 ? ` for ${shown}` : ""}`;
+	}
+
 	async function runGraph(args: string[], call: ToolCall): Promise<ToolOutput> {
 		if (args[0] === "extract") {
 			return {
@@ -1929,24 +1998,41 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const checkedSpan = flags.normalizeOutput ? normalizeCheckedBounded(text, spanCap) : null;
 				const normalized = checkedSpan ? checkedSpan.text : text;
 				const cappedLines = normalized.split("\n").slice(0, 200).join("\n");
+				// headTail/shrinkToolText now budget the marker inside the cap (F-2/F-11): no reserve needed.
+				const capLong = (s: string): string =>
+					s.length <= spanCap ? s : headTail(s, spanCap);
 				const shrunkSpan =
 					cappedLines.length > spanCap ? shrinkToolText(cappedLines, spanCap).text : cappedLines;
-				const capped = finalizeAlreadyNormalized(shrunkSpan, spanCap);
-				// Book exactly once (F-2): repeated spans charge the emitted tokens through the same
-				// telescoping contract as tool results, so capNow() tiers actually tighten.
-				try {
-					bookTelescoped(
-						estimateTokens(text),
-						checkedSpan?.sanitized && !checkedSpan.preCapped
-							? estimateTokens(normalized)
-							: estimateTokens(text),
-						capped,
-					);
-				} catch {
-					// bookTelescoped spends exactly once internally (F-1); this catch fires only
-					// on a record fault before spend, so one guarded spend here cannot double-book.
-					trySpendBudget(capped);
+				// shrinkToolText can return its input unchanged (e.g. editable-source/diff/hashline spans) and the finalize pass is a no-op when normalizeOutput is off, so enforce the cap directly: a long-line span must never bypass the tool-result cap just because it skips the tool_result pipeline.
+				const hardCapped = capLong(shrunkSpan);
+				const finalized = finalizeAlreadyNormalized(hardCapped, spanCap);
+				const capped = capLong(finalized);
+				// A span still in context is not sent again: without this, a loop of identical read_span calls re-emits elided output each time.
+				// F-4: hash the bounded emitted text (plus span identity and uncapped length), never the
+				// uncapped span - changed-beyond-cap content that emits identical capped text is a repeat.
+				const pointer = repeatPointer(
+					"read_span",
+					capped,
+					path,
+					`${path}\0${start}\0${end}\0${capped}\0${text.length}`,
+				);
+				if (pointer !== null) {
+					const gated = flags.normalizeOutput
+						? finalizeNormalized(normalizeBounded(pointer, spanCap), spanCap)
+						: pointer;
+					bookSpanEmission(estimateTokens(capped), estimateTokens(capped), gated);
+					ownSpanEmissions.add(spanEmissionHash(gated));
+					return { content: [{ type: "text", text: gated }] };
 				}
+				ownSpanEmissions.add(spanEmissionHash(capped));
+				// Book exactly once through the shared helper (F-3), so capNow() tiers actually tighten.
+				bookSpanEmission(
+					estimateTokens(text),
+					checkedSpan?.sanitized && !checkedSpan.preCapped
+						? estimateTokens(normalized)
+						: estimateTokens(text),
+					capped,
+				);
 				return { content: [{ type: "text", text: capped }] };
 			} catch {
 				return {
@@ -2016,7 +2102,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			? `\nbudget ${budget.handle.tier()} used ${budget.handle.used()} limit ${budget.limit}`
 			: "";
 		ctx.notify(
-			`${base}\nskim archive ${skimArchive.size()}\n${graphStatusLine(cwd)}${budgetLine}`,
+			`${base}\nskim archive ${skimArchive.size}\n${graphStatusLine(cwd)}${budgetLine}`,
 			"info",
 		);
 	}
@@ -2074,7 +2160,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	});
 	// Compaction drops earlier results from the model's context, so "repeated result omitted" would point at content it no longer has.
 	host.on("sessionCompact", () => {
-		seenResults.clear();
+		// Only the active session lost results from context (F-9); other sessions keep their sets.
+		seenResults.delete(activeSession());
+		// Compaction also ends emission provenance: a replayed span after compaction is
+		// new context and must be processed (and booked), not silently skipped (F-3).
+		ownSpanEmissions.clear();
 	});
 
 	host.on("turnStart", () => {
@@ -2198,38 +2288,25 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				else spendBudget(gated.text);
 				return gated;
 			}
-			if (joined.length > DEDUPE_MIN_CHARS) {
-				const sessionId = activeSession();
-				let seen = seenResults.get(sessionId);
-				if (!seen) {
-					seen = new BoundedSet(SEEN_MAX_ENTRIES);
-					seenResults.set(sessionId, seen);
-				}
-				const hash = createHash("sha256")
-					.update(sessionId)
-					.update("\0")
-					.update(toolName)
-					.update("\0")
-					.update(joined)
-					.digest("hex");
-				if (seen.has(hash)) {
-					// Name the call so the model can re-run it after the original result left its context.
-					const rawSubject = str(event.input?.path) || str(event.input?.command);
-					const subject = flags.normalizeOutput
-						? normalizeBounded(rawSubject, capNow())
-						: rawSubject;
-					const subjectSlice = graphemeSafeSlice(subject, 80);
-					const pointer = `token-opt: repeated ${toolName} result omitted (${joined.length} chars)${subject.length > 0 ? ` for ${subjectSlice}` : ""}`;
-					const gated = rewrite(pointer);
-					const baseline = estimateTokens(joined);
-					const current = estimateTokens(gated.text);
-					compressRecord(baseline, current, gated.text);
-					return gated;
-				}
-				seen.add(hash);
+			const repeat = repeatPointer(
+				toolName,
+				joined,
+				str(event.input?.path) || str(event.input?.command),
+			);
+			if (repeat !== null) {
+				const gated = rewrite(repeat);
+				compressRecord(estimateTokens(joined), estimateTokens(gated.text), gated.text);
+				return gated;
 			}
-			// read_span already normalized, capped and booked its text; shrinking it again would lose what it recovers.
-			if (toolName === "read_span") return undefined;
+			// Our own read_span already normalized, capped and booked its output; a second pass must
+			// not elide or shrink it again. Provenance (F-12): skip only when the delivered text
+			// hashes to an emission this core recorded - a foreign tool named read_span is processed.
+			// Dedupe above still applies: a re-delivered own span is omitted as a repeat, not resent.
+			if (
+				event.toolName === "read_span" &&
+				ownSpanEmissions.has(spanEmissionHash(joined))
+			)
+				return undefined;
 			if (event.toolName === "bash" && isRtkCommand(String(event.input?.command ?? ""))) {
 				// rtk already rewrote the command, so no shrink here; normalize-on still strips escapes from its
 				// output. A CRLF/TAB-only difference is left verbatim, as on the main path below.
@@ -2338,16 +2415,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					// F-1: close with the final normalize pass (re-shrinking inside if it expands
 					// past cap) instead of emitting balance-inserted PDIs unscanned.
 					const emitted = finalizeAlreadyNormalized(out, cap);
-					try {
-						bookTelescoped(
-							estimateTokens(raw),
-							checkedNorm.preCapped ? estimateTokens(raw) : estimateTokens(normalized),
-							emitted,
-						);
-					} catch {
-						// Same F-1 contract as read_span: spend only if booking faulted pre-spend.
-						trySpendBudget(emitted);
-					}
+					// bookTelescoped spends exactly once and never throws (F-10): no fallback spend.
+					bookTelescoped(
+						estimateTokens(raw),
+						checkedNorm.preCapped ? estimateTokens(raw) : estimateTokens(normalized),
+						emitted,
+					);
 					return { text: emitted };
 				} catch (err) {
 					// F-10: distinguishable marker plus a warning, never a silent empty result.

@@ -1739,3 +1739,98 @@ describe("token savings", () => {
 		expect(line).toContain("saved");
 	});
 });
+
+describe("W7 displayed connections", () => {
+	test("mcp segment leads with plane when its readiness is published", () => {
+		const store = createBarStore();
+		store.setMcp({ plane: "ready", linear: "ready", notion: "login", greptile: "none" });
+		const line = plain(renderBarLine(store.get(), fakeTheme(), 300, 35_000));
+		expect(line).toContain("plane OK linear OK notion WW greptile ..");
+	});
+
+	test("track segment shows plane counts ahead of linear", () => {
+		const store = createBarStore();
+		store.begin(0);
+		store.apply({ type: "stage", at: 1, stage: "track", phase: "start" });
+		store.apply({
+			type: "track",
+			at: 2,
+			plane: { nodes: [5, 5], steps: [25, 25] },
+			linear: { nodes: [5, 5], steps: [25, 25] },
+		});
+		store.apply({ type: "stage", at: 3, stage: "track", phase: "end", ok: true });
+		const line = plain(renderBarLine(store.get(), fakeTheme(), 300, 10));
+		expect(line).toContain("track plane 5/5 · steps 25/25 · linear 5/5 · steps 25/25");
+	});
+
+	test("plane refs own the issue slot; notion refs never replace them", () => {
+		const store = createBarStore();
+		store.begin(1_000);
+		store.apply({ type: "begin", at: 1_000, sessionId: "s", engine: "grok" });
+		store.apply({
+			type: "graph",
+			at: 2_000,
+			total: 1,
+			nodes: [{ id: "a", title: "Design", kind: "analysis", dependsOn: [] }],
+		});
+		store.apply({ type: "issue", at: 2_100, provider: "notion", nodeId: "a", url: "https://n/1" });
+		store.apply({
+			type: "issue",
+			at: 2_200,
+			provider: "plane",
+			nodeId: "a",
+			identifier: "ULTRATHINK-167",
+			url: "https://plane/ULTRATHINK-167",
+		});
+		store.apply({ type: "issue", at: 2_300, provider: "notion", nodeId: "a", url: "https://n/2" });
+		const node = store.get().model?.nodes[0];
+		expect(node?.issue?.identifier).toBe("ULTRATHINK-167");
+		expect(node?.notion).toBe(true);
+	});
+
+	test("review segment names the reviewer, its state and its provider", () => {
+		const store = createBarStore();
+		store.setReview({ state: "active", reviewer: "muse", provider: "Muse subscription" });
+		const line = plain(renderBarLine(store.get(), fakeTheme(), 300, 35_000));
+		expect(line).toContain("review muse active · provider Muse subscription");
+		store.setReview({ state: "off", reviewer: "muse", provider: "" });
+		expect(plain(renderBarLine(store.get(), fakeTheme(), 300, 35_000))).toContain(
+			"review muse off",
+		);
+		store.setReview(null);
+		expect(plain(renderBarLine(store.get(), fakeTheme(), 300, 35_000))).not.toContain(
+			"review muse",
+		);
+	});
+
+	test("openwiki segment shows freshness with wiki provenance", () => {
+		const store = createBarStore();
+		store.setOpenWiki({ status: "fresh", wikiAt: "2026-12-30", wikiSha: "abc1234" });
+		expect(plain(renderBarLine(store.get(), fakeTheme(), 300, 35_000))).toContain(
+			"openwiki fresh · wiki abc1234 2026-12-30",
+		);
+		store.setOpenWiki({ status: "stale", wikiAt: null, wikiSha: null });
+		expect(plain(renderBarLine(store.get(), fakeTheme(), 300, 35_000))).toContain("openwiki stale");
+		store.setOpenWiki({ status: "missing", wikiAt: null, wikiSha: null });
+		expect(plain(renderBarLine(store.get(), fakeTheme(), 300, 35_000))).toContain(
+			"openwiki missing",
+		);
+	});
+
+	test("review and openwiki survive a new planning begin", () => {
+		const store = createBarStore();
+		store.setReview({ state: "active", reviewer: "muse", provider: "Muse subscription" });
+		store.setOpenWiki({ status: "fresh", wikiAt: "2026-12-30", wikiSha: "abc1234" });
+		store.begin(60_000);
+		expect(store.get().review).toEqual({
+			state: "active",
+			reviewer: "muse",
+			provider: "Muse subscription",
+		});
+		expect(store.get().openwiki).toEqual({
+			status: "fresh",
+			wikiAt: "2026-12-30",
+			wikiSha: "abc1234",
+		});
+	});
+});

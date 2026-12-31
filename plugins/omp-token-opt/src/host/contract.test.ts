@@ -7,6 +7,9 @@ import {
 	runHostContract,
 } from "./contract.ts";
 import { FakeHost } from "./fake-host.ts";
+import { createTokenOpt } from "../core.ts";
+import { ALL_FLAGS_OFF } from "../flags.ts";
+import { useHome } from "../index-test-helpers.ts";
 import { createOmpHost, type PiLike } from "./omp.ts";
 import {
 	type AgentStartEvent,
@@ -29,8 +32,8 @@ type NativeCompactOptions = {
 
 /** omp's event names for each normalised event; the first one is the one the harness delivers. */
 const NATIVE_EVENTS: Record<keyof HostEventMap, string[]> = {
-	sessionStart: ["session_start", "session_switch"],
-	sessionCompact: ["session_compact"],
+	sessionStart: ["session_start", "session_switch", "session_branch"],
+	sessionCompact: ["session_compact", "session_tree"],
 	turnStart: ["turn_start"],
 	toolCall: ["tool_call"],
 	toolResult: ["tool_result"],
@@ -205,5 +208,83 @@ describe("omp binding", () => {
 			string: () => "string",
 		});
 		expect(withoutNumber[0]?.parameters).toEqual({ a: "string", b: "string" });
+	});
+
+	test("session_tree preserves the skim archive, an unparseable session_branch does not wipe it, and a parseable branch resets it", async () => {
+		useHome();
+		const handlers = new Map<string, NativeHandler>();
+		const tools = new Map<string, NativeTool>();
+		const pi = {
+			setLabel() {},
+			zod: { object: (shape: Record<string, unknown>) => shape, string: () => "string" },
+			registerTool(tool: { name: string } & NativeTool) {
+				tools.set(tool.name, tool);
+			},
+			registerCommand() {},
+			on(event: string, handler: NativeHandler) {
+				handlers.set(event, handler);
+			},
+			events: { emit() {} },
+		};
+		const host = createOmpHost(pi as unknown as PiLike);
+		createTokenOpt(host, {
+			flags: ALL_FLAGS_OFF,
+			rtkBinary: () => null,
+			rtkExtensionPresent: () => false,
+		});
+		handlers.get("session_start")?.({ sessionId: "sess-tree" }, {});
+		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
+		handlers.get("tool_result")?.({
+			toolName: "read",
+			input: { path: "src/a.ts" },
+			content: [{ type: "text", text: body }],
+		});
+		const span = async () =>
+			(await tools.get("read_span")?.execute("1", { path: "src/a.ts", start: 1, end: 1 }))
+				?.content[0]?.text;
+		expect(await span()).toContain("export function kept");
+		// session_tree maps to sessionCompact, which only clears seen-results: the archive survives.
+		handlers.get("session_tree")?.({});
+		expect(await span()).toContain("export function kept");
+		// A branch with no parseable session id is not a full new-session start: no archive/budget wipe.
+		handlers.get("session_branch")?.({}, {});
+		expect(await span()).toContain("export function kept");
+		// A branch carrying a real session id is a new session: the archive is reset.
+		handlers.get("session_branch")?.({ sessionId: "sess-branched" }, {});
+		expect(await span()).toBe("token-opt: path not in skim archive");
+	});
+
+	test("cyclic session objects do not overflow, and a branch before sessionStart clears via compact (F-4/F-5)", () => {
+		const handlers = new Map<string, NativeHandler>();
+		const pi = {
+			setLabel() {},
+			zod: { object: (shape: Record<string, unknown>) => shape, string: () => "string" },
+			registerTool() {},
+			registerCommand() {},
+			on(event: string, handler: NativeHandler) {
+				handlers.set(event, handler);
+			},
+			events: { emit() {} },
+		};
+		const host = createOmpHost(pi as unknown as PiLike);
+		let compactCalls = 0;
+		const starts: unknown[] = [];
+		host.on("sessionCompact", () => {
+			compactCalls += 1;
+		});
+		// Id-branch while only compact is registered: dedupe clears now, start replays later.
+		handlers.get("session_branch")?.({ sessionId: "sess-branch" }, {});
+		expect(compactCalls).toBe(1);
+		host.on("sessionStart", (event) => {
+			starts.push(event.sessionId);
+		});
+		expect(starts).toEqual(["sess-branch"]);
+		expect(compactCalls).toBe(1);
+		// A self-referencing session object must not overflow sessionIdFrom.
+		const session: Record<string, unknown> = { sessionId: "sess-cycle" };
+		session.session = session;
+		session.sessionManager = { session };
+		handlers.get("session_start")?.({ session }, { session });
+		expect(starts).toEqual(["sess-branch", "sess-cycle"]);
 	});
 });

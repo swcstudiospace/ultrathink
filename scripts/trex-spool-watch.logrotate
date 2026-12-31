@@ -1,0 +1,9 @@
+/var/lib/trex-spool-watch/events.jsonl {
+    size 50M
+    rotate 4
+    compress
+    missingok
+    notifempty
+    su root root
+    create 0600 root root
+}

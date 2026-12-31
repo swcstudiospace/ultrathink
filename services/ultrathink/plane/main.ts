@@ -11,6 +11,7 @@ import { type PlaneResolution, resolvePlane } from "../../../src/plane/settings.
 import { assertToolDefinitions } from "../mcp/definitions.ts";
 import { type LogLevel, createLogger } from "../obs/log.ts";
 import { serveStdio } from "../stdio/server.ts";
+import { createReceiptSink } from "../../../src/substrate/tool-receipts.ts";
 import { PLANE_TOOL_DEFINITIONS, createPlaneToolHost, oneLine } from "./tools.ts";
 
 const USAGE = `usage:
@@ -72,6 +73,8 @@ async function serve(env: Env): Promise<number> {
 		cwd: process.cwd(),
 		log: (event, fields) => logger.warn(event, fields),
 	});
+	const receipts = createReceiptSink(env);
+	if (receipts) host.receipts = receipts;
 	const controller = new AbortController();
 	const stop = (): void => {
 		controller.abort();

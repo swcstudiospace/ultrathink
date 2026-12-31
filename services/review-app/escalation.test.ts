@@ -13,6 +13,7 @@ import type {
 	GitHubPullRequest,
 	PullRequestCommitRecord,
 } from "./github-client.ts";
+import { reviewNodeKey } from "../../src/ship/review-node.ts";
 import { openReviewStore } from "./store.ts";
 import { createWorkOrderService } from "./work-orders.ts";
 
@@ -157,6 +158,39 @@ describe("review escalation tick", () => {
 		expect(h.writes).toEqual({ created: 1, updated: 0 });
 	});
 
+	test("a silent PR's node ends held with the work order as evidence, exactly one order (ULTRATHINK-62)", async () => {
+		const h = harness();
+		await h.tickAfter(LATE);
+		const key = reviewNodeKey(REPO, 9, HEAD);
+		const node = h.store.getReviewNode(key);
+		expect(node?.phase).toBe("held");
+		const hold = node?.transitions.find((t) => t.event === "HOLD");
+		expect(hold?.actor).toBe("watchdog");
+		expect(hold?.evidence).toContain("silent_round");
+		expect(h.order("silent_round")?.transport).toBe("issue");
+		// A later tick neither re-holds the node nor opens a second order.
+		const transitions = node?.transitions.length;
+		h.clock.now += LATE;
+		await h.service.runOnce();
+		expect(h.store.getReviewNode(key)?.transitions).toHaveLength(transitions ?? 0);
+		expect(h.issues).toHaveLength(1);
+	});
+
+	test("a non-converging PR's node ends held with evidence and one order (ULTRATHINK-62)", async () => {
+		const h = harness({
+			commits: [botFix("a".repeat(40)), botFix(HEAD)],
+			checks: { [HEAD]: [verdict(3)] },
+		});
+		await h.service.runOnce();
+		expect(h.order("non_converge")).not.toBeNull();
+		const node = h.store.getReviewNode(reviewNodeKey(REPO, 9, HEAD));
+		expect(node?.phase).toBe("held");
+		const hold = node?.transitions.find((t) => t.event === "HOLD");
+		expect(hold?.actor).toBe("watchdog");
+		expect(hold?.evidence).toContain("converge_stop");
+		expect(h.issues).toHaveLength(1);
+	});
+
 	test("a failed installation listing is logged, not thrown", async () => {
 		const h = harness();
 		const logs: string[] = [];
@@ -171,7 +205,7 @@ describe("review escalation tick", () => {
 			orders: h.orders,
 			log: (message) => logs.push(message),
 		});
-		expect(await service.runOnce()).toEqual({ checked: 0, escalated: 0 });
+		expect(await service.runOnce()).toEqual({ checked: 0, escalated: 0, held: 0 });
 		expect(logs).toEqual(["ultrathink-review escalation: installation listing failed (401)"]);
 	});
 

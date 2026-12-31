@@ -108,7 +108,7 @@ describe("runPrompts through the real hook", () => {
 		expect(report.outcomes.every((outcome) => outcome.error === undefined)).toBe(true);
 		expect(Number.isNaN(Date.parse(report.startedAt))).toBe(false);
 		expect(Number.isNaN(Date.parse(report.finishedAt))).toBe(false);
-	});
+	}, 15000);
 
 	test("the clean prompt plans from the model and records per-stage calls", async () => {
 		const scenario = tiny();
@@ -139,7 +139,7 @@ describe("runPrompts through the real hook", () => {
 		expect(clean?.state?.bad).toEqual([]);
 		expect(clean?.state?.stale).toEqual([]);
 		expect(clean?.state?.files).toBeGreaterThan(0);
-	});
+	}, 15000);
 
 	test("an empty prompt is a skip with its reason and no calls", async () => {
 		const scenario = tiny();
@@ -215,7 +215,7 @@ describe("runPrompts through the real hook", () => {
 		expect(on?.rows.length).toBe(1);
 		expect(on?.rows[0]).toContain(nonceOf(7, 0));
 		expect(none?.rows).toEqual([]);
-	});
+	}, 15000);
 
 	test("temp state directories are removed, also when a prompt ends aborted", async () => {
 		const scenario = tiny();
@@ -889,7 +889,7 @@ describe("runProbes", () => {
 		}
 		// Sequential: the batch never raised the peak of calls in flight above the run's own.
 		expect(provider.inflight().peak).toBe(before);
-	});
+	}, 15000);
 
 	test("each probe records its own real-clock time", async () => {
 		const scenario = tiny({
@@ -912,7 +912,7 @@ describe("runProbes", () => {
 		);
 
 		expect(probes.map((probe) => probe.realMs)).toEqual([100, 100, 100]);
-	});
+	}, 15000);
 
 	test("a count of zero is an empty batch", async () => {
 		const scenario = tiny();

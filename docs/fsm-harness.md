@@ -1,6 +1,8 @@
 # Harness FSM - operator guide
 
-The Ultrathink plugin's phase loop (`src/workflow/phase-loop.ts`) is the harness state machine. Pure transition decisions live in `applyAttempt` / `applyShipConfirmation`; side effects (store load/save, HTTP) run only after a valid transition.
+The Ultrathink plugin's phase loop (`src/workflow/phase-loop.ts`) is the harness state machine. A statechart (`src/continuum/kernel/phase-loop.machine.ts`) decides which state a loop is in and which moves it may make. The gates on a move, such as evidence, quorum and budgets, live in `applyAttempt` / `applyShipConfirmation`; side effects (store load/save, HTTP) run only after a valid transition.
+
+The chart has three regions that are active together: how far the phases got, whether a person owes an answer, and whether the audits hold. The states below are the names of their combinations. `PHASE_STATE_MATRIX` is the table the [loop contract](../contracts/loop-contract/README.md) publishes. The chart accepts every row of it, and also moves the loop has always made beside it, such as attempting the next phase while an HTIL entry is open.
 
 ## States (`PhaseLifecycle`, derived via `deriveLifecycle`)
 
@@ -66,13 +68,14 @@ An HTIL entry (`HtilEntry`, LIFE-05) is one human-verification or owner-gated it
 
 ## `phase verify` command
 
-`ultrathink-ship phase verify --session <sessionId> [--cwd <dir>]` is the read-only record check. It loads the session's phase record via `fileStore(phaseLoopDir)` + `restorePhaseLoop`, runs three named checks, prints one JSON object `{ok, verified, checks[]}` (quarantined reports add `quarantined: true` and `quarantinedAs`), and never writes. Exit is always 0; only usage errors (missing `--session`, extra phase flags) exit 2.
+`ultrathink-ship phase verify --session <sessionId> [--cwd <dir>]` is the read-only record check. It loads the session's phase record via `fileStore(phaseLoopDir)` + `restorePhaseLoop`, runs the named checks below, prints one JSON object `{ok, verified, checks[]}` (quarantined reports add `quarantined: true` and `quarantinedAs`), and never writes. Exit is always 0; only usage errors (missing `--session`, extra phase flags) exit 2.
 
 | Check | Meaning |
 |-------|---------|
 | `record-present` / `record-readable` | found vs absent vs quarantined (quarantined names the copy path; `ok: false`) |
 | `transition-seq-contiguous` | `seq`s run without gaps or duplicates over the bounded ring; with eviction, the ring holds `(N - len + 1)..N` where `N` is `transitionStats.attempts` (else `transitionSeq`) |
 | `transition-stats-consistent` | `attempts == accepted + refused`; when `transitionSeq` is present, `stats.attempts == transitionSeq` |
+| `log-rebuilds-record` | reported only when the log does not fold to a record |
 
 A hand-edited record with a skipped `seq` fails `transition-seq-contiguous` (`missing seq …`) with `ok: false, verified: false`.
 
@@ -87,9 +90,26 @@ A hand-edited record with a skipped `seq` fails `transition-seq-contiguous` (`mi
 
 Illegal transitions return `GateOutcome { accepted:false, refusals }` naming current state, event and legal events, and leave persisted state byte-identical. `FsmError` (new throwing APIs) carries `{ kind: rejection|guard|transient|unrecoverable, state, event, legalEvents }`.
 
-## Persistence & recovery
+## Persistence and recovery
 
-One JSON per runtimeId (`phase-loop-store.ts`): 0700 dir, 0600 file, temp+fsync+rename, directory fsync. Records carry `schemaVersion` (current `1`, set on first accepted transition; legacy records migrate on write, untouched records read as-is). Transition history appends `{at, from, event, to, accepted, refusals}` when the caller supplies `opts.at`; bounded to 50 entries; refused attempts record nothing (they change nothing).
+Each loop has two files in the phase-loop directory (0700), both readable only by their owner:
+
+| File | What it holds |
+|------|---------------|
+| `<id>.log` | The truth: every change since the log began, in the [run log format](continuum-runs.md#the-log). No cap. Each entry has the event, the chart's moves, the state before and after, and what changed in the record |
+| `<id>.json` | The record the log leads to, for readers. Its `transitions` are the last 50. Written with temp+fsync+rename and a directory fsync. Carries `schemaVersion` (current `3`) |
+
+The log entry is durable before the record is replaced. A refused attempt is logged only when the caller records refusals; otherwise it changes nothing. A call without a store keeps its state in memory and logs nothing.
+
+| The record file is | What a load returns |
+|--------------------|---------------------|
+| The one the log's last entry names | The record |
+| The one before it, because the commit was cut off | The state from the log. The next commit writes the file |
+| Missing, with no quarantined copy | The state from the log |
+| Any other valid record: a loop from before the log, one an older release wrote, or one an operator restored | The record. The next commit adopts it into the log |
+| Not valid | `quarantined`, as before |
+
+When entries are folded, each move goes through the chart again. An entry the chart refuses, or whose record gives another state than the chart, does not fold. Every load checks the log's checksums, and folds it when the record has to come from it. A log that fails stops the loop as `quarantined`, with the log's path. `phase verify` folds the whole log.
 
 Restart mid-phase resumes from the last durably persisted stage; completed steps are not re-run. Corrupt/missing/legacy state is never silently reinterpreted - it quarantines or reads with defaults, and requires an explicit recovery event.
 
@@ -97,7 +117,9 @@ Restart mid-phase resumes from the last durably persisted stage; completed steps
 
 | Situation | Action |
 |-----------|--------|
-| `PhaseLoopCorruptError` / quarantined | operator repair (`RuntimeRepair`), then restore; never overwrite the quarantined copy |
+| `PhaseLoopCorruptError` / quarantined record | move the `.json.corrupt-` copy elsewhere: the next load rebuilds the record from the log. Without a log, put a good record in its place |
+| Quarantined log | restore a good copy at its name, or move it elsewhere: the record is then adopted into a new log |
+| Start a loop again from nothing | move both files elsewhere |
 | Close refused | read `refusals`; record audit / resolve HTIL / supply override, retry `confirmShip` |
 | HTIL open | `resolve(done)` with evidenceId, or `resolve(deferred)` with decisionId |
 | Kill/crash | `restorePhaseLoop` returns paused state + checkpoint; continue from there |

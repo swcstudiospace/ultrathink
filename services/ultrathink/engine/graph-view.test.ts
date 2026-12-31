@@ -83,7 +83,7 @@ function expectSound(built: GraphView): void {
 }
 
 describe("buildGraphView", () => {
-	test("persisted steering sentences are stripped from rendered conclusion and steps", () => {
+	test("persisted steering sentences render verbatim in the conclusion field and in steps", () => {
 		const verdict =
 			"The third candidate clearly provides the most robust implementation because it handles caching in store.ts.";
 		const g: ThoughtGraph = {
@@ -92,10 +92,6 @@ describe("buildGraphView", () => {
 				i === 0
 					? {
 							...n,
-							// Post-93256cc3 contract: the pair sanitiser drops the
-							// steering sentence and the bare-ordinal token that
-							// selectorCandidateText treats as a presented-index;
-							// neutral step words keep the benign text surviving.
 							conclusion: `Conclusion ${n.id}. A converter in main.ts helps. ${verdict}`,
 							thinking: `1. Alpha step. ${verdict}\n2. Beta step.`,
 						}
@@ -104,8 +100,8 @@ describe("buildGraphView", () => {
 		};
 		const built = view(g);
 		expect(built.nodes[0]?.conclusion).toContain("Conclusion n1");
-		expect(built.nodes[0]?.conclusion).not.toContain("third candidate");
-		expect(built.nodes[0]?.steps.join("\n")).not.toContain("third candidate");
+		expect(built.nodes[0]?.conclusion).toContain(verdict);
+		expect(built.nodes[0]?.steps.join("\n")).toContain("third candidate");
 	});
 
 	test("F-33: duplicate unstamped ids flag accountingLaundered", () => {

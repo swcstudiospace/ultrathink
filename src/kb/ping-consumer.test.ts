@@ -3,14 +3,17 @@
 /**
  * Phase 191 consumer / tracer (DESIGN.md §6 row 4, §10 T1).
  *
- * T4 GATE FLAG: the real `applyGeneration`/`readGenerationPointer` live in
- * `src/kb/generations.ts`, which is open PR #508 - not merged. Per the design,
- * these tests drive the consumer through a faithful stub injected via the
- * `PingGenerationStack` seam (same options/result shapes as #508's frozen
+ * T4 (landed): PR #508 merged 2026-12-20, and the consumer's daemon call
+ * site `drainPingsIfWired` binds the real `applyGeneration` /
+ * `readGenerationPointer` from `./generations.ts` (commit d2cbcf13, on main
+ * via PR #617) - the publish is wired for real, no longer an unwired drain.
+ * Most tests still drive the consumer through a faithful stub injected via
+ * the `PingGenerationStack` seam (same options/result shapes as #508's frozen
  * contract, atomic pointer tmp+rename swap, manifest with dbSha256/counts,
- * WrongBaseError on chain divergence). When #508 merges, the T4 follow-up
- * replaces this stub with the real module import; the stub lives in test scope
- * only. The git side (fixture repos, mirrors, ranges) is REAL.
+ * WrongBaseError on chain divergence) so failure paths stay injectable; the
+ * stub lives in test scope only. The final describe block drives
+ * `drainPingsIfWired` against the REAL generation stack end to end. The git
+ * side (fixture repos, mirrors, ranges) is REAL throughout.
  *
  * Covers: tracer end-to-end (enqueue → kick → drain → pointer at merge SHA,
  * §10 T1); coalescing (one apply for N queued, intermediates coalesced);

@@ -103,6 +103,17 @@ describe("token ledger", () => {
 		expect((error as CeilingError).reason).toBe(CEILING_DAY);
 	});
 
+	test("a ceiling grant raises the run ceiling once however often it is applied", () => {
+		const { ledger, runId } = setup({ runTokenCeiling: 100, dailyTokenCeiling: 0 });
+		ledger.reserve({ runId, phase: "a", attempt: 1, estimatedTokens: 100 });
+		ledger.extend(runId, "k", 50);
+		ledger.extend(runId, "k", 50);
+		expect(ledger.headroom(runId)).toEqual({ tokens: 50, reason: CEILING_RUN });
+		expect(() =>
+			ledger.reserve({ runId, phase: "b", attempt: 1, estimatedTokens: 50 }),
+		).not.toThrow();
+	});
+
 	test("headroom is undefined when both ceilings are zero", () => {
 		const { ledger, runId } = setup({
 			runTokenCeiling: 0,

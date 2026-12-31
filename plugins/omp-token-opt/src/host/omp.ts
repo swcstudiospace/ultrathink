@@ -80,10 +80,10 @@ export interface PiLike {
 		options: { description?: string; handler: (args: string, ctx: NotifyCtx) => Promise<void> },
 	): void;
 	on(
-		event: "session_start" | "session_switch",
+		event: "session_start" | "session_switch" | "session_branch",
 		handler: (event: unknown, ctx: unknown) => unknown,
 	): void;
-	on(event: "session_compact" | "session_tree" | "session_branch", handler: () => unknown): void;
+	on(event: "session_compact" | "session_tree", handler: () => unknown): void;
 	on(event: "turn_start", handler: (event: unknown, ctx: unknown) => unknown): void;
 	on(event: "tool_call", handler: (event: ToolCallLike, ctx: unknown) => unknown): void;
 	on(event: "tool_result", handler: (event: ToolResultLike) => unknown): void;
@@ -101,27 +101,47 @@ export interface PiLike {
 function sessionIdFrom(event: unknown, ctx: unknown): string | undefined {
 	try {
 		const candidates: unknown[] = [];
-		if (event && typeof event === "object") {
-			if ("sessionId" in event) candidates.push(event.sessionId);
-			if ("session_id" in event) candidates.push(event.session_id);
-			if (
-				"session" in event &&
-				event.session &&
-				typeof event.session === "object" &&
-				"id" in event.session
-			) {
-				candidates.push(event.session.id);
+		// F-7: only explicit session-id spellings count. A bare `id` is accepted solely directly
+		// under an explicit session object (session/newSession) - never under result/target/branch,
+		// whose ids are tool/entry ids and must not trigger a spurious sessionStart wipe.
+		// F-5: host session objects commonly back-reference themselves
+		// (session.sessionManager.session ...). Guard with a visited set and a
+		// depth limit so a cyclic event/ctx cannot overflow the stack here.
+		const visited = new Set<object>();
+		const pushFields = (obj: unknown, allowBareId = false, depth = 0) => {
+			if (!obj || typeof obj !== "object" || depth > 4 || visited.has(obj as object)) return;
+			visited.add(obj as object);
+			const rec = obj as Record<string, unknown>;
+			for (const key of [
+				"sessionId",
+				"session_id",
+				"newSessionId",
+				"new_session_id",
+				"branchedSessionId",
+				"targetSessionId",
+				"target_session_id",
+				...(allowBareId ? ["id"] : []),
+			]) {
+				if (key in rec) candidates.push(rec[key]);
 			}
-		}
-		if (ctx && typeof ctx === "object" && "sessionManager" in ctx) {
-			const manager = ctx.sessionManager;
-			if (
-				manager &&
-				typeof manager === "object" &&
-				"getSessionId" in manager &&
-				typeof manager.getSessionId === "function"
-			) {
-				candidates.push(manager.getSessionId());
+			for (const key of ["session", "newSession"]) {
+				if (key in rec) pushFields(rec[key], true, depth + 1);
+			}
+		};
+		pushFields(event);
+		if (ctx && typeof ctx === "object") {
+			const rec = ctx as Record<string, unknown>;
+			pushFields(rec.session, true);
+			pushFields(rec.sessionManager);
+			for (const key of ["sessionId", "session_id"]) {
+				if (key in rec) candidates.push(rec[key]);
+			}
+			const manager = rec.sessionManager;
+			if (manager && typeof manager === "object") {
+				const m = manager as Record<string, unknown>;
+				for (const fn of ["getSessionId", "getSessionID", "getCurrentSessionId"]) {
+					if (typeof m[fn] === "function") candidates.push((m[fn] as () => unknown)());
+				}
 			}
 		}
 		for (const candidate of candidates) {
@@ -263,18 +283,79 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 		askOnToolInputRewrite: false,
 		...capabilities,
 	};
+	let compactHandler: (() => void) | undefined;
+	let startHandler: HostEventMap["sessionStart"] | undefined;
+	// F-7: a branch may fire before sessionCompact/sessionStart registration; queue it and replay.
+	let pendingBranch: { sessionId?: string } | null = null;
+	let branchRegistered = false;
+	// Whether compactHandler already ran for the queued id-branch (F-4): an
+	// id-branch arriving before sessionStart registration must clear dedupe via
+	// compactHandler at once, not only when sessionStart later flushes it.
+	let pendingCompactDone = false;
+	const dispatchBranch = (sessionId?: string) => {
+		if (sessionId !== undefined) {
+			if (compactHandler) {
+				compactHandler();
+				pendingCompactDone = true;
+			}
+			if (startHandler) {
+				pendingBranch = null;
+				pendingCompactDone = false;
+				startHandler({ sessionId });
+			} else pendingBranch = { sessionId };
+		} else if (compactHandler) compactHandler();
+		else pendingBranch = {};
+	};
+	// F-8/F-4: replay whichever half of a queued branch the newly registered handler can take,
+	// in either registration order. An id-branch clears dedupe via compactHandler when only
+	// it is registered (at dispatch or at flush), and is kept for the later sessionStart replay.
+	const flushPendingBranch = () => {
+		if (pendingBranch === null) return;
+		if (pendingBranch.sessionId !== undefined) {
+			if (!pendingCompactDone && compactHandler) {
+				compactHandler();
+				pendingCompactDone = true;
+			}
+			if (startHandler) {
+				const { sessionId } = pendingBranch;
+				pendingBranch = null;
+				pendingCompactDone = false;
+				startHandler({ sessionId });
+			}
+		} else if (compactHandler) {
+			pendingBranch = null;
+			compactHandler();
+		}
+	};
+	const ensureBranchListener = () => {
+		if (branchRegistered) return;
+		branchRegistered = true;
+		// /branch moves to a new session without a session_switch, but only a branch carrying a
+		// parseable session id is a full new-session start: sessionStart also clears the skim
+		// archive and resets the budget, so an unparseable branch must leave both intact.
+		// Dedupe is different: a branch drops earlier results from context just like
+		// compaction, so clear it on every branch via the sessionCompact path.
+		pi.on("session_branch", (event: unknown, ctx: unknown) =>
+			dispatchBranch(sessionIdFrom(event, ctx)),
+		);
+	};
 	const on: { [K in keyof HostEventMap]: (handler: HostEventMap[K]) => void } = {
 		sessionStart(handler) {
+			startHandler = handler;
 			const listener = (event: unknown, ctx: unknown) =>
 				handler({ sessionId: sessionIdFrom(event, ctx) });
 			pi.on("session_start", listener);
 			pi.on("session_switch", listener);
+			ensureBranchListener();
+			flushPendingBranch();
 		},
 		sessionCompact(handler) {
-			// /tree and /branch also drop earlier results from the model's context.
+			compactHandler = handler;
 			pi.on("session_compact", () => handler());
+			// /tree rewinds the conversation, so earlier results may be gone just as after compaction.
 			pi.on("session_tree", () => handler());
-			pi.on("session_branch", () => handler());
+			ensureBranchListener();
+			flushPendingBranch();
 		},
 		turnStart(handler) {
 			pi.on("turn_start", () => handler());

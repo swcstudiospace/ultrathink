@@ -111,6 +111,12 @@ import {
 	type TrexFixer,
 } from "./fixer.ts";
 import { toScoredFindings, trexGateContribution, type TrexScoredFinding } from "./scoring.ts";
+import {
+	summarizeTrexKbContext,
+	trexKbMissingContext,
+	type TrexKbAccess,
+	type TrexKbContext,
+} from "./kb-access.ts";
 
 /** The vacuity caveat every TREX loop artefact must carry (see header). */
 const TREX_VACUITY_CAVEAT =
@@ -175,6 +181,14 @@ export interface TrexLoopArtefact {
 	comment?: { body: string };
 	fixerInputs: readonly FixerSessionInput[];
 	fixerResults: readonly FixerResult[];
+	/**
+	 * KB context assembled for this run (W6, ULTRATHINK-166), present only
+	 * when the `kbAccess` seam was injected: path-scoped to the errors'
+	 * files, size-capped, with the read interface's freshness verdict
+	 * recorded verbatim. Advisory - its absence or `missing` status never
+	 * alters the outcome.
+	 */
+	kbContext?: TrexKbContext;
 	/** Structured (never transition-text-derived) unrestored flag: fixer-controlled detail text cannot forge it. */
 	hasUnrestoredPaths?: boolean;
 	/** Fixer rounds consumed from the shared review-round budget. */
@@ -197,6 +211,16 @@ export interface TrexLoopInput {
 	runner?: TrexCommandRunner;
 	/** Fixer seam; when absent the loop records the session input and ends UNRESOLVED after COMMENT. */
 	fixer?: TrexFixer;
+	/**
+	 * KB access seam (W6, ULTRATHINK-166); when absent, no KB context is
+	 * assembled and the run behaves exactly as before. When present, the
+	 * context is assembled once, scoped to the first fixer round's error
+	 * files, and recorded on the artefact (never carried to the fixer
+	 * session - KB context is recorded, not fed). Advisory: the seam's
+	 * result - present, empty or missing - never gates the loop, and a
+	 * seam that throws is recorded as a missing context, never propagated.
+	 */
+	kbAccess?: TrexKbAccess;
 	codeblocks?: CodeblockProvider;
 	/** Which required artifacts exist after a run; defaults to a filesystem existence check under cwd. */
 	artifactChecker?: (cwd: string, paths: readonly string[]) => readonly string[];
@@ -3275,7 +3299,6 @@ function recordNewWindowPids(before: Map<number, string>): void {
 		if (fixerWindowCwd && !pidCwdInside(pid, fixerWindowCwd)) continue;
 		fixerUnattributedSeen.add(`${pid}:${start}`);
 		persistTrexUnattributedEvidence();
-		continue;
 	}
 }
 /** F-52/F-47: cheap poll -- BFS only OUR descendant tree via per-pid
@@ -5796,6 +5819,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	const errorsById = new Map<string, TrexError>();
 	const fixerInputs: FixerSessionInput[] = [];
 	const fixerResults: FixerResult[] = [];
+	// W6: assembled at most once per run, at the first fixer session.
+	let kbContext: TrexKbContext | undefined;
+	let kbAssembled = false;
 	let state: TrexLoopState | "START" = "START";
 	let labels: readonly string[] = [];
 	let comment: { body: string } | undefined;
@@ -6063,6 +6089,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			...(finalComment !== undefined ? { comment: finalComment } : {}),
 			fixerInputs,
 			fixerResults,
+			...(kbContext !== undefined ? { kbContext } : {}),
 			hasUnrestoredPaths: runHasUnrestored || finishPlantUnrestored,
 			roundsConsumed,
 			roundBudget,
@@ -6419,9 +6446,30 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			return finish("UNRESOLVED", current.errors);
 		}
 
+		if (input.kbAccess !== undefined && !kbAssembled) {
+			kbAssembled = true;
+			const files = [
+				...new Set(
+					traces
+						.map((trace) => trace.file)
+						.filter((file): file is string => typeof file === "string" && file.length > 0),
+				),
+			];
+			try {
+				kbContext = await input.kbAccess({ repo: input.repo, cwd: input.cwd, files });
+			} catch (error) {
+				// Advisory means advisory (review F-2): a throwing seam is a
+				// recorded missing context, never a loop failure.
+				kbContext = trexKbMissingContext(
+					`kbAccess seam threw: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+		}
 		transition(
 			"FIXER_SESSION",
-			"fixer session input recorded as an artefact; no live session is spawned by the loop",
+			kbContext !== undefined
+				? `fixer session input recorded as an artefact; no live session is spawned by the loop; ${summarizeTrexKbContext(kbContext)}`
+				: "fixer session input recorded as an artefact; no live session is spawned by the loop",
 		);
 		const fixerInput = buildFixerSessionInput({
 			repo: input.repo,

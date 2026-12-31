@@ -272,10 +272,16 @@ jobs:
       # pin/reviewer-c197f778-settle; keep both branches). The repository owner
       # chose it on 2026-12-25. Move it only to a driver commit that has graded a
       # pull request.
+      #
+      # 2026-12-28: moved to aa65293c (the PR #628 merge) under the owner's
+      # expedite ruling of 2026-12-28 16:41 AEDT - "We need it active" -
+      # so the hard round cap on the fix loop (ULTRATHINK_REVIEW_MAX_ROUNDS,
+      # default 10) governs review runs immediately. That ruling overrides
+      # the graded-a-pull-request caution above for this one move.
       - name: Check out the trusted driver (pinned)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 440ff779cba2a922ae46d8e6516e0741fd61e567
+          ref: aa65293ccc1069cd371b7158a594ee31d0d3ed46
           path: .trusted-driver
           fetch-depth: 1
           persist-credentials: false
@@ -295,7 +301,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
-          HEAD_REF: ${{ steps.pr.outputs.ref }}
+          # A run started by the reviewer's own fix push only grades that head: the
+          # run that pushed it owns the fix loop, and each extra loop pushes again.
+          # With no head branch the driver cannot fix or push. Only the App's pushes
+          # can start such a run: pushes with github.token start no workflow.
+          HEAD_REF: ${{ github.actor != 'muse-code-review[bot]' && steps.pr.outputs.ref || '' }}
           PR_AUTHOR_LOGIN: ${{ steps.pr.outputs.author }}
           # Muse Code Review App identity (identity cutover): when the org
           # secrets exist, the driver posts the verdict check run, the verdict
@@ -312,6 +322,10 @@ jobs:
           ULTRATHINK_REVIEW_HIERARCHY: "on"
           MUSE_SECURITY_AI_HIERARCHY: "on"
           ULTRATHINK_CI_UPLIFT: "on"
+          # Gate on the reviewer's own score. The driver score counts every open
+          # finding in the PR's ledger while the fixer only gets the latest round's,
+          # so a backlog held it below the gate for good. It is still logged.
+          MUSE_DRIVER_SCORE_SHADOW: "on"
           # Gives the reviewer the codebase wiki pages covering the PR's
           # files, read from the openwiki branch.
           ULTRATHINK_WIKI_CONTEXT: "on"
@@ -333,6 +347,7 @@ jobs:
         # .git/config key can name a command, so git refuses a config that has changed.
         run: |
           set -euo pipefail
+          [ -n "${HEAD_REF:-}" ] || echo "Grading only: the reviewer's own fix push started this run." >&2
           # Nothing is run from the PR tree, and no git config kept in a reused runner's home applies.
           PATH="$(printf %s "$PATH" | awk -v RS=: -v ORS=: -v tree="$GITHUB_WORKSPACE/" 'index($0, "/") == 1 && index($0 "/", tree) != 1')"
           export PATH="${PATH%:}" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -347,8 +362,89 @@ jobs:
               "$guard/empty" "$omp" > "$guard/omp"
           fi
           cp "$GITHUB_WORKSPACE/.git/config" "$guard/gitconfig"
-          printf '#!/usr/bin/env bash\nif ! cmp -s %q %q; then echo "git: the config of the pull request tree changed during the review" >&2; exit 1; fi\nexec %q "$@"\n' \
-            "$guard/gitconfig" "$GITHUB_WORKSPACE/.git/config" "$(command -v git)" > "$guard/git"
+          # The git shim refuses any change to the reviewed tree's
+          # .git/config while the review runs. The changes the pinned
+          # driver itself makes to that file are exactly the ones its own
+          # git-surface digest normalises away (trex/loop/loop.ts): its
+          # TREX layer anchors itself with [ultrathink
+          # "trex-quarantine-<hash>"] and [ultrathink
+          # "trex-quarantine-genesis-<hash>"] sections whose only keys
+          # are at/mac/genesis (trexEnsurePersistentLayerFor; F-67/F-72),
+          # it unsets the checkout's http extraheader before pushing as
+          # the Bot (F-57), and its section cleanup can leave a blank
+          # line behind. The comparison therefore strips, from both
+          # copies, those anchor sections' verified key lines (any other
+          # line - a section header included, however indented - ends the
+          # exemption and is compared), extraheader lines and blank
+          # lines. Two further guards keep the exemptions narrow: the
+          # current extraheader lines must be the snapshot's own or none
+          # at all, so only the driver's removal is tolerated, never an
+          # addition or a value change; and the anchor sections are
+          # pinned in the guard dir as an append-only record: the
+          # recorded anchors may only be matched exactly or grown by
+          # whole appended anchor sections (the driver's incremental
+          # mint), so a rewrite or partial edit refuses the call - only
+          # their wholesale disappearance, the driver's own cleanup
+          # shape, clears the pin (the anchors' MAC and the corroborating
+          # journal/keyring anchors stay the driver's to verify). Every
+          # other added, changed or removed config line still refuses.
+          cat > "$guard/git" <<SHIM
+          #!/usr/bin/env bash
+          strip_driver_surface() {
+            awk '
+              /^\[ultrathink "trex-quarantine-[^"]*"\][[:space:]]*$/ { inanchor = 1; next }
+              inanchor && /^\t(at|mac|genesis) = / { next }
+              { inanchor = 0 }
+              /^[[:space:]]*(http\.)?extraheader[[:space:]]*=/ { next }
+              /^[[:space:]]*$/ { next }
+              { print }
+            ' "\$1"
+          }
+          anchor_sections() {
+            awk '
+              /^\[ultrathink "trex-quarantine-[^"]*"\][[:space:]]*$/ { inanchor = 1; print; next }
+              inanchor && /^\t(at|mac|genesis) = / { print; next }
+              { inanchor = 0 }
+            ' "\$1"
+          }
+          extraheaders() {
+            grep -E '^[[:space:]]*(http\.)?extraheader[[:space:]]*=' "\$1" || true
+          }
+          snap_extra="\$(extraheaders "$guard/gitconfig")"
+          cur_extra="\$(extraheaders "$GITHUB_WORKSPACE/.git/config")"
+          if [ -n "\$cur_extra" ] && [ "\$cur_extra" != "\$snap_extra" ]; then
+            echo "git: the config of the pull request tree changed during the review" >&2
+            exit 1
+          fi
+          cur_anchors="\$(anchor_sections "$GITHUB_WORKSPACE/.git/config")"
+          recorded=""
+          if [ -f "$guard/anchors" ]; then
+            recorded="\$(cat "$guard/anchors")"
+          fi
+          # Append-only pin (F-5): the recorded anchors may only be
+          # matched exactly or grown by whole appended anchor sections -
+          # the driver's mint writes the quarantine and genesis sections
+          # as two separate direct-fs appends, and a git call may land
+          # between them. Any other non-empty state (a rewritten value,
+          # a partial removal, a reordered set) refuses the call; the
+          # empty state is the driver's cleanup and clears the pin.
+          case "\$cur_anchors" in
+            "\$recorded"*) : ;;
+            "") : ;;
+            *)
+              echo "git: the config of the pull request tree changed during the review" >&2
+              exit 1
+              ;;
+          esac
+          if [ "\$cur_anchors" != "\$recorded" ]; then
+            printf '%s' "\$cur_anchors" > "$guard/anchors"
+          fi
+          if ! cmp -s <(strip_driver_surface "$guard/gitconfig") <(strip_driver_surface "$GITHUB_WORKSPACE/.git/config"); then
+            echo "git: the config of the pull request tree changed during the review" >&2
+            exit 1
+          fi
+          exec "$(command -v git)" "\$@"
+          SHIM
           chmod +x "$guard"/{qwen,git}
           if [ -e "$guard/omp" ]; then chmod +x "$guard/omp"; fi
           export PATH="$guard:$PATH"

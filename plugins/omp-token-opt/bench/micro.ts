@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createLedger, type SavingsPoint } from "../src/ledger.ts";
-import { createSkimArchive, skimSource } from "../src/skim.ts";
+import { SkimArchive, skimSource } from "../src/skim.ts";
 
 const RUNS = 15;
 
@@ -78,7 +78,7 @@ try {
 	);
 	const source = syntheticSource(1_000_000);
 	results.push(await time("skimSource 1MB", () => void skimSource(source, "src/big.ts")));
-	const archive = createSkimArchive();
+	const archive = new SkimArchive();
 	archive.remember("src/big.ts", source);
 	results.push(
 		await time("readSkimSpan(1,200) x200 on 1MB", () => {

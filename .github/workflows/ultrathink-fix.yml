@@ -50,7 +50,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  ULTRATHINK_REVIEW_MAX_ROUNDS: "10"
+  ULTRATHINK_REVIEW_MAX_ROUNDS: "5"
   ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_PR: "100"
   # App-lane only: parsed as a config ceiling by the entrypoint, never enforced in Actions.
   ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_DAY: "500"

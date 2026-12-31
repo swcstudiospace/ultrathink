@@ -20,6 +20,8 @@ import {
 	type FindingLedger,
 	type StageRun,
 } from "./findings.ts";
+import { clusterFindings, clusterSummaryLines } from "./finding-clusters.ts";
+import { FIX_LOOP_RECORD_MARKER } from "./fix-loop-record.ts";
 import type { KbVerdictInfo } from "./kb-context.ts";
 import type { Cp02VerdictInfo } from "./cp02/export.ts";
 import { defaultRun } from "./run.ts";
@@ -370,6 +372,8 @@ export function buildVerdictComment(input: {
 	configDrift?: string;
 	/** The review continuum: its visible trace and hidden log, already rendered. */
 	continuum?: readonly string[];
+	/** While the fix loop runs: the hidden record a later run resumes from. */
+	fixLoopRecord?: string;
 	/**
 	 * The driver checkout's own HEAD, read by the driver itself. Rendered
 	 * on every verdict that carries it, so the reviewer that graded the PR
@@ -490,6 +494,9 @@ export function buildVerdictComment(input: {
 				}
 			}
 		}
+		if (openFindings.length > 0) {
+			lines.push(...clusterSummaryLines(clusterFindings(openFindings)));
+		}
 	} else if (finalFindings.length > 0) {
 		lines.push("", "Outstanding findings:");
 		for (const finding of finalFindings.slice(0, 10)) {
@@ -508,15 +515,19 @@ export function buildVerdictComment(input: {
 		"",
 		"<sub>One living comment, updated in place after every review by Muse Code Review. The gating artifact is the `Ultrathink Muse Review` check run.</sub>",
 	);
-	// Only the driver's own block may carry the continuum marker: the next run restores
-	// its state from it. Every other line, PR-influenced text included, is neutralised
-	// here in one place before the block goes in.
+	// Only the driver's own blocks may carry the continuum and fix loop markers: the next
+	// run restores its state from them. Every other line, PR-influenced text included, is
+	// neutralised here in one place before each block goes in.
 	for (const [index, line] of lines.entries()) {
 		lines[index] = line.replaceAll("review-continuum:", "review-continuum_");
 	}
 	if (input.continuum && input.continuum.length > 0) {
 		lines.splice(logAt, 0, "", ...input.continuum);
 	}
+	for (const [index, line] of lines.entries()) {
+		lines[index] = line.replaceAll(FIX_LOOP_RECORD_MARKER, "muse-fix-loop-record_");
+	}
+	if (input.fixLoopRecord) lines.push("", input.fixLoopRecord);
 	if (ledger) lines.push("", ledgerCommentBlock(ledger));
 	return lines.join("\n");
 }

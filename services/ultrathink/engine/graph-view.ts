@@ -7,16 +7,7 @@
  * capped and, for Mermaid, reduced to a character whitelist inside quoted labels.
  */
 import type { SessionRecord } from "../../../src/claude/state.ts";
-import {
-	hasPairHalfTexts,
-	hasSplitPairTexts,
-	isFallbackGraph,
-	sanitizeInstalledGraph,
-	sanitizeInstalledText,
-	topoSort,
-	workflowWaves,
-} from "../../../src/think/graph.ts";
-import { sanitizeNodePair, selectorCandidateText } from "../../../src/think/pipeline.ts";
+import { isFallbackGraph, topoSort, workflowWaves } from "../../../src/think/graph.ts";
 import {
 	NODE_KINDS,
 	type NodeKind,
@@ -158,81 +149,6 @@ function block(value: unknown): string {
 		.trim();
 }
 
-// F-27: mirror buildPlanView's quote-aware xmlDecodedText (src/host/view.ts) so xml
-// halves carried only in comments, CDATA or attribute values are judged here too.
-const decodeXmlEntities = (s: string): string =>
-	s
-		.replace(/&#x([0-9a-fA-F]+);/g, (m, h: string) => {
-			const cp = Number.parseInt(h, 16);
-			return cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
-		})
-		.replace(/&#(\d+);/g, (m, d: string) => {
-			const cp = Number(d);
-			return cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
-		})
-		.replace(/&quot;/g, '"')
-		.replace(/&apos;/g, "'")
-		.replace(/&lt;/g, "<")
-		.replace(/&gt;/g, ">")
-		.replace(/&amp;/g, "&");
-function xmlDecodedText(xml: string): string {
-	const parts: string[] = [];
-	let last = 0;
-	let pos = 0;
-	for (;;) {
-		const lt = xml.indexOf("<", pos);
-		if (lt === -1) break;
-		if (xml.startsWith("<![CDATA[", lt)) {
-			const end = xml.indexOf("]]>", lt + 9);
-			if (end === -1) break;
-			parts.push(decodeXmlEntities(xml.slice(last, lt)), xml.slice(lt + 9, end));
-			pos = last = end + 3;
-			continue;
-		}
-		if (xml.startsWith("<!--", lt)) {
-			const end = xml.indexOf("-->", lt + 4);
-			if (end === -1) break;
-			parts.push(decodeXmlEntities(xml.slice(last, lt)), xml.slice(lt + 4, end));
-			pos = last = end + 3;
-			continue;
-		}
-		// F-27: one-pass tag scan -- stop at the next unquoted '<' instead of
-		// rescanning to a distant '>' from every '<' start (mirrors view.ts).
-		let end = -1;
-		let innerLt = -1;
-		{
-			let quote = "";
-			for (let i = lt + 1; i < xml.length; i++) {
-				const ch = xml[i]!;
-				if (quote) {
-					if (ch === quote) quote = "";
-				} else if (ch === '"' || ch === "'") quote = ch;
-				else if (ch === ">") {
-					end = i;
-					break;
-				} else if (ch === "<") {
-					innerLt = i;
-					break;
-				}
-			}
-		}
-		if (end === -1 && innerLt === -1) break;
-		if (innerLt !== -1) {
-			pos = innerLt;
-			continue;
-		}
-		parts.push(decodeXmlEntities(xml.slice(last, lt)));
-		for (const a of xml
-			.slice(lt, end + 1)
-			.matchAll(/\b[\w:-]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g))
-			parts.push(decodeXmlEntities(a[1] ?? a[2] ?? a[3] ?? ""));
-		parts.push(" ");
-		pos = last = end + 1;
-	}
-	parts.push(decodeXmlEntities(xml.slice(last)));
-	return parts.join(" ");
-}
-
 function isNodeKind(value: unknown): value is NodeKind {
 	return typeof value === "string" && (NODE_KINDS as readonly string[]).includes(value);
 }
@@ -330,19 +246,18 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	}
 
 	const sourceById = new Map<string, ThoughtNode>();
-	// F-26/F-27: cap every forged text field at source (262144) BEFORE jointTexts,
-	// sanitizeInstalledGraph and per-node sanitisation, so multi-MB fields bound work.
+	// F-26/F-27: cap every forged text field at source (262144), so multi-MB fields bound work.
 	const cappedGoalText = str(graph.goal).slice(0, 262144);
 	// F-28: bound total materialised capped text across all read nodes before
-	// the 1MiB joint budget runs -- slice-copying 256 nodes x 4 near-cap
-	// fields first allocates hundreds of MiB on a forged record. Genuine
-	// records are far below this; past the budget fields fail closed to ""
-	// and the joint loop below flags truncation.
+	// rendering -- slice-copying 256 nodes x 4 near-cap fields would allocate
+	// hundreds of MiB on a forged record. Genuine records are far below this;
+	// past the budget fields fail closed to "" and the view reads as truncated.
 	let cappedFieldBudget = 4 * 1024 * 1024;
 	const capField = <T>(v: T): T => {
 		if (typeof v !== "string") return v;
 		const take = Math.min(v.length, 262144, Math.max(0, cappedFieldBudget));
 		cappedFieldBudget -= take;
+		if (take < Math.min(v.length, 262144)) ctx.truncated = true;
 		return v.length === take ? v : (v.slice(0, take) as T);
 	};
 	const cappedRead = read.map((item) => ({
@@ -352,99 +267,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		thinking: capField(item.thinking),
 		conclusion: capField(item.conclusion),
 	}));
-	// F-26: cross-node split halves are dropped graph-wide before per-node rendering, so they cannot rejoin in steps/conclusions.
-	// F-30: build jointTexts incrementally against the 1MiB joint budget --
-	// check each field's capped length before slicing/copying it, so a forged
-	// record's near-cap fields (4096 subIssues x 262144 alone) are never fully
-	// materialised before truncation. Node fields reuse cappedRead strings.
-	const jointTexts: string[] = [];
-	let jointTruncated = false;
-	{
-		const JOINT_BUDGET = 1048576;
-		let jointRemaining = JOINT_BUDGET;
-		const pushJoint = (source: string): void => {
-			const cappedLen = Math.min(source.length, 262144);
-			if (cappedLen === 0) {
-				jointTexts.push("");
-				return;
-			}
-			if (cappedLen <= jointRemaining) {
-				jointTexts.push(source.length === cappedLen ? source : source.slice(0, cappedLen));
-				jointRemaining -= cappedLen;
-			} else {
-				jointTruncated = true;
-				if (jointRemaining > 0) {
-					jointTexts.push(source.slice(0, jointRemaining));
-					jointRemaining = 0;
-				} else jointTexts.push("");
-			}
-		};
-		pushJoint(flat(cappedGoalText));
-		// F-26: a forged record may carry non-string node fields ({} / number / array);
-		// coerce through str() so hasSplitPairTexts never reaches text.split on them.
-		for (const n of cappedRead) {
-			pushJoint(str(n.title));
-			pushJoint(str(n.question));
-			pushJoint(str(n.thinking));
-			pushJoint(str(n.conclusion));
-		}
-		if (Array.isArray(record.clarifications)) {
-			for (const c of record.clarifications
-				.slice(0, 256)
-				.filter((c) => typeof c === "object" && c !== null && !Array.isArray(c))) {
-				// F-28: bound clarification text materialised into jointTexts by the
-				// remaining budget (length checked O(1) before any slice), like
-				// subIssues below -- near-cap fields past the budget fail closed.
-				for (const field of [c.question, c.answer, c.default]) {
-					if (typeof field !== "string" || field.length === 0) {
-						jointTexts.push("");
-						continue;
-					}
-					if (jointRemaining <= 0) {
-						jointTruncated = true;
-						continue;
-					}
-					const take = Math.min(field.length, 262144, jointRemaining);
-					jointTexts.push(field.slice(0, take));
-					jointRemaining -= take;
-					if (field.length > take) jointTruncated = true;
-				}
-			}
-		}
-		if (Array.isArray(record.plan?.subIssues)) {
-			for (const row of record.plan.subIssues.slice(0, 4096)) {
-				if (typeof row?.item !== "string") continue;
-				if (jointRemaining <= 0 && row.item.length > 0) {
-					jointTruncated = true;
-					continue;
-				}
-				const take = Math.min(row.item.length, 262144, jointRemaining);
-				const stripped = row.item.slice(0, take).replace(/^\[[^\]]*\]\s*/, "");
-				jointTexts.push(stripped);
-				jointRemaining -= stripped.length;
-				if (row.item.length > take) jointTruncated = true;
-			}
-		}
-		// F-30: cap before decoding (mirroring buildPlanView's safeXml gate) so oversize xml is never decoded.
-		pushJoint(
-			typeof record.result?.xml === "string" && record.result.xml.length <= 262144
-				? xmlDecodedText(record.result.xml.slice(0, 262144))
-				: "",
-		);
-		if (jointTruncated) ctx.truncated = true;
-	}
-	if (
-		(Array.isArray(record.clarifications) && record.clarifications.length > 256) ||
-		(Array.isArray(record.plan?.subIssues) && record.plan.subIssues.length > 4096)
-	) {
-		jointTruncated = true;
-		ctx.truncated = true;
-	}
-	const jointSplitPairEarly = hasSplitPairTexts(jointTexts) || jointTruncated;
-	const cleanRead = jointSplitPairEarly
-		? cappedRead
-		: sanitizeInstalledGraph(cappedRead, jointTexts);
-	for (const [i, item] of cleanRead.entries()) sourceById.set(ids[i]!, item);
+	for (const [i, item] of cappedRead.entries()) sourceById.set(ids[i]!, item);
 	const dependsById = new Map(acyclic.map((node) => [node.id, node.dependsOn] as const));
 	const waveOf = new Map<string, number>();
 	for (const wave of waves) for (const id of wave.ids) waveOf.set(id, wave.wave);
@@ -453,9 +276,6 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	// used to gate it are not read at all here -- a forged flags value (null
 	// entries, non-iterable) cannot throw and needs no evidence omission.
 
-	// F-27: align with buildPlanView, which pair-judges clarification answers/recommended and step titles against node texts and blanks the node half -- judge those extra texts against the node fields here too (including a sanitiser-dropped extra half paired with any pair half in the nodes), so the same record never attests a conclusion in GraphView that PlanView blanks.
-	// F-26: mirror buildPlanView exactly -- blank only a node carrying a pair half itself (nodePair) when a split pair exists in the joint raw texts; never blank innocent siblings on extra-text evidence alone.
-	const jointSplitPair = jointSplitPairEarly;
 	const built = new Map<string, GraphViewNode>();
 	for (const id of position.keys()) {
 		const source = sourceById.get(id)!;
@@ -465,34 +285,14 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			thinking = cut(thinking, THINKING_READ_MAX);
 			ctx.truncated = true;
 		}
-		// Persisted thinking/conclusion are unauthenticated record text:
-		// render only after the independent installed-text sanitisation.
-		const nodeJoint =
-			jointSplitPair &&
-			hasPairHalfTexts([
-				str(source.title),
-				str(source.question),
-				str(source.thinking),
-				str(source.conclusion),
-			]);
-		const [sanThinking, sanConclusion] = nodeJoint
-			? (["", ""] as const)
-			: sanitizeNodePair(thinking, block(source.conclusion));
-		thinking = nodeJoint ? "" : sanThinking;
-		const conclusion = source.degraded || nodeJoint ? "" : sanConclusion;
-		// F-27: persisted question text is unauthenticated steering surface
-		// exactly like thinking/conclusion: sanitise before it can ride
-		// verbatim into nodeSteps or the rendered question field.
-		const question = nodeJoint
-			? ""
-			: sanitizeInstalledText(selectorCandidateText(flat(source.question)));
+		// Record text renders as written (control characters aside): steering is part of the plan.
+		const conclusion = source.degraded ? "" : block(source.conclusion);
+		const question = flat(source.question);
 		const steps = nodeSteps(thinking, conclusion, question);
 		if (steps.length > STEPS_MAX) ctx.truncated = true;
 		const node: GraphViewNode = {
 			id,
-			title: nodeJoint
-				? ""
-				: bound(sanitizeInstalledText(selectorCandidateText(flat(source.title))), TITLE_MAX, ctx),
+			title: bound(flat(source.title), TITLE_MAX, ctx),
 			kind: isNodeKind(source.kind) ? source.kind : "critique",
 			question: bound(question, QUESTION_MAX, ctx),
 			dependsOn: [...(dependsById.get(id) ?? [])],
@@ -512,13 +312,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 
 	const view: GraphView = {
 		version: 1,
-		goal: bound(
-			jointSplitPair && hasPairHalfTexts([flat(cappedGoalText)])
-				? ""
-				: sanitizeInstalledText(selectorCandidateText(flat(cappedGoalText))),
-			GOAL_MAX,
-			ctx,
-		),
+		goal: bound(flat(cappedGoalText), GOAL_MAX, ctx),
 		nodes,
 		waves: waves.map((wave) => ({ wave: wave.wave, parallel: wave.parallel, ids: [...wave.ids] })),
 		counts: {

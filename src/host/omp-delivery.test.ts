@@ -4,6 +4,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+	Bill,
+	fakeModel,
+	planOnce,
+	PROMPT,
+	stateDirOf,
+} from "../claude/resumable-planning.worker.ts";
 import { UPLIFT } from "../test.helpers.ts";
 import { TEST_STATE_DIR_PREFIX } from "../test.state-dir.ts";
 import { loadPlan, planKey, savePlan } from "./plan-store.ts";
@@ -61,6 +68,31 @@ describe("omp delivery when planning does not produce a plan", () => {
 		const { run } = setup(planner.plan, 1_000, { stateDir: newRoot() });
 		expect(textOf(await run("do it"))).toBe(UPLIFT("do it"));
 		expect(planner.count()).toBe(2);
+	});
+
+	test("a relaunch continues the plan that crashed and pays only for what is missing", async () => {
+		const root = newRoot();
+		const bill = new Bill(root);
+		let launches = 0;
+		const { run } = setup(
+			async () => {
+				launches++;
+				const model = fakeModel(bill, async (call) => {
+					if (launches === 1 && call === 20)
+						throw Object.assign(new Error("the provider went away"), { name: "AbortError" });
+				});
+				const record = await planOnce(root, "omp", model);
+				if (!record) throw new Error("the planner crashed");
+				return record.result.xml;
+			},
+			10_000,
+			{ stateDir: stateDirOf(root) },
+		);
+		expect(textOf(await run(PROMPT))).toContain("Retry budget (answer 1).");
+		expect(launches).toBe(2);
+		const paid = bill.paid();
+		expect(paid.at(-1)).toBe("clarify");
+		expect(new Set(paid).size).toBe(paid.length);
 	});
 
 	test("a planner that fails three times delivers the notice, never nothing", async () => {

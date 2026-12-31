@@ -16,6 +16,7 @@ import { runWithRequestContext } from "../obs/context.ts";
 import { COMMAND_OVERLAY, MAX_ARGUMENT_CHARS } from "./commands.ts";
 import type { ToolOutcome } from "./mcp.ts";
 import {
+	ABANDON_TOOL,
 	CANCEL_TOOL,
 	CONNECTOR_TOOL_DEFINITIONS,
 	type ConnectorDeps,
@@ -165,15 +166,17 @@ function fakePlanner(enabled: boolean, result: Planner["result"]): Planner & { c
 }
 
 describe("definitions", () => {
-	test("three read-only tools and the cancel tool, with closed schemas, in a fixed order", () => {
+	test("three read-only tools, the abandon tool and the cancel tool, with closed schemas, in a fixed order", () => {
 		expect(CONNECTOR_TOOL_DEFINITIONS.map((tool) => tool.name)).toEqual([
 			"ultrathink_graph",
 			"ultrathink_sessions",
 			"ultrathink_command",
+			"ultrathink_abandon",
 			"ultrathink_cancel",
 		]);
 		for (const tool of CONNECTOR_TOOL_DEFINITIONS) {
-			if (tool.name !== CANCEL_TOOL) expect(tool.annotations).toEqual(READ_ONLY);
+			if (tool.name !== CANCEL_TOOL && tool.name !== ABANDON_TOOL)
+				expect(tool.annotations).toEqual(READ_ONLY);
 			expect(tool.inputSchema.type).toBe("object");
 			expect(tool.inputSchema.additionalProperties).toBe(false);
 			expect("outputSchema" in tool).toBe(false);

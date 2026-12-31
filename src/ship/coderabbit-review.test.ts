@@ -42,7 +42,7 @@ describe("reviewWithCodeRabbit", () => {
 		});
 		expect(result.status).toBe("pending");
 		expect(result.verdict).toBeUndefined();
-		expect(reviewPasses(config, result)).toBe(false);
+		expect(reviewPasses(config, result, undefined, {})).toBe(false);
 	});
 
 	test("a failed evidence lookup is unverified, never a pass", async () => {
@@ -73,8 +73,8 @@ describe("reviewWithCodeRabbit", () => {
 			headSha: "abc",
 			at: 42,
 		});
-		expect(reviewPasses(config, result)).toBe(true);
-		expect(mergeGate({ config, status, latest: result })).toMatchObject({ ok: true });
+		expect(reviewPasses(config, result, undefined, {})).toBe(true);
+		expect(mergeGate({ env: {}, config, status, latest: result })).toMatchObject({ ok: true });
 	});
 
 	test("open unresolved CodeRabbit findings fail with comments listed", async () => {
@@ -98,8 +98,8 @@ describe("reviewWithCodeRabbit", () => {
 			{ body: "fix this", path: "a.ts", line: 3, threadId: "T1" },
 			{ body: "race here", path: "b.ts", line: 9, threadId: "T2" },
 		]);
-		expect(reviewPasses(config, result)).toBe(false);
-		expect(mergeGate({ config, status, latest: result })).toEqual({
+		expect(reviewPasses(config, result, undefined, {})).toBe(false);
+		expect(mergeGate({ env: {}, config, status, latest: result })).toEqual({
 			ok: false,
 			reason: "CodeRabbit reported 2 open finding(s)",
 		});
@@ -217,7 +217,7 @@ describe("reviewWithCodeRabbit", () => {
 			error: "gh: HTTP 502",
 		});
 		expect(result.verdict).toBeUndefined();
-		expect(reviewPasses(config, result)).toBe(false);
+		expect(reviewPasses(config, result, undefined, {})).toBe(false);
 	});
 
 	test("direct thread fixtures use the same native verdict", async () => {
@@ -297,13 +297,13 @@ describe("reviewer none waiver gate", () => {
 	};
 
 	test("merge gate accepts with a waiver for the PR head and no review round", () => {
-		expect(reviewPasses(noneConfig, undefined, waiver)).toBe(true);
-		expect(mergeGate({ config: noneConfig, status, waiver })).toMatchObject({ ok: true });
+		expect(reviewPasses(noneConfig, undefined, waiver, {})).toBe(true);
+		expect(mergeGate({ env: {}, config: noneConfig, status, waiver })).toMatchObject({ ok: true });
 	});
 
 	test("merge gate refuses without a waiver", () => {
-		expect(reviewPasses(noneConfig, undefined)).toBe(false);
-		expect(mergeGate({ config: noneConfig, status })).toEqual({
+		expect(reviewPasses(noneConfig, undefined, undefined, {})).toBe(false);
+		expect(mergeGate({ env: {}, config: noneConfig, status })).toEqual({
 			ok: false,
 			reason: "no review has run",
 		});
@@ -311,21 +311,21 @@ describe("reviewer none waiver gate", () => {
 
 	test("a waiver for another head, or under another reviewer, does not pass", () => {
 		expect(
-			mergeGate({ config: noneConfig, status, waiver: { ...waiver, headSha: "other" } }),
+			mergeGate({ env: {}, config: noneConfig, status, waiver: { ...waiver, headSha: "other" } }),
 		).toEqual({
 			ok: false,
 			reason: "no review has run",
 		});
-		expect(mergeGate({ config, status, waiver })).toEqual({
+		expect(mergeGate({ env: {}, config, status, waiver })).toEqual({
 			ok: false,
 			reason: "no review has run",
 		});
-		expect(reviewPasses(config, undefined, waiver)).toBe(false);
+		expect(reviewPasses(config, undefined, waiver, {})).toBe(false);
 	});
 
 	test("a waived merge still refuses on PR state and CI", () => {
 		expect(
-			mergeGate({ config: noneConfig, status: { ...status, checks: "failing" }, waiver }),
+			mergeGate({ env: {}, config: noneConfig, status: { ...status, checks: "failing" }, waiver }),
 		).toEqual({
 			ok: false,
 			reason: "CI checks failing",

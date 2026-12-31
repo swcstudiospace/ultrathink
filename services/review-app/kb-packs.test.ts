@@ -93,7 +93,12 @@ function record(
 	});
 }
 
-function kbCheckRun(deliveryId: string, text: string, headSha: string = HEAD) {
+function kbCheckRun(
+	deliveryId: string,
+	text: string,
+	headSha: string = HEAD,
+	visibility: { private?: unknown } = { private: true },
+) {
 	return {
 		deliveryId,
 		event: "check_run",
@@ -107,7 +112,7 @@ function kbCheckRun(deliveryId: string, text: string, headSha: string = HEAD) {
 				pull_requests: [{ number: 7 }],
 				output: { title: "t", summary: "s", text },
 			},
-			repository: { id: 42, full_name: REPO },
+			repository: { id: 42, full_name: REPO, ...visibility },
 			installation: { id: 7 },
 		},
 	};
@@ -339,6 +344,30 @@ describe("createKbPackService", () => {
 		}
 	});
 
+	test.each([
+		["public", { private: false }],
+		["of unstated visibility", {}],
+		["with a non-boolean visibility", { private: "true" }],
+	])("a repository that is %s gets no pack and no knowledge query", async (_, visibility) => {
+		const { store, dir } = tempStore();
+		try {
+			const h = harness(store, dir, {
+				docsChunks: [{ text: "internal runbook text", source: "docs/x.md" }],
+			});
+			const service = createKbPackService(h.deps);
+			await service.runOnce();
+			record(store, kbCheckRun("public-1", VECTOR_MARKER, HEAD, visibility));
+			const summary = await service.runOnce();
+			expect(summary.assembled).toBe(0);
+			expect(summary.failed).toBe(1); // write-back only: no verdict comment is seeded
+			expect(h.createdComments).toHaveLength(0);
+			expect(h.updatedComments).toHaveLength(0);
+			expect(h.substrateCalls).toHaveLength(0);
+		} finally {
+			store.close();
+		}
+	});
+
 	test("a part no source answers for is recorded as no coverage, never filled in", async () => {
 		const { store, dir } = tempStore();
 		try {
@@ -457,6 +486,35 @@ describe("createKbPackService", () => {
 			const again = await service.runOnce();
 			expect(again.writebacks).toBe(1);
 			expect(h.substrateCalls.filter((call) => call.name === "events_emit")).toHaveLength(2);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a write-back whose verdict never comes is tried once per backoff and given up after 24 h, also when ticks overlap", async () => {
+		const { store, dir } = tempStore();
+		try {
+			const h = harness(store, dir);
+			const minute = 60_000;
+			let at = NOW;
+			const tries: number[] = [];
+			h.deps.now = () => at;
+			h.deps.github.listIssueComments = async () => {
+				tries.push(at);
+				await Bun.sleep(1);
+				return [];
+			};
+			// Two ticks at once, as an overlapping timer or a second process makes them.
+			const services = [createKbPackService(h.deps), createKbPackService(h.deps)];
+			await services[0]?.runOnce();
+			record(store, kbCheckRun("verdict-1", "no kb marker in this check"));
+			for (let elapsed = 0; elapsed <= 72 * 60; elapsed += 5) {
+				at = NOW + elapsed * minute;
+				await Promise.all(services.map((service) => service.runOnce()));
+			}
+			expect(new Set(tries).size).toBe(tries.length);
+			expect(tries).toHaveLength(24 * 4);
+			expect(Math.max(...tries)).toBeLessThan(NOW + 24 * 60 * minute);
 		} finally {
 			store.close();
 		}
