@@ -50,11 +50,14 @@ export interface StrategyEvidence {
 
 /** Judge one repo × strategy from its trial record. */
 export function judgeStrategy(trial: StrategyTrial): StrategyEvidence {
-	const savingFraction =
+	const rawSaving =
 		trial.baselineTokens === 0
 			? 0
-			: Math.round(((trial.baselineTokens - trial.strategyTokens) / trial.baselineTokens) * 1000) /
-				1000;
+			: (trial.baselineTokens - trial.strategyTokens) / trial.baselineTokens;
+	// The BAR compares the true fraction; rounding is for display
+	// only. (A 9.96% saving rounds to 0.100 — it must still fail a
+	// 10% bar, or the bar is a lie at its own edge.)
+	const savingFraction = Math.round(rawSaving * 1000) / 1000;
 	const base = { repo: trial.repo, strategy: trial.strategy, runs: trial.runs, savingFraction };
 	if (trial.qualityGate === "fail") {
 		return {
@@ -73,17 +76,17 @@ export function judgeStrategy(trial: StrategyTrial): StrategyEvidence {
 					: `only ${trial.runs} trial run(s) in ${trial.repo} — fewer than the ${EVIDENCE_MIN_RUNS} evidence requires`,
 		};
 	}
-	if (savingFraction < EVIDENCE_MIN_SAVING) {
+	if (rawSaving < EVIDENCE_MIN_SAVING) {
 		return {
 			...base,
 			verdict: "reject",
-			basis: `saving ${(savingFraction * 100).toFixed(1)}% in ${trial.repo} is below the ${(EVIDENCE_MIN_SAVING * 100).toFixed(0)}% adoption bar — not worth the strategy's risk`,
+			basis: `saving ${(rawSaving * 100).toFixed(1)}% in ${trial.repo} is below the ${(EVIDENCE_MIN_SAVING * 100).toFixed(0)}% adoption bar — not worth the strategy's risk`,
 		};
 	}
 	return {
 		...base,
 		verdict: "adopt",
-		basis: `saving ${(savingFraction * 100).toFixed(1)}% over ${trial.runs} runs in ${trial.repo} with the quality gate green`,
+		basis: `saving ${(rawSaving * 100).toFixed(1)}% over ${trial.runs} runs in ${trial.repo} with the quality gate green`,
 	};
 }
 

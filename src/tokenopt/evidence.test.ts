@@ -54,6 +54,18 @@ describe("judgeStrategy (feature 16)", () => {
 		expect(verdict.verdict).toBe("reject");
 	});
 
+	test("a 9.96% saving fails the 10% bar — rounding never promotes it (F-4)", () => {
+		const verdict = judgeStrategy({
+			repo: "swc/edge",
+			strategy: "elision",
+			baselineTokens: 10000,
+			strategyTokens: 9004,
+			qualityGate: "pass",
+			runs: 10,
+		});
+		expect(verdict.verdict).toBe("reject");
+	});
+
 	test("evidence is per repo: the same strategy earns different verdicts", () => {
 		const verdicts = judgeStrategies([
 			{

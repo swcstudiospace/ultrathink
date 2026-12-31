@@ -55,52 +55,94 @@ export interface PolicyDocument {
 
 const TIERS: readonly RouterTier[] = ["low", "medium", "high"];
 
-/** Validate a policy document; returns every defect found (empty = valid). */
+function mergePolicy(base: TierPolicy, patch: Partial<TierPolicy>): TierPolicy {
+	return { ...base, ...patch, tiers: { ...base.tiers, ...(patch.tiers ?? {}) } };
+}
+
+/**
+ * Validate a policy document; returns every defect found (empty =
+ * valid). The document arrives AS DATA (that is the point of the
+ * plane), so validation never assumes the types the TypeScript
+ * shape promises: a null label is a validation error, not a crash,
+ * and NaN — which defeats every range comparison — is rejected
+ * explicitly wherever a number is expected. The combinations
+ * resolvePolicy can produce (repo override, canary, and the two
+ * composed) are validated too: two patches that are each in bounds
+ * can compose into a policy that is not.
+ */
 export function validatePolicy(doc: PolicyDocument): string[] {
 	const errors: string[] = [];
+	for (const field of ["phaseBias", "adverseConfidenceAt", "favourableConfidenceAbove"] as const) {
+		const bound = doc.bounds?.[field];
+		if (
+			!bound ||
+			!Number.isFinite(bound.min) ||
+			!Number.isFinite(bound.max) ||
+			bound.min > bound.max
+		) {
+			errors.push(`bounds.${field}: the owner-set bounds themselves must be finite and ordered`);
+		}
+	}
 	const checkTierPolicy = (policy: TierPolicy, where: string): void => {
 		for (const tier of TIERS) {
 			const config = policy.tiers?.[tier];
-			if (!config || config.label.length === 0 || config.model.length === 0) {
+			if (
+				!config ||
+				typeof config.label !== "string" ||
+				config.label.length === 0 ||
+				typeof config.model !== "string" ||
+				config.model.length === 0
+			) {
 				errors.push(`${where}: tier "${tier}" needs a non-empty label and model`);
 			}
-		}
-		if (!(policy.adverseConfidenceAt < policy.favourableConfidenceAbove)) {
-			errors.push(`${where}: adverseConfidenceAt must sit below favourableConfidenceAbove`);
 		}
 		for (const field of [
 			"phaseBias",
 			"adverseConfidenceAt",
 			"favourableConfidenceAbove",
 		] as const) {
-			const bound = doc.bounds[field];
 			const value = policy[field];
-			if (value < bound.min || value > bound.max) {
+			if (typeof value !== "number" || !Number.isFinite(value)) {
+				errors.push(`${where}: ${field} must be a finite number, got ${String(value)}`);
+				continue;
+			}
+			const bound = doc.bounds[field];
+			if (bound && (value < bound.min || value > bound.max)) {
 				errors.push(
 					`${where}: ${field}=${value} is outside the owner-set bounds [${bound.min}, ${bound.max}]`,
 				);
 			}
 		}
+		if (
+			Number.isFinite(policy.adverseConfidenceAt) &&
+			Number.isFinite(policy.favourableConfidenceAbove) &&
+			!(policy.adverseConfidenceAt < policy.favourableConfidenceAbove)
+		) {
+			errors.push(`${where}: adverseConfidenceAt must sit below favourableConfidenceAbove`);
+		}
 	};
 	checkTierPolicy(doc.base, "base");
 	for (const [repo, patch] of Object.entries(doc.repos ?? {})) {
-		checkTierPolicy(
-			{ ...doc.base, ...patch, tiers: { ...doc.base.tiers, ...(patch.tiers ?? {}) } },
-			`repos.${repo}`,
-		);
+		checkTierPolicy(mergePolicy(doc.base, patch), `repos.${repo}`);
 	}
 	if (doc.canary) {
-		if (doc.canary.percent < 0 || doc.canary.percent > 100) {
-			errors.push(`canary: percent ${doc.canary.percent} is outside [0, 100]`);
+		if (
+			!Number.isFinite(doc.canary.percent) ||
+			doc.canary.percent < 0 ||
+			doc.canary.percent > 100
+		) {
+			errors.push(`canary: percent ${String(doc.canary.percent)} is outside [0, 100]`);
 		}
-		checkTierPolicy(
-			{
-				...doc.base,
-				...doc.canary.patch,
-				tiers: { ...doc.base.tiers, ...(doc.canary.patch.tiers ?? {}) },
-			},
-			"canary.patch",
-		);
+		checkTierPolicy(mergePolicy(doc.base, doc.canary.patch), "canary.patch");
+		const canaryRepos = doc.canary.repos;
+		for (const [repo, patch] of Object.entries(doc.repos ?? {})) {
+			if (canaryRepos === undefined || canaryRepos.includes(repo)) {
+				checkTierPolicy(
+					mergePolicy(mergePolicy(doc.base, patch), doc.canary.patch),
+					`repos.${repo}+canary`,
+				);
+			}
+		}
 	}
 	return errors;
 }
@@ -131,17 +173,13 @@ export function resolvePolicy(doc: PolicyDocument, repo: string, subject: string
 	let source: ResolvedPolicy["source"] = "base";
 	const override = doc.repos?.[repo];
 	if (override) {
-		policy = { ...policy, ...override, tiers: { ...policy.tiers, ...(override.tiers ?? {}) } };
+		policy = mergePolicy(policy, override);
 		source = "repo-override";
 	}
 	let canaryApplied = false;
 	if (doc.canary && (doc.canary.repos === undefined || doc.canary.repos.includes(repo))) {
 		if (stableBucket(subject) < doc.canary.percent) {
-			policy = {
-				...policy,
-				...doc.canary.patch,
-				tiers: { ...policy.tiers, ...(doc.canary.patch.tiers ?? {}) },
-			};
+			policy = mergePolicy(policy, doc.canary.patch);
 			canaryApplied = true;
 			source = source === "repo-override" ? "repo-override+canary" : "canary";
 		}

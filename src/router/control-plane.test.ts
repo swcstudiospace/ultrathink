@@ -47,6 +47,33 @@ describe("validatePolicy (feature 13)", () => {
 		expect(validatePolicy(bad).join(" ")).toContain("outside the owner-set bounds");
 	});
 
+	test("a null label in the DATA is a validation error, not a crash (F-1)", () => {
+		const bad = {
+			...DOC,
+			base: { ...DOC.base, tiers: { ...DOC.base.tiers, low: { label: null, model: "m" } } },
+		} as unknown as PolicyDocument;
+		expect(validatePolicy(bad).join(" ")).toContain('tier "low"');
+	});
+
+	test("NaN defeats no check: it is rejected explicitly (F-2)", () => {
+		const bad: PolicyDocument = { ...DOC, base: { ...DOC.base, phaseBias: Number.NaN } };
+		expect(validatePolicy(bad).join(" ")).toContain("finite number");
+		const badCanary: PolicyDocument = { ...DOC, canary: { percent: Number.NaN, patch: {} } };
+		expect(validatePolicy(badCanary).join(" ")).toContain("percent");
+	});
+
+	test("the override+canary COMBINATION is validated, not just the parts (F-3)", () => {
+		// Override alone: favourable 0.56 vs base adverse 0.4 — fine.
+		// Canary alone: adverse 0.58 vs base favourable 0.7 — fine.
+		// Composed: adverse 0.58 vs favourable 0.56 — inverted, invalid.
+		const breaching: PolicyDocument = {
+			...DOC,
+			repos: { "swc/ultrathink": { favourableConfidenceAbove: 0.56 } },
+			canary: { percent: 50, patch: { adverseConfidenceAt: 0.58 }, repos: ["swc/ultrathink"] },
+		};
+		expect(validatePolicy(breaching).join(" ")).toContain("repos.swc/ultrathink+canary");
+	});
+
 	test("a missing tier model is a defect", () => {
 		const bad: PolicyDocument = {
 			...DOC,
