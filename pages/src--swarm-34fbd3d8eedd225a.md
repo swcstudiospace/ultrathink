@@ -1,48 +1,43 @@
-<!-- openwiki:v1 {"module":"src/swarm","sourcesHash":"2c60831ec4e821976449004b15ac4ebc009fc1e2b7f6dc09aa5b1af8bdeeb3fd","sourceSha":"b90f2c51bdfddeed0eb1e9686d3368d0c887dca4","sources":["src/swarm/classify.ts","src/swarm/contract.ts","src/swarm/lane.ts","src/swarm/omp-adapter.ts","src/swarm/pool.ts","src/swarm/step-commit.ts","src/swarm/teams.ts"]} -->
+<!-- openwiki:v1 {"module":"src/swarm","sourcesHash":"c33b7cc820bf7506910a355d4710aeb60fcdb4a1da8901ec389ea9589e13ad7e","sourceSha":"01ee1eb464e985fc91c8dd2fc02a03143f0d0b65","sources":["src/swarm/classify.ts","src/swarm/contract.ts","src/swarm/lane.ts","src/swarm/omp-adapter.ts","src/swarm/plan-compile.ts","src/swarm/pool.ts","src/swarm/step-commit.ts","src/swarm/teams.ts"]} -->
 # src/swarm
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module integrates external AgentSwarm lanes with the host: planning, spawning, monitoring and stopping lanes, plus wire-contract, classification, worker-pool and step-commit helpers.
+This module implements Swarm lane planning, classification, spawning, status and stopping, plus its wire contract, worker pool, Omp adapter, plan compilation and step store.
 
-## Interface
+## Interface (exported names and what calls them)
 
-- `src/swarm/teams.ts` exports the lane lifecycle: `resolveSwarmRoot`, `parseLaneArgs`, `parseStopArgs`, `isSdlcPrompt`, `planLanes`, `spawnLanes`, `spawnGuarded`, `filterSpawnable`, `liveLaneSnapshot`, `refuseDuplicatesAndOverCap`, `resolveStopTargets`, `stopLanes`, `laneStatus`, `orchStatusRunner`, and text/card formatters. `planLanes` builds per-brief `LanePlan` values; `spawnGuarded` composes live-check, duplicate/cap refusal and spawning.
-- `src/swarm/classify.ts` exports `preflightClassify`, `buildClassifyArgv`, `ClassifyVerdict`/`ClassifyRun`/`ClassifySpawn` and `CLASSIFY_TIMEOUT_MS`; `teams.ts` calls it via `swarmClassifier` before spawning.
-- `src/swarm/lane.ts` exports lane identity and locking: `briefDigest`, `laneBriefWithGraphId`, `workbookPaths`, `writeLaneFile`, `readLaneFile`, `liveLanes`, `findDuplicate`, `capRefusal`, `verifyLaneProcess`, `parseStatStartTicks`, `processIdentity` and `withLaneLock`; these are consumed mainly by `teams.ts`.
-- `src/swarm/contract.ts` exports `WIRE_CONTRACT`, `SUPPORTED_WIRE_VERSIONS`, `CURRENT_WIRE_VERSION`, `validateWireVersion`, `wireStartupLine`, `idempotencyKeyFor`, `newDispatchReceipt` and `validateShape`; `omp-adapter.ts` calls `wireStartupLine` at creation and `step-commit.ts` calls the receipt helpers.
-- `src/swarm/pool.ts` exports `createPool`, `drainPool`, `drainPoolAsync`, `createAdapterPoolRun`, `buildPoolTaskPrompt`, `selectSkillForStage`, `listAvailableSkills`, `resolveVendoredSkillsDir`, `hasWorkbookFrame` and `workbookFramePaths`; `teams.ts` uses `createPool`/`selectSkillForStage` on the poteto path.
-- `src/swarm/omp-adapter.ts` exports `createOmpAdapter`, `resolveTimeoutMs`, `ADAPTER_DEFAULT_TIMEOUT_MS` and `ADAPTER_HARD_CEILING_MS`.
-- `src/swarm/step-commit.ts` exports `createStepStore`, `commitStep`, `advanceStep`, `lastCommittedSeq`, `resumeFrom` and `CommitRefusedError`.
+- `src/swarm/classify.ts`: `preflightClassify`, `buildClassifyArgv`, `CLASSIFY_TIMEOUT_MS`, and the `ClassifyVerdict`/`ClassifyRun`/`ClassifySpawn` types. Within the sources shown, `src/swarm/teams.ts` wraps `preflightClassify` as `swarmClassifier`.
+- `src/swarm/contract.ts`: `WIRE_CONTRACT`, `SUPPORTED_WIRE_VERSIONS`, `CURRENT_WIRE_VERSION`, `validateWireVersion`, `wireStartupLine`, `idempotencyKeyFor`, `newDispatchReceipt`, `validateShape`, and related types. `src/swarm/omp-adapter.ts` calls `wireStartupLine`; `src/swarm/step-commit.ts` calls `idempotencyKeyFor` and `newDispatchReceipt`.
+- `src/swarm/lane.ts`: `workbookPaths`, `briefDigest`, `laneBriefWithGraphId`, `writeLaneFile`, `readLaneFile`, `liveLanes`, `findDuplicate`, `capRefusal`, `parseStatStartTicks`, `verifyLaneProcess`, `processIdentity`, `withLaneLock`, `STOP_HINT`, `START_TIME_TOLERANCE_MS`, `LANE_LOCK_BUSY`, and lane/lock types. `src/swarm/teams.ts` is the shown caller.
+- `src/swarm/omp-adapter.ts`: `createOmpAdapter`, `resolveTimeoutMs`, `ADAPTER_DEFAULT_TIMEOUT_MS`, `ADAPTER_HARD_CEILING_MS`, and adapter call/runner/deps types. `src/swarm/pool.ts` consumes the `OmpAdapter` type only; no other shown file calls `createOmpAdapter`.
+- `src/swarm/plan-compile.ts`: `compilePlanToSwarm` and the `SwarmTask`/`SwarmTaskGraph` types. No shown file calls it.
+- `src/swarm/pool.ts`: `resolveVendoredSkillsDir`, `listAvailableSkills`, `workbookFramePaths`, `hasWorkbookFrame`, `selectSkillForStage`, `createPool`, `drainPool`, `drainPoolAsync`, `buildPoolTaskPrompt`, `createAdapterPoolRun`, `STAGE_SKILLS`, pool-size/attempt constants and pool types. `src/swarm/teams.ts` calls `createPool` and `selectSkillForStage`; `src/swarm/omp-adapter.ts` calls `resolveVendoredSkillsDir`.
+- `src/swarm/step-commit.ts`: `createStepStore`, `commitStep`, `advanceStep`, `lastCommittedSeq`, `resumeFrom`, `CommitRefusedError`, and store/entry/input/resume types. No shown file calls them.
+- `src/swarm/teams.ts`: `resolveSwarmRoot`, `swarmRootMessage`, `maxLanes`, `parseStopArgs`, `parseLaneArgs`, `isSdlcPrompt`, `potetoWorkerFirstLine`, `hasPotetoFirstLine`, `prependPotetoKickoff`, `requiredWorkbooksBlock`, `planLanes`, `spawnLanes`, `laneDirs`, `allLaneDirs`, `pidAlive`, `parseEtimeSeconds`, `signalAliveMatchingStart`, `swarmClassifier`, `filterSpawnable`, `liveLaneSnapshot`, `refuseDuplicatesAndOverCap`, `spawnGuarded`, `stopGraceMs`, `resolveStopTargets`, `stopLanes`, `laneStatus`, `orchStatusRunner`, `formatLaneHandles`, `formatLaneStatusText`, `toSwarmSpawnCard`, `toSwarmStatusCard`, lane constants and types. No shown caller imports it.
 
-## Contracts
+## Contracts (invariants and failure behaviour the code enforces)
 
-- `preflightClassify` in `src/swarm/classify.ts` never throws: exit `0` maps to `sdlc`, `2` to `skip`, timeout/`ENOENT`/other spawn or exit outcomes map to `unknown` with fixed reason strings; child environment is copied then passed through `dropJevKeys`, and only stderr matching `ModuleNotFoundError|ImportError` changes the reason.
-- `validateWireVersion` in `src/swarm/contract.ts` requires `major.minor`, refuses unknown majors, and negotiates to `min(offered minor, highest supported minor for that major)`; `idempotencyKeyFor` throws on empty `unitId` and otherwise returns SHA-256 hex.
-- `validateShape` returns all required fields for a non-object, else fields absent via `in`.
-- `src/swarm/lane.ts` rejects malformed `lane.json` records (non-positive/non-integer pid, empty laneId, malformed workbooks) by returning `undefined`; `verifyLaneProcess` returns only `match`/`mismatch`/`unknown`, with Linux requiring `autonomous_run.py` in cmdline plus start-time within `START_TIME_TOLERANCE_MS` (10s). `withLaneLock` runs `fn` only when the lock directory and owner file are acquired, and returns `{held:false, reason}` otherwise.
-- `src/swarm/pool.ts` clamps pool size into 1..8, blocks when no skills resolve or any rotated stage lacks an exact skill/disk match, and marks skill-less tasks `verification-failed` with `attempts: 0` without invoking `run`.
-- `src/swarm/omp-adapter.ts` returns `{ok:false, reason}` for non-absolute or escaping `skillPath`, missing `SKILL.md`, empty prompt, missing kickoff first line, pre-aborted signal, timeout, or unbound runner; `resolveTimeoutMs` clamps positive deadlines to `ADAPTER_HARD_CEILING_MS`.
-- `src/swarm/step-commit.ts` requires per-unit sequences contiguous from 1, digest over canonical JSON of `{unitId, stepSeq, payload}`, and receipt unit/idempotency match in `createStepStore`; `commitStep` replays identical payload as a no-op returning the existing entry and throws `CommitRefusedError` on gaps or changed payload, and `advanceStep` throws when no entry exists.
-- `src/swarm/teams.ts` enforces `TEAMS_MAX_LANES` (6), refuses duplicate digests in the same `cwd` and over-cap plans inside `spawnGuarded` under `withLaneLock`, and `stopLanes` signals `-pid` only after a fresh `match` verdict, re-checking during the grace period.
+- `src/swarm/classify.ts`: `preflightClassify` never throws in its own body; exit `0` maps to `sdlc`, `2` to `skip`, timeout/`ENOENT`/spawn errors/other exits to `unknown` with fixed reasons. Stderr is tested only against `ModuleNotFoundError|ImportError`; brief text is passed as a `python3 -c` argv element to `swarm.signal_detector.classify` with `cwd` set to the Swarm root.
+- `src/swarm/contract.ts`: the pinned version is `1.0`; `validateWireVersion` accepts only `major.minor`, requires a matching major, and negotiates to `min(offered minor, highest supported minor in that major)`. `wireStartupLine` and `newDispatchReceipt` throw `WireVersionError` on refusal. `idempotencyKeyFor` throws on an empty unit id and otherwise returns SHA-256 hex. `validateShape` returns missing required fields, or all of them for a non-record.
+- `src/swarm/lane.ts`: `writeLaneFile` writes only the enumerated `LaneRecord` keys via `writeFileAtomic` at mode `0600`; `readLaneFile` returns `undefined` for missing, unparseable or malformed records, including malformed workbooks. `briefDigest` trims, collapses whitespace and lowercases before hashing. `verifyLaneProcess` returns only `match`, `mismatch` or `unknown`; on Linux a `match` requires `autonomous_run.py` in `/proc/<​pid>/cmdline` and a process start within `START_TIME_TOLERANCE_MS` of `startedAt`. `withLaneLock` returns `{held:false, reason}` without running `fn` when the lock stays busy or cannot be taken or stamped, and recovers only dead/recycled owners or sufficiently old ownerless locks.
+- `src/swarm/omp-adapter.ts`: `createOmpAdapter` runs `wireStartupLine(deps.wireVersion)` at construction. `invoke` returns `{ok:false, reason}` for a non-absolute or escaping `skillPath`, missing `SKILL.md`, empty prompt, missing poteto kickoff first line, or an already-aborted signal. Timeouts are clamped to `ADAPTER_HARD_CEILING_MS`; failures are returned as redacted, length-capped reasons.
+- `src/swarm/plan-compile.ts`: dependency ids outside the graph are filtered from both depth computation and output `dependsOn`; a dependency cycle throws an `Error` naming the cycle path. `wave` is dependency depth and `waves` is max wave plus one, or `0` for no tasks.
+- `src/swarm/pool.ts`: pool size is clamped to `1..8`; `createPool` returns a `blocked` result when no skills resolve or any rotated stage has no selected skill. `selectSkillForStage` returns `null` when the poteto-mode frame is missing or no stage skill is present. Drains retry to `pool.maxAttempts`, then report `degraded`; a stage without an exact skill reports `verification-failed` with zero attempts and does not call `run`.
+- `src/swarm/step-commit.ts`: digests are SHA-256 over canonical JSON of `{unitId, stepSeq, payload}`. `createStepStore` rejects bad ids/sequences, digest mismatches, receipt mismatches and per-unit sequence gaps with `CommitRefusedError`. `commitStep` returns the existing entry for an identical replay and throws for a different payload at the same sequence or a sequence past `last + 1`; `advanceStep` throws when no entry exists.
+- `src/swarm/teams.ts`: `resolveSwarmRoot` requires an absolute existing checkout containing `hooks/autonomous_run.py`. `planLanes` throws for missing/relative required workbooks and for a blocked poteto pool or unmatched poteto stage skill. `filterSpawnable` refuses `skip` verdicts and keeps `unknown` verdicts with one note. `spawnGuarded` refuses every plan when the lane lock is not held. `stopLanes` signals only after a `match` verdict, sends `SIGTERM` to the process group, polls, then sends `SIGKILL` only after another `match`.
 
-## Connections
+## Connections (what it depends on)
 
-- Node built-ins across files: `node:child_process`, `node:crypto`, `node:fs`, `node:path`, `node:url`, `node:util`.
-- `src/swarm/classify.ts` and `src/swarm/teams.ts` depend on `dropJevKeys` from `../route-defaults.ts`; `classify.ts` executes `python3 -c` importing `swarm.signal_detector.classify` with `cwd` set to the Swarm checkout.
-- `src/swarm/lane.ts` depends on `writeFileAtomic` from `../claude/atomic.ts` and `isRecord` from `../shared.ts`; it reads `/proc/<​pid>/cmdline`, `/proc/<​pid>/stat`, `/proc/stat` and falls back to `ps`.
-- `src/swarm/teams.ts` depends on `buildBlock` from `../cursor/pstack.ts`, `clip` from `../resilience/limits.ts`, `collapseWhitespace`/`isRecord` from `../shared.ts`, and the sibling `classify.ts`, `lane.ts`, `pool.ts`; it invokes `hooks/autonomous_run.py` and `scripts/orch_status.py` from the configured Swarm root.
-- `src/swarm/omp-adapter.ts` depends on `redactSecrets` from `../redact.ts`, `withRetry`/`isTransientFailure`/`unwrapRetryError` from `../resilience/retry.ts`, `abortableSleep` from `../resilience/sleep.ts`, `isAbortError` from `../shared.ts`, plus sibling `pool.ts` and `contract.ts`.
-- `src/swarm/pool.ts` depends only on the `OmpAdapter` type from `omp-adapter.ts` plus filesystem/path/url built-ins; `src/swarm/step-commit.ts` depends on `contract.ts`.
+Node built-ins (`node:child_process`, `node:crypto`, `node:fs`, `node:path`, `node:url`, `node:util`) across the files. Internal non-swarm imports shown are `dropJevKeys` from `src/route-defaults.ts` (named relatively as `../route-defaults.ts`), `writeFileAtomic` from `../claude/atomic.ts`, helpers from `../shared.ts`, `buildBlock`/`PstackInput` from `../cursor/pstack.ts`, `redactSecrets` from `../redact.ts`, retry/sleep/limit helpers from `../resilience/`, and `NodeKind`/`ThoughtGraph` types from `../think/types.ts`. External processes invoked are `python3` (`swarm.signal_detector.classify`, `hooks/autonomous_run.py`, `scripts/orch_status.py`) and `ps`; filesystem state is read under lane state directories and the vendored `adapters/pstack/skills` tree.
 
-## Review notes
+## Review notes (what to check when it changes)
 
-- Check any change to brief composition in `planLanes` against `filterSpawnable`, which classifies the exact final `laneBrief`, and against `briefDigest` normalization in `lane.ts`.
-- Check changes to exit-code, timeout or env handling in `classify.ts` for verdict drift; reasons must remain fixed strings derived from codes, not captured output.
-- Check `validateWireVersion`, `WIRE_CONTRACT` and callers in `omp-adapter.ts`/`step-commit.ts` together: version negotiation, receipt stamping and store validation must stay consistent.
-- Check lock changes in `lane.ts` for the recovery predicates (dead owner, recycled-pid identity mismatch, ownerless age, takeover staleness) and for release only when the owner file still names the current process.
-- Check stop/status changes in `teams.ts` for fresh verification before each signal, `unknown` never treated as gone, and bounded concurrency/discovery behaviour.
-- Check pool/adapter changes for exact-skill routing with no fallback, workbook-frame gating, timeout clamping and retry bounds.
+- Check any change to exit-code, stderr or timeout handling in `src/swarm/classify.ts` against the fixed `unknown` reasons, and confirm brief text still travels as argv, not shell input.
+- Check wire changes in `src/swarm/contract.ts` for major-version refusal, negotiated-minor behaviour, and every shape's `requiredFields` list; check receipt changes against `src/swarm/step-commit.ts` validation.
+- Check `lane.json`, lock and pid-verification changes in `src/swarm/lane.ts` together with `liveLaneSnapshot`, `spawnGuarded` and `stopLanes` in `src/swarm/teams.ts`, because liveness, cap counting and signalling all consume the same verdicts.
+- Check adapter changes for the path-containment, kickoff-first-line and timeout-clamp order in `validateCall`/`resolveTimeoutMs`, and pool changes for any path that could select a skill other than the stage's exact match.
+- Check step-store changes for canonical-JSON stability, per-unit contiguity from `1`, and the identical-replay versus different-payload distinction.
 
 <!-- openwiki:generated -->
 
@@ -67,6 +62,7 @@ This module integrates external AgentSwarm lanes with the host: planning, spawni
 - `src/swarm/contract.ts`
 - `src/swarm/lane.ts`
 - `src/swarm/omp-adapter.ts`
+- `src/swarm/plan-compile.ts`
 - `src/swarm/pool.ts`
 - `src/swarm/step-commit.ts`
 - `src/swarm/teams.ts`
