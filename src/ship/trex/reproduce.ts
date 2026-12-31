@@ -112,12 +112,16 @@ export async function runRepro(
 	// budget, capped at MAX_REPRO_LEASE_MS, so any single stretch
 	// between renewals - acquire setup, one step, its pre-spawn
 	// re-verification - sits well inside it while the plan's own
-	// budget lasts. Renewal is a synchronous heartbeat in the step
-	// loop on the caller's clock, the same accounting acquire and
-	// run already use; a handle whose owner vanished is reaped
-	// when the lease lapses, on the same bound as before.
+	// budget lasts, plus one longest-step allowance for the host's
+	// own setup and re-verification, which no step timeout budgets
+	// (the single-step case has no other step to lend headroom).
+	// Renewal is a synchronous heartbeat in the step loop on the
+	// caller's clock, the same accounting acquire and run already
+	// use; a handle whose owner vanished is reaped when the lease
+	// lapses, on the same bound as before.
 	const leaseMs = Math.min(
-		listed.steps.reduce((total, _step, index) => total + stepTimeoutMs(index), 0),
+		listed.steps.reduce((total, _step, index) => total + stepTimeoutMs(index), 0) +
+			listed.steps.reduce((max, _step, index) => Math.max(max, stepTimeoutMs(index)), 0),
 		MAX_REPRO_LEASE_MS,
 	);
 	const handle: SandboxHandle = host.acquire(workdir, {
