@@ -16,18 +16,32 @@
  * comment). The packet is the machine-built form of that note: pure
  * and deterministic over the findings ledger, so the same ledger
  * always yields the same packet, and testable without a live run.
+ * It is attached when a return is first recorded and posted; a
+ * re-post of an already-recorded return reproduces the recorded
+ * bundle bytes exactly and never re-renders the packet.
  *
  * Honesty bounds: the packet reports only what the ledger records.
  * Churn is the two signals the ledger can actually prove — findings
- * still open after two or more rounds (long-lived), and findings
- * retargeted across paths (`priorPaths`) — named as exactly those,
- * never dressed up as a re-raise count the ledger does not keep.
- * Scores are recorded exactly as achieved, null where a round
- * produced none; nothing in the packet gates anything.
+ * still open after two or more ledger rounds (long-lived), and
+ * findings retargeted across paths (`priorPaths`) — named as exactly
+ * those, never dressed up as a re-raise count the ledger does not
+ * keep. Rounds-open counts LEDGER rounds (`ledger.lastRound`), which
+ * can exceed the current run's rounds used when earlier rounds were
+ * imported; the packet prints the ledger round so the two clocks are
+ * never confused. Scores are recorded exactly as achieved, null where
+ * a round produced none; nothing in the packet gates anything.
+ * Every untrusted string (titles, provenances, paths) renders through
+ * `escapeInlineText`, so a crafted finding title cannot inject
+ * markdown, links or mentions into the bot's comment.
  */
 import type { Finding, FindingDispositionStatus, FindingLedger } from "./findings.ts";
 import { isOpenForScoring } from "./findings.ts";
-import { clusterFindings, variantClusters } from "./finding-clusters.ts";
+import {
+	clusterFindings,
+	compareFindingIds,
+	escapeInlineText,
+	variantClusters,
+} from "./finding-clusters.ts";
 import { GREPTILE_MAX_SCORE } from "./types.ts";
 
 export interface AdjudicationRoundScore {
@@ -44,10 +58,12 @@ export interface AdjudicationOpenFinding {
 	provenance: string;
 	path?: string;
 	roundRaised: number;
-	/** Rounds the finding has been open at the halt (ledger last round − round raised). */
+	/** Ledger rounds the finding has been open at the halt (ledger last round − round raised). */
 	roundsOpen: number;
-	/** Root-cause cluster key (feature 23) this finding belongs to. */
+	/** Cluster key (feature 23) this finding belongs to; always a real cluster's key. */
 	clusterKey: string;
+	/** Whether that cluster is a root cause (`text`) or a same-rule group (`rule`). */
+	clusterBasis: "rule" | "text";
 }
 
 export interface AdjudicationPacket {
@@ -58,17 +74,19 @@ export interface AdjudicationPacket {
 	haltReason: string;
 	roundsUsed: number;
 	maxRounds: number;
+	/** The ledger's own round counter at the halt; the clock `roundsOpen` counts on. */
+	ledgerLastRound: number;
 	roundScores: AdjudicationRoundScore[];
-	/** Findings open for scoring at the halt, grouped by cluster then id. */
+	/** Findings open for scoring at the halt, grouped by cluster then numeric id. */
 	openFindings: AdjudicationOpenFinding[];
-	/** Root causes the open findings form (feature 23 clusters over the open set). */
+	/** Clusters the open findings form (feature 23 clusters over the open set). */
 	clusterCount: number;
-	/** Open findings that are variants of a shared root cause. */
+	/** Open findings that are variants of a shared cause or rule. */
 	variantFindingCount: number;
 	/** Disposition totals across the whole ledger, in lifecycle order, non-zero only. */
 	dispositionCounts: { status: FindingDispositionStatus; count: number }[];
 	churn: {
-		/** Ids of open findings open for two or more rounds at the halt. */
+		/** Ids of open findings open for two or more ledger rounds at the halt. */
 		longLivedOpenIds: string[];
 		/** Ids of open findings retargeted across paths while open. */
 		retargetedOpenIds: string[];
@@ -97,27 +115,34 @@ export function buildAdjudicationPacket(input: {
 	const { ledger } = input;
 	const open = ledger.findings.filter(isOpenForScoring);
 	const clusters = clusterFindings(open);
-	const clusterKeyById = new Map<string, string>();
+	// Open findings are built by walking the clusters themselves, so
+	// every entry carries a real cluster's key and basis — there is no
+	// fallback key and no phantom group.
+	const openFindings: AdjudicationOpenFinding[] = [];
 	for (const cluster of clusters) {
-		for (const member of cluster.members) clusterKeyById.set(member.id, cluster.key);
+		for (const member of cluster.members) {
+			openFindings.push({
+				id: member.id,
+				title: member.title,
+				severity: member.severity,
+				kind: member.kind,
+				provenance: member.provenance,
+				...(member.location?.path ? { path: member.location.path } : {}),
+				roundRaised: member.roundRaised,
+				roundsOpen: Math.max(0, ledger.lastRound - member.roundRaised),
+				clusterKey: cluster.key,
+				clusterBasis: cluster.basis,
+			});
+		}
 	}
-	const openFindings: AdjudicationOpenFinding[] = open
-		.map((finding) => ({
-			id: finding.id,
-			title: finding.title,
-			severity: finding.severity,
-			kind: finding.kind,
-			provenance: finding.provenance,
-			...(finding.location?.path ? { path: finding.location.path } : {}),
-			roundRaised: finding.roundRaised,
-			roundsOpen: Math.max(0, ledger.lastRound - finding.roundRaised),
-			clusterKey: clusterKeyById.get(finding.id) ?? "",
-		}))
-		.sort((a, b) => a.clusterKey.localeCompare(b.clusterKey) || a.id.localeCompare(b.id));
+	openFindings.sort(
+		(a, b) => a.clusterKey.localeCompare(b.clusterKey) || compareFindingIds(a.id, b.id),
+	);
 	const counts = new Map<FindingDispositionStatus, number>();
 	for (const finding of ledger.findings) {
 		counts.set(finding.disposition.status, (counts.get(finding.disposition.status) ?? 0) + 1);
 	}
+	const byId = (ids: string[]): string[] => ids.sort(compareFindingIds);
 	return {
 		repo: input.repo,
 		pr: input.pr,
@@ -125,34 +150,28 @@ export function buildAdjudicationPacket(input: {
 		haltReason: input.haltReason,
 		roundsUsed: input.roundsUsed,
 		maxRounds: input.maxRounds,
+		ledgerLastRound: ledger.lastRound,
 		roundScores: [...input.roundScores].sort((a, b) => a.round - b.round),
 		openFindings,
 		clusterCount: clusters.length,
 		variantFindingCount: variantClusters(clusters).reduce(
-			(sum, cluster) => sum + cluster.members.length,
+			(sum, cluster) => sum + cluster.openCount,
 			0,
 		),
 		dispositionCounts: DISPOSITION_ORDER.filter((status) => (counts.get(status) ?? 0) > 0).map(
 			(status) => ({ status, count: counts.get(status) as number }),
 		),
 		churn: {
-			longLivedOpenIds: openFindings
-				.filter((finding) => finding.roundsOpen >= 2)
-				.map((finding) => finding.id),
-			retargetedOpenIds: open
-				.filter((finding) => (finding.priorPaths?.length ?? 0) > 0)
-				.map((finding) => finding.id)
-				.sort(),
+			longLivedOpenIds: byId(
+				openFindings.filter((finding) => finding.roundsOpen >= 2).map((finding) => finding.id),
+			),
+			retargetedOpenIds: byId(
+				open
+					.filter((finding) => (finding.priorPaths?.length ?? 0) > 0)
+					.map((finding) => finding.id),
+			),
 		},
 	};
-}
-
-/** Strips the characters that would break out of a markdown line or an HTML comment. */
-function inlineText(value: string): string {
-	return value
-		.replace(/<!--|--!?>/g, "_")
-		.replace(/[`\r\n]+/g, " ")
-		.trim();
 }
 
 /** Renders the packet as a markdown section for the halt comment. Deterministic. */
@@ -173,14 +192,14 @@ export function renderAdjudicationPacket(packet: AdjudicationPacket): string {
 	const lines: string[] = [
 		"### Adjudication packet — non-convergence halt",
 		"",
-		`The fix loop halted without converging: ${inlineText(packet.haltReason)}. Rounds used: ${packet.roundsUsed}/${packet.maxRounds}. Round scores: ${scores}.`,
+		`The fix loop halted without converging: ${escapeInlineText(packet.haltReason)}. Rounds used: ${packet.roundsUsed}/${packet.maxRounds}. Round scores: ${scores}.`,
 		"",
-		`**Open at halt:** ${packet.openFindings.length} finding(s) in ${packet.clusterCount} root cause(s) (${packet.variantFindingCount} of them variants of a shared cause). **Ledger dispositions:** ${dispositions}.`,
+		`**Open at halt:** ${packet.openFindings.length} finding(s) in ${packet.clusterCount} cluster(s) (${packet.variantFindingCount} of them variants of a shared cause or rule). **Ledger dispositions:** ${dispositions}.`,
 	];
 	const churnParts: string[] = [];
 	if (packet.churn.longLivedOpenIds.length > 0) {
 		churnParts.push(
-			`${packet.churn.longLivedOpenIds.length} finding(s) open for two or more rounds (${packet.churn.longLivedOpenIds.join(", ")})`,
+			`${packet.churn.longLivedOpenIds.length} finding(s) open for two or more ledger rounds (${packet.churn.longLivedOpenIds.join(", ")})`,
 		);
 	}
 	if (packet.churn.retargetedOpenIds.length > 0) {
@@ -192,7 +211,7 @@ export function renderAdjudicationPacket(packet: AdjudicationPacket): string {
 		lines.push("", `**Churn signals:** ${churnParts.join("; ")}.`);
 	}
 	if (packet.openFindings.length > 0) {
-		lines.push("", "Open findings, grouped by root cause:");
+		lines.push("", "Open findings, grouped by root cause or rule:");
 		const clusterSizes = new Map<string, number>();
 		for (const finding of packet.openFindings) {
 			clusterSizes.set(finding.clusterKey, (clusterSizes.get(finding.clusterKey) ?? 0) + 1);
@@ -202,12 +221,18 @@ export function renderAdjudicationPacket(packet: AdjudicationPacket): string {
 			const size = clusterSizes.get(finding.clusterKey) ?? 1;
 			if (finding.clusterKey !== currentCluster) {
 				currentCluster = finding.clusterKey;
-				if (size > 1) lines.push(`- Cluster of ${size} variants:`);
+				if (size > 1) {
+					lines.push(
+						finding.clusterBasis === "rule"
+							? `- Same-rule group of ${size} variants:`
+							: `- Cluster of ${size} variants:`,
+					);
+				}
 			}
-			const where = finding.path ? ` — \`${inlineText(finding.path)}\`` : "";
+			const where = finding.path ? ` — \`${escapeInlineText(finding.path)}\`` : "";
 			const indent = size > 1 ? "  " : "";
 			lines.push(
-				`${indent}- **${finding.id}** (${finding.severity}, ${inlineText(finding.provenance)}, raised round ${finding.roundRaised}, open ${finding.roundsOpen} round(s)): "${inlineText(finding.title)}"${where}`,
+				`${indent}- **${finding.id}** (${finding.severity}, ${escapeInlineText(finding.provenance)}, raised round ${finding.roundRaised}, open ${finding.roundsOpen} ledger round(s)): "${escapeInlineText(finding.title)}"${where}`,
 			);
 		}
 	}

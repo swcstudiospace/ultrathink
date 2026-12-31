@@ -495,7 +495,7 @@ export function buildVerdictComment(input: {
 			}
 		}
 		if (openFindings.length > 0) {
-			lines.push(...clusterSummaryLines(clusterFindings(openFindings), openFindings.length));
+			lines.push(...clusterSummaryLines(clusterFindings(openFindings)));
 		}
 	} else if (finalFindings.length > 0) {
 		lines.push("", "Outstanding findings:");

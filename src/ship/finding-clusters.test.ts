@@ -4,6 +4,8 @@ import { describe, expect, test } from "bun:test";
 import {
 	clusterFindings,
 	clusterSummaryLines,
+	compareFindingIds,
+	escapeInlineText,
 	rootCauseKey,
 	titleSignature,
 	variantClusters,
@@ -38,8 +40,43 @@ describe("titleSignature", () => {
 		expect(titleSignature("Timeout after 30s")).toBe(titleSignature("timeout after 60s"));
 	});
 
+	test("never masks pure a-f English words (they are not shas)", () => {
+		expect(titleSignature("Cache effaced by the facade")).toBe("cache effaced by the facade");
+		expect(titleSignature("deadbeef is not a sha here")).toBe("deadbeef is not a sha here");
+		// ...while real hex ids carrying a digit still mask.
+		expect(titleSignature("regression from f4c2d48e")).toBe("regression from #");
+	});
+
 	test("keeps wording: different words are different signatures", () => {
 		expect(titleSignature("Missing guard")).not.toBe(titleSignature("Missing index"));
+	});
+});
+
+describe("compareFindingIds", () => {
+	test("orders numerically, not lexicographically", () => {
+		expect(compareFindingIds("F-2", "F-10")).toBeLessThan(0);
+		expect(compareFindingIds("F-10", "F-2")).toBeGreaterThan(0);
+		expect(compareFindingIds("F-3", "F-3")).toBe(0);
+	});
+});
+
+describe("escapeInlineText", () => {
+	test("neutralises markdown links, images, tags and quotes", () => {
+		const out = escapeInlineText('[click](https://evil.example) ![x](y) <b>"q"</b>');
+		expect(out).not.toContain("](");
+		expect(out).not.toContain("<");
+		expect(out).not.toContain('"');
+		expect(out).not.toContain("`");
+	});
+
+	test("breaks @mentions with a zero-width space", () => {
+		const out = escapeInlineText("ping @org/team now");
+		expect(out).not.toContain("@org/team");
+		expect(out).toContain("@\u200borg/team");
+	});
+
+	test("collapses control characters and whitespace", () => {
+		expect(escapeInlineText("a\n\n  b\tc")).toBe("a b c");
 	});
 });
 
@@ -60,6 +97,17 @@ describe("rootCauseKey", () => {
 		const a = finding({ provenance: "sca:GHSA-1", kind: "security" });
 		const b = finding({ provenance: "sca:GHSA-1", kind: "correctness" });
 		expect(rootCauseKey(a)).not.toBe(rootCauseKey(b));
+	});
+
+	test("rule groups and text groups carry different bases", () => {
+		const clusters = clusterFindings([
+			finding({ provenance: "opengrep:no-eval" }),
+			finding({ title: "A model complaint" }),
+		]);
+		const rule = clusters.find((c) => c.basis === "rule");
+		const text = clusters.find((c) => c.basis === "text");
+		expect(rule?.key).toContain("opengrep:no-eval");
+		expect(text?.key).toContain("a model complaint");
 	});
 });
 
@@ -134,24 +182,55 @@ describe("clusterFindings", () => {
 		]);
 		expect(clusters[0]?.members).toHaveLength(3);
 		expect(clusters[0]?.openCount).toBe(2);
+		expect(clusters[0]?.openMembers).toHaveLength(2);
+	});
+
+	test("a cluster with only one open member is not a variant cluster", () => {
+		const clusters = clusterFindings([
+			finding({ provenance: "opengrep:r1" }),
+			finding({
+				provenance: "opengrep:r1",
+				disposition: { status: "addressed", round: 2 },
+			}),
+		]);
+		expect(variantClusters(clusters)).toEqual([]);
+		expect(clusterSummaryLines(clusters)).toEqual([]);
 	});
 });
 
 describe("clusterSummaryLines", () => {
 	test("renders nothing when there are no variant clusters", () => {
 		const clusters = clusterFindings([finding({ title: "One" }), finding({ title: "Two" })]);
-		expect(clusterSummaryLines(clusters, 2)).toEqual([]);
+		expect(clusterSummaryLines(clusters)).toEqual([]);
 	});
 
-	test("renders a headline and one line per variant cluster", () => {
+	test("labels rule groups as same-rule groups, never root causes", () => {
 		const clusters = clusterFindings([
 			finding({ provenance: "opengrep:r1", location: { path: "src/a.ts" } }),
 			finding({ provenance: "opengrep:r1", location: { path: "src/b.ts" } }),
 			finding({ title: "Solo" }),
 		]);
-		const lines = clusterSummaryLines(clusters, 3);
+		const lines = clusterSummaryLines(clusters);
 		expect(lines.some((line) => line.includes("3 outstanding"))).toBe(true);
-		expect(lines.some((line) => line.includes("2 root cause(s)"))).toBe(true);
-		expect(lines.some((line) => line.includes("2 variants"))).toBe(true);
+		expect(lines.some((line) => line.includes("1 same-rule group(s)"))).toBe(true);
+		expect(lines.some((line) => line.startsWith("- Same-rule group:"))).toBe(true);
+		expect(lines.some((line) => line.includes("2 open variants"))).toBe(true);
+	});
+
+	test("counts and lists open members only", () => {
+		const clusters = clusterFindings([
+			finding({ id: "F-1", provenance: "opengrep:r1" }),
+			finding({ id: "F-2", provenance: "opengrep:r1" }),
+			finding({
+				id: "F-3",
+				provenance: "opengrep:r1",
+				disposition: { status: "addressed", round: 2 },
+			}),
+		]);
+		const lines = clusterSummaryLines(clusters);
+		const variantLine = lines.find((line) => line.startsWith("- Same-rule group:"));
+		expect(variantLine).toContain("2 open variants");
+		expect(variantLine).toContain("F-1");
+		expect(variantLine).not.toContain("F-3");
 	});
 });

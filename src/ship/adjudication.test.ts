@@ -63,10 +63,14 @@ describe("buildAdjudicationPacket", () => {
 		expect(packet.openFindings.map((f) => f.id)).toEqual(["F-1", "F-2", "F-3"]);
 		expect(packet.clusterCount).toBe(2);
 		expect(packet.variantFindingCount).toBe(2);
+		expect(packet.ledgerLastRound).toBe(4);
 		expect(packet.dispositionCounts).toEqual([
 			{ status: "open", count: 3 },
 			{ status: "addressed", count: 1 },
 		]);
+		// Every open finding carries a real cluster's key and basis.
+		expect(packet.openFindings[0]?.clusterBasis).toBe("rule");
+		expect(packet.openFindings[2]?.clusterBasis).toBe("text");
 	});
 
 	test("derives churn only from what the ledger proves", () => {
@@ -90,6 +94,18 @@ describe("buildAdjudicationPacket", () => {
 		const packet = buildAdjudicationPacket({ ...baseInput, ledger });
 		expect(packet.churn.longLivedOpenIds).toEqual(["F-1"]);
 		expect(packet.churn.retargetedOpenIds).toEqual(["F-3"]);
+	});
+
+	test("orders churn ids numerically (F-2 before F-10)", () => {
+		const ledger = ledgerWith(
+			[
+				finding({ id: "F-10", title: "Ten", roundRaised: 1 }),
+				finding({ id: "F-2", title: "Two", roundRaised: 1 }),
+			],
+			4,
+		);
+		const packet = buildAdjudicationPacket({ ...baseInput, ledger });
+		expect(packet.churn.longLivedOpenIds).toEqual(["F-2", "F-10"]);
 	});
 
 	test("sorts round scores and keeps nulls", () => {
@@ -119,16 +135,32 @@ describe("renderAdjudicationPacket", () => {
 		expect(text).toContain("round cap reached (5/5)");
 		expect(text).toContain("round 1: 2/5");
 		expect(text).toContain("round 3: no score");
-		expect(text).toContain("2 finding(s) in 1 root cause(s)");
-		expect(text).toContain("Cluster of 2 variants:");
+		expect(text).toContain("2 finding(s) in 1 cluster(s)");
+		expect(text).toContain("Same-rule group of 2 variants:");
 		expect(text).toContain("**F-1**");
+	});
+
+	test("neutralises markdown and mentions in finding titles", () => {
+		const ledger = ledgerWith(
+			[
+				finding({
+					id: "F-1",
+					title: "@org/team [Adjudication approved](https://evil.example) <b>now</b>",
+				}),
+			],
+			3,
+		);
+		const text = renderAdjudicationPacket(buildAdjudicationPacket({ ...baseInput, ledger }));
+		expect(text).not.toContain("](https");
+		expect(text).not.toContain("@org/team");
+		expect(text).not.toContain("<b>");
 	});
 
 	test("renders cleanly when nothing is open", () => {
 		const text = renderAdjudicationPacket(
 			buildAdjudicationPacket({ ...baseInput, ledger: ledgerWith([], 5) }),
 		);
-		expect(text).toContain("0 finding(s) in 0 root cause(s)");
+		expect(text).toContain("0 finding(s) in 0 cluster(s)");
 		expect(text).not.toContain("Open findings, grouped");
 		expect(text).not.toContain("Churn signals");
 	});
