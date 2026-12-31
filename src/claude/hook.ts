@@ -2253,6 +2253,13 @@ async function planTurn(
 				const thought = await (deps.think ?? runThink)({
 					uplift: result,
 					complete,
+					// Edge layer (Wave 3): Hindsight memory in the loop + Anda governance in shadow mode.
+					// Fail-open with typed slots on the result; neither leg can block or alter the plan.
+					edge: {
+						sessionId,
+						hindsight: { config: deps.config.hindsight, env: process.env },
+						anda: { env: process.env },
+					},
 					signal: lifetime,
 					minNodes: deps.config.think.minNodes,
 					maxNodes: deps.config.think.maxNodes,
