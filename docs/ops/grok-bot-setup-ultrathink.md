@@ -62,7 +62,7 @@ The connector URL is `https://ultrathink.swcstudio.space/mcp`. It uses OAuth 2.1
 1. In Grok, go to grok.com/connectors, click **New Connector**, and select **Custom**.
 2. Enter the URL `https://ultrathink.swcstudio.space/mcp`.
 3. If Grok offers OAuth, choose it and continue. Grok opens the ultrathink consent page. Enter the owner password and click **Approve**.
-4. Confirm the ultrathink tools appear in the connector. With server-side planning on there are 10: `ultrathink_uplift`, `ultrathink_plan`, `ultrathink_pending`, `ultrathink_show`, `ultrathink_answer`, `ultrathink_status`, `ultrathink_result`, `ultrathink_graph`, `ultrathink_sessions` and `ultrathink_command`. Without it there are 9 (no `ultrathink_uplift`).
+4. Confirm the ultrathink tools appear in the connector. With server-side planning on there are 12: `ultrathink_uplift`, `ultrathink_plan`, `ultrathink_pending`, `ultrathink_show`, `ultrathink_answer`, `ultrathink_status`, `ultrathink_result`, `ultrathink_graph`, `ultrathink_sessions`, `ultrathink_command`, `ultrathink_abandon` and `ultrathink_cancel`. Without it there are 10 (no `ultrathink_uplift` or `ultrathink_cancel`).
 
 Grok Chat takes OAuth only: no place to enter the `x-connector-key` header was found, so that header is for Grok Bot (section 2) and Claude Code, not for Grok Chat. Grok also fetches a connector's tool list once, when it connects, and refreshes it only when the connector is re-authenticated (`https://github.com/xai-org/plugin-marketplace/issues/1402`, maintainer reply of 2026-10-13). After any server change to the tools, such as the three connector tools `ultrathink_graph`, `ultrathink_sessions` and `ultrathink_command`, disconnect and reconnect the connector in Grok before checking the list.
 

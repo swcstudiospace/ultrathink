@@ -729,7 +729,7 @@ rpc -d '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"ultrathi
 Expected:
 
 1. `initialize`: `result.protocolVersion` `2025-11-25`, capabilities `tools`, `prompts`, `resources` and the `io.modelcontextprotocol/ui` extension, `serverInfo.name` `ultrathink`, and `instructions` text that names `/ultrathink`.
-2. `tools/list`: 11 tools (9 when `ultrathink_planner_enabled` is 0). `ultrathink_graph` and `ultrathink_uplift` carry `_meta.ui.resourceUri` `ui://ultrathink/graph`.
+2. `tools/list`: 12 tools (10 when `ultrathink_planner_enabled` is 0). `ultrathink_graph` and `ultrathink_uplift` carry `_meta.ui.resourceUri` `ui://ultrathink/graph`.
 3. `prompts/list`: the 6 prompt names above.
 4. `resources/list`: one entry, `ui://ultrathink/graph`, MIME `text/html;profile=mcp-app`.
 5. `resources/read`: `result.contents[0].text` is an HTML document with the same MIME type. A different `ui://` uri returns error `-32002`.
@@ -761,7 +761,7 @@ printf '%s\n' \
   | ULTRATHINK_STATE_DIR="$(mktemp -d)" bin/ultrathink-connector
 ```
 
-Expect two JSON lines on stdout and nothing else: an `initialize` result, then a `tools/list` result with 9 tools and no `ultrathink_uplift`. Diagnostics go to stderr (level `warn` by default, `ULTRATHINK_LOG_LEVEL=info` for more) and never include request text. A line that is not JSON gets `-32700`; a line over 1 MiB gets `-32600`. The process exits when stdin ends. Without Bun it exits 127 with an install hint; on Windows use `bun <path>\services\ultrathink\stdio\main.ts`. The same assertions run against the tool host, the HTTP app and a spawned stdio process in `services/ultrathink/mcp/conformance.test.ts`.
+Expect two JSON lines on stdout and nothing else: an `initialize` result, then a `tools/list` result with 10 tools and no `ultrathink_uplift`. Diagnostics go to stderr (level `warn` by default, `ULTRATHINK_LOG_LEVEL=info` for more) and never include request text. A line that is not JSON gets `-32700`; a line over 1 MiB gets `-32600`. The process exits when stdin ends. Without Bun it exits 127 with an install hint; on Windows use `bun <path>\services\ultrathink\stdio\main.ts`. The same assertions run against the tool host, the HTTP app and a spawned stdio process in `services/ultrathink/mcp/conformance.test.ts`.
 
 For a clean-room run of the same connector, use `scripts/standalone-smoke.ts`: `bun scripts/standalone-smoke.ts` runs the stdio connector with no keys, no network and a temporary home, and `bun scripts/standalone-smoke.ts --service` starts the hosted service on loopback with throwaway secrets and runs the HTTP and MCP checklist and the SIGTERM drain. Both print a PASS/FAIL report.
 

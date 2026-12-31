@@ -432,10 +432,11 @@ describe("OAuth routes", () => {
 });
 
 describe("tool surface", () => {
-	test("without server planning the list has nine tools and ultrathink_uplift does not exist", async () => {
+	test("without server planning the list has ten tools and ultrathink_uplift does not exist", async () => {
 		const h = harness();
 		expect(h.app.planner.enabled).toBe(false);
 		expect(await toolNames(h)).toEqual([
+			"ultrathink_abandon",
 			"ultrathink_answer",
 			"ultrathink_command",
 			"ultrathink_graph",
@@ -457,10 +458,10 @@ describe("tool surface", () => {
 		expect(body.error?.code).toBe(-32602);
 	});
 
-	test("with an enabled planner the list has eleven tools including ultrathink_uplift", async () => {
+	test("with an enabled planner the list has twelve tools including ultrathink_uplift", async () => {
 		const h = harness({ deps: { planner: stubPlanner(true) } });
 		const names = await toolNames(h);
-		expect(names).toHaveLength(11);
+		expect(names).toHaveLength(12);
 		expect(names).toContain("ultrathink_uplift");
 		expect(h.app.planner.enabled).toBe(true);
 		expect(sample(h, "ultrathink_planner_enabled")).toBe(1);
@@ -981,7 +982,7 @@ describe("command surface", () => {
 			"tools/list",
 		);
 		const tools = result?.tools ?? [];
-		expect(tools).toHaveLength(11);
+		expect(tools).toHaveLength(12);
 		const withUi = tools.filter((tool) => tool._meta?.ui !== undefined).map((tool) => tool.name);
 		expect(withUi).toEqual(["ultrathink_uplift", "ultrathink_graph"]);
 		expect(tools.find((tool) => tool.name === "ultrathink_graph")?._meta).toEqual({

@@ -4,7 +4,9 @@
 /**
  * The three connector tools that give the chat client the plugin's slash commands: ultrathink_graph
  * (/ultrathink-think, /ultrathink-last), ultrathink_sessions (/ultrathink-status) and
- * ultrathink_command (every other /ultrathink-<name>). The handlers take their dependencies explicitly so the HTTP
+ * ultrathink_command (every other /ultrathink-<name>). The file also defines the two session-lifecycle verbs,
+ * ultrathink_abandon (client-driven sessions, served by every host) and ultrathink_cancel (server plans only;
+ * mcp.ts lists it only where the host plans on the server). The handlers take their dependencies explicitly so the HTTP
  * host and a stdio host can build them the same way; none of them reads the clock or the environment.
  *
  * Claude Code hands the model `structuredContent` instead of `content` when a result has both, so every text-bearing

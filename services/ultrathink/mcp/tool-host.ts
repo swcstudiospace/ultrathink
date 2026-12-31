@@ -3,7 +3,7 @@
 
 /**
  * The tool side of the MCP connector, shared by every transport: the HTTP router builds it with a planner, its metrics
- * and its ledger; a stdio server builds the same host without a planner. It runs the eleven tools, never speaks JSON-RPC
+ * and its ledger; a stdio server builds the same host without a planner. It runs the twelve tools, never speaks JSON-RPC
  * (mcp.ts does) and never logs or counts on its own: the caller wraps `call` for that, and `onPlanFinished` reports
  * each finished server plan once.
  */

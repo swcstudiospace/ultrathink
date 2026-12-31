@@ -80,6 +80,7 @@ const PROTOCOL_VERSION = "2025-11-25";
 const SERVER_NAME = "ultrathink";
 const DEFAULT_TIMEOUT_MS = 45_000;
 const EXPECTED_TOOLS = [
+	"ultrathink_abandon",
 	"ultrathink_answer",
 	"ultrathink_command",
 	"ultrathink_graph",
@@ -446,7 +447,7 @@ export function evaluateStdioSmoke(
 			`protocol ${String(init?.protocolVersion)}, server ${String(serverInfo?.name)} ${String(serverInfo?.version)}`,
 		),
 		check(
-			"tools/list is the 9 client-driven tools",
+			"tools/list is the 10 client-driven tools",
 			replies[1]?.id === 2 &&
 				names.join(",") === EXPECTED_TOOLS.join(",") &&
 				!names.includes("ultrathink_uplift"),
@@ -812,7 +813,7 @@ async function httpChecklist(request: ServiceRequest, connectorKey: string): Pro
 				detail: `status ${reply.status}, server ${String(info?.name)}`,
 			};
 		}),
-		await attempt("MCP tools/list shows the 9 client-driven tools, no uplift", async () => {
+		await attempt("MCP tools/list shows the 10 client-driven tools, no uplift", async () => {
 			const reply = await mcp(connectorKey, list);
 			const names = toolNames(parseLine(reply.text));
 			return {
