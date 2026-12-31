@@ -731,3 +731,9 @@ PR-A builds F5 + F6 + the F9 compiler: src/uplift/spec-quality.ts (scoreSpec: co
 
 Separate workstream (not a v1.42 phase): **Review Continuum Migration W3** (2026-12-28) - PR #631 merged as an owner gate exception (no 5/5 claimed for its head); the review gate is restored; PR #632 merged by owner gate exception and PR #633 landed at genuine 5/5 (states recorded in the phase 201 W3-RECORD.md); PR #625 landed 2026-12-31 (merge 1deae099, genuine 5/5); PR #629 open. W3 not landed.
 
+
+
+## Run record 2026-12-31 (Ultrathink 40 Wave 4 PR-B — plan memory)
+
+PR-B builds the plan-memory half of Wave 4: src/think/plan-memory.ts (F39 forecastPlan — per-kind duration distributions from the graph-history corpus, critical-path wall-clock, volatility flags; tokens and review rounds reported unforecastable with the reason, never invented. F36 retrievePlans — goal-term ranking with a shipped-plan preference and an injectable semantic-scorer seam), src/think/replay.ts (F35 assessReplay — per-node present/changed/missing from a caller probe, blast radius through transitive dependents, feature 8's diff when a fresh graph is supplied), src/think/federation.ts (F38 federateGraphs — repo-attributed node identity, cross-repo edges first-class, unresolved links named, cross-repo cycle detection). F4's remainder (the Substrate production history source, SB-7) stays carried by the Substrate programme. PR-A (#745, F5/F6/F9) merged as b64d8016 ahead of this PR.
+ f13c7030 (docs(planning): Wave 4 PR-B run record)
