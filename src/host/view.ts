@@ -112,7 +112,7 @@ export interface PlanView {
  * Project the record's `stageMetrics` (contract `StageMetrics` shape) defensively: the record is persisted session
  * data, so anything that is not an array of `{stage: string, lines: non-negative integer}` rows is dropped, never guessed.
  */
-function projectStageMetrics(record: unknown): PlanView["stageMetrics"] {
+export function projectStageMetrics(record: unknown): PlanView["stageMetrics"] {
 	if (!isRecord(record)) return undefined;
 	const value = record.stageMetrics;
 	if (!isRecord(value) || !Array.isArray(value.stages)) return undefined;
