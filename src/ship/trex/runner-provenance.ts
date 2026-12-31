@@ -161,6 +161,34 @@ function short(text: string): string {
 }
 
 /**
+ * Local git configuration the verifier's own git calls must never
+ * honour (review F-3/F-16): filter drivers are commands git runs
+ * while hashing worktree content, config includes pull further
+ * files into force, and a redirected attributes file can assign
+ * those filters. core.fsmonitor / core.hooksPath are deliberately
+ * absent: the sanitised env already outranks them.
+ */
+function localConfigProblem(stdout: string): string | undefined {
+	for (const entry of stdout.split("\0")) {
+		const key = entry.split("\n")[0]?.trim().toLowerCase() ?? "";
+		if (!key) continue;
+		if (key.startsWith("filter.") && /\.(clean|smudge|process)$/.test(key)) {
+			return `the executing driver tree local git config defines an executable filter driver: ${key}`;
+		}
+		if (key.startsWith("include.") || key.startsWith("includeif.")) {
+			return `the executing driver tree local git config includes further config files: ${key}`;
+		}
+		if (key === "core.attributesfile" || key === "core.excludesfile") {
+			return `the executing driver tree local git config redirects git metadata: ${key}`;
+		}
+		if (/^diff\..*\.(command|textconv)$/.test(key) || /^merge\..*\.driver$/.test(key)) {
+			return `the executing driver tree local git config defines an executable driver: ${key}`;
+		}
+	}
+	return undefined;
+}
+
+/**
  * Builds the production provenance verifier. The verifier is pure
  * verification: it reads git state and the GitHub API, and changes
  * nothing.
@@ -212,6 +240,19 @@ export function createRunnerProvenanceVerifier(
 			}
 			if (replacements.stdout.trim() !== "") {
 				return "the executing driver tree carries git replace refs";
+			}
+			const localConfig = git(["config", "--local", "--null", "--list"], treeRoot);
+			if (localConfig.status !== 0) {
+				return "the executing driver tree local git config is unreadable";
+			}
+			const configProblem = localConfigProblem(localConfig.stdout);
+			if (configProblem) return configProblem;
+			const attributesPath = git(["rev-parse", "--git-path", "info/attributes"], treeRoot);
+			if (attributesPath.status === 0 && attributesPath.stdout.trim() !== "") {
+				const attributesFile = resolve(treeRoot, attributesPath.stdout.trim());
+				if (existsSync(attributesFile) && readFileSync(attributesFile, "utf8").trim() !== "") {
+					return "the executing driver tree carries a non-empty .git/info/attributes";
+				}
 			}
 			const graftsPath = git(["rev-parse", "--git-path", "info/grafts"], treeRoot);
 			if (graftsPath.status === 0 && graftsPath.stdout.trim() !== "") {

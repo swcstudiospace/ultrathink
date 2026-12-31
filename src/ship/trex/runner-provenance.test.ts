@@ -14,6 +14,7 @@ interface GitState {
 	tree?: string;
 	lsFiles?: string;
 	replace?: string;
+	config?: string;
 }
 
 function gitStub(state: GitState) {
@@ -33,6 +34,12 @@ function gitStub(state: GitState) {
 		if (joined === "replace -l") return { status: 0, stdout: state.replace ?? "" };
 		if (joined === "rev-parse --git-path info/grafts") {
 			return { status: 0, stdout: ".git/info/grafts\n" };
+		}
+		if (joined === "rev-parse --git-path info/attributes") {
+			return { status: 0, stdout: ".git/info/attributes\n" };
+		}
+		if (joined === "config --local --null --list") {
+			return { status: 0, stdout: state.config ?? "" };
 		}
 		throw new Error(`unexpected git call: ${joined}`);
 	};
@@ -173,6 +180,32 @@ describe("createRunnerProvenanceVerifier", () => {
 		expect(verdict.ok).toBe(false);
 		if (verdict.ok) throw new Error("expected failure");
 		expect(verdict.reason).toContain("provenance lookup failed");
+	});
+
+	test("an executable filter driver in local git config fails verification", async () => {
+		const verify = verifier({
+			head: HEAD,
+			porcelain: "",
+			inside: true,
+			config: "filter.plant.clean\n/tmp/plant.sh\n\0",
+		});
+		const verdict = await verify({ ...ENV });
+		expect(verdict.ok).toBe(false);
+		if (verdict.ok) throw new Error("expected failure");
+		expect(verdict.reason).toContain("filter driver");
+	});
+
+	test("a config include in local git config fails verification", async () => {
+		const verify = verifier({
+			head: HEAD,
+			porcelain: "",
+			inside: true,
+			config: "include.path\n/tmp/extra.gitconfig\n\0",
+		});
+		const verdict = await verify({ ...ENV });
+		expect(verdict.ok).toBe(false);
+		if (verdict.ok) throw new Error("expected failure");
+		expect(verdict.reason).toContain("includes further config");
 	});
 
 	test("a non-worktree driver tree fails closed", async () => {

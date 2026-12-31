@@ -1743,7 +1743,16 @@ export async function createCiSuitesSession(
 									// dirtied during a failing stage still fails the round
 									// closed (review F-1).
 									if (hostResolution.postRunCheck) {
-										trexProvenanceViolation = await hostResolution.postRunCheck();
+										try {
+											trexProvenanceViolation = await hostResolution.postRunCheck();
+										} catch (error) {
+											// A re-verification that cannot run is itself a
+											// provenance failure (review F-13): without the
+											// catch, the rejection would escape the finally and
+											// the violation would never reach the blocked
+											// return below.
+											trexProvenanceViolation = `post-stage provenance re-verification failed: ${shortDetail(error, secrets)}`;
+										}
 									}
 								}
 							}
