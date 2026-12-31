@@ -27,7 +27,8 @@ const RANK = { blocker: 0, major: 1, minor: 2, nit: 3 } as const;
 function noteState(finding: Finding): "open" | "closed-by-maintainer" | undefined {
 	const status = finding.disposition.status;
 	if (status === "open" || status === "disputed") return "open";
-	if (status === "waived" || status === "false-positive") return "closed-by-maintainer";
+	if (status === "waived" || status === "false-positive" || status === "decided")
+		return "closed-by-maintainer";
 	return undefined;
 }
 
