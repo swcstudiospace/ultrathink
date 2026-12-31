@@ -10,15 +10,24 @@
  * trust boundary. This module is what the rung verifies instead:
  *
  * 1. **Driver-tree integrity.** The checkout containing the executing
- *    driver module (in CI: `.trusted-driver`, the default-branch
- *    checkout the workflow runs the driver from) is a git worktree,
+ *    driver module (in CI: `.trusted-driver`, the pinned checkout the
+ *    workflow runs the driver from) is a git worktree,
  *    pristine (`git status --porcelain` empty - no modified or
  *    untracked files, and no index masking flags: a skip-worktree /
  *    assume-unchanged bit would hide a tampered file from porcelain),
  *    with no replace refs or grafts, whose HEAD and committed tree
- *    equal the repository default branch's head SHA and tree SHA
- *    **as resolved from the GitHub API**. Env
- *    supplies only the lookup coordinates (repo, PR number, token);
+ *    equal the default branch's head SHA and tree SHA **of the driver
+ *    tree's own repository** - resolved from the tree's `origin`
+ *    remote - **as resolved from the GitHub API**. Two repositories
+ *    are in play and must not be conflated (the first TREX pilot,
+ *    2026-12-31, failed closed on exactly this): in the caller
+ *    topology the driver tree is a checkout of the reviewer
+ *    repository (e.g. `swcstudiospace/ultrathink` at the pin), while
+ *    env `REPO` names the *reviewed* repository (e.g.
+ *    `swcstudiospace/agent-substrate`). The head/tree comparison
+ *    belongs to the driver repository; env `REPO` is used only for
+ *    the same-repo PR check in point 2. Env
+ *    supplies only the lookup coordinates (PR number, token);
  *    the answer comes from GitHub's servers, and a planted or
  *    modified driver tree fails the check whatever env claims.
  * 2. **Event facts from the API.** The PR under review is resolved
@@ -160,6 +169,32 @@ function short(text: string): string {
 	return text.replace(/\s+/g, " ").trim().slice(0, 200) || "unknown error";
 }
 
+const REPO_SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/**
+ * Resolves a git remote URL to its `owner/repo` slug, but only for
+ * github.com remotes in the shapes `actions/checkout` and ordinary
+ * clones produce. Anything else (another host, embedded credentials,
+ * a local path) returns undefined and the caller fails closed: the
+ * driver repository must be a GitHub repository the API can speak for.
+ */
+export function parseGitHubRemoteUrl(url: string): string | undefined {
+	const trimmed = url.trim();
+	const patterns = [
+		/^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/,
+		/^git:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/,
+		/^ssh:\/\/git@github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/,
+		/^git@github\.com:([^/\s]+)\/([^/\s]+?)(?:\.git)?$/,
+	];
+	for (const pattern of patterns) {
+		const match = pattern.exec(trimmed);
+		if (!match) continue;
+		const slug = `${match[1]}/${match[2]}`;
+		return REPO_SLUG.test(slug) ? slug : undefined;
+	}
+	return undefined;
+}
+
 /**
  * Local git configuration the verifier's own git calls must never
  * honour (review F-3/F-16): filter drivers are commands git runs
@@ -280,16 +315,34 @@ export function createRunnerProvenanceVerifier(
 		if (!token) {
 			return { ok: false, reason: "GH_TOKEN coordinate missing" };
 		}
+		// The head/tree comparison belongs to the driver tree's OWN
+		// repository, resolved from its origin remote - never to
+		// env.REPO, which names the reviewed repository and coincides
+		// with the driver repository only in the dogfood topology.
+		let driverRepo: string | undefined;
 		try {
-			const repoInfo = await fetchJson(`/repos/${repo}`, token);
+			const remote = git(["remote", "get-url", "origin"], treeRoot);
+			if (remote.status === 0) driverRepo = parseGitHubRemoteUrl(remote.stdout);
+		} catch {
+			driverRepo = undefined;
+		}
+		if (!driverRepo) {
+			return {
+				ok: false,
+				reason:
+					"the executing driver tree origin remote does not resolve to a GitHub repository",
+			};
+		}
+		try {
+			const repoInfo = await fetchJson(`/repos/${driverRepo}`, token);
 			if (!isRecord(repoInfo) || typeof repoInfo.default_branch !== "string") {
 				return {
 					ok: false,
-					reason: "the GitHub API did not resolve the repository default branch",
+					reason: "the GitHub API did not resolve the driver repository default branch",
 				};
 			}
 			const branch = await fetchJson(
-				`/repos/${repo}/branches/${encodeURIComponent(repoInfo.default_branch)}`,
+				`/repos/${driverRepo}/branches/${encodeURIComponent(repoInfo.default_branch)}`,
 				token,
 			);
 			const branchCommit = isRecord(branch) ? branch.commit : undefined;
@@ -300,7 +353,7 @@ export function createRunnerProvenanceVerifier(
 			if (!expectedHead) {
 				return { ok: false, reason: "the GitHub API did not resolve the default-branch head" };
 			}
-			const commitInfo = await fetchJson(`/repos/${repo}/commits/${expectedHead}`, token);
+			const commitInfo = await fetchJson(`/repos/${driverRepo}/commits/${expectedHead}`, token);
 			const expectedTree =
 				isRecord(commitInfo) &&
 				isRecord(commitInfo.commit) &&
