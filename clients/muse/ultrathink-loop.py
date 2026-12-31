@@ -63,7 +63,7 @@ model's - the declaration is what binds it, on the record. The label
 is self-asserted by the seat: a claim recorded for provenance, not an
 attestation the driver or the server verifies (review F-9).
 
-Host-drive mode (W3, ULTRATHINK-151): `drive --host` carries ALL
+Host-drive mode (W3, ULTRATHINK-151; PERMANENT ALIGNMENT 2026-12-29, Ultrathink Continuum Upgrade W1): `drive --host` is the ONLY prescribed Muse path and carries ALL
 stages in one invocation with the hosting seat as the answerer, over
 files only:
 
@@ -112,6 +112,34 @@ run's filed record carries its citations. The target repo comes from
 --wiki-repo or is detected in the prompt. The consultation NEVER blocks
 planning: any failure is recorded as status "unavailable" and the
 session proceeds. OPENWIKI_CONSULT=0 disables it (recorded as such).
+
+Stage journal + instrumentation (smoothness Wave 4, 2026-12-31;
+RANKING-DECONFLICTION seams #1/#2; FORENSIC gaps §4.1/§4.2/§4.4):
+the 2026-12-11 forensic found the driver overwrote the bundle and
+answers files every round and counted nothing, so an abandoned
+session lost every intermediate round and 4 of 6 metric families
+were unmeasurable. Now:
+
+  * every fetched bundle is ALSO copied, append-only, into
+    state/<sessionId>.journal/round-NNNN/ (bundle, answers template,
+    round metadata carrying the round's stage/key set and the RPC
+    counters), and every submission appends its answers + outcome
+    record to that round's directory - journal files are never
+    overwritten, so a replay or a second submission adds a sibling;
+  * RPC invocations are counted per tool and accumulated into
+    state["metrics"] (rpcTotal, rpcByTool, rpcErrors, rounds,
+    answersSubmitted, rejections, retries, startedAt/updatedAt), so
+    invocations and round trips per plan are computable from the
+    state file alone;
+  * a rejected answer (an ultrathink_answer isError) is journaled
+    as a rejection event and retried ONCE, per the skill's standing
+    rule - the retry and its outcome are journaled too; a second
+    rejection propagates exactly as it always did;
+  * a fresh start records state["promptSha256"] and, when an
+    earlier session was started from the same prompt,
+    state["predecessors"] naming it, plus a stderr notice pointing
+    at `drive --host --session <id>` - duplicate restarts are
+    linked on the record instead of invisible.
 """
 
 import argparse
@@ -156,14 +184,30 @@ _mcp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(_mcp)
 
 
+_RPC_STATS = {"total": 0, "byTool": {}, "errors": 0}
+
+
+def _note_rpc(name, ok):
+    _RPC_STATS["total"] += 1
+    _RPC_STATS["byTool"][name] = _RPC_STATS["byTool"].get(name, 0) + 1
+    if not ok:
+        _RPC_STATS["errors"] += 1
+
+
 def call(name, arguments):
-    result = _mcp.rpc("tools/call", {"name": name, "arguments": arguments})
+    try:
+        result = _mcp.rpc("tools/call", {"name": name, "arguments": arguments})
+    except Exception:
+        _note_rpc(name, False)
+        raise
     if result.get("isError"):
+        _note_rpc(name, False)
         text = ""
         for part in result.get("content", []):
             if part.get("type") == "text":
                 text += part.get("text", "")
         raise SystemExit(f"{name} returned isError: {text[:500]}")
+    _note_rpc(name, True)
     return result
 
 
@@ -204,6 +248,249 @@ def load_state(session_id):
     if not path.exists():
         raise SystemExit(f"no local state for session {session_id} (was it started by this driver?)")
     return json.loads(path.read_text())
+
+
+def flush_metrics(state, extra=None):
+    """Fold this process's RPC counters (and any event counts in
+    `extra`) into state["metrics"] and persist. The counters
+    accumulate across driver invocations, so invocations, round
+    trips, rejections and retries per session become computable
+    from the state file alone - the 2026-12-11 forensic found all
+    of them unmeasurable because nothing was ever counted (FORENSIC
+    gaps §4.1/§4.2/§4.4; smoothness Wave 4, seam #2)."""
+    snap_total = _RPC_STATS["total"]
+    snap_by_tool = dict(_RPC_STATS["byTool"])
+    snap_errors = _RPC_STATS["errors"]
+    metrics = dict(state.get("metrics") or {})
+    metrics["rpcTotal"] = metrics.get("rpcTotal", 0) + snap_total
+    by_tool = dict(metrics.get("rpcByTool") or {})
+    for tool, count in snap_by_tool.items():
+        by_tool[tool] = by_tool.get(tool, 0) + count
+    metrics["rpcByTool"] = by_tool
+    metrics["rpcErrors"] = metrics.get("rpcErrors", 0) + snap_errors
+    for key, count in (extra or {}).items():
+        metrics[key] = metrics.get(key, 0) + count
+    metrics["updatedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    state["metrics"] = metrics
+    save_state(state)
+    # Zero the in-process counters only after the persist succeeded,
+    # and only by the flushed amounts (review F-3): a failed save
+    # leaves the counts in _RPC_STATS for the next flush instead of
+    # losing them from both stores.
+    _RPC_STATS["total"] -= snap_total
+    for tool, count in snap_by_tool.items():
+        _RPC_STATS["byTool"][tool] = (_RPC_STATS["byTool"].get(tool, 0)
+                                      - count)
+        if _RPC_STATS["byTool"][tool] <= 0:
+            del _RPC_STATS["byTool"][tool]
+    _RPC_STATS["errors"] -= snap_errors
+    return metrics
+
+
+def journal_dir(state):
+    sid = safe_component(state["sessionId"], "sessionId")
+    return STATE_DIR / f"{sid}.journal"
+
+
+def _next_free(path):
+    """Append-only guard: `path` itself, or the first free
+    `path`-N sibling. Journal entries are never overwritten - a
+    replayed round or a second submission in one round adds a
+    sibling record instead of erasing the first."""
+    # A dangling symlink counts as occupied (review F-15):
+    # exists() follows links, so a planted dangling symlink would
+    # otherwise be picked and write_text would create its target
+    # outside the journal.
+    if not path.exists() and not path.is_symlink():
+        return path
+    n = 2
+    while True:
+        candidate = path.with_name(f"{path.stem}-{n}{path.suffix}")
+        if not candidate.exists() and not candidate.is_symlink():
+            return candidate
+        n += 1
+
+
+def _new_round_dir(state):
+    jdir = journal_dir(state)
+    if jdir.is_symlink():
+        # A pre-planted symlink would redirect journal writes
+        # outside the state dir (review F-6); refuse it loudly,
+        # like every other unsafe path in this driver.
+        raise SystemExit(f"refusing symlinked journal dir: {jdir}")
+    jdir.mkdir(parents=True, exist_ok=True)
+    if jdir.is_symlink():
+        # Swapped for a symlink between the check and the mkdir
+        # (review F-9): refuse rather than write into the link
+        # target. The state dir is a local per-user directory, so
+        # check-before + check-after is the proportionate guard;
+        # full TOCTOU-proofing would need fd-relative opens
+        # throughout the driver.
+        raise SystemExit(f"refusing symlinked journal dir: {jdir}")
+    # Skip numbers whose dirs already exist (a replayed round, a
+    # state file restored without its counter) so the recorded
+    # round number always names the directory it wrote (review
+    # F-2) - the append-only rule is kept by never reusing a dir.
+    round_no = int(state.get("journalRounds", 0)) + 1
+    round_dir = jdir / f"round-{round_no:04d}"
+    while round_dir.exists():
+        round_no += 1
+        round_dir = jdir / f"round-{round_no:04d}"
+    round_dir.mkdir(parents=True)
+    state["journalRounds"] = round_no
+    state["journalDir"] = str(jdir)
+    state["currentJournalRound"] = str(round_dir)
+    return round_dir
+
+
+def _current_round_dir(state):
+    if journal_dir(state).is_symlink():
+        # Same refusal as _new_round_dir (review F-14): a round
+        # path resolved through a symlinked journal dir is not
+        # contained, whatever its resolved parent says.
+        raise SystemExit(
+            f"refusing symlinked journal dir: {journal_dir(state)}")
+    current = state.get("currentJournalRound")
+    if current:
+        candidate = Path(current)
+        if candidate.exists() and not candidate.is_symlink():
+            # The path comes from the state file, which is data,
+            # not authority: accept it only as a direct child of
+            # this session's own journal dir (review F-7). A
+            # crafted state file must not steer journal writes
+            # into an arbitrary directory.
+            try:
+                if candidate.resolve().parent \
+                        == journal_dir(state).resolve():
+                    return candidate
+            except OSError:
+                pass
+    return _new_round_dir(state)
+
+
+def _meta_by_key(meta):
+    """Index pending metadata by key. Entries are dicts on every
+    current path, but the pending contract has carried plain key
+    strings before (review F-1): normalise instead of crashing on
+    a string entry."""
+    by_key = {}
+    for m in meta:
+        if isinstance(m, dict) and m.get("key"):
+            by_key[m["key"]] = m
+        elif isinstance(m, str):
+            by_key[m] = {"key": m}
+    return by_key
+
+
+def journal_round(state, bundle, meta):
+    """Append-only copy of one fetched round (smoothness Wave 4,
+    seam #1): the bundle, its answers template and the round's
+    metadata land in state/<sessionId>.journal/round-NNNN/, so an
+    abandoned session keeps every round's work. The live bundle
+    file still carries only the latest round - the loop's own
+    readers depend on that - the journal is the preservation
+    layer beside it, never a replacement."""
+    round_dir = _new_round_dir(state)
+    try:
+        round_dir.joinpath("bundle.json").write_text(
+            json.dumps(bundle, indent=2))
+        round_dir.joinpath("answers-template.json").write_text(
+            json.dumps({k: "" for k in bundle}, indent=2))
+    except Exception:
+        # A half-written round is never pointed at (review F-10):
+        # the partial dir stays on disk as evidence, unreferenced,
+        # and the next fetch creates a fresh round (numbers are
+        # never reused, per F-2).
+        state.pop("currentJournalRound", None)
+        raise
+    by_key = _meta_by_key(meta)
+
+    def stage_of(key, item):
+        return by_key.get(key, {}).get("stage") or envelope_stage(item)
+
+    record = {
+        "round": int(state["journalRounds"]),
+        "sessionId": state["sessionId"],
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "stages": sorted({stage_of(k, v) or "unknown"
+                          for k, v in bundle.items()}),
+        "keys": [{"key": k, "stage": stage_of(k, v)}
+                 for k, v in bundle.items()],
+        "rpcThisProcess": {"total": _RPC_STATS["total"],
+                           "byTool": dict(_RPC_STATS["byTool"]),
+                           "errors": _RPC_STATS["errors"]},
+    }
+    round_dir.joinpath("meta.json").write_text(json.dumps(record, indent=2))
+    save_state(state)
+    return round_dir
+
+
+def journal_submit(state, answers, submitted, skipped, rejections):
+    """Append one submission's outcome to the current round's
+    journal directory: the answers actually submitted and the
+    submit record (submitted / skipped / rejection events)."""
+    round_dir = _current_round_dir(state)
+    record = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "sessionId": state["sessionId"],
+        "submitted": list(submitted),
+        "skipped": list(skipped),
+        "rejections": rejections,
+    }
+    _next_free(round_dir / "submit.json").write_text(
+        json.dumps(record, indent=2))
+    _next_free(round_dir / "answers-submitted.json").write_text(
+        json.dumps({k: answers[k] for k in submitted}, indent=2))
+    return round_dir
+
+
+def find_predecessors(state):
+    """Earlier local sessions started from the same prompt.
+
+    The 2026-12-11 forensic found the same brief started as a
+    fresh session up to 5 times (9 duplicate starts across 3
+    briefs) with no link recorded between a session and its
+    predecessors, so the resume entry point (drive --session)
+    went unused. A session state file is exactly <sessionId>.json
+    carrying sessionId + prompt keys; the bundle/answers/plan
+    siblings have dotted stems and are skipped."""
+    sha = state.get("promptSha256")
+    if not sha:
+        return []
+    found = []
+    for path in STATE_DIR.glob("*.json"):
+        if "." in path.stem or path.stem == state["sessionId"]:
+            continue
+        try:
+            other = json.loads(path.read_text())
+            # Inside the try (review F-12): the file can vanish
+            # between the glob and the stat.
+            mtime = path.stat().st_mtime
+        except (ValueError, OSError):
+            continue
+        if not isinstance(other, dict) or not other.get("sessionId") \
+                or not isinstance(other.get("prompt"), str):
+            continue
+        try:
+            # The id comes from an arbitrary state-dir file; it is
+            # used to build a path and printed, so it passes the
+            # same validation as every other filename component
+            # (review F-5).
+            other_sid = safe_component(other["sessionId"], "sessionId")
+        except SystemExit:
+            continue
+        other_sha = other.get("promptSha256") or hashlib.sha256(
+            other["prompt"].encode("utf-8")).hexdigest()
+        if other_sha != sha:
+            continue
+        found.append({
+            "sessionId": other_sid,
+            "mtime": mtime,
+            "planned": (STATE_DIR
+                        / f"{other_sid}.plan.json").exists()})
+    found.sort(key=lambda p: p["mtime"])
+    return [{"sessionId": p["sessionId"], "planned": p["planned"]}
+            for p in found]
 
 
 def resolve_host_model(args):
@@ -288,7 +575,7 @@ def write_bundle_files(state, bundle, meta):
         for old in keys_dir.glob("*.json"):
             old.unlink()
     keys_dir.mkdir(parents=True, exist_ok=True)
-    by_key = {m["key"]: m for m in meta}
+    by_key = _meta_by_key(meta)
     key_info = []
     for key, item in bundle.items():
         m = by_key.get(key, {"key": key})
@@ -312,6 +599,8 @@ def write_bundle_files(state, bundle, meta):
     state["answersFile"] = str(answers_path)
     state["keysDir"] = str(keys_dir)
     save_state(state)
+    journal_round(state, bundle, meta)
+    flush_metrics(state, {"rounds": 1})
     return {"bundleFile": str(bundle_path),
             "answersFile": str(answers_path),
             "keysDir": str(keys_dir),
@@ -406,6 +695,7 @@ def write_plan_file(state):
             "\n\n---\n\n".join(parts))
     except Exception:
         pass  # The plan record is additive; never break planning on it.
+    flush_metrics(state)
     return {"planFile": str(out_path),
             "resultChars": len(result_text),
             "graphChars": len(graph_text),
@@ -472,19 +762,100 @@ def submit_and_replan(state, answers):
     batch rejection: keys the server already accepted answer
     `not_found` on resubmission, which used to kill the whole retry.
     Returns the list of skipped (no longer pending) keys.
+
+    A rejected answer (an ultrathink_answer isError) is journaled
+    and retried ONCE, per the skill's standing rule (smoothness
+    Wave 4, seam #2): the rejection, the retry and its outcome
+    land in the round's journal record, the run log and
+    state["metrics"]. A second rejection propagates as the
+    SystemExit it always was, after the journal write.
     """
     pending = {m["key"] for m in pending_meta(state)}
     skipped = [k for k in answers if k not in pending]
-    for key, answer in answers.items():
-        if key not in pending:
-            continue
-        call("ultrathink_answer",
-             {"sessionId": state["sessionId"], "key": key, "answer": str(answer)})
-    call("ultrathink_plan",
-         {"prompt": state["prompt"], "sessionId": state["sessionId"]})
+    submitted = []
+    rejections = []
+    retries = 0
+    logged = []
+    flushed = {"answersSubmitted": 0, "rejections": 0, "retries": 0}
+    last_snapshot = []
+
+    def record_and_flush():
+        # Identical consecutive snapshots are not re-journaled:
+        # several call sites below can flush for one submission
+        # (immediate flush on a recovered rejection, a fatal path,
+        # the final flush), and each DISTINCT state is one record.
+        snapshot = (tuple(submitted), tuple(skipped),
+                    len(rejections), retries)
+        if last_snapshot and last_snapshot[0] == snapshot:
+            return
+        last_snapshot.clear()
+        last_snapshot.append(snapshot)
+        journal_submit(state, answers, submitted, skipped, rejections)
+        # Fold only the delta since the last flush (review F-4):
+        # record_and_flush can run more than once for one
+        # submission (a fatal path after an earlier flush), and the
+        # cumulative lists must never be counted twice.
+        flush_metrics(state, {
+            "answersSubmitted": len(submitted)
+            - flushed["answersSubmitted"],
+            "rejections": len(rejections) - flushed["rejections"],
+            "retries": retries - flushed["retries"]})
+        flushed.update({"answersSubmitted": len(submitted),
+                        "rejections": len(rejections),
+                        "retries": retries})
+        for record in rejections[len(logged):]:
+            runlog(state, {"event": "answer-rejected",
+                           "key": record["key"],
+                           "retryOutcome": record["retryOutcome"]})
+            logged.append(record)
+
+    try:
+        for key, answer in answers.items():
+            if key not in pending:
+                continue
+            args = {"sessionId": state["sessionId"], "key": key,
+                    "answer": str(answer)}
+            try:
+                call("ultrathink_answer", args)
+                submitted.append(key)
+                continue
+            except SystemExit as exc:
+                record = {"key": key, "error": str(exc)[:300],
+                          "at": time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                              time.gmtime())}
+            retries += 1
+            try:
+                call("ultrathink_answer", args)
+                record["retryOutcome"] = "recovered"
+                submitted.append(key)
+            except SystemExit as exc:
+                record["retryOutcome"] = "failed"
+                record["retryError"] = str(exc)[:300]
+                rejections.append(record)
+                record_and_flush()
+                raise
+            rejections.append(record)
+            # Flush a recovered rejection immediately (review F-4):
+            # it is durable in the journal and the metrics before
+            # any later key can fail the submission.
+            record_and_flush()
+        call("ultrathink_plan",
+             {"prompt": state["prompt"], "sessionId": state["sessionId"]})
+    except BaseException:
+        # Whatever ended the submission - a second rejection, a
+        # replan failure, a transport error - the work already
+        # accepted and the rejections already seen are journaled
+        # before the failure propagates (review F-4). Best-effort:
+        # a journal failure here never masks the original error.
+        try:
+            record_and_flush()
+        except Exception:
+            pass
+        raise
     if skipped:
         state["lastSubmitSkipped"] = skipped
         save_state(state)
+    record_and_flush()
     return skipped
 
 
@@ -499,6 +870,9 @@ def exit_for_verdict(state):
 
 
 def cmd_start(args):
+    print("notice: manual start/answer is a DIAGNOSTIC FALLBACK only; "
+          "the prescribed Muse path is `drive --host` "
+          "(permanent alignment, 2026-12-29)", file=sys.stderr)
     prompt = Path(args.prompt_file).read_text() if args.prompt_file else args.prompt
     if not prompt:
         raise SystemExit("start needs --prompt or --prompt-file")
@@ -516,10 +890,27 @@ def start_session(prompt, wiki_repo=None, host_model=None):
     session_id = sc.get("sessionId")
     if not session_id:
         raise SystemExit(f"ultrathink_plan returned no sessionId: {text_of(result)[:300]}")
-    state = {"sessionId": session_id, "prompt": prompt}
+    state = {"sessionId": session_id, "prompt": prompt,
+             "promptSha256": hashlib.sha256(
+                 prompt.encode("utf-8")).hexdigest(),
+             "metrics": {"startedAt": time.strftime(
+                 "%Y-%m-%dT%H:%M:%SZ", time.gmtime())}}
     if host_model:
         state["hostModel"] = host_model
     save_state(state)
+    predecessors = find_predecessors(state)
+    if predecessors:
+        state["predecessors"] = predecessors
+        save_state(state)
+        ids = [p["sessionId"] for p in predecessors]
+        print("notice: this prompt already has "
+              f"{len(ids)} session(s) on record: {', '.join(ids)} - "
+              "resume one instead of duplicating it with: "
+              f"ultrathink-loop.py drive --host --session {ids[-1]}",
+              file=sys.stderr)
+    runlog(state, {"event": "session-started",
+                   "predecessors": [p["sessionId"]
+                                    for p in predecessors]})
     wiki_consultation(state, prompt, wiki_repo)
     return state
 
@@ -635,6 +1026,9 @@ def wiki_consultation(state, prompt, wiki_repo=None):
 
 
 def cmd_answer(args):
+    print("notice: manual start/answer is a DIAGNOSTIC FALLBACK only; "
+          "the prescribed Muse path is `drive --host` "
+          "(permanent alignment, 2026-12-29)", file=sys.stderr)
     state = load_state(args.session)
     answers = json.loads(Path(args.answers_file).read_text())
     empty = [k for k, v in answers.items() if not str(v).strip()]
@@ -931,7 +1325,11 @@ def cmd_drive(args):
                        "keys": [k["key"] for k in info["keys"]]})
         if not args.answerer:
             drive_summary(state, "needs-model", stages, answered,
-                          {"pendingKeys": [k["key"] for k in info["keys"]],
+                          {"nextStep": "resume with `drive --host --session "
+                                       f"{state['sessionId']}` - host-drive is "
+                                       "the prescribed Muse path; manual "
+                                       "start/answer is a diagnostic fallback only",
+                           "pendingKeys": [k["key"] for k in info["keys"]],
                            "bundleFile": info["bundleFile"],
                            "answersFile": info["answersFile"],
                            "keysDir": info["keysDir"]})
@@ -1024,7 +1422,8 @@ def main():
     drive.add_argument("--max-stages", type=int, default=25)
     drive.add_argument("--answer-timeout", type=int, default=300)
     drive.add_argument("--host", action="store_true",
-                       help="host-drive mode: carry every stage in this "
+                       help="the prescribed (only) Muse path - host-drive "
+                            "mode: carry every stage in this "
                             "one invocation while the hosting seat answers "
                             "from the bundle files and signals through "
                             "state/<sessionId>.host-answers.json (see the "

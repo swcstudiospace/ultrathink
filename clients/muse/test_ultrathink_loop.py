@@ -81,10 +81,15 @@ class LoopTestCase(unittest.TestCase):
         self.server = FakeServer()
         self._old_call = loop.call
         loop.call = self.server
+        # Review F-13: a test that swaps loop._mcp (the real-call
+        # metrics test) must not leak the fake into later tests.
+        self._old_mcp = loop._mcp
 
     def tearDown(self):
         loop.STATE_DIR = self._old_state_dir
         loop.call = self._old_call
+        loop._mcp = self._old_mcp
+        loop._RPC_STATS = {"total": 0, "byTool": {}, "errors": 0}
         self.tmp.cleanup()
 
     def capture(self, fn, *a, **kw):
@@ -944,6 +949,274 @@ class TestAnswererBadJson(HostEnvCase):
                 loop.cmd_drive(args)
         self.assertEqual(ctx.exception.code, 3)
         self.assertIn('"answerer-failed"', buf.getvalue())
+
+
+class TestWave4JournalInstrumentation(LoopTestCase):
+    """Smoothness Wave 4 (seams #1/#2): append-only stage journal,
+    RPC/metric counters, rejection retry-once + event log, and
+    predecessor linkage for duplicate starts."""
+
+    META1 = [{"key": "k1", "stage": "uplift", "nodeId": None,
+              "nodeKind": None, "nodeTitle": None}]
+
+    def _state(self, sid="test-session-1"):
+        return {"sessionId": sid, "prompt": "tidy a note"}
+
+    def test_journal_rounds_are_append_only(self):
+        state = self._state()
+        bundle1 = {"k1": {"system": "sys-one", "user": "usr-one"}}
+        loop.write_bundle_files(state, bundle1, self.META1)
+        bundle2 = {"k1": {"system": "sys-two", "user": "usr-two"}}
+        loop.write_bundle_files(state, bundle2, self.META1)
+        jdir = Path(state["journalDir"])
+        round1 = jdir / "round-0001"
+        round2 = jdir / "round-0002"
+        self.assertTrue(round1.is_dir())
+        self.assertTrue(round2.is_dir())
+        # The first round's copy still holds the FIRST bundle.
+        self.assertEqual(
+            json.loads((round1 / "bundle.json").read_text()), bundle1)
+        self.assertEqual(
+            json.loads((round2 / "bundle.json").read_text()), bundle2)
+        meta = json.loads((round1 / "meta.json").read_text())
+        self.assertEqual(meta["round"], 1)
+        self.assertEqual(meta["stages"], ["uplift"])
+        self.assertEqual([k["key"] for k in meta["keys"]], ["k1"])
+        self.assertEqual(state["metrics"]["rounds"], 2)
+
+    def test_journal_round_accepts_string_meta(self):
+        # Review F-1: meta entries can be plain key strings.
+        state = self._state()
+        bundle = {"k1": {"system": "s", "user": "u"}}
+        loop.write_bundle_files(state, bundle, ["k1"])
+        meta = json.loads((Path(state["journalDir"]) / "round-0001"
+                           / "meta.json").read_text())
+        self.assertEqual([k["key"] for k in meta["keys"]], ["k1"])
+
+    def test_symlinked_journal_dir_refused(self):
+        # Review F-6: a pre-planted symlink as the journal dir is
+        # refused, not followed.
+        state = self._state()
+        target = self.state_dir / "elsewhere"
+        target.mkdir()
+        (self.state_dir / "test-session-1.journal").symlink_to(
+            target, target_is_directory=True)
+        with self.assertRaises(SystemExit):
+            loop.write_bundle_files(
+                state, {"k1": {"system": "s", "user": "u"}}, self.META1)
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_dangling_symlink_submit_name_skipped(self):
+        # Review F-15: a dangling symlink planted at submit.json
+        # counts as occupied - the record lands in submit-2.json
+        # and the link target is never created.
+        state = self._state()
+        loop.write_bundle_files(
+            state, {"k1": {"system": "s", "user": "u"}}, self.META1)
+        round_dir = Path(state["currentJournalRound"])
+        victim = self.state_dir / "victim.json"
+        (round_dir / "submit.json").symlink_to(victim)
+        loop.call = self._flaky_call(fail_times=0)
+        loop.submit_and_replan(state, {"k1": "the answer"})
+        self.assertFalse(victim.exists())
+        self.assertTrue((round_dir / "submit-2.json").exists())
+
+    def test_symlinked_journal_dir_refused_on_submit(self):
+        # Review F-14: the submit path applies the same symlinked
+        # journal refusal as round creation.
+        state = self._state()
+        loop.write_bundle_files(
+            state, {"k1": {"system": "s", "user": "u"}}, self.META1)
+        jdir = Path(state["journalDir"])
+        moved = self.state_dir / "journal-real"
+        jdir.rename(moved)
+        jdir.symlink_to(moved, target_is_directory=True)
+        loop.call = self._flaky_call(fail_times=0)
+        with self.assertRaises(SystemExit):
+            loop.submit_and_replan(state, {"k1": "the answer"})
+
+    def test_crafted_current_round_dir_not_trusted(self):
+        # Review F-7: a state file pointing currentJournalRound
+        # outside the session's journal dir is ignored - the
+        # submission lands in a fresh round dir inside the journal.
+        state = self._state()
+        loop.write_bundle_files(
+            state, {"k1": {"system": "s", "user": "u"}}, self.META1)
+        outside = self.state_dir / "outside"
+        outside.mkdir()
+        state["currentJournalRound"] = str(outside)
+        loop.call = self._flaky_call(fail_times=0)
+        loop.submit_and_replan(state, {"k1": "the answer"})
+        self.assertEqual(list(outside.iterdir()), [])
+        round_dir = Path(state["currentJournalRound"])
+        self.assertEqual(round_dir.parent, Path(state["journalDir"]))
+        self.assertTrue((round_dir / "submit.json").exists())
+
+    def test_recovered_rejection_durable_before_later_failure(self):
+        # Review F-4: a recovered rejection is journaled at once;
+        # a later key's non-SystemExit failure cannot lose it.
+        state = self._state()
+        loop.write_bundle_files(
+            state,
+            {"k1": {"system": "s", "user": "u"},
+             "k2": {"system": "s", "user": "u"}},
+            self.META1 + [{"key": "k2", "stage": "uplift",
+                           "nodeId": None, "nodeKind": None,
+                           "nodeTitle": None}])
+        attempts = {"k1": 0}
+
+        def fake(name, arguments):
+            if name == "ultrathink_pending":
+                return result_of(sc={"pending": [
+                    {"key": "k1", "stage": "uplift", "nodeId": None,
+                     "nodeKind": None, "nodeTitle": None},
+                    {"key": "k2", "stage": "uplift", "nodeId": None,
+                     "nodeKind": None, "nodeTitle": None}]})
+            if name == "ultrathink_answer":
+                if arguments["key"] == "k1":
+                    attempts["k1"] += 1
+                    if attempts["k1"] == 1:
+                        raise SystemExit("rejected once")
+                    return result_of(text="ok")
+                raise RuntimeError("transport died")
+            raise AssertionError(f"unexpected call {name}")
+        loop.call = fake
+        with self.assertRaises(RuntimeError):
+            loop.submit_and_replan(state, {"k1": "a1", "k2": "a2"})
+        round_dir = Path(state["currentJournalRound"])
+        submit = json.loads((round_dir / "submit.json").read_text())
+        self.assertEqual(submit["submitted"], ["k1"])
+        self.assertEqual(submit["rejections"][0]["retryOutcome"],
+                         "recovered")
+        self.assertEqual(state["metrics"]["answersSubmitted"], 1)
+        self.assertEqual(state["metrics"]["rejections"], 1)
+
+    def _flaky_call(self, fail_times):
+        attempts = {"n": 0}
+
+        def fake(name, arguments):
+            if name == "ultrathink_pending":
+                return result_of(sc={"pending": [{
+                    "key": "k1", "stage": "uplift", "nodeId": None,
+                    "nodeKind": None, "nodeTitle": None}]})
+            if name == "ultrathink_answer":
+                attempts["n"] += 1
+                if attempts["n"] <= fail_times:
+                    raise SystemExit("ultrathink_answer returned "
+                                     "isError: rejected by server")
+                return result_of(text="ok")
+            if name == "ultrathink_plan":
+                return result_of(sc={})
+            raise AssertionError(f"unexpected call {name}")
+        return fake
+
+    def test_rejection_retried_once_and_journaled(self):
+        state = self._state()
+        loop.write_bundle_files(
+            state, {"k1": {"system": "s", "user": "u"}}, self.META1)
+        loop.call = self._flaky_call(fail_times=1)
+        skipped = loop.submit_and_replan(state, {"k1": "the answer"})
+        self.assertEqual(skipped, [])
+        round_dir = Path(state["currentJournalRound"])
+        submit = json.loads((round_dir / "submit.json").read_text())
+        self.assertEqual(submit["submitted"], ["k1"])
+        self.assertEqual(len(submit["rejections"]), 1)
+        self.assertEqual(submit["rejections"][0]["retryOutcome"],
+                         "recovered")
+        submitted_answers = json.loads(
+            (round_dir / "answers-submitted.json").read_text())
+        self.assertEqual(submitted_answers, {"k1": "the answer"})
+        self.assertEqual(state["metrics"]["retries"], 1)
+        self.assertEqual(state["metrics"]["rejections"], 1)
+        self.assertEqual(state["metrics"]["answersSubmitted"], 1)
+        events = [e for e in self.runlog_events(state)
+                  if e["event"] == "answer-rejected"]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["retryOutcome"], "recovered")
+
+    def test_second_rejection_propagates_and_is_journaled(self):
+        state = self._state()
+        loop.write_bundle_files(
+            state, {"k1": {"system": "s", "user": "u"}}, self.META1)
+        loop.call = self._flaky_call(fail_times=99)
+        with self.assertRaises(SystemExit):
+            loop.submit_and_replan(state, {"k1": "the answer"})
+        round_dir = Path(state["currentJournalRound"])
+        submit = json.loads((round_dir / "submit.json").read_text())
+        self.assertEqual(submit["submitted"], [])
+        self.assertEqual(submit["rejections"][0]["retryOutcome"],
+                         "failed")
+        self.assertEqual(state["metrics"]["rejections"], 1)
+        self.assertEqual(state["metrics"]["retries"], 1)
+
+    def test_predecessors_recorded_on_start(self):
+        old = {"sessionId": "old-session-1", "prompt": "same prompt"}
+        (self.state_dir / "old-session-1.json").write_text(
+            json.dumps(old))
+        other = {"sessionId": "other-session-9",
+                 "prompt": "a different prompt"}
+        (self.state_dir / "other-session-9.json").write_text(
+            json.dumps(other))
+        old_env = os.environ.get("OPENWIKI_CONSULT")
+        os.environ["OPENWIKI_CONSULT"] = "0"
+        try:
+            state = loop.start_session("same prompt")
+        finally:
+            if old_env is None:
+                os.environ.pop("OPENWIKI_CONSULT", None)
+            else:
+                os.environ["OPENWIKI_CONSULT"] = old_env
+        self.assertEqual(state["predecessors"],
+                         [{"sessionId": "old-session-1",
+                           "planned": False}])
+        self.assertIn("promptSha256", state)
+        events = [e for e in self.runlog_events(state)
+                  if e["event"] == "session-started"]
+        self.assertEqual(events[0]["predecessors"], ["old-session-1"])
+
+    def test_rpc_metrics_accumulate_through_real_call(self):
+        server = FakeServer()
+        loop.call = self._old_call  # the real call(), not the stub
+        old_rpc = loop._mcp.rpc
+        loop._mcp.rpc = lambda method, params: server(
+            params["name"], params["arguments"])
+        old_env = os.environ.get("OPENWIKI_CONSULT")
+        os.environ["OPENWIKI_CONSULT"] = "0"
+        try:
+            script = self.state_dir / "fake_answerer.py"
+            script.write_text(
+                "import argparse, json\n"
+                "from pathlib import Path\n"
+                "p = argparse.ArgumentParser()\n"
+                "p.add_argument('--bundle'); p.add_argument('--answers')\n"
+                "a = p.parse_args()\n"
+                "ans = json.loads(Path(a.answers).read_text())\n"
+                "Path(a.answers).write_text("
+                "json.dumps({k: 'ok' for k in ans}))\n")
+            args = argparse.Namespace(
+                session=None, prompt="tidy a note", prompt_file=None,
+                wiki_repo=None, quiet=True, host=False, host_model=None,
+                answerer=f"{sys.executable} {script}",
+                answer_timeout=30, max_stages=5)
+            self.capture(loop.cmd_drive, args)
+        finally:
+            loop._mcp.rpc = old_rpc
+            if old_env is None:
+                os.environ.pop("OPENWIKI_CONSULT", None)
+            else:
+                os.environ["OPENWIKI_CONSULT"] = old_env
+        state = json.loads(
+            (self.state_dir / "test-session-1.json").read_text())
+        metrics = state["metrics"]
+        self.assertGreater(metrics["rpcTotal"], 0)
+        self.assertEqual(metrics["rpcByTool"]["ultrathink_answer"], 1)
+        self.assertEqual(metrics["rpcByTool"]["ultrathink_result"], 1)
+        self.assertEqual(metrics["rounds"], 1)
+        self.assertEqual(metrics["answersSubmitted"], 1)
+        self.assertIn("startedAt", metrics)
+        journal = self.state_dir / "test-session-1.journal"
+        self.assertTrue((journal / "round-0001" / "submit.json")
+                        .exists())
 
 
 if __name__ == "__main__":
