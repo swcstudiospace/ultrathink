@@ -67,6 +67,38 @@ describe("sequencePreflight (feature 32)", () => {
 		// The input graph is not mutated.
 		expect(GRAPH.nodes.find((n) => n.id === "b")?.dependsOn).toEqual(["a"]);
 	});
+	test("EVERY repo entry node is gated, not just the first in graph order (F-2)", () => {
+		const twoRoots: ThoughtGraph = {
+			goal: "two roots",
+			nodes: [
+				{ id: "r1", title: "r1", kind: "generate", question: "?", dependsOn: [] },
+				{ id: "r2", title: "r2", kind: "generate", question: "?", dependsOn: [] },
+			],
+		};
+		const planned = sequencePreflight(
+			twoRoots,
+			new Map([
+				["r1", "swc/x"],
+				["r2", "swc/x"],
+			]),
+			new Map([["swc/x", "pass"]]),
+		);
+		expect(planned.nodes.find((n) => n.id === "r1")?.dependsOn).toContain("preflight:swc/x");
+		expect(planned.nodes.find((n) => n.id === "r2")?.dependsOn).toContain("preflight:swc/x");
+	});
+
+	test("a cyclic plan throws a named cycle instead of fabricating waves (F-3)", () => {
+		const cyclic: ThoughtGraph = {
+			goal: "loop",
+			nodes: [
+				{ id: "x", title: "x", kind: "generate", question: "?", dependsOn: ["y"] },
+				{ id: "y", title: "y", kind: "generate", question: "?", dependsOn: ["x"] },
+			],
+		};
+		expect(() => compilePlanToSwarm(cyclic)).toThrow("dependency cycle");
+		expect(() => emitWorkOrders(cyclic)).toThrow("dependency cycle");
+	});
+
 	test("no repo nodes: the plan is returned unchanged", () => {
 		expect(sequencePreflight(GRAPH, new Map(), new Map())).toBe(GRAPH);
 	});
@@ -113,10 +145,17 @@ describe("card service (feature 34)", () => {
 			ruledBy: "owner",
 			ruledAt: "2026-12-31",
 		});
-		expect(ruling.questionKey).toBe("card:realm-gate");
+		expect(ruling.questionKey.startsWith("card:realm-gate:")).toBe(true);
+		expect(ruling.questionKey).toHaveLength("card:realm-gate:".length + 12);
 		expect(ruling.scope).toBe("cosmo-host");
 		expect(ruling.ruling).toBe("Deploy it.");
 	});
+	test("blackboards from different programmes refuse to merge (F-4)", () => {
+		expect(() =>
+			mergeBlackboards({ programme: "a", entries: [] }, { programme: "b", entries: [] }),
+		).toThrow("programme mismatch");
+	});
+
 	test("the queue groups by source for the one rendering surface", () => {
 		const groups = groupCards([CARD, { ...CARD, id: "c2", source: "core-block" }]);
 		expect(groups["realm-gate"]).toHaveLength(1);
@@ -132,5 +171,18 @@ describe("streamGraph (feature 37)", () => {
 		expect(events[events.length - 1]!.type).toBe("graph-complete");
 		const lines = renderStream(events);
 		expect(lines[0]).toContain("proposed");
+	});
+
+	test("an unfilled node streams as unfilled, and a dangling dependency cannot crash the stream (F-5/F-6)", () => {
+		const gappy: ThoughtGraph = {
+			goal: "gaps",
+			nodes: [
+				{ id: "a", title: "a", kind: "generate", question: "?", dependsOn: ["ghost"] },
+				{ id: "b", title: "b", kind: "critique", question: "?", dependsOn: ["a"] },
+			],
+		};
+		const events = streamGraph(gappy);
+		expect(events.some((e) => e.type === "node-unfilled" && e.nodeId === "b")).toBe(true);
+		expect(events[events.length - 1]?.detail).toContain("unfilled");
 	});
 });

@@ -18,7 +18,8 @@
  */
 import type { ThoughtGraph } from "./types.ts";
 
-export type StreamEventType = "node-proposed" | "node-filled" | "node-degraded" | "graph-complete";
+export type StreamEventType =
+	"node-proposed" | "node-filled" | "node-degraded" | "node-unfilled" | "graph-complete";
 
 export interface StreamEvent {
 	seq: number;
@@ -32,10 +33,19 @@ export function streamGraph(graph: ThoughtGraph): StreamEvent[] {
 	const byId = new Map(graph.nodes.map((n) => [n.id, n]));
 	const ordered: string[] = [];
 	const visited = new Set<string>();
+	const inStack = new Set<string>();
 	const visit = (id: string): void => {
-		if (visited.has(id)) return;
+		// Unknown ids (a dependsOn naming a pruned node) are skipped:
+		// the graph's own nodes are the universe, and a historical
+		// plan must stream without crashing on its gaps.
+		if (!byId.has(id) || visited.has(id)) return;
+		if (inStack.has(id)) {
+			throw new Error(`plan graph contains a dependency cycle at node ${id}`);
+		}
+		inStack.add(id);
 		visited.add(id);
 		for (const dep of byId.get(id)?.dependsOn ?? []) visit(dep);
+		inStack.delete(id);
 		ordered.push(id);
 	};
 	for (const node of graph.nodes) visit(node.id);
@@ -64,12 +74,25 @@ export function streamGraph(graph: ThoughtGraph): StreamEvent[] {
 				nodeId: id,
 				detail: node.conclusion.split("\n")[0] as string,
 			});
+		} else {
+			// Proposed but never filled: the stream says so — a
+			// graph-complete over silent gaps would imply a finished
+			// plan that does not exist.
+			events.push({
+				seq: seq++,
+				type: "node-unfilled",
+				nodeId: id,
+				detail: "proposed but not filled — no conclusion on record",
+			});
 		}
 	}
+	const filled = events.filter((e) => e.type === "node-filled").length;
+	const degradedCount = events.filter((e) => e.type === "node-degraded").length;
+	const unfilled = events.filter((e) => e.type === "node-unfilled").length;
 	events.push({
 		seq,
 		type: "graph-complete",
-		detail: `${graph.nodes.length} node(s) — ${graph.goal}`,
+		detail: `${graph.nodes.length} node(s): ${filled} filled, ${degradedCount} degraded, ${unfilled} unfilled — ${graph.goal}`,
 	});
 	return events;
 }
@@ -84,6 +107,8 @@ export function renderStream(events: readonly StreamEvent[]): string[] {
 				return `● ${event.nodeId} — ${event.detail}`;
 			case "node-degraded":
 				return `✕ ${event.nodeId} degraded — ${event.detail}`;
+			case "node-unfilled":
+				return `◌ ${event.nodeId} unfilled — ${event.detail}`;
 			case "graph-complete":
 				return `■ graph complete — ${event.detail}`;
 		}

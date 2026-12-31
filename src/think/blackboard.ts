@@ -49,8 +49,13 @@ export interface MergedBlackboard {
 	clean: boolean;
 }
 
-/** Merge two agents' blackboards over one programme. */
+/** Merge two agents' blackboards over one programme. Throws when the two boards name different programmes — merging across programmes would mix two plans' nodes under one name. */
 export function mergeBlackboards(a: Blackboard, b: Blackboard): MergedBlackboard {
+	if (a.programme !== b.programme) {
+		throw new Error(
+			`blackboard programme mismatch: "${a.programme}" vs "${b.programme}" — boards from different programmes do not merge`,
+		);
+	}
 	const byNode = new Map<string, BlackboardEntry[]>();
 	for (const entry of [...a.entries, ...b.entries]) {
 		const list = byNode.get(entry.nodeId) ?? [];
@@ -64,10 +69,11 @@ export function mergeBlackboards(a: Blackboard, b: Blackboard): MergedBlackboard
 		if (conclusions.size === 1) {
 			entries.push([...list].sort((x, y) => x.at.localeCompare(y.at))[0] as BlackboardEntry);
 		} else {
+			const agents = new Set(list.map((e) => e.agent)).size;
 			conflicts.push({
 				nodeId,
 				entries: list,
-				conflict: `${list.length} agents filled node ${nodeId} with ${conclusions.size} different conclusions — both kept; a human or a ruling resolves it, the merge does not`,
+				conflict: `${agents} agent(s) filled node ${nodeId} with ${conclusions.size} different conclusions (${list.length} entries) — all kept; a human or a ruling resolves it, the merge does not`,
 			});
 		}
 	}

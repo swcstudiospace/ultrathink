@@ -47,12 +47,23 @@ const PROOF_BY_KIND: Record<NodeKind, string[]> = {
 export function compilePlanToSwarm(graph: ThoughtGraph): SwarmTaskGraph {
 	const byId = new Map(graph.nodes.map((n) => [n.id, n]));
 	const depth = new Map<string, number>();
-	const depthOf = (id: string, seen: Set<string>): number => {
+	const state = new Map<string, "visiting" | "done">();
+	const stack: string[] = [];
+	const depthOf = (id: string): number => {
 		if (depth.has(id)) return depth.get(id) as number;
-		if (seen.has(id)) return 0; // cycle guard: the compiler reports shape, it does not hang
-		seen.add(id);
-		const deps = byId.get(id)?.dependsOn ?? [];
-		const value = deps.length === 0 ? 0 : 1 + Math.max(...deps.map((d) => depthOf(d, seen)));
+		if (state.get(id) === "visiting") {
+			const cycle = [...stack.slice(stack.indexOf(id)), id].join(" -> ");
+			throw new Error(`plan graph contains a dependency cycle: ${cycle}`);
+		}
+		state.set(id, "visiting");
+		stack.push(id);
+		// Unknown dependency ids are skipped (the graph's own nodes
+		// are the universe; a pruned node's id in a dependsOn list
+		// must not crash a compile of a historical plan).
+		const deps = (byId.get(id)?.dependsOn ?? []).filter((d) => byId.has(d));
+		const value = deps.length === 0 ? 0 : 1 + Math.max(...deps.map((d) => depthOf(d)));
+		stack.pop();
+		state.set(id, "done");
 		depth.set(id, value);
 		return value;
 	};
@@ -62,7 +73,7 @@ export function compilePlanToSwarm(graph: ThoughtGraph): SwarmTaskGraph {
 		kind: node.kind,
 		dependsOn: [...node.dependsOn],
 		proofRequirements: [...PROOF_BY_KIND[node.kind]],
-		wave: depthOf(node.id, new Set()),
+		wave: depthOf(node.id),
 	}));
 	return {
 		goal: graph.goal,

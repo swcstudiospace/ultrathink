@@ -7,7 +7,8 @@
  * The planner knows each workspace's binding state and sequences
  * the pre-flight INTO the plan itself: for every repo a plan
  * touches, a binding gate node is inserted ahead of that repo's
- * first node, and the repo's entry nodes depend on it. The gate
+ * entry nodes (every node with no same-repo dependency), and each
+ * of them depends on it. The gate
  * node's question is the pre-flight, stated in the plan where
  * everyone can see it — not a step someone remembers later.
  *
@@ -62,14 +63,16 @@ export function sequencePreflight(
 			dependsOn: [],
 		});
 	}
-	const firstNodeByRepo = new Map<string, string>();
-	for (const node of graph.nodes) {
-		const repo = nodeRepos.get(node.id);
-		if (repo && !firstNodeByRepo.has(repo)) firstNodeByRepo.set(repo, node.id);
-	}
+	// A repo's ENTRY nodes: nodes of that repo that do not depend
+	// on another node of the same repo. EVERY entry node takes the
+	// gate — gating only the first node in graph order would let a
+	// second root of the same repo start ungated.
+	const repoOf = (id: string) => nodeRepos.get(id);
 	const nodes: ThoughtNode[] = graph.nodes.map((node) => {
-		const repo = nodeRepos.get(node.id);
-		if (!repo || firstNodeByRepo.get(repo) !== node.id) return node;
+		const repo = repoOf(node.id);
+		if (!repo) return node;
+		const isEntry = !node.dependsOn.some((dep) => repoOf(dep) === repo);
+		if (!isEntry) return node;
 		const gateId = gateIdByRepo.get(repo) as string;
 		return { ...node, dependsOn: [...node.dependsOn, gateId] };
 	});

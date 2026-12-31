@@ -18,6 +18,7 @@
  * surface; this module owns the model and the write-back, which
  * are the parts that must not drift between surfaces.
  */
+import { createHash } from "node:crypto";
 import type { Ruling } from "./precedent.ts";
 
 export type CardSource = "ultrathink-question" | "core-block" | "realm-gate";
@@ -44,14 +45,19 @@ export interface CardRuling {
 
 /**
  * Convert a card ruling into a precedent record (feature 10's
- * Ruling shape). The question key is the card's source-qualified
- * id family: `card:<source>` — precedent consults it by key, so a
- * settled Core block and a settled Realm gate never blur into one
- * another's precedents.
+ * Ruling shape). The question key is source-qualified AND
+ * question-discriminated: `card:<source>:<hash of the normalised
+ * question>` — precedent consults it by key, so distinct questions
+ * from the same surface never share one precedent identity, and a
+ * settled Core block never blurs into a Realm gate's precedents.
  */
 export function rulingToPrecedent(card: HitlCard, ruling: CardRuling): Ruling {
+	const discriminator = createHash("sha256")
+		.update(card.question.toLowerCase().replace(/\s+/g, " ").trim())
+		.digest("hex")
+		.slice(0, 12);
 	return {
-		questionKey: `card:${card.source}`,
+		questionKey: `card:${card.source}:${discriminator}`,
 		question: card.question,
 		ruling: ruling.ruling,
 		ruledBy: ruling.ruledBy,
@@ -60,13 +66,24 @@ export function rulingToPrecedent(card: HitlCard, ruling: CardRuling): Ruling {
 	};
 }
 
-/** Group a card queue by source for the one surface that renders them all. */
+const CARD_SOURCES: readonly CardSource[] = ["ultrathink-question", "core-block", "realm-gate"];
+
+/**
+ * Group a card queue by source for the one surface that renders
+ * them all. Total over runtime data: a card whose source is not
+ * one of the three known surfaces is SKIPPED (never a throw) —
+ * card data can arrive from outside the type system, and a queue
+ * renderer must not die on an unfamiliar card. Typed callers
+ * cannot produce one; untyped data loses the card, not the queue.
+ */
 export function groupCards(cards: readonly HitlCard[]): Record<CardSource, HitlCard[]> {
 	const groups: Record<CardSource, HitlCard[]> = {
 		"ultrathink-question": [],
 		"core-block": [],
 		"realm-gate": [],
 	};
-	for (const card of cards) groups[card.source].push(card);
+	for (const card of cards) {
+		if (CARD_SOURCES.includes(card.source)) groups[card.source].push(card);
+	}
 	return groups;
 }

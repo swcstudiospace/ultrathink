@@ -39,18 +39,29 @@ export interface WorkOrder {
 export function emitWorkOrders(graph: ThoughtGraph): WorkOrder[] {
 	const byId = new Map(graph.nodes.map((n) => [n.id, n]));
 	const depth = new Map<string, number>();
-	const depthOf = (id: string, seen: Set<string>): number => {
+	const state = new Map<string, "visiting" | "done">();
+	const stack: string[] = [];
+	const depthOf = (id: string): number => {
 		if (depth.has(id)) return depth.get(id) as number;
-		if (seen.has(id)) return 0;
-		seen.add(id);
-		const deps = byId.get(id)?.dependsOn ?? [];
-		const value = deps.length === 0 ? 0 : 1 + Math.max(...deps.map((d) => depthOf(d, seen)));
+		if (state.get(id) === "visiting") {
+			const cycle = [...stack.slice(stack.indexOf(id)), id].join(" -> ");
+			throw new Error(`plan graph contains a dependency cycle: ${cycle}`);
+		}
+		state.set(id, "visiting");
+		stack.push(id);
+		// Unknown dependency ids are skipped (the graph's own nodes
+		// are the universe; a pruned node's id in a dependsOn list
+		// must not crash a compile of a historical plan).
+		const deps = (byId.get(id)?.dependsOn ?? []).filter((d) => byId.has(d));
+		const value = deps.length === 0 ? 0 : 1 + Math.max(...deps.map((d) => depthOf(d)));
+		stack.pop();
+		state.set(id, "done");
 		depth.set(id, value);
 		return value;
 	};
 	const byWave = new Map<number, WorkOrderUnit[]>();
 	for (const node of graph.nodes) {
-		const wave = depthOf(node.id, new Set());
+		const wave = depthOf(node.id);
 		const units = byWave.get(wave) ?? [];
 		units.push({ nodeId: node.id, title: node.title, kind: node.kind, question: node.question });
 		byWave.set(wave, units);
