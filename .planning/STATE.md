@@ -731,3 +731,10 @@ PR-A builds F5 + F6 + the F9 compiler: src/uplift/spec-quality.ts (scoreSpec: co
 
 Separate workstream (not a v1.42 phase): **Review Continuum Migration W3** (2026-12-28) - PR #631 merged as an owner gate exception (no 5/5 claimed for its head); the review gate is restored; PR #632 merged by owner gate exception and PR #633 landed at genuine 5/5 (states recorded in the phase 201 W3-RECORD.md); PR #625 landed 2026-12-31 (merge 1deae099, genuine 5/5); PR #629 open. W3 not landed.
 
+
+
+## Run record 2026-12-31 (Ultrathink 40 Wave 5 PR-A — decisions)
+
+Wave 5 (Decisions & Routing) census: F10 partial (the Jev flow caches decision RESULTS by question hash in its ledger; recorded RULINGS as precedent were never consulted), F11 partial (the router core routes model tiers with gates and records; decision QUESTIONS had no blast-radius routing), F13 missing (router config is a frozen settled constant — no live policy, no canary, no per-repo overrides), F15 partial (escalation receipts record choices; nothing scores them against gate outcomes or tunes thresholds), F16 missing in this repo (the token-opt plugin lives in the Omp estate; no per-repo adoption evidence service here), F17 missing (cache hit rate is displayed in omp-ui; prompts are not structured for cache reuse and no per-run hit-rate report exists in the loop).
+
+PR-A builds F10 + F11 in src/decisions/: precedent.ts (consult-before-ask over a rulings corpus — exact hits settle verbatim, similar hits surface with their similarity, scope is honoured, every consultation logged) and question-routing.ts (blast-radius scoring from declared signals; high escalates to the frontier, the rest take logged defaults; every route produces its audit record). PR-B (control plane F13, outcome learning F15, token evidence F16, prompt cache F17) follows in the same wave. F13's live activation stays owner-gated per the original commission: the control plane ships, the router's live path is not rewired.
