@@ -52,15 +52,18 @@ owner-decided findings are terminal (PR #629, merged `03c3395c`).
 Carried open from W3 (PR #632's gate-exception landing,
 W3-RECORD.md addendum 2026-12-28):
 
-- **CodeQL facet - FIXED in this PR.** CodeQL reported 2 alerts on
-  `renderRecordText` (`src/ship/review-node.ts`): the backslash was
-  not itself escaped, so a recorded `\*` was indistinguishable from
-  the renderer's own `\*` escape. `renderRecordText` now escapes the
-  backslash first, before every escape it applies. Regression test:
-  "a recorded backslash cannot neutralise the escapes (F-20 CodeQL
-  facet)" in `src/ship/review-node.test.ts`; the module suite runs
-  23/23, tsc shows only the 3 pre-existing baseline errors in
-  untouched test files, biome clean.
+- **CodeQL facet - fixed by this PR's change.** CodeQL reported 2
+  alerts on `renderRecordText` (`src/ship/review-node.ts`): the
+  backslash was not itself escaped, so a recorded `\*` was
+  indistinguishable from the renderer's own `\*` escape.
+  `renderRecordText` now escapes the backslash first, before every
+  escape it applies. Regression test: "a recorded backslash cannot
+  neutralise the escapes (F-20 CodeQL facet)" in
+  `src/ship/review-node.test.ts`. Verified by the W5 seat before
+  opening: the module suite passes 23/23 locally, tsc shows only
+  the 3 pre-existing baseline errors in untouched test files, and
+  biome is clean on both changed files. The PR's own review judges
+  the change; its verdict is recorded on the PR, not here.
 - **F-20 (sign the node-log format?) - REMAINS AN OWNER DESIGN
   DECISION; this programme does not answer it.** Position on the
   record: the node log is unsigned comment text republished under
@@ -78,9 +81,11 @@ W3-RECORD.md addendum 2026-12-28):
 
 ## Closeout
 
-- Waves 1-5 landed; the registry landings for #w5 and the parent
-  carry the merge evidence for this PR. Plane: W3/W4 issue sets
-  (ULTRATHINK-50..66) already Done per their waves' records.
+- Waves 1-4 are landed. W5 lands on this PR's merge; immediately
+  after it, the W5 seat executes the registry landings for #w5 and
+  the parent carrying this PR's merge evidence, ticks the tracked
+  items and files the Space task 132 logupdate. Plane: W3/W4 issue
+  sets (ULTRATHINK-50..66) already Done per their waves' records.
 - The UPLIFT named a milestone close decision via HITL as W5's last
   step. This record is the artefact that decision reads; the
   registry closeout is executed by the W5 seat under the main seat's
