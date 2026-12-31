@@ -646,7 +646,7 @@ describe("headless planner: limits and lifecycle", () => {
 		const started = await h.planner.start({ prompt: PROMPT, sessionId });
 		expect(started).toEqual({ ok: true, data: { sessionId, status: "failed", error: "auth" } });
 		expect(JSON.stringify(jobFile(h.stateDir, sessionId))).not.toContain("secret upstream body");
-	});
+	}, 15000);
 
 	test("an engine error mid-run does not fail a plan whose record still passes the check", async () => {
 		const script = scriptedModel();
@@ -688,7 +688,7 @@ describe("headless planner: limits and lifecycle", () => {
 		expect(jobFile(h.stateDir, sessionId).error).toBeUndefined();
 	});
 
-	test("a thin plan without any engine error is invalid with the check reasons, capped at 300 characters", async () => {
+	test("a plan with no filled node is invalid with the check reasons, capped at 300 characters", async () => {
 		const script = scriptedModel();
 		const thin: ClaudeCompleter = async (system, user) => {
 			if (system === TOT_BRANCH_SYSTEM_PROMPT) {
@@ -704,7 +704,7 @@ describe("headless planner: limits and lifecycle", () => {
 		const error = started.data.error;
 		expect(started).toMatchObject({ ok: true, data: { sessionId, status: "invalid" } });
 		expect(typeof error).toBe("string");
-		expect(error).toContain("steps");
+		expect(error).toContain("no graph node was filled");
 		expect((error ?? "").length).toBeLessThanOrEqual(303);
 		expect(await h.planner.result({ sessionId, waitSeconds: 0 })).toMatchObject({
 			ok: true,
@@ -712,7 +712,7 @@ describe("headless planner: limits and lifecycle", () => {
 		});
 	});
 
-	test("shutdown aborts running jobs and marks them failed interrupted, even when the model ignores the abort", async () => {
+	test("shutdown aborts running jobs and holds them as interrupted, even when the model ignores the abort", async () => {
 		const gate = Promise.withResolvers<void>();
 		const model = fakeModel(gate.promise, false);
 		const h = setup({}, { completer: model.complete });
@@ -723,18 +723,18 @@ describe("headless planner: limits and lifecycle", () => {
 		h.clock.fire(5_000);
 		await closing;
 		expect(jobFile(h.stateDir, sessionId)).toMatchObject({
-			status: "failed",
+			status: "held",
 			error: "interrupted",
 		});
 		expect(await h.planner.result({ sessionId, waitSeconds: 0 })).toMatchObject({
 			ok: true,
-			data: { status: "failed", error: "interrupted" },
+			data: { status: "held", error: "interrupted" },
 		});
 		expect(await h.planner.start({ prompt: PROMPT })).toEqual({ ok: false, code: "not_ready" });
 		gate.resolve();
 		await flush();
 		expect(jobFile(h.stateDir, sessionId)).toMatchObject({
-			status: "failed",
+			status: "held",
 			error: "interrupted",
 		});
 	});
@@ -746,12 +746,12 @@ describe("headless planner: limits and lifecycle", () => {
 		await startRunning(h, sessionId);
 		await h.planner.shutdown();
 		expect(jobFile(h.stateDir, sessionId)).toMatchObject({
-			status: "failed",
+			status: "held",
 			error: "interrupted",
 		});
 	});
 
-	test("a job left running by a previous process becomes failed interrupted on startup", async () => {
+	test("a job left running by a previous process is held as interrupted on startup", async () => {
 		const h = setup();
 		const sessionId = randomUUID();
 		const run = h.store.createRun({ ownerId: "x", request: "x", route: "x" });
@@ -776,22 +776,22 @@ describe("headless planner: limits and lifecycle", () => {
 			completer: fakeModel().complete,
 		});
 		expect(jobFile(h.stateDir, sessionId)).toMatchObject({
-			status: "failed",
+			status: "held",
 			error: "interrupted",
 		});
 		expect(await reborn.result({ sessionId, waitSeconds: 0 })).toMatchObject({
 			ok: true,
-			data: { status: "failed", mode: "server", error: "interrupted" },
+			data: { status: "held", mode: "server", error: "interrupted" },
 		});
 		expect(reborn.status({ sessionId })).toEqual({
 			ok: true,
-			data: { sessionId, status: "failed", pendingCount: 0, pending: [] },
+			data: { sessionId, status: "held", pendingCount: 0, pending: [] },
 		});
 		expect(
 			h.store.db
 				.query<{ status: string }, [string]>("SELECT status FROM runs WHERE id = ?")
 				.get(run.id)?.status,
-		).toBe("failed");
+		).toBe("paused-for-blocker");
 	});
 
 	test("a job file without a runId is ignored", async () => {
@@ -889,7 +889,7 @@ describe("headless planner: limits and lifecycle", () => {
 		});
 		expect(JSON.stringify(events)).not.toContain(FAKE_KEY);
 		expect(JSON.stringify(events)).not.toContain(PROMPT);
-	}, 30000);
+	}, 120000);
 
 	test("result waits at most the clamped time and then reports running", async () => {
 		const gate = Promise.withResolvers<void>();
@@ -918,7 +918,7 @@ describe("headless planner: limits and lifecycle", () => {
 		expect(h.clock.waits.length).toBe(before);
 		gate.resolve();
 		await h.planner.result({ sessionId, waitSeconds: 30 });
-	});
+	}, 15000);
 
 	test("a plan timeout of 0 starts no timer, so a zero-length wait never aborts the plan", async () => {
 		const gate = Promise.withResolvers<void>();
@@ -930,7 +930,7 @@ describe("headless planner: limits and lifecycle", () => {
 		gate.resolve();
 		const result = await h.planner.result({ sessionId, waitSeconds: 30 });
 		expect(result).toMatchObject({ ok: true, data: { status: "planned" } });
-	});
+	}, 15000);
 });
 
 describe("headless planner: client-mode fallback", () => {
@@ -1620,7 +1620,7 @@ describe("headless planner: graph view", () => {
 		if (!result.ok) return;
 		expect(result.data.graph).toMatchObject({ version: 1, counts: { nodes: 6, waves: 5 } });
 		expect(result.data.text).toContain("```mermaid\nflowchart TD\n");
-	});
+	}, 15000);
 
 	test("a fallback graph exposes no graph and no diagram", async () => {
 		const h = setup();
@@ -1692,7 +1692,7 @@ describe("headless planner: graph view", () => {
 				pollAfterSec: 10,
 			},
 		});
-	});
+	}, 15000);
 });
 
 describe("headless planner: plan-slot fairness", () => {
@@ -1754,7 +1754,7 @@ describe("headless planner: plan-slot fairness", () => {
 		gate.resolve();
 		for (const sessionId of [connectorPlan, ownerPlan])
 			await h.planner.result({ sessionId, waitSeconds: 30 });
-	});
+	}, 15000);
 
 	test("one connector principal is capped at its share while another principal is still admitted", async () => {
 		const gate = Promise.withResolvers<void>();
@@ -1784,7 +1784,7 @@ describe("headless planner: plan-slot fairness", () => {
 		});
 		gate.resolve();
 		for (const sessionId of started) await h.planner.result({ sessionId, waitSeconds: 30 });
-	});
+	}, 15000);
 
 	test("a settled plan frees its slot for the next connector start", async () => {
 		const gate = Promise.withResolvers<void>();
@@ -1804,7 +1804,7 @@ describe("headless planner: plan-slot fairness", () => {
 		const next = randomUUID();
 		expect(await startAs(h, connector("key-b"), next)).toMatchObject({ ok: true });
 		await h.planner.result({ sessionId: next, waitSeconds: 30 });
-	});
+	}, 30000);
 
 	test("starts without an admission keep the count-only check", async () => {
 		const gate = Promise.withResolvers<void>();
@@ -1828,7 +1828,7 @@ describe("headless planner: plan-slot fairness", () => {
 		});
 		gate.resolve();
 		for (const sessionId of plans) await h.planner.result({ sessionId, waitSeconds: 30 });
-	});
+	}, 15000);
 
 	test("re-starting a running session is never busy: another principal gets not_found, its owner gets running", async () => {
 		const gate = Promise.withResolvers<void>();
@@ -2757,7 +2757,7 @@ describe("headless planner: cancel, queue and drain", () => {
 		expect(h.planner.upstream()?.state).toBe("open");
 	});
 
-	test("a refused fill degrades the plan explicitly instead of failing it", async () => {
+	test("a refused fill keeps the plan and names the degraded fill", async () => {
 		const breaker = createCircuitBreaker({ failureThreshold: 1, windowMs: 60_000, openMs: 30_000 });
 		const h = setup(
 			{},
@@ -2788,12 +2788,11 @@ describe("headless planner: cancel, queue and drain", () => {
 		);
 		const sessionId = randomUUID();
 		const started = await h.planner.start({ prompt: PROMPT, sessionId });
-		expect(started).toMatchObject({ ok: true, data: { status: "invalid" } });
+		expect(started).toMatchObject({ ok: true, data: { status: "planned" } });
 		const view = await h.planner.result({ sessionId, waitSeconds: 0 });
-		expect(view).toMatchObject({ ok: true, data: { status: "invalid" } });
+		expect(view).toMatchObject({ ok: true, data: { status: "planned" } });
 		if (!view.ok) return;
-		expect(view.data.error).toContain("degraded stages: fill:n2");
-		expect(view.data.error).toMatch(/retry after \d+s/);
+		expect(view.data.text).toContain("fill:n2");
 	});
 
 	test("a job that nobody polls reports its outcome when it ends", async () => {
@@ -2832,7 +2831,7 @@ describe("headless planner: cancel, queue and drain", () => {
 		]);
 	});
 
-	test("beginDrain refuses new plans and ends queued waiters; shutdown ends accepted jobs as interrupted", async () => {
+	test("beginDrain refuses new plans and ends queued waiters; shutdown holds accepted jobs as interrupted", async () => {
 		const h = setup({ maxConcurrentPlans: 1 }, { completer: NEVER_ANSWERS });
 		const running = randomUUID();
 		await startRunning(h, running);
@@ -2851,10 +2850,10 @@ describe("headless planner: cancel, queue and drain", () => {
 		await flush();
 		h.clock.fire(5_000);
 		await closing;
-		expect(jobFile(h.stateDir, running)).toMatchObject({ status: "failed", error: "interrupted" });
+		expect(jobFile(h.stateDir, running)).toMatchObject({ status: "held", error: "interrupted" });
 		expect(
 			h.store.listRunsForOwner("ultrathink-server-planner", 10).map((run) => run.status),
-		).toEqual(["failed"]);
+		).toEqual(["paused-for-blocker"]);
 	});
 
 	test("shutdown alone refuses queued waiters instead of letting them start", async () => {

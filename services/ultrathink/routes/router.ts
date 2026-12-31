@@ -30,6 +30,7 @@ import {
 	handleMcpPayload,
 } from "../mcp/mcp.ts";
 import { createToolHost } from "../mcp/tool-host.ts";
+import { createReceiptSink } from "../../../src/substrate/tool-receipts.ts";
 import type { PlanningInfo } from "../mcp/tools-connector.ts";
 import { diskFingerprint, errorMessage } from "../../../src/shared.ts";
 import {
@@ -510,6 +511,7 @@ function lazyLedger(
 		abandon: (id) => ledger().abandon(id),
 		spentForRun: (runId) => ledger().spentForRun(runId),
 		spentForDay: (day) => ledger().spentForDay(day),
+		extend: (runId, grantKey, tokens) => ledger().extend(runId, grantKey, tokens),
 		headroom: (runId) => ledger().headroom(runId),
 	};
 }
@@ -1257,12 +1259,15 @@ export function createApp(deps: RouterDeps): App {
 		resources,
 		planningInfo,
 		onPlanFinished: recordFinished,
+		env: process.env,
 	});
 	outcomeSink = toolHost.recordOutcome;
 
+	const receipts = createReceiptSink(process.env);
 	const mcpHost: McpToolHost = {
 		capabilities: toolHost.capabilities,
 		resources: toolHost.resources,
+		...(receipts ? { receipts } : {}),
 		async call(name, args) {
 			let outcome: ToolOutcome;
 			try {

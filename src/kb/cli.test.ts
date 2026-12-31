@@ -555,3 +555,156 @@ describe("runKbCli daemon start --manifest", () => {
 		expect(existsSync(join(dir, "acme--widgets", "overview.md"))).toBe(false);
 	});
 });
+
+describe("runKbCli reingest", () => {
+	type Init = { method?: string; headers?: Record<string, string>; body?: string };
+
+	function reingestFetch(): {
+		fetch: (url: string, init?: Init) => Promise<{ status: number; text: () => Promise<string> }>;
+		calls: { url: string; method: string }[];
+	} {
+		const calls: { url: string; method: string }[] = [];
+		let listCalls = 0;
+		const fetchFn = async (url: string, init?: Init) => {
+			calls.push({ url, method: init?.method ?? "GET" });
+			if (url.endsWith("/api/v1/repositories/submit"))
+				return { status: 200, text: async () => "{}" };
+			if (url.includes("/api/v1/repositories/list")) {
+				listCalls += 1;
+				if (listCalls === 1) return { status: 200, text: async () => "[]" };
+				return {
+					status: 200,
+					text: async () =>
+						JSON.stringify([{ orgName: "acme", repoName: "widgets", statusName: "Completed" }]),
+				};
+			}
+			if (url.endsWith("/catalog")) return { status: 200, text: async () => CATALOG };
+			const path = decodeURIComponent(url.slice(url.indexOf("/doc/") + "/doc/".length));
+			const content = DOCS[path];
+			if (content === undefined) return { status: 404, text: async () => "missing" };
+			return { status: 200, text: async () => JSON.stringify({ path, title: path, content }) };
+		};
+		return { fetch: fetchFn, calls };
+	}
+
+	function writeManifest(root: string): string {
+		const manifestPath = join(root, "repos.json");
+		writeFileSync(
+			manifestPath,
+			JSON.stringify({
+				repos: [{ repo: "acme/widgets", url: "https://github.com/acme/widgets", branch: "main" }],
+			}),
+		);
+		return manifestPath;
+	}
+
+	test("submits, syncs beside, gates and swaps the store in", async () => {
+		const { fetch, calls } = reingestFetch();
+		const h = harness({ fetch: fetch as KbFetch });
+		const manifestPath = writeManifest(h.deps.cwd as string);
+		mkdirSync(h.dir, { recursive: true });
+		writeFileSync(join(h.dir, "old-marker.txt"), "previous store\n");
+		const code = await runKbCli(
+			["reingest", "--dir", h.dir, "--manifest", manifestPath, "--poll-ms", "1"],
+			h.deps,
+		);
+		expect(code).toBe(0);
+		expect(h.output()).toContain("swapped=true");
+		expect(calls.filter((call) => call.method === "POST").length).toBe(1);
+		const after = snapshot(h.dir);
+		expect(after.get("reingest-manifest.json")).toContain('"swapped": true');
+		expect([...after.keys()].some((key) => key.startsWith("acme--widgets/"))).toBe(true);
+		const previous = snapshot(`${h.dir}.previous`);
+		expect(previous.get("old-marker.txt")).toBe("previous store\n");
+	});
+
+	test("a CJK doc fails the gate and the live store stays untouched", async () => {
+		const { fetch } = reingestFetch();
+		const cjkFetch = async (url: string, init?: Init) => {
+			const response = await fetch(url, init);
+			if (url.includes("/doc/overview")) {
+				return {
+					status: 200,
+					text: async () =>
+						JSON.stringify({ path: "overview", title: "overview", content: "# 概述\n" }),
+				};
+			}
+			return response;
+		};
+		const h = harness({ fetch: cjkFetch as KbFetch });
+		const manifestPath = writeManifest(h.deps.cwd as string);
+		mkdirSync(h.dir, { recursive: true });
+		writeFileSync(join(h.dir, "old-marker.txt"), "previous store\n");
+		const code = await runKbCli(
+			["reingest", "--dir", h.dir, "--manifest", manifestPath, "--poll-ms", "1"],
+			h.deps,
+		);
+		expect(code).toBe(1);
+		expect(h.output()).toContain("swapped=false");
+		expect(snapshot(h.dir).get("old-marker.txt")).toBe("previous store\n");
+		expect(existsSync(`${h.dir}.previous`)).toBe(false);
+	});
+
+	test("reingest-only flags are rejected elsewhere and misfits are rejected on reingest", async () => {
+		const h = harness();
+		expect(await runKbCli(["sync", "--beside", "x"], h.deps)).toBe(2);
+		expect(h.errors()).toContain("only apply to `reingest`");
+		const h2 = harness();
+		expect(await runKbCli(["reingest", "--repo", "acme/widgets"], h2.deps)).toBe(2);
+		expect(h2.errors()).toContain("--repo does not apply to `reingest`");
+		const h3 = harness();
+		expect(await runKbCli(["reingest", "--poll-ms", "abc"], h3.deps)).toBe(2);
+		expect(h3.errors()).toContain("--poll-ms needs a positive integer");
+	});
+
+	test("--json keeps stdout as pure JSON (progress goes to stderr)", async () => {
+		const { fetch } = reingestFetch();
+		const h = harness({ fetch: fetch as KbFetch });
+		const manifestPath = writeManifest(h.deps.cwd as string);
+		mkdirSync(h.dir, { recursive: true });
+		const code = await runKbCli(
+			["reingest", "--dir", h.dir, "--manifest", manifestPath, "--poll-ms", "1", "--json"],
+			h.deps,
+		);
+		expect(code).toBe(0);
+		const parsed = JSON.parse(h.output()) as { swapped: boolean; failures: string[] };
+		expect(parsed.swapped).toBe(true);
+		expect(parsed.failures).toEqual([]);
+		expect(h.errors()).toContain("reingest: provider session");
+	});
+
+	test("a manifest entry without a branch refuses the run", async () => {
+		const h = harness();
+		const manifestPath = join(h.deps.cwd as string, "repos.json");
+		writeFileSync(manifestPath, JSON.stringify({ repos: [{ repo: "acme/widgets" }] }));
+		const code = await runKbCli(["reingest", "--dir", h.dir, "--manifest", manifestPath], h.deps);
+		expect(code).toBe(1);
+		expect(h.errors()).toContain("no branch in manifest for acme/widgets");
+	});
+
+	test("a manifest url that is not the repo's own GitHub URL is a usage error", async () => {
+		const h = harness();
+		const manifestPath = join(h.deps.cwd as string, "repos.json");
+		writeFileSync(
+			manifestPath,
+			JSON.stringify({
+				repos: [{ repo: "acme/widgets", url: "https://example.com/other/repo", branch: "main" }],
+			}),
+		);
+		const code = await runKbCli(["reingest", "--dir", h.dir, "--manifest", manifestPath], h.deps);
+		expect(code).toBe(2);
+		expect(h.errors()).toContain("must be its https://github.com/acme/widgets URL");
+	});
+
+	test("colliding store paths are a usage error", async () => {
+		const { fetch } = reingestFetch();
+		const h = harness({ fetch: fetch as KbFetch });
+		const manifestPath = writeManifest(h.deps.cwd as string);
+		const code = await runKbCli(
+			["reingest", "--dir", h.dir, "--manifest", manifestPath, "--beside", h.dir],
+			h.deps,
+		);
+		expect(code).toBe(2);
+		expect(h.errors()).toContain("three distinct paths");
+	});
+});

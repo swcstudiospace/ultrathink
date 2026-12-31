@@ -199,6 +199,18 @@ export function mergeGate(input: {
 	waiver?: ReviewWaiver;
 	// Required (F-6): see driverScoreGateMode - no process.env fallback.
 	env: Record<string, string | undefined>;
+	/**
+	 * The findings-return exemption (owner review-flow ruling, 2026-12-29):
+	 * the ledger's recorded final score of a completed final scoring pass.
+	 * The record carries the head it was scored on, and the exemption is
+	 * applied only when the review being gated is of that head - the
+	 * binding is verified here, not trusted to the caller. When it
+	 * applies, the score and open-comments checks do not gate (the
+	 * recorded score is reported in the reason, exactly as achieved),
+	 * while every other condition (a completed review of this head, PR
+	 * open, mergeable, CI checks) still applies in full.
+	 */
+	findingsReturn?: { score: number; headSha: string };
 }): {
 	ok: boolean;
 	reason: string;
@@ -207,6 +219,17 @@ export function mergeGate(input: {
 	const env = input.env;
 	const fail = (reason: string) => ({ ok: false, reason });
 	const waived = isReviewWaiver(config, waiver, status.headSha);
+	// The findings-return exemption, bound to the head the final pass
+	// scored (see the input doc): defined only for the muse driver's own
+	// scored reviews of exactly that head.
+	const returned =
+		!waived &&
+		latest !== undefined &&
+		latest.verdict === undefined &&
+		input.findingsReturn !== undefined &&
+		(latest.headSha ?? status.headSha) === input.findingsReturn.headSha
+			? input.findingsReturn
+			: undefined;
 	if (!waived) {
 		if (!latest) return fail("no review has run");
 		if (latest.status !== "completed") return fail(`review ${latest.status}`);
@@ -225,17 +248,22 @@ export function mergeGate(input: {
 		} else {
 			const score = gatingScore(config, latest, env);
 			if (score === null) return fail("review has no score");
-			if (score < config.minScore) {
-				const onDriver =
-					driverScoreGateMode(config, env) === "gate" && latest.driverScore !== undefined;
-				return fail(
-					onDriver
-						? `driver score ${score}/${GREPTILE_MAX_SCORE} is below ${config.minScore}/${GREPTILE_MAX_SCORE} (reviewer self-assessed ${latest.score}/${GREPTILE_MAX_SCORE})`
-						: `review score ${score}/${GREPTILE_MAX_SCORE} is below ${config.minScore}/${GREPTILE_MAX_SCORE}`,
-				);
-			}
-			if (config.requireNoComments && latest.comments.length > 0) {
-				return fail(`${latest.comments.length} open review comment(s)`);
+			// With the exemption in force the final pass's score is the
+			// record, not a bar: neither it nor the comments it left open
+			// hold the merge.
+			if (returned === undefined) {
+				if (score < config.minScore) {
+					const onDriver =
+						driverScoreGateMode(config, env) === "gate" && latest.driverScore !== undefined;
+					return fail(
+						onDriver
+							? `driver score ${score}/${GREPTILE_MAX_SCORE} is below ${config.minScore}/${GREPTILE_MAX_SCORE} (reviewer self-assessed ${latest.score}/${GREPTILE_MAX_SCORE})`
+							: `review score ${score}/${GREPTILE_MAX_SCORE} is below ${config.minScore}/${GREPTILE_MAX_SCORE}`,
+					);
+				}
+				if (config.requireNoComments && latest.comments.length > 0) {
+					return fail(`${latest.comments.length} open review comment(s)`);
+				}
 			}
 		}
 	}
@@ -246,6 +274,10 @@ export function mergeGate(input: {
 	if (status.checks === "pending") return fail("CI checks pending");
 	return {
 		ok: true,
-		reason: waived ? "ready to merge (review waived: reviewer none)" : "ready to merge",
+		reason: waived
+			? "ready to merge (review waived: reviewer none)"
+			: returned !== undefined
+				? `ready to merge (final score ${returned.score}/${GREPTILE_MAX_SCORE} recorded after findings return; the score does not gate - owner ruling 2026-12-29)`
+				: "ready to merge",
 	};
 }

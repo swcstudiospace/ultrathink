@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Logger } from "../obs/log.ts";
+import { jobAnswersDir } from "./headless.ts";
 import { createSweeper, nextNamesBatch, type SweepResult, sweepStateDir } from "./retention.ts";
 
 const dirs: string[] = [];
@@ -429,6 +430,27 @@ describe("stuck client journals", () => {
 			expect(existsSync(join(stateDir, "journal", kept))).toBe(true);
 		expect(existsSync(join(stateDir, "jobs", `${runningJob}.json`))).toBe(true);
 		expect(result.removed.jobs).toBe(0);
+	});
+
+	test("the answers of an unfinished plan go with their held job, and stay with a fresh or running one", () => {
+		const stateDir = tmp();
+		const jobs = { stale: randomUUID(), fresh: randomUUID(), running: randomUUID() };
+		writeJob(stateDir, jobs.stale, "held", OLD);
+		writeJob(stateDir, jobs.fresh, "held", NOW - DAY);
+		writeJob(stateDir, jobs.running, "running", OLD);
+		const answers = (id: string): string => jobAnswersDir(join(stateDir, "jobs"), id);
+		for (const id of Object.values(jobs)) {
+			mkdirSync(answers(id));
+			writeFileSync(join(answers(id), "run.log"), "{}\n");
+		}
+
+		expect(sweepStateDir({ stateDir, ...RETENTION })).toMatchObject({
+			removed: { jobs: 1 },
+			errors: 0,
+		});
+		expect(existsSync(answers(jobs.stale))).toBe(false);
+		expect(existsSync(answers(jobs.fresh))).toBe(true);
+		expect(existsSync(answers(jobs.running))).toBe(true);
 	});
 
 	test("with retention off nothing is swept, stuck or not", () => {

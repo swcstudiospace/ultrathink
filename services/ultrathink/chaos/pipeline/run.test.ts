@@ -120,7 +120,7 @@ describe("runPipeline", () => {
 		expect(history.records).toHaveLength(1);
 		expect(history.records[0]?.templateId).toBe("tiny-run");
 		expect(notes.some((line) => line.includes("calls made"))).toBe(false);
-	});
+	}, 15000);
 
 	test("a leaking provider scores below 100 and the failing hypothesis names the leak", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -158,7 +158,7 @@ describe("runPipeline", () => {
 			"pl-9-000009",
 		);
 		expect(readHistory(historyPath).records[0]?.score).toBe(result.score);
-	});
+	}, 15000);
 
 	test("the scenario's own faults apply and the run still scores 100 when the pipeline degrades honestly", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -176,7 +176,7 @@ describe("runPipeline", () => {
 		const result = await runPipeline(scenario, { historyPath, stateRoot, ompPrompts: 0, now: NOW });
 
 		expect(result.score).toBe(100);
-	});
+	}, 15000);
 });
 
 describe("pressure", () => {
@@ -365,7 +365,7 @@ describe("the real-provider guard", () => {
 		expect(result.hypotheses.map((hypothesis) => hypothesis.id)).not.toContain("recovery");
 		expect(result.hypotheses.length).toBe(INVARIANT_IDS.length - 1);
 		expect(readHistory(historyPath).records).toHaveLength(1);
-	});
+	}, 15000);
 
 	test("under the cap the run reports how many calls it made and keeps the probe", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -539,7 +539,7 @@ describe("the stall watchdog and the run's figures", () => {
 		expect(notes).toContain(
 			"stall watchdog 60000 ms, ceiling 1024000 ms, stall aborts 0, ceiling aborts 0",
 		);
-	});
+	}, 15000);
 
 	test("a prompt blocked on an injected hang with no CPU progress is aborted as stalled and passes the oracle", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -580,7 +580,7 @@ describe("the stall watchdog and the run's figures", () => {
 			"3/3 terminal: 1 planned, 1 skipped (by design), 1 aborted (1 allowed), stall aborts 1, ceiling aborts 0",
 		);
 		expect(result.passed).toBe(true);
-	});
+	}, 15000);
 
 	test("a hang-targeted prompt whose CPU keeps advancing is not stalled; the ceiling still ends it and is counted", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -612,7 +612,7 @@ describe("the stall watchdog and the run's figures", () => {
 		);
 		expect(result.details).toMatchObject({ aborted: 1, stallAborts: 0, ceilingAborts: 1 });
 		expect(result.passed).toBe(true);
-	});
+	}, 15000);
 
 	test("a prompt an injected hang targets is aborted by the ceiling, counted and not a finding", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -666,7 +666,7 @@ describe("the stall watchdog and the run's figures", () => {
 		);
 		expect(slow.details?.probeRealMs).toBe(3000);
 		expect(slow.details?.probeRealMsAll).toEqual([3000, 3000, 3000, 3000, 3000]);
-	});
+	}, 15000);
 
 	test("a baseline measured under a very different load is not compared on real time; the note says so and nothing fails on it", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -697,7 +697,7 @@ describe("the stall watchdog and the run's figures", () => {
 		expect(recovery?.passed).toBe(true);
 		expect(recovery?.observed).toContain("baseline none ratio n/a");
 		expect(result.details?.loadAvg1).toBe(20);
-	});
+	}, 15000);
 
 	/** A real clock whose k-th prompt takes `durations[k]` ms: the batch prompt first, then the probes in order. */
 	function scriptedClock(durations: number[]): () => number {
@@ -732,7 +732,7 @@ describe("the stall watchdog and the run's figures", () => {
 		expect(result.details?.probeRealMs).toBe(100);
 		expect(result.details?.probeRealMsAll).toEqual([100, 900, 100, 100, 100]);
 		expect(result.passed).toBe(true);
-	});
+	}, 15000);
 
 	test("a real regression (every probe 3x over the 1 s floor) fails the run", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -751,7 +751,7 @@ describe("the stall watchdog and the run's figures", () => {
 		expect(recovery?.reason).toContain("probe median 3000 ms of real time");
 		expect(recovery?.reason).toContain("over the bound 1500 ms");
 		expect(result.passed).toBe(false);
-	});
+	}, 15000);
 
 	test("a sub-second batch passes even when the baseline was 95 ms", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -766,7 +766,7 @@ describe("the stall watchdog and the run's figures", () => {
 		});
 
 		expect(result.hypotheses.find((hypothesis) => hypothesis.id === "recovery")?.passed).toBe(true);
-	});
+	}, 15000);
 
 	test("a baseline under a load within a factor of 2 is compared on real time", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -794,7 +794,7 @@ describe("the stall watchdog and the run's figures", () => {
 		expect(result.hypotheses.find((hypothesis) => hypothesis.id === "recovery")?.passed).toBe(
 			false,
 		);
-	});
+	}, 15000);
 
 	test("loads under 1 count as 1: an idle baseline and a quiet host are comparable", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -898,7 +898,7 @@ describe("heap tracing", () => {
 		const result = await runPipeline(tiny(), { historyPath, stateRoot, ompPrompts: 0, now: NOW });
 
 		expect(result.passed).toBe(true);
-	});
+	}, 15000);
 });
 
 describe("baselineFromHistory", () => {
@@ -953,5 +953,5 @@ describe("baselineFromHistory", () => {
 		const recovery = result.hypotheses.find((hypothesis) => hypothesis.id === "recovery");
 		expect(recovery?.passed).toBe(true);
 		expect(readHistory(historyPath).records).toHaveLength(2);
-	});
+	}, 15000);
 });

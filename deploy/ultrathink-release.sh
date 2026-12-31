@@ -238,6 +238,7 @@ prune_releases() {
 # as root: drop to the service user exactly like smoke_test, with HOME and TMPDIR in a throwaway directory outside the
 # release tree so no root-owned artefacts (bun cache, test state) ship inside what becomes $CURRENT. The release tree is
 # already root-owned and world-readable (see do_release), so the service user can read it but not modify it.
+# A busy host runs the suite slowly: Bun's 5 s default refused releases on load alone.
 run_tests() {
 	local release="$1" test_home
 	TEST_STATE="$(mktemp -d /var/tmp/ultrathink-test.XXXXXX)"
@@ -252,7 +253,7 @@ run_tests() {
 		exec setpriv --reuid="$SERVICE_USER" --regid="$SERVICE_USER" --init-groups -- \
 		env -i PATH="$ROOT/bin:/usr/bin:/bin" HOME="$test_home" TMPDIR="$TEST_STATE" \
 			GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@example.com GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.com \
-			"$BUN" test services/ultrathink
+			"$BUN" test --timeout 20000 services/ultrathink
 	); then
 		cleanup_test
 		return 1

@@ -6,54 +6,56 @@ const SKIM_MAX_LINES = 80;
 const SKIM_ARCHIVE_CAP = 8;
 /** Cap applied via the end bound for in-contract spans; the fallback preserves slice semantics. */
 const SPAN_MAX_LINES = 200;
+/** One session's shortened originals, in memory only. */
+export class SkimArchive {
+	readonly #bodies = new Map<string, string>();
 
-/** One session's original bodies, held in memory only. Each core instance owns its own archive. */
-export function createSkimArchive() {
-	const archive = new Map<string, string>();
-	return {
-		clear(): void {
-			archive.clear();
-		},
-		size(): number {
-			return archive.size;
-		},
-		/** Keep the original body for a path that was actually shortened. Oldest path drops at 8. */
-		remember(path: string, original: string): void {
-			if (typeof path !== "string" || path.length === 0 || typeof original !== "string") return;
-			if (archive.has(path)) archive.delete(path);
-			archive.set(path, original);
-			while (archive.size > SKIM_ARCHIVE_CAP) {
-				const oldest = archive.keys().next().value;
-				if (oldest === undefined) break;
-				archive.delete(oldest);
-			}
-		},
-		/** Inclusive 1-based lines from the archive, or null if this session never skimmed the path. */
-		read(path: string, start: number, end: number): string | null {
-			const body = archive.get(path);
-			if (body === undefined) return null;
-			const from = start - 1;
-			const to = Math.min(end, start + SPAN_MAX_LINES - 1);
-			// Only validated integer ranges are served. A negative, fractional or non-finite bound returns nothing,
-			// so no argument can pull more than SPAN_MAX_LINES lines out of the archive.
-			if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start)
-				return "";
-			let pos = 0;
-			for (let skipped = 0; skipped < from; skipped += 1) {
-				const nl = body.indexOf("\n", pos);
-				if (nl === -1) return "";
-				pos = nl + 1;
-			}
-			let stop = pos;
-			for (let taken = from; taken < to; taken += 1) {
-				const nl = body.indexOf("\n", stop);
-				if (nl === -1) return body.slice(pos);
-				if (taken === to - 1) return body.slice(pos, nl);
-				stop = nl + 1;
-			}
+	/** Drop in-memory skim bodies. Does not touch the ledger or disk. */
+	clear(): void {
+		this.#bodies.clear();
+	}
+
+	get size(): number {
+		return this.#bodies.size;
+	}
+
+	/** Keep the original body for a path that was actually shortened. Oldest path drops at 8. */
+	remember(path: string, original: string): void {
+		if (typeof path !== "string" || path.length === 0 || typeof original !== "string") return;
+		if (this.#bodies.has(path)) this.#bodies.delete(path);
+		this.#bodies.set(path, original);
+		while (this.#bodies.size > SKIM_ARCHIVE_CAP) {
+			const oldest = this.#bodies.keys().next().value;
+			if (oldest === undefined) break;
+			this.#bodies.delete(oldest);
+		}
+	}
+
+	/** Inclusive 1-based lines from the archive, or null if this session never skimmed the path. */
+	read(path: string, start: number, end: number): string | null {
+		const body = this.#bodies.get(path);
+		if (body === undefined) return null;
+		const from = start - 1;
+		const to = Math.min(end, start + SPAN_MAX_LINES - 1);
+		// Only validated integer ranges are served. A negative, fractional or non-finite bound returns nothing,
+		// so no argument can pull more than SPAN_MAX_LINES lines out of the archive.
+		if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start)
 			return "";
-		},
-	};
+		let pos = 0;
+		for (let skipped = 0; skipped < from; skipped += 1) {
+			const nl = body.indexOf("\n", pos);
+			if (nl === -1) return "";
+			pos = nl + 1;
+		}
+		let stop = pos;
+		for (let taken = from; taken < to; taken += 1) {
+			const nl = body.indexOf("\n", stop);
+			if (nl === -1) return body.slice(pos);
+			if (taken === to - 1) return body.slice(pos, nl);
+			stop = nl + 1;
+		}
+		return "";
+	}
 }
 
 function skipBody(text: string): boolean {

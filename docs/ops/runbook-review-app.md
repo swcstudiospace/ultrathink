@@ -214,6 +214,17 @@ retry hint, before the next claim, and the fifth failed attempt ends `needs_huma
 A requeued merge job is not held: the next merge tick checks it again,
 up to 240 attempts. Each of the three stages counts attempts separately.
 
+A finished worker result is stored in `worker_results` until its job leaves
+dispatch. A retried job, or one reclaimed after a kill, uses it and records
+`dispatch.result_reused` instead of a second `model.invocation`. The worker is
+asked again when its input changed (diff, files, checks, calibration ledger or
+model), and after a call that failed.
+
+KB write-backs and work orders that fail are tried every 15 minutes until
+24 hours after the first attempt (`created_at` of the emission row). `updated_at`
+is the latest claim or outcome, and a `pending` row is taken over 10 minutes
+after it.
+
 ## 6. Alert table
 
 | Alert / symptom | Likely cause | First check | Action |

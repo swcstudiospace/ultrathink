@@ -137,6 +137,62 @@ export type TimerSeam = {
 /** The message of the error a cancelled planning call rejects with. */
 export const PLANNING_CANCELLED_MESSAGE = "Ultrathink planning was cancelled";
 
+/**
+ * Where a planning abort came from (ULTRATHINK-69). Only `user-cancel` is the user's own intent: it alone may
+ * classify as a deliberate skip. Every other source is a planning failure — the run is announced and relaunched or
+ * resumed under the existing relaunch discipline, and its record is marked held/superseded with the resume entry
+ * point named, never stored as the silent plan of record.
+ */
+export type AbortSource =
+	"user-cancel" | "host-lifecycle" | "turn-lifecycle" | "deadline" | "nested-child" | "unknown";
+
+/** The abort provenance a planning record carries when a run was cancelled (ULTRATHINK-69). */
+export interface PlanningAbortRecord {
+	source: AbortSource;
+	/** The human-readable reason the abort happened, as recorded at the throw site. */
+	reason: string;
+	/** ISO timestamp of the abort. */
+	at: string;
+}
+
+const ABORT_SOURCES: ReadonlySet<string> = new Set([
+	"user-cancel",
+	"host-lifecycle",
+	"turn-lifecycle",
+	"deadline",
+	"nested-child",
+	"unknown",
+]);
+
+export function isAbortSource(value: unknown): value is AbortSource {
+	return typeof value === "string" && ABORT_SOURCES.has(value);
+}
+
+/** The abort source an error carries, when a throw site attached one; `unknown` when it attached none. */
+export function abortSourceOf(error: unknown): AbortSource {
+	if (typeof error === "object" && error !== null && "abortSource" in error) {
+		const source = (error as { abortSource?: unknown }).abortSource;
+		if (isAbortSource(source)) return source;
+	}
+	return "unknown";
+}
+
+/** The abort provenance record an error carries, when a throw site attached one. */
+export function planningAbortOf(error: unknown): PlanningAbortRecord | undefined {
+	if (typeof error === "object" && error !== null && "abortRecord" in error) {
+		const record = (error as { abortRecord?: unknown }).abortRecord;
+		if (
+			typeof record === "object" &&
+			record !== null &&
+			isAbortSource((record as PlanningAbortRecord).source) &&
+			typeof (record as PlanningAbortRecord).reason === "string" &&
+			typeof (record as PlanningAbortRecord).at === "string"
+		)
+			return record as PlanningAbortRecord;
+	}
+	return undefined;
+}
+
 export const platformTimers: TimerSeam = {
 	setTimeout: (fn, ms) => setTimeout(fn, ms),
 	clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),

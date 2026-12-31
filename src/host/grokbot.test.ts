@@ -41,6 +41,7 @@ import {
 	decisionsJournalFetch,
 	journalDir,
 	listPending,
+	readMeta,
 	type PendingRequest,
 	runGrokbotPlan,
 	stageOf,
@@ -1445,7 +1446,7 @@ describe("grok-bot prompts build", () => {
 		).toMatch(/secret-like/);
 	}, 30000);
 
-	test("a graph-free plan is valid only when thinking is off", async () => {
+	test("only a missing plan is rejected; a graph-free plan passes only when thinking is off", async () => {
 		const root = tmp();
 		const stateDir = join(root, "state");
 		const { result } = await drive(stateDir, root, hostModel(5));
@@ -1457,12 +1458,76 @@ describe("grok-bot prompts build", () => {
 		expect(checkRecord(empty).ok).toBe(false);
 		expect(checkRecord(empty).errors.join()).toMatch(/0 nodes/);
 		expect(checkRecord(empty, { thinkOff: true }).ok).toBe(true);
-		const broken = structuredClone(record);
-		broken.graph?.nodes.splice(0, 3);
-		expect(checkRecord(broken, { thinkOff: true }).ok).toBe(false);
+		// A plan outside the shape bounds is still the plan: warnings, never a rejection.
+		const short = structuredClone(record);
+		short.graph?.nodes.splice(0, 3);
+		for (const node of short.graph?.nodes ?? []) node.thinking = "1. Only step.";
+		const shortCheck = checkRecord(short);
+		expect(shortCheck).toMatchObject({ ok: true, errors: [] });
+		expect(shortCheck.warnings).toContain(`graph has ${short.graph?.nodes.length} nodes`);
+		expect(shortCheck.warnings).toContain(`${short.graph?.nodes[0]?.id} has 1 steps`);
+		const partial = structuredClone(record);
+		const first = partial.graph?.nodes[0];
+		if (first) first.degraded = true;
+		partial.degraded = [`fill:${first?.id}`];
+		expect(checkRecord(partial)).toMatchObject({
+			ok: true,
+			warnings: [`degraded stages: fill:${first?.id}`],
+		});
+		const unfilled = structuredClone(partial);
+		for (const node of unfilled.graph?.nodes ?? []) node.degraded = true;
+		expect(checkRecord(unfilled).errors).toEqual([
+			"no graph node was filled",
+			`degraded stages: fill:${first?.id}`,
+		]);
 		expect(thinkingOff(stateDir, root, testEnv(root))).toBe(false);
 		writeControl(stateDir, { thinkEnabled: false });
 		expect(thinkingOff(stateDir, root, testEnv(root))).toBe(true);
+	}, 30000);
+
+	test("engine fix: a host-driven session with ordinary analytical steps reaches a planned verdict", async () => {
+		// The W4 failure shape: every submitted branch carried exactly 5 steps
+		// of ordinary analytical prose, yet the stored nodes held 2-4 steps and
+		// checkRecord returned invalid. The rationale lines below are the
+		// phrasings the install derivation used to drop.
+		const rationale = [
+			"1. Argue for the wide perimeter: a verifier that proves only the envelope proves the wrapping, not the contents.",
+			"2. Concede the communication risk and price it: receipts will be read as proof the work was right, so the not-proven list must travel with every receipt.",
+			"3. Grade the components by evidence class: the pinned commit is a repository fact, the served pack is an observed response, and everything else is a claim until measured.",
+			"4. Pin the ordering before any property: each item must land before the proofs that depend on it, so the first receipt is the load-bearing one.",
+			"5. Close by naming the failure mode: any step whose input form is still moving invalidates the proofs downstream of it.",
+		].join("\n");
+		const model = (system: string, user: string): string => {
+			if (system === UPLIFT_SYSTEM_PROMPT) return UPLIFT(PROMPT);
+			if (system === GRAPH_SYSTEM_PROMPT) return GRAPH;
+			if (system === TOT_BRANCH_SYSTEM_PROMPT) {
+				const match = user.match(/<current_node id="([^"]+)" kind="([^"]+)"/);
+				const id = match?.[1] ?? "n?";
+				const kind = match?.[2] ?? "generate";
+				let conclusion = `Answer for ${id}.`;
+				if (kind === "critique")
+					conclusion += "\nOpen questions:\n- Output as JSON lines or array? Default: array.";
+				if (kind === "synthesize")
+					conclusion +=
+						"\nWORKFLOW\nWave 1 (parallel): parser \u2014 files: src/parse.ts \u2014 done when: unit tests pass\nWave 1 (parallel): cli \u2014 files: src/cli.ts \u2014 done when: --help prints\nWave 2: docs \u2014 files: README.md \u2014 done when: README lists flags\nVerify: bun test";
+				return `<node><rationale>\n${rationale}\n</rationale><conclusion>${conclusion}</conclusion></node>`;
+			}
+			if (system === TOT_SELECTOR_SYSTEM_PROMPT)
+				return "<selection><selected>1</selected><reason>fake</reason></selection>";
+			if (stageOf(system) === "clarify") return CLARIFY;
+			throw new Error(`unexpected request: ${system.slice(0, 40)}`);
+		};
+		const root = tmp();
+		const stateDir = join(root, "state");
+		const { result } = await drive(stateDir, root, model);
+		expect(result.status).toBe("planned");
+		const record = JSON.parse(
+			readFileSync(result.response?.statePath as string, "utf8"),
+		) as SessionRecord;
+		const check = checkRecord(record);
+		expect(check.errors).toEqual([]);
+		expect(check.ok).toBe(true);
+		for (const n of Object.values(check.stepsPerNode)) expect(n).toBe(5);
 	}, 30000);
 });
 
@@ -2627,5 +2692,74 @@ describe("grok-bot unreadable inputs and debounce timers", () => {
 			errors: [`pending request ${key} is unreadable`],
 		});
 		expect(existsSync(join(dir, "answers"))).toBe(false);
+	});
+});
+
+describe("grok-bot check-error persistence (invalid_plan fix)", () => {
+	test("an invalid verdict persists check errors in the meta; a later planned verdict clears them", async () => {
+		const root = tmp();
+		const stateDir = join(root, "state");
+		const recordPath = join(root, "record.json");
+		const node = (id: string, steps: number) => ({
+			id,
+			title: `Node ${id}`,
+			kind: "generate",
+			question: "What is built?",
+			thinking: Array.from(
+				{ length: steps },
+				(_, i) => `${i + 1}. Step ${i + 1} of the rationale, stated plainly.`,
+			).join("\n"),
+			conclusion: "Build the thing.",
+			dependsOn: [],
+		});
+		const writeRecord = (steps: number) =>
+			writeFileSync(
+				recordPath,
+				JSON.stringify({
+					sessionId: "s1",
+					prompt: PROMPT,
+					kind: "BUILD",
+					result: { xml: "", original: PROMPT, root: "BUILD_PROMPT", source: "llm" },
+					graph: {
+						goal: "Ship it",
+						nodes:
+							steps === 0
+								? []
+								: ["n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"].map((id) => node(id, steps)),
+					},
+					degraded: [],
+				}),
+			);
+		const planStub = (async () => ({
+			statePath: recordPath,
+			specPath: recordPath.replace(/\.json$/, ".xml"),
+		})) as unknown as typeof planPrompt;
+		writeRecord(0);
+		const invalid = await runGrokbotPlan({
+			sessionId: "s1",
+			prompt: PROMPT,
+			cwd: root,
+			stateDir,
+			env: testEnv(root),
+			plan: planStub,
+			replan: true,
+		});
+		expect(invalid.status).toBe("invalid");
+		const dir = journalDir(stateDir, "s1");
+		expect(readMeta(dir)?.checkErrors).toEqual(["graph has 0 nodes"]);
+		expect(readMeta(dir)?.checkStepsPerNode).toEqual({});
+		writeRecord(5);
+		const planned = await runGrokbotPlan({
+			sessionId: "s1",
+			prompt: PROMPT,
+			cwd: root,
+			stateDir,
+			env: testEnv(root),
+			plan: planStub,
+			replan: true,
+		});
+		expect(planned.status).toBe("planned");
+		expect(readMeta(dir)?.checkErrors).toBeUndefined();
+		expect(readMeta(dir)?.checkStepsPerNode).toBeUndefined();
 	});
 });

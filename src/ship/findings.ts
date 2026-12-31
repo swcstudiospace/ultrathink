@@ -297,6 +297,47 @@ export function findingMatchKey(input: { path?: string; kind: FindingKind; body:
 	return `${path}|${input.kind}|${body}`;
 }
 
+/**
+ * The findings-return record of the review-flow ruling (owner, 2026-12-29):
+ * when the fix loop reaches the round cap, the outstanding findings are
+ * returned to the session that authored the PR for its own fix-up pass,
+ * instead of the PR being held on a Session Lane handoff. The record is
+ * the ledger's `findings-returned` event: it names the round and head of
+ * the return, the findings that were open for scoring, and who the bundle
+ * comment was addressed to. A later push the originating session makes is
+ * the final scoring pass: its driver score is recorded here exactly as
+ * achieved (`finalScore`), and that recorded score never gates the merge
+ * (green CI does). Legacy ledgers lack the record.
+ */
+export interface FindingsReturnRecord {
+	/** Round in which the cap returned the findings. */
+	round: number;
+	/** Head the findings were returned against; a different head is the fix-up push. */
+	headSha: string;
+	/** Ids of the findings open for scoring at the return, in ledger order. */
+	findingIds: string[];
+	/** Who the bundle comment was addressed to: the originating session's identity, or the PR author login. */
+	addressedTo: string;
+	/** How the addressee was identified: the originating head's commit author (\"session\"), or the PR author fallback. */
+	addressedVia: "session" | "pr-author";
+	/**
+	 * Whether the bundle comment actually posted. A false record is not a
+	 * completed return - the session never saw its fix-up order - so a
+	 * later run on the same head retries the post instead of treating the
+	 * return as standing. Absent on records written before the field.
+	 */
+	bundlePosted?: boolean;
+	/** The final scoring pass's record, once a post-return push has been scored. */
+	finalScore?: {
+		/** The driver-computed score of the final pass, exactly as achieved. */
+		score: number;
+		/** Head the final pass scored. */
+		headSha: string;
+		/** Round the final pass ran in. */
+		round: number;
+	};
+}
+
 /** The per-PR ledger of finding records. */
 export interface FindingLedger {
 	/** owner/repo */
@@ -309,6 +350,8 @@ export interface FindingLedger {
 	lastRound: number;
 	/** Comment ids whose disposition markers have already been applied; replaying them must not rewrite history. Legacy ledgers lack it. */
 	appliedDispositionCommentIds?: number[];
+	/** The findings-return record (owner review-flow ruling, 2026-12-29). Legacy ledgers lack it. */
+	findingsReturn?: FindingsReturnRecord;
 	findings: Finding[];
 }
 
@@ -938,6 +981,94 @@ export function readjudicateLedger(
 		// blank/comment/padding lines are removed and the defect shifts up
 		// intact; only reconcile evidence (changed lines + reviewer drop)
 		// may close such a finding. `shownPath`/`headToken` unused here by design.
+	}
+	return { closed };
+}
+
+/**
+ * A cited construct shorter than this (ignoring spaces) is a brace or a
+ * keyword, not a mechanically checkable claim (mirrors the quoted-line bar
+ * in finding-evidence.ts).
+ */
+const MIN_CONSTRUCT_CHARS = 12;
+const CONSTRUCT_COMMENT_ONLY = /^(?:\/\/|\/\*|\*|#|<!--|--\s|;)/;
+
+/** Whitespace-collapsed form for construct matching: re-indentation, line-wrapping and line-splitting (routine formatter output) must not read as absence (F-2). */
+function normaliseConstructText(text: string): string {
+	return text.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Extracts the mechanically checkable cited constructs from a finding.
+ * Fenced code blocks (``` or ~~~) in `evidence` / `body` are the citation
+ * of record: when any fenced construct exists, ONLY fenced constructs are
+ * used - inline `code` spans in free prose are mentions, not citations,
+ * and a renamed/reworded prose mention must never close a finding (F-1,
+ * F-3). Inline spans are the fallback only when no fenced construct
+ * exists. Each fenced block yields its substantive lines plus the whole
+ * block as one construct; matching is whitespace-normalised, so a
+ * construct survives reflow in either direction (F-4). Prose, short
+ * fragments and comment-only lines yield nothing - a semantic or design
+ * claim has no construct to verify and is never settled by this pass.
+ */
+function citedConstructs(finding: Finding): string[] {
+	const fenced: string[] = [];
+	const inline: string[] = [];
+	const push = (list: string[], raw: string) => {
+		const line = normaliseConstructText(raw);
+		if (line.replace(/\s/g, "").length < MIN_CONSTRUCT_CHARS) return;
+		if (CONSTRUCT_COMMENT_ONLY.test(line)) return;
+		if (!list.includes(line)) list.push(line);
+	};
+	for (const text of [finding.evidence, finding.body]) {
+		if (!text) continue;
+		for (const block of text.matchAll(/(?:```|~~~)[^\n]*\n([\s\S]*?)(?:```|~~~)/g)) {
+			const blockText = block[1] ?? "";
+			for (const line of blockText.split("\n")) push(fenced, line);
+			push(fenced, blockText);
+		}
+		for (const span of text.matchAll(/`([^`\n]+)`/g)) push(inline, span[1] ?? "");
+	}
+	return fenced.length > 0 ? fenced : inline;
+}
+
+export function reverifyLedger(
+	ledger: FindingLedger,
+	snapshot: ReAdjudicationSnapshot,
+	input: { round: number; headSha: string },
+): ReAdjudicationResult {
+	const closed: Finding[] = [];
+	if (!snapshot.fileContent) return { closed };
+	const headToken = evidenceToken(input.headSha);
+	for (const finding of ledger.findings) {
+		if (finding.disposition.status !== "open") continue;
+		const rawPath = finding.location?.path;
+		if (!rawPath) continue;
+		// No-line findings are never settled on silence (acceptance 4).
+		if (finding.location?.lineStart === undefined) continue;
+		const content = snapshot.fileContent(normaliseFindingPath(rawPath));
+		if (content === undefined) continue;
+		const constructs = citedConstructs(finding);
+		if (constructs.length === 0) continue;
+		// Whitespace-normalised comparison (F-2): cosmetic reformatting -
+		// re-indent, wrap, spacing - keeps the construct "present", so only
+		// a construct that is gone in substance, not just in layout, can
+		// settle the finding. Residual, recorded honestly: a semantics-
+		// preserving rewrite (rename, helper extraction) is indistinguishable
+		// from removal by ANY content check; the per-round fresh review is
+		// the layer that can re-raise those in later rounds. The design
+		// accepts that trade (handoff §2): the alternative - never settling
+		// on content absence - is the carry-over defect itself.
+		const normalisedContent = normaliseConstructText(content);
+		if (constructs.some((c) => normalisedContent.includes(c))) continue;
+		finding.disposition = {
+			status: "superseded",
+			round: input.round,
+			headSha: input.headSha,
+			evidence: `stale-verified: cited construct absent at ${headToken}`,
+		};
+		finding.roundResolved = input.round;
+		closed.push(finding);
 	}
 	return { closed };
 }
@@ -1645,6 +1776,85 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 		// - priorPaths are NOT imported: relocation aliases are recomputed
 		//   in-run by readjudicateLedger from the live PR snapshot, so a
 		//   blob cannot seed an alias to an attacker-chosen path.
+		// The findings-return record (owner review-flow ruling,
+		// 2026-12-29) is a claim like everything else in the blob: it is
+		// imported only in its exact written shape, bound to the records
+		// this import itself validated - every returned id must name a
+		// finding in this ledger, and a recorded final score must be a
+		// score the rubric can produce (0..5 in half steps). Two further
+		// invariants are ones the genuine flow cannot break, so a record
+		// breaking them is not the driver's: the final score is recorded
+		// no earlier than the return round (equality is genuine - the
+		// imported round count derives from finding evidence and can lag
+		// the in-memory count the return was numbered with), and it
+		// scores a head the return does not name (a same-head "final
+		// pass" never happens - reconcile records one only for a
+		// different head). The blob's
+		// own reachability is narrow (readVerdictCommentBody accepts
+		// only the review bots' comments), and even a well-shaped record
+		// takes no effect on its own authority: a later run honours it
+		// only after re-earning the merge in-run (its own completed
+		// review of the head the record names, plus driver-verified
+		// green CI).
+		let findingsReturn: FindingsReturnRecord | undefined;
+		if (ledger.findingsReturn !== undefined) {
+			const fr = ledger.findingsReturn;
+			const fin =
+				typeof fr === "object" && fr !== null ? (fr as FindingsReturnRecord).finalScore : undefined;
+			const shaOk = (v: unknown): v is string =>
+				typeof v === "string" && /^[0-9a-f]{7,64}$/i.test(v);
+			if (
+				typeof fr !== "object" ||
+				fr === null ||
+				!Number.isInteger(fr.round) ||
+				fr.round < 0 ||
+				!shaOk(fr.headSha) ||
+				!Array.isArray(fr.findingIds) ||
+				fr.findingIds.length > ledger.findings.length ||
+				fr.findingIds.some((id) => typeof id !== "string" || !seenIds.has(id)) ||
+				new Set(fr.findingIds).size !== fr.findingIds.length ||
+				typeof fr.addressedTo !== "string" ||
+				fr.addressedTo.length === 0 ||
+				fr.addressedTo.length > 80 ||
+				/[\u0000-\u001f\u007f]/.test(fr.addressedTo) ||
+				(fr.addressedVia !== "session" && fr.addressedVia !== "pr-author") ||
+				// The addressee is held to what the return path can create
+				// (resolveReturnAddressee / sanitiseCommitAuthor in
+				// findings-return.ts): a session identity is a sanitised
+				// commit-author name - no "@", at most 60 code points; a
+				// PR-author addressee is a GitHub login or the generic
+				// fallback text. Anything else was not written by it.
+				(fr.addressedVia === "session" &&
+					([...fr.addressedTo].length > 60 || fr.addressedTo.includes("@"))) ||
+				(fr.addressedVia === "pr-author" &&
+					fr.addressedTo !== "the PR author" &&
+					!/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(fr.addressedTo)) ||
+				(fr.bundlePosted !== undefined && typeof fr.bundlePosted !== "boolean") ||
+				(fin !== undefined &&
+					(typeof fin !== "object" ||
+						fin === null ||
+						typeof fin.score !== "number" ||
+						!(fin.score >= 0 && fin.score <= 5) ||
+						!Number.isInteger(fin.score * 2) ||
+						!shaOk(fin.headSha) ||
+						fin.headSha === fr.headSha ||
+						!Number.isInteger(fin.round) ||
+						fin.round < fr.round))
+			)
+				return undefined;
+			const valid = fr as FindingsReturnRecord;
+			findingsReturn = {
+				round: valid.round,
+				headSha: valid.headSha,
+				findingIds: [...valid.findingIds],
+				addressedTo: valid.addressedTo,
+				addressedVia: valid.addressedVia,
+				...(valid.bundlePosted !== undefined ? { bundlePosted: valid.bundlePosted } : {}),
+				...(fin !== undefined
+					? { finalScore: { score: fin.score, headSha: fin.headSha, round: fin.round } }
+					: {}),
+			};
+		}
 		const citedIds = new Set<number>();
 		for (const f of ledger.findings as Finding[]) {
 			// F-42: only a marker CLOSURE can legitimately cite a marker.
@@ -1677,6 +1887,7 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 						),
 					]
 				: [],
+			...(findingsReturn !== undefined ? { findingsReturn } : {}),
 			// F-7: canonicalise stored paths on import so variant
 			// spellings in a blob cannot split alias matching later.
 			findings: (ledger.findings as Finding[]).map((f) => {

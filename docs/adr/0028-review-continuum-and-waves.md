@@ -80,7 +80,8 @@ only makes it stricter.
 - Surfaces must look for their label; Muse also has its queue. A Duet watch is an
   operator step, not part of this repository.
 - Repositories pinned to an older reviewer commit get this only when their pin moves.
-- New runtime dependency: `xstate` 5.33.5, the kernel's own.
+- New runtime library: `xstate` 5.33.5, the kernel's own, vendored in `src/continuum/kernel/xstate` so
+  no entry point needs `bun install`.
 
 ## Considered Options
 

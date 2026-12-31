@@ -100,7 +100,7 @@ function planned(
 }
 
 function statusOnly(
-	status: "failed" | "invalid" | "skipped",
+	status: "failed" | "invalid" | "skipped" | "held",
 	text: string,
 	error: string,
 ): ToolResult {
@@ -445,6 +445,14 @@ function build(): Record<string, Fixture> {
 				"Planning was skipped (skipped). Rephrase the request as a plain description of the task.",
 				"skipped",
 			),
+			polls: [],
+		},
+		{
+			name: "held",
+			description: "A job the service stopped under",
+			conforming: true,
+			args: {},
+			initial: statusOnly("held", "The service stopped while it was planning.", "interrupted"),
 			polls: [],
 		},
 		{

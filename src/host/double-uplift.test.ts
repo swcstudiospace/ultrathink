@@ -118,7 +118,7 @@ describe("buildPlanView double uplift projection", () => {
 		expect(view.branchBudgetExceeded).toBe(true);
 	});
 
-	test("a shape-mismatching recorded line falls back to a stamp-free derivation, and persisted steering text is sanitised", () => {
+	test("a shape-mismatching recorded line falls back to a stamp-free derivation, and persisted steering text renders verbatim", () => {
 		const base = record7();
 		const forged = {
 			...base,
@@ -141,11 +141,10 @@ describe("buildPlanView double uplift projection", () => {
 		expect(view.promptAccounting).toBe(
 			"1 graph + 7 node trees (47 branches + 7 selections) + 2 uplifts = 57 (derived)",
 		);
-		expect(view.nodes[0]?.conclusion).toContain("Ship it");
-		expect(view.nodes[0]?.conclusion).not.toContain("third candidate");
+		expect(view.nodes[0]?.conclusion).toContain("Ship it. The third candidate clearly provides");
 	});
 
-	test("F-25/F-23/F-24/F-26: forged-consistent recorded line is never honoured verbatim; legit lens+demonstrative evidence survives, description-named steering drops, shape flag surfaces", () => {
+	test("F-25/F-23/F-24/F-26: forged-consistent recorded line is never honoured verbatim; steering conclusions render as written, shape flag surfaces", () => {
 		const base = record7();
 		const forged = {
 			...base,
@@ -174,15 +173,8 @@ describe("buildPlanView double uplift projection", () => {
 			"1 graph + 7 node trees (47 branches + 7 selections) + 2 uplifts = 57 (derived)",
 		);
 		expect(view.branchBudgetExceeded).toBe(true);
-		// Post-7c2b486 contract (bot "ship: address muse review findings (round
-		// 1)"): blanking is per-node (nodePair = jointSplitPair && the node's own
-		// texts carry a pair half), mirroring buildPlanView -- n1 carries the
-		// omission half and is blanked; n0's "this avoids stale entries" is not a
-		// sanitizer pair half, so the innocent sibling retains; the flag and
-		// derived line above still surface.
-		expect(view.nodes[0]?.conclusion).toContain("direct cache write");
 		expect(view.nodes[0]?.conclusion).toContain("this avoids stale entries");
-		expect(view.nodes[1]?.conclusion).toBeUndefined();
+		expect(view.nodes[1]?.conclusion).toContain("without mentioning the migration step");
 	});
 
 	test("projects recorded stageMetrics verbatim and drops malformed rows (AC-53)", () => {

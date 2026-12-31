@@ -58,6 +58,65 @@ describe("runGraphify", () => {
 		}
 	});
 
+	test("a stderr-cap abort does not convert a killed child to exit 0", async () => {
+		const root = mkdtempSync(join(tmpdir(), "graphify-stderr-cap-"));
+		const binDir = join(root, "bin");
+		mkdirSync(binDir);
+		const script = join(binDir, "graphify");
+		writeFileSync(
+			script,
+			`#!/bin/sh\nhead -c 9000 /dev/zero | tr '\\0' 'e' >&2\necho err-overflow\nsleep 5\n`,
+		);
+		chmodSync(script, 0o755);
+		try {
+			setGraphifyBinForTests(script);
+			const result = await runGraphify(root, ["explain", "noisy"]);
+			expect(result.exitCode).not.toBe(0);
+			expect(result.text).toContain("[graphify: output truncated]");
+		} finally {
+			setGraphifyBinForTests(null);
+		}
+	});
+
+	test("a stdout-cap abort converts to exit 0 with capped text (F-5)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "graphify-stdout-cap-"));
+		const binDir = join(root, "bin");
+		mkdirSync(binDir);
+		const script = join(binDir, "graphify");
+		writeFileSync(script, `#!/bin/sh\nhead -c 9000 /dev/zero | tr '\\0' 'a'\nsleep 5\n`);
+		chmodSync(script, 0o755);
+		try {
+			setGraphifyBinForTests(script);
+			const result = await runGraphify(root, ["explain", "big"]);
+			expect(result.exitCode).toBe(0);
+			expect(result.text.length).toBeLessThanOrEqual(8000);
+			expect(result.text).toContain("[graphify: output truncated]");
+		} finally {
+			setGraphifyBinForTests(null);
+		}
+	});
+
+	test("combined stdout+stderr over CAP with neither capped is bounded by CAP (F-6)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "graphify-combined-"));
+		const binDir = join(root, "bin");
+		mkdirSync(binDir);
+		const script = join(binDir, "graphify");
+		writeFileSync(
+			script,
+			`#!/bin/sh\nhead -c 5000 /dev/zero | tr '\\0' 'a'\nhead -c 5000 /dev/zero | tr '\\0' 'e' >&2\nexit 0\n`,
+		);
+		chmodSync(script, 0o755);
+		try {
+			setGraphifyBinForTests(script);
+			const result = await runGraphify(root, ["explain", "both"]);
+			expect(result.exitCode).toBe(0);
+			expect(result.text).toContain("[graphify: output truncated]");
+			expect(result.text.length).toBeLessThanOrEqual(8000);
+		} finally {
+			setGraphifyBinForTests(null);
+		}
+	});
+
 	test("missing graph.json with override unset does not spawn; a set override still spawns", async () => {
 		const root = mkdtempSync(join(tmpdir(), "graphify-miss-"));
 		const binDir = join(root, "bin");
@@ -603,10 +662,14 @@ describe("runGraphify options", () => {
 		try {
 			setGraphifyBinForTests(bin);
 			const result = await runGraphify(cwd, ["query", "capped"]);
-			const marker = "\n[graphify: output capped]";
-			expect(result.text).toBe("x".repeat(8000 - marker.length) + marker);
+			expect(result.text).toBe(`${"x".repeat(7971)}\n[graphify: output truncated]`);
+			expect(result.text.length).toBeLessThanOrEqual(8000);
 			expect(result.exitCode).toBe(0);
 			expect(result.cached).toBe(false);
+			// A truncated result is partial output, never a cached success: the identical query re-spawns.
+			const again = await runGraphify(cwd, ["query", "capped"]);
+			expect(again.cached).toBe(false);
+			expect(again.text).toBe(result.text);
 			expect(result.ms).toBeLessThan(10_000);
 			const pid = Number(readFileSync(pidFile, "utf8"));
 			expect(() => process.kill(pid, 0)).toThrow();
@@ -630,7 +693,7 @@ describe("runGraphify options", () => {
 		}
 	});
 
-	test("a child that exits by itself past the cap is marked as capped and not cached", async () => {
+	test("a child that exits by itself past the cap is marked as truncated and not cached", async () => {
 		const root = mkdtempSync(join(tmpdir(), "graphify-cap-ok-"));
 		const bin = join(root, "graphify");
 		// Ignoring TERM lets the child exit 0 on its own, as a fast one does before the cap stop lands.
@@ -643,7 +706,7 @@ describe("runGraphify options", () => {
 				const result = await runGraphify(root, ["query", "capped-ok"]);
 				expect(result.exitCode).toBe(0);
 				expect(result.cached).toBe(false);
-				expect(result.text).toEndWith("\n[graphify: output capped]");
+				expect(result.text).toEndWith("\n[graphify: output truncated]");
 				expect(result.text).toHaveLength(8000);
 			}
 		} finally {

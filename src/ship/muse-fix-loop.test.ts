@@ -11,6 +11,8 @@ import { runShip, type ShipDeps } from "./cli.ts";
 import type { Github } from "./github.ts";
 import {
 	fixMuseFindings,
+	FIX_LOOP_MAX_ROUNDS_DEFAULT,
+	FIX_LOOP_MAX_ROUNDS_ENV,
 	MUSE_FIX_BOT_AUTHOR,
 	museFixPrompt,
 	runMuseFixLoop,
@@ -1173,16 +1175,24 @@ describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
 		expect(outcome.reason).not.toContain("21/10");
 	});
 
-	test("resolveFixLoopMaxRounds mirrors the manual lane: env wins, default 10, malformed throws", () => {
-		expect(resolveFixLoopMaxRounds({})).toBe(10);
-		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "" })).toBe(10);
-		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "  " })).toBe(10);
+	test("the round-cap env name and default are exported contract (F-9)", () => {
+		// The wiki contract names both as exports of this module: other lanes
+		// and tests read the cap's variable name and default from here.
+		expect(FIX_LOOP_MAX_ROUNDS_ENV).toBe("ULTRATHINK_REVIEW_MAX_ROUNDS");
+		expect(FIX_LOOP_MAX_ROUNDS_DEFAULT).toBe(5);
+		expect(resolveFixLoopMaxRounds({})).toBe(FIX_LOOP_MAX_ROUNDS_DEFAULT);
+	});
+
+	test("resolveFixLoopMaxRounds mirrors the manual lane: env wins, default 5, malformed throws", () => {
+		expect(resolveFixLoopMaxRounds({})).toBe(5);
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "" })).toBe(5);
+		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "  " })).toBe(5);
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "4" })).toBe(4);
 		// Well-formed spellings the manual lane accepts keep working.
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: " 4 " })).toBe(4);
 		expect(resolveFixLoopMaxRounds({ ULTRATHINK_REVIEW_MAX_ROUNDS: "010" })).toBe(10);
 		// Present-but-malformed fails loud like the manual lane (no silent
-		// fallback to 10, no partial parseInt reads).
+		// fallback to the default, no partial parseInt reads).
 		for (const bad of [
 			"0",
 			"-2",
@@ -1228,5 +1238,193 @@ describe("runMuseFixLoop round cap (owner directive 2026-12-28)", () => {
 				passes,
 			}),
 		).rejects.toThrow("priorRounds must be a non-negative integer");
+	});
+});
+describe("runMuseFixLoop continuum record (ULTRATHINK-53)", () => {
+	test("emits round and fix events as they happen", async () => {
+		const events: unknown[] = [];
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["finding"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async () => completed(5, [], "h1"),
+			fix: async () => ({ ok: true, headSha: "h1", committed: true }),
+			passes,
+			onEvent: (event) => events.push(event),
+		});
+		expect(outcome.status).toBe("passed");
+		expect(events).toEqual([
+			{ kind: "round", round: 1, headSha: "h0", score: 4 },
+			{ kind: "fix", round: 1, headSha: "h1" },
+			{ kind: "round", round: 2, headSha: "h1", score: 5 },
+		]);
+	});
+
+	test("a fix returning to a PRIOR run's reviewed head stops as cycling", async () => {
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["finding"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			priorReviewedHeads: ["h9"],
+			review: async () => completed(5, [], "hx"),
+			fix: async () => ({ ok: true, headSha: "h9", committed: true }),
+			passes,
+		});
+		expect(outcome.status).toBe("needs-fixes");
+		expect(outcome.reason).toContain("already-reviewed head h9");
+	});
+
+	test("prior heads are validated and bounded before fingerprinting (F-8)", async () => {
+		const shown: string[] = [];
+		const hexHeads = Array.from({ length: 70 }, (_, i) => i.toString(16).padStart(40, "0"));
+		const run: Run = (argv) => {
+			if (argv[1] === "show") {
+				shown.push(argv[4] ?? "");
+				return { exitCode: 0, stdout: `${"f".repeat(40)}\ndev\n`, stderr: "" };
+			}
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			run,
+			initial: completed(5, [], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			priorReviewedHeads: ["--upload-pack=x", "-h", ...hexHeads],
+			review: async () => completed(5, [], "h1"),
+			fix: async () => ({ ok: true, headSha: "h1", committed: true }),
+			passes,
+		});
+		expect(outcome.status).toBe("passed");
+		// The option-like entries never reached git: every fingerprinted
+		// prior head is a hex object name (the current head "h0" is the
+		// live run's own, fingerprinted through the trusted path).
+		expect(shown.filter((sha) => sha !== "h0").every((sha) => /^[0-9a-f]{7,64}$/i.test(sha))).toBe(
+			true,
+		);
+		// And the seeding fingerprinted at most the bounded number of priors.
+		expect(shown.filter((sha) => sha !== "h0").length).toBeLessThanOrEqual(64);
+	});
+
+	test("a throwing observer never breaks the loop", async () => {
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(5, [], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async () => completed(5, [], "hx"),
+			fix: async () => ({ ok: true, headSha: "hx", committed: true }),
+			passes,
+			onEvent: () => {
+				throw new Error("observer down");
+			},
+		});
+		expect(outcome.status).toBe("passed");
+	});
+});
+
+describe("runMuseFixLoop saves and resumes", () => {
+	const shas = ["h1", "h2", "h3", "h4"];
+	/** Three findings, one fixed a round, so the fourth round passes. */
+	function scripted(extra: Partial<Parameters<typeof runMuseFixLoop>[0]> = {}) {
+		const events: string[] = [];
+		const reviewOf = (headSha: string) => {
+			const left = shas.length - 1 - shas.indexOf(headSha);
+			const bodies = Array.from({ length: left }, (_, i) => `src/x.ts: finding ${i}`);
+			return completed(left === 0 ? 5 : 2, bodies, headSha);
+		};
+		const input: Parameters<typeof runMuseFixLoop>[0] = {
+			run: () => ({ exitCode: 1, stdout: "", stderr: "" }),
+			cwd: "/repo",
+			initial: reviewOf("h1"),
+			headSha: "h1",
+			now: () => 7,
+			review: async (headSha) => {
+				events.push(`review ${headSha}`);
+				return reviewOf(headSha);
+			},
+			fix: async (_findings, headSha, round) => {
+				events.push(`fix ${round}`);
+				const next = shas[shas.indexOf(headSha) + 1] as string;
+				return { ok: true, headSha: next, committed: true };
+			},
+			passes: (result) => result.score === 5,
+			save: async (rounds) => {
+				events.push(`save ${rounds.map(({ headSha }) => headSha).join(",")}`);
+			},
+			...extra,
+		};
+		return { input, events, reviewOf };
+	}
+
+	test("a round is saved before anything follows from it", async () => {
+		const { input, events } = scripted();
+		await runMuseFixLoop(input);
+		expect(events).toEqual([
+			"save h1",
+			"fix 1",
+			"review h2",
+			"save h1,h2",
+			"fix 2",
+			"review h3",
+			"save h1,h2,h3",
+			"fix 3",
+			"review h4",
+			"save h1,h2,h3,h4",
+		]);
+	});
+
+	test("resumed after any round, it ends as the run that nobody killed", async () => {
+		const whole = await runMuseFixLoop(scripted().input);
+		for (const done of [1, 2, 3]) {
+			const { reviewOf } = scripted();
+			const rounds = shas.slice(0, done).map((headSha) => ({ headSha, result: reviewOf(headSha) }));
+			const next = shas[done] as string;
+			const { input } = scripted({ resumed: rounds, initial: reviewOf(next), headSha: next });
+			expect(await runMuseFixLoop(input)).toEqual(whole);
+		}
+	});
+
+	test("resumed rounds count against the cap and against a fix that returns to one of them", async () => {
+		const { reviewOf } = scripted();
+		const resumed = [{ headSha: "h1", result: reviewOf("h1") }];
+		const at = { resumed, initial: reviewOf("h2"), headSha: "h2" };
+		const capped = await runMuseFixLoop(scripted({ ...at, maxRounds: 3, priorRounds: 1 }).input);
+		expect(capped).toMatchObject({ status: "needs-fixes", capped: true });
+		expect(capped.rounds).toHaveLength(2);
+		const cycling = await runMuseFixLoop(
+			scripted({ ...at, fix: async () => ({ ok: true, headSha: "h1", committed: true }) }).input,
+		);
+		expect(cycling.reason).toContain("already-reviewed head h1");
+	});
+
+	test("nothing is fixed on a round that could not be saved, but an ending stands", async () => {
+		const failing = async () => {
+			throw new Error("gh is down");
+		};
+		const { input, events, reviewOf } = scripted({ save: failing });
+		const outcome = await runMuseFixLoop(input);
+		expect(outcome).toMatchObject({ status: "needs-fixes", unsaved: true });
+		expect(outcome.reason).toBe(
+			"round 1 could not be saved, so nothing was built on it: gh is down",
+		);
+		expect(events).toEqual([]);
+		const passing = scripted({ save: failing, initial: reviewOf("h4"), headSha: "h4" });
+		expect(await runMuseFixLoop(passing.input)).toMatchObject({ status: "passed" });
+	});
+
+	test("an error of the fixer, the reviewer or the stop rule reaches the caller as it is", async () => {
+		const boom = new Error("boom");
+		const fail = async () => {
+			throw boom;
+		};
+		const stop = () => {
+			throw boom;
+		};
+		for (const broken of [{ fix: fail }, { review: fail }, { stop }]) {
+			await expect(runMuseFixLoop(scripted(broken).input)).rejects.toBe(boom);
+		}
 	});
 });

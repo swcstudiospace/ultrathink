@@ -551,14 +551,17 @@ describe("normalizeOutput through the core", () => {
 
 	test("on: dedupe pointer subject cut is grapheme-safe (F-6)", async () => {
 		const cases: { path: string; ok: (text: string) => boolean }[] = [
-			{ path: `${"a".repeat(79)}e\u0301${"b".repeat(20)}`, ok: (t) => t.endsWith("a".repeat(79)) },
+			{
+				path: `${"a".repeat(79)}e\u0301${"b".repeat(20)}`,
+				ok: (t) => t.endsWith(`${"a".repeat(79)}…`),
+			},
 			{
 				path: `${"a".repeat(77)}\u{1f468}\u200d\u{1f469}${"b".repeat(20)}`,
-				ok: (t) => t.endsWith("\u{1f468}"),
+				ok: (t) => t.endsWith("\u{1f468}…"),
 			},
 			{
 				path: `${"a".repeat(74)}\u{1f1e6}\u{1f1e7}\u{1f1e8}${"b".repeat(20)}`,
-				ok: (t) => t.endsWith("\u{1f1e6}\u{1f1e7}"),
+				ok: (t) => t.endsWith("\u{1f1e6}\u{1f1e7}…"),
 			},
 		];
 		let n = 0;

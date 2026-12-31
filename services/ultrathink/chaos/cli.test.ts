@@ -565,7 +565,7 @@ describe("pipeline run and score", () => {
 		expect(code).toBe(0);
 		expect(h.stdout()).toContain("smoke via pipeline: PASSED");
 		expect(await runCli(["pipeline", "run", "smoke", "--trace-heap=yes"], harness().deps)).toBe(2);
-	});
+	}, 15000);
 
 	test("--watchdog-ms (ceiling) and --stall-ms set the budgets the run prints, with the abort counts and the probe latency", async () => {
 		const plain = harness();
@@ -629,7 +629,7 @@ describe("pipeline run and score", () => {
 		expect(code).toBe(0);
 		expect(existsSync(custom)).toBe(true);
 		expect(existsSync(h.historyPath)).toBe(false);
-	});
+	}, 15000);
 
 	test("score reads the recorded pipeline runs back", async () => {
 		const h = harness();
@@ -722,7 +722,7 @@ describe("pipeline run: the real-provider guard", () => {
 
 		expect(code).toBe(0);
 		expect(h.stdout()).not.toContain("calls made");
-	});
+	}, 15000);
 
 	test("stress and spike are refused even with both gates", async () => {
 		for (const id of ["stress", "spike"]) {

@@ -39,6 +39,7 @@ import { UPLIFT } from "../test.helpers.ts";
 import { planPrompt } from "./plan.ts";
 import type { PlanResponse } from "./plan.ts";
 import type { ProgressEvent } from "./progress.ts";
+import { savedState } from "../claude/state-dir.helpers.ts";
 
 describe("named legacy flight identity (REV15-005)", () => {
 	let root = "";
@@ -373,7 +374,7 @@ describe("named legacy flight identity (REV15-005)", () => {
 				expect(old.evidenceSignal?.aborted).toBe(false);
 				expect(old.signal.aborted).toBe(false);
 				expect(old.tracked).toEqual([]);
-				expect(existsSync(stateDir)).toBe(false);
+				expect(savedState(stateDir)).toEqual([]);
 
 				// Same prompt/session/submission and model: no turn_start or other target/provenance mutation.
 				config.grok[endpoint] = `http://127.0.0.1:${server.port}/current`;
@@ -432,7 +433,7 @@ describe("named legacy flight identity (REV15-005)", () => {
 				expect(current.evidenceSignal?.aborted).toBe(false);
 				expect(current.tracked).toEqual([]);
 				expect(t.line()).toContain("plan arrives as aside");
-				expect(existsSync(stateDir)).toBe(false);
+				expect(savedState(stateDir)).toEqual([]);
 				current.evidence.resolve(empty);
 				const response = await current.completed.promise;
 				expect(response.skipped).toBeUndefined();

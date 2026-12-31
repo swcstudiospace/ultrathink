@@ -23,6 +23,7 @@ import { ESCALATION_REQUIRES } from "../../src/ship/muse-work-order.ts";
 import type { AppBroker } from "./app-auth.ts";
 import type { GitHubClient, GitHubPullRequest, PullRequestCommitRecord } from "./github-client.ts";
 import type { ReviewStore } from "./store.ts";
+import { advanceNodeForWatchdog } from "./watchdog.ts";
 import type { WorkOrder, WorkOrderService } from "./work-orders.ts";
 
 export const ESCALATION_MARKER = "<!-- muse-escalation:v1 -->";
@@ -61,6 +62,8 @@ interface Round {
 export interface EscalationSummary {
 	checked: number;
 	escalated: number;
+	/** Nodes the watchdog advanced to held this tick (ULTRATHINK-62). */
+	held: number;
 }
 
 export interface EscalationServiceDeps {
@@ -242,7 +245,12 @@ export function createEscalationService(deps: EscalationServiceDeps): {
 		}
 		if (reasons.length === 0) return;
 
-		const escalations: { kind: EscalationKind; reason: string; order: string }[] = [];
+		const escalations: {
+			kind: EscalationKind;
+			reason: string;
+			order: string;
+			orderRef?: string;
+		}[] = [];
 		for (const { kind, reason } of reasons) {
 			const order: WorkOrder = {
 				engine: "wonder",
@@ -270,7 +278,39 @@ export function createEscalationService(deps: EscalationServiceDeps): {
 				order: emission?.orderRef
 					? `${emission.transport} \`${emission.orderRef}\``
 					: "not opened yet (retried automatically)",
+				...(emission?.orderRef ? { orderRef: emission.orderRef } : {}),
 			});
+		}
+
+		// W4 (ULTRATHINK-62): the escalation also advances the PR's own
+		// node to held, with the deduped work order as its hand-off
+		// evidence. A node the driver is already acting on (gated, held,
+		// landed) is never double-escalated; the advancement fails open.
+		for (const escalation of escalations) {
+			// PR #709 F-2: the hold's evidence is the work order that hands
+			// the PR off, so a node is advanced only once its order
+			// exists. An emission that failed ("not opened yet") retries
+			// next tick; advancing now would strand the node at
+			// already-held with the real reference never written.
+			if (!escalation.orderRef) {
+				log(
+					`ultrathink-review escalation: ${prKey}: watchdog advance deferred, work order not opened yet`,
+				);
+				continue;
+			}
+			const outcome = advanceNodeForWatchdog(deps.store, {
+				repo: repo.fullName,
+				pr: pr.number,
+				headSha: pr.headSha,
+				kind: escalation.kind,
+				detail: escalation.reason,
+				...(escalation.orderRef ? { orderRef: escalation.orderRef } : {}),
+				at: new Date(now()),
+			});
+			if (outcome === "held") summary.held += 1;
+			else if (outcome === "failed" || outcome === "record-rejected") {
+				log(`ultrathink-review escalation: ${prKey}: watchdog advance ${outcome}`);
+			}
 		}
 
 		// One receipt per PR, rewritten only when what it escalates changes.
@@ -298,7 +338,7 @@ export function createEscalationService(deps: EscalationServiceDeps): {
 
 	return {
 		async runOnce(): Promise<EscalationSummary> {
-			const summary: EscalationSummary = { checked: 0, escalated: 0 };
+			const summary: EscalationSummary = { checked: 0, escalated: 0, held: 0 };
 			const stored = deps.store.getWorkOrderState(BASELINE_KEY);
 			const baseline = stored === null ? now() : Number(stored);
 			if (stored === null) deps.store.setWorkOrderState(BASELINE_KEY, String(baseline));

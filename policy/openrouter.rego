@@ -44,10 +44,12 @@
 #   src/mcp/providers.ts         provider, symbol  key-provider registry: id "openrouter" and the Jev key variable
 #   src/muse/types.ts            provider          Phase 168 review selection: ReviewProvider union and openrouter: prefix grammar
 #   src/review/openrouter.ts     host, provider, symbol  Phase 168 opt-in OpenRouter review transport (owner decision 2026-12-10)
+#   src/review/provider-registry.ts env, provider, symbol  Review provider registry: the existing OpenRouter legs endpoint, default model and key variables, single source for the hierarchy (W3, ULTRATHINK-163)
 #   src/review/omp-openrouter.ts env, symbol      Three-bot hierarchy OpenRouter leg via omp CLI (owner decision 2026-12-10)
 #   src/review/qwen.ts           env               Qwen completer: OpenRouter key passthrough for OpenAI-compatible routes (owner decision 2026-12-10)
 #   src/route-defaults.ts        env, symbol       scrub list: the Jev key variables never reach model-CLI children
 #   src/ship/review-hierarchy.ts env, provider      Three-bot chain: leg credential checks and OpenRouter model resolution (owner decision 2026-12-10)
+#   src/ship/review-tiers.ts   provider          ULTRATHINK-54 tier ladder: names the openrouter leg as Tier 2 and its model env (OD-1 Option A, owner decision 2026-12-28)
 #   src/stack/decisions.ts       env               stack probe: reports a retired OPENROUTER_API_KEY export; no request unless `live`
 #   src/uplift/commands.ts       provider, symbol  status line for the Jev provider and its key source
 #   .github/workflows/muse-review.yml env, symbol  Local caller passes OPENROUTER_API_KEY + ULTRATHINK_OPENROUTER_MODEL to the hierarchy driver (owner decision 2026-12-10)
@@ -70,12 +72,14 @@ openrouter_allowed := {
 	"src/mcp/providers.ts": "Jev key: provider registry entry and key variable",
 	"src/muse/types.ts": "Phase 168 review selection: ReviewProvider union and the openrouter: prefix grammar (owner decision 2026-12-10)",
 	"src/review/openrouter.ts": "Phase 168 opt-in OpenRouter review transport: chat-completions host, completer symbols, Jev key resolver reuse (owner decision 2026-12-10)",
+	"src/review/provider-registry.ts": "Review provider registry (W3, ULTRATHINK-163): catalogues the existing Phase 168 / three-bot OpenRouter legs - endpoint, default model and key variables - as the single source for review-hierarchy; no new OpenRouter path (owner decision 2026-12-10)",
 	"src/review/omp-openrouter.ts": "Three-bot hierarchy OpenRouter leg via omp CLI: OPENROUTER_API_KEY env and completer symbols (owner decision 2026-12-10)",
 	"src/review/qwen.ts": "Qwen completer: OPENROUTER_API_KEY passthrough for OpenAI-compatible routes (owner decision 2026-12-10)",
 	"src/route-defaults.ts": "Scrub list: the Jev key variables are dropped from model-CLI child envs",
 	"src/ship/boot/config.ts": "Boot config schema: openrouter leg of the three-bot hierarchy named as a boot leg, no key handling (owner decision 2026-12-10)",
 	"src/ship/boot/fixtures/boot-config.json": "Boot config fixture: names the openrouter boot leg for resolver tests (owner decision 2026-12-10)",
 	"src/ship/review-hierarchy.ts": "Three-bot chain: openrouter leg credential check and model resolution (owner decision 2026-12-10)",
+	"src/ship/review-tiers.ts": "ULTRATHINK-54 tier ladder: openrouter leg as Tier 2, its model resolved from env - no key handling (OD-1 Option A, owner decision 2026-12-28)",
 	"src/stack/decisions.ts": "Jev: stack probe names the Jev key variables and the retired OPENROUTER_API_KEY export",
 	"src/uplift/commands.ts": "Jev: status line for the provider and its key source",
 	".github/workflows/muse-review.yml": "Three-bot hierarchy caller env: OPENROUTER_API_KEY secret and ULTRATHINK_OPENROUTER_MODEL variable for the omp OpenRouter leg (owner decision 2026-12-10)",

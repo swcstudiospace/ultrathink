@@ -20,6 +20,7 @@ import {
 	readDaemonState,
 	type DaemonLogEvent,
 } from "./daemon.ts";
+import { buildFreshness } from "./build-node.ts";
 
 const SHA = "b".repeat(40);
 const NOW_MS = new Date("2026-12-06T00:00:00.000Z").getTime();
@@ -586,5 +587,48 @@ describe("Daemon coalescing", () => {
 		await followUp.promise;
 		daemon.stop();
 		expect(builds).toBe(2);
+	});
+
+	test("build transitions land on the per-repo build node; freshness reads records alone (ULTRATHINK-64/65/66)", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "kb-daemon-node-"));
+		const clock = mutableClock();
+		const seen = events();
+		let fail = false;
+		const daemon = new Daemon({
+			dir,
+			build: async () => {
+				if (fail) throw new EmbedNetworkError("http://mini:5265", "endpoint down");
+				return { buildSha: SHA, model: "m", chunkCount: 1, docCount: 1 };
+			},
+			now: clock.now,
+			pid: 4242,
+			maxRetries: 2,
+			log: seen.log,
+		});
+		const ok = await daemon.runOnce();
+		expect(ok.outcome).toBe("ok");
+		expect(buildFreshness(dir).phase).toBe("landed");
+		expect(buildFreshness(dir).lastLanded?.buildSha).toBe(SHA);
+
+		fail = true;
+		await daemon.runOnce();
+		expect(buildFreshness(dir).phase).toBe("active");
+		expect(buildFreshness(dir).consecutiveFailures).toBe(1);
+		await daemon.runOnce();
+		// Parked in the daemon state AND held on the build node, with the reason.
+		const parkedFresh = buildFreshness(dir);
+		expect(parkedFresh.phase).toBe("held");
+		expect(parkedFresh.parkReason).toContain("parked after 2 consecutive failures");
+		expect(daemonStatus(dir, { now: clock.now }).buildNode.phase).toBe("held");
+
+		// A kick resumes the node; the next success lands the new cycle.
+		daemon.kick();
+		expect(buildFreshness(dir).phase).toBe("active");
+		fail = false;
+		const again = await daemon.runOnce();
+		expect(again.outcome).toBe("ok");
+		expect(buildFreshness(dir).phase).toBe("landed");
+		expect(buildFreshness(dir).consecutiveFailures).toBe(0);
+		daemon.stop();
 	});
 });

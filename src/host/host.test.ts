@@ -1928,7 +1928,11 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 					progress: (event) => events.push(event),
 				},
 			);
-			expect(response).toEqual({ context: "", skipped: "aborted" });
+			expect(response).toEqual({
+				context: "",
+				skipped: "aborted",
+				abort: expect.objectContaining({ source: "unknown" }),
+			});
 			expect(events).toEqual([
 				expect.objectContaining({ type: "end", outcome: "skipped", detail: "aborted" }),
 			]);
@@ -1966,7 +1970,11 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 					},
 				},
 			);
-			expect(response).toEqual({ context: "", skipped: "aborted" });
+			expect(response).toEqual({
+				context: "",
+				skipped: "aborted",
+				abort: expect.objectContaining({ source: "unknown" }),
+			});
 			expect(calls).toEqual({ engine: 0, createTracker: 0, track: 0 });
 		} finally {
 			rmSync(root, { recursive: true, force: true });
@@ -2001,7 +2009,12 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 				);
 				expect({ host, response }).toEqual({
 					host,
-					response: { context: "", skipped: "aborted", modelResolution: STUB_RESOLUTION },
+					response: {
+						context: "",
+						skipped: "aborted",
+						modelResolution: STUB_RESOLUTION,
+						abort: expect.objectContaining({ source: "unknown" }),
+					},
 				});
 				expect(calls.track).toBe(0);
 				expect(existsSync(sessionPath(env.ULTRATHINK_STATE_DIR!, "s1"))).toBe(false);
@@ -2132,6 +2145,7 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 							context: "",
 							skipped: "aborted",
 							modelResolution: response.modelResolution,
+							abort: expect.objectContaining({ source: "unknown" }),
 						});
 						expect(calls.track).toBe(0);
 						for (const path of [
@@ -2176,7 +2190,11 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 				ompEnv(root, env),
 				options,
 			);
-			expect(response).toEqual({ context: "", skipped: "aborted" });
+			expect(response).toEqual({
+				context: "",
+				skipped: "aborted",
+				abort: expect.objectContaining({ source: "unknown" }),
+			});
 			expect(calls.track).toBe(0);
 			expect(existsSync(sessionPath(env.ULTRATHINK_STATE_DIR!, "s1"))).toBe(false);
 			expect(existsSync(carrierPathFor(env.ULTRATHINK_STATE_DIR!, "s1"))).toBe(false);
@@ -2205,6 +2223,7 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 				context: "",
 				skipped: "aborted",
 				modelResolution: STUB_RESOLUTION,
+				abort: expect.objectContaining({ source: "unknown" }),
 			});
 			expect(existsSync(carrierPathFor(env.ULTRATHINK_STATE_DIR!, "s1"))).toBe(false);
 		} finally {

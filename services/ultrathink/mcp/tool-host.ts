@@ -12,6 +12,7 @@ import type { HeadlessPlanner, JobOutcome, ResultView, StartResult } from "../en
 import {
 	type JournalOptions,
 	type JournalResult,
+	abandonSession,
 	answerRequest,
 	isSessionId,
 	listPendingRequests,
@@ -19,12 +20,14 @@ import {
 	showRequest,
 	startPlan,
 } from "../engine/journal.ts";
+import { planningShadow } from "../../../src/continuum/kernel/planning-shadow.ts";
 import { clientPlanView } from "../engine/plan-view.ts";
 import { sessionVisibleTo } from "../engine/sessions.ts";
 import type { CommandCatalog } from "./commands.ts";
 import type { McpToolHost, ToolOutcome } from "./mcp.ts";
 import type { ResourceRegistry } from "./resources.ts";
 import {
+	ABANDON_TOOL,
 	CANCEL_TOOL,
 	COMMAND_TOOL,
 	GRAPH_TOOL,
@@ -43,6 +46,7 @@ const COUNTED_PLANS_MAX = 2000;
  * ultrathink_graph does: another principal's session reads exactly like one that does not exist.
  */
 const EXPLICIT_SESSION_TOOLS: Record<string, true> = {
+	ultrathink_abandon: true,
 	ultrathink_pending: true,
 	ultrathink_show: true,
 	ultrathink_answer: true,
@@ -62,6 +66,8 @@ export interface ToolHostDeps {
 	planningInfo?: () => PlanningInfo;
 	/** Called once for every server plan that reaches a final status, with the finished view. */
 	onPlanFinished?: (view: ResultView) => void;
+	/** Read for `ULTRATHINK_STATECHART`; absent means no chart shadows client-answered plans. */
+	env?: Record<string, string | undefined>;
 }
 
 export interface ToolHost extends McpToolHost {
@@ -92,10 +98,10 @@ export function createToolHost(deps: ToolHostDeps): ToolHost {
 	const { journalOpts, planner } = deps;
 	const countedPlans = new Set<string>();
 
-	/** Counts a finished server plan once. */
+	/** Counts a finished server plan once. A held one is not finished: it counts when a resume ends it. */
 	function recordFinished(view: ResultView): void {
-		if (view.mode !== "server" || view.status === "running" || countedPlans.has(view.sessionId))
-			return;
+		const unfinished = view.status === "running" || view.status === "held";
+		if (view.mode !== "server" || unfinished || countedPlans.has(view.sessionId)) return;
 		countedPlans.add(view.sessionId);
 		if (countedPlans.size > COUNTED_PLANS_MAX) {
 			const oldest = countedPlans.values().next().value;
@@ -128,6 +134,16 @@ export function createToolHost(deps: ToolHostDeps): ToolHost {
 		onFinished: recordFinished,
 	});
 
+	/** The chart shadow of a client-answered plan. It only records; the journal stays the authority. */
+	const shadow = (sessionId: unknown) =>
+		deps.env && isSessionId(sessionId)
+			? planningShadow({
+					env: deps.env,
+					stateDir: journalOpts.stateDir,
+					actorId: `mcp:${sessionId}`,
+				})
+			: undefined;
+
 	/** ultrathink_result without a planner: the views of client-driven sessions, validated as the planner would. */
 	function clientResult(args: Record<string, unknown>): JournalResult<ResultView> {
 		const { sessionId, detail, waitSeconds } = args;
@@ -157,9 +173,17 @@ export function createToolHost(deps: ToolHostDeps): ToolHost {
 				// A server job and a client-driven plan share one session file; the reverse guard lives in headless start.
 				if (planner?.status({ sessionId: args.sessionId }) != null)
 					return { ok: false, code: "session_conflict" };
-				return toOutcome(
-					await startPlan(journalOpts, { prompt: args.prompt, sessionId: args.sessionId }),
-				);
+				const planned = await startPlan(journalOpts, {
+					prompt: args.prompt,
+					sessionId: args.sessionId,
+				});
+				if (planned.ok) {
+					const { status } = planned.data;
+					shadow(planned.data.sessionId)?.client(
+						status === "needs-model" || status === "planned" ? status : "abandoned",
+					);
+				}
+				return toOutcome(planned);
 			}
 			case "ultrathink_pending": {
 				const pending = listPendingRequests(journalOpts, { sessionId: args.sessionId });
@@ -169,14 +193,15 @@ export function createToolHost(deps: ToolHostDeps): ToolHost {
 				return toOutcome(
 					showRequest(journalOpts, { sessionId: args.sessionId, key: args.key, part: args.part }),
 				);
-			case "ultrathink_answer":
-				return toOutcome(
-					answerRequest(journalOpts, {
-						sessionId: args.sessionId,
-						key: args.key,
-						answer: args.answer,
-					}),
-				);
+			case "ultrathink_answer": {
+				const answered = answerRequest(journalOpts, {
+					sessionId: args.sessionId,
+					key: args.key,
+					answer: args.answer,
+				});
+				if (answered.ok) shadow(args.sessionId)?.client("answered");
+				return toOutcome(answered);
+			}
 			case "ultrathink_status": {
 				const server = planner?.status({ sessionId: args.sessionId });
 				return toOutcome(server ?? sessionStatus(journalOpts, { sessionId: args.sessionId }));
@@ -210,6 +235,12 @@ export function createToolHost(deps: ToolHostDeps): ToolHost {
 			case CANCEL_TOOL: {
 				if (planner?.cancel === undefined) return { ok: false, code: "disabled" };
 				return toOutcome(planner.cancel({ sessionId: args.sessionId }));
+			}
+			case ABANDON_TOOL: {
+				// Client-driven sessions have no server job to cancel; the journal marks them abandoned.
+				if (planner?.status({ sessionId: args.sessionId }) != null)
+					return { ok: false, code: "session_conflict" };
+				return toOutcome(abandonSession(journalOpts, { sessionId: args.sessionId }));
 			}
 			case GRAPH_TOOL:
 				return connector.graph(args);

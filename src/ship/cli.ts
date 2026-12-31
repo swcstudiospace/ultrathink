@@ -2077,8 +2077,8 @@ function stepRepairRuntime(input: RepairInput): Output {
  * contiguity (seqs run without gaps or duplicates over the bounded ring, accounting
  * for eviction via `transitionStats`), `transitionStats` internal consistency
  * (`attempts == accepted + refused`; when `transitionSeq` is present,
- * `stats.attempts == transitionSeq`), and quarantined-vs-found reporting. Always
- * exits 0; only usage errors exit 2.
+ * `stats.attempts == transitionSeq`), that the transition log folds to a record, and
+ * quarantined-vs-found reporting. Always exits 0; only usage errors exit 2.
  */
 function stepVerifyPhase(input: { deps: ShipDeps; sessionId: string }): Output {
 	const { deps, sessionId } = input;
@@ -2192,10 +2192,19 @@ function stepVerifyPhase(input: { deps: ShipDeps; sessionId: string }): Output {
 								}),
 					};
 				})();
+	let logFault: string | undefined;
+	try {
+		store.rebuild?.(sessionId);
+	} catch (error) {
+		logFault = error instanceof Error ? error.message : String(error);
+	}
 	const checks = [
 		{ name: "record-present", ok: true, detail: "phase record found" },
 		seqCheck,
 		statsCheck,
+		...(logFault === undefined
+			? []
+			: [{ name: "log-rebuilds-record", ok: false, detail: logFault }]),
 	];
 	const ok = checks.every((check) => check.ok);
 	return { ok, verified: ok, sessionId, checks };
