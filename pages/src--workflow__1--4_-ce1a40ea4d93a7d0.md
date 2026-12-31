@@ -51,6 +51,7 @@ This part of the codebase provides append-only logs, budgets, cursors, gates, co
 - `scripts/gen-program-closeout.ts`
 - `scripts/generate-state.ts`
 - `scripts/reconcile-filing.ts`
+- `services/ultrathink/engine/record-evidence.ts`
 - `src/claude/hook.ts`
 - `src/completion-report.ts`
 - `src/continuum/kernel/phase-loop.machine.ts`
@@ -61,7 +62,6 @@ This part of the codebase provides append-only logs, budgets, cursors, gates, co
 - `src/pstack/envelope.ts`
 - `src/pstack/templates.ts`
 - `src/ship/cli.ts`
-- `src/think/graph.ts`
 
 ## Files
 

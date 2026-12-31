@@ -34,6 +34,7 @@ Check that any new record field is added to `RECORD_KEYS` and its validator toge
 - `scripts/gen-program-closeout.ts`
 - `scripts/generate-state.ts`
 - `scripts/reconcile-filing.ts`
+- `services/ultrathink/engine/record-evidence.ts`
 - `src/claude/hook.ts`
 - `src/completion-report.ts`
 - `src/continuum/kernel/phase-loop.machine.ts`
@@ -44,7 +45,6 @@ Check that any new record field is added to `RECORD_KEYS` and its validator toge
 - `src/pstack/envelope.ts`
 - `src/pstack/templates.ts`
 - `src/ship/cli.ts`
-- `src/think/graph.ts`
 
 ## Files
 

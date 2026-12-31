@@ -54,8 +54,8 @@ This module renders Ultrathink custom messages as width-bounded transcript cards
 - `services/ultrathink/engine/journal.ts`
 - `services/ultrathink/engine/plan-view.ts`
 - `services/ultrathink/engine/prompt-store.ts`
+- `services/ultrathink/engine/record-evidence.ts`
 - `services/ultrathink/engine/sessions.ts`
-- `services/ultrathink/stdio/main.ts`
 
 ## Files
 

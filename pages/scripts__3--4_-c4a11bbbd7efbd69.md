@@ -1,41 +1,41 @@
-<!-- openwiki:v1 {"module":"scripts (3/4)","sourcesHash":"c4c2a80c92aa3069d585b2b25fc9787d0cbb6cda2999099736ad76e9a1eaf474","sourceSha":"f4d96acc553e50a3024b79cefb2c0187ebc25cfc","sources":["scripts/release-check.ts","scripts/render-env-docs.ts","scripts/router-corpus.ts","scripts/run-calibration.ts","scripts/run-tests.sh","scripts/security-gate.ts","scripts/setup.ts","scripts/standalone-smoke.ts","scripts/trex-spool-watch.sh"]} -->
+<!-- openwiki:v1 {"module":"scripts (3/4)","sourcesHash":"e34e96aabb53a907797c7b02f4ca3b934b68a9cdede815d71e14b878315db750","sourceSha":"71f6ed801b4125c467ac3dd40ecc0bcfe3747bea","sources":["scripts/release-check.ts","scripts/render-env-docs.ts","scripts/router-corpus.ts","scripts/run-calibration.ts","scripts/run-tests.sh","scripts/security-gate.ts","scripts/setup.ts","scripts/standalone-smoke.ts","scripts/trex-spool-watch.sh"]} -->
 # scripts (3/4)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part contains repository scripts for release and security gating, generated documentation, offline calibration and smoke checks, test discovery, host installation, and spool watching.
+This part of the codebase contains repository maintenance, release, documentation-generation, calibration, security-gate, setup, smoke-test, and monitoring scripts under `scripts/`.
 
-## Interface
+## Interface (exported names and what calls them)
 
-- `scripts/release-check.ts` exports `VersionSource`, `ReleaseReport`, `CliIo`, `collectVersions`, `changelogSection`, `checkRelease`, and `main`; its `import.meta.main` block calls `main` with `Bun.argv`.
-- `scripts/render-env-docs.ts` exports `renderEnvDocs` and `readCommittedEnvDocs`; its CLI writes or `--check`s `docs/environment.md`.
-- `scripts/router-corpus.ts` exports nothing; top-level code validates corpus cases, runs them, builds reports, and writes argv-supplied outputs.
-- `scripts/run-calibration.ts` exports `main`, called from `import.meta.main` with `process.argv.slice(2)`.
-- `scripts/run-tests.sh` takes no exported interface; it execs `bun test` with filtered discovery or explicit arguments.
-- `scripts/security-gate.ts` exports policy, audit, license, check, ancestry, evidence, manifest, argument-parsing, and `main` functions including `parsePolicy`, `evaluateAudit`, `evaluateLicenses`, `evaluateChecks`, `isOnMain`, `readEvidence`, `buildManifest`, and `parseArgs`.
-- `scripts/setup.ts` exports path, state, linking, MCP, apply, status, rollback, reporting, and Hermes helpers including `readSetupState`, `linkDir`, `installPrimeAgent`, `apply`, `status`, and `rollback`.
-- `scripts/standalone-smoke.ts` exports stdio, signal, service, and `--check-config` runners plus evaluators such as `runStdioSmoke`, `evaluateStdioSmoke`, `runServiceSmoke`, and `runCheckConfig`.
-- `scripts/trex-spool-watch.sh` exports shell functions to its `--followup` mode via `export -f`; otherwise it runs `main`.
+- `scripts/release-check.ts` exports `VersionSource`, `ReleaseReport`, `CliIo`, `collectVersions`, `changelogSection`, `checkRelease`, and `main`; its `import.meta.main` guard calls `main` with `Bun.argv.slice(2)`.
+- `scripts/render-env-docs.ts` exports `renderEnvDocs` and `readCommittedEnvDocs`; its CLI writes `docs/environment.md`, or only compares it when `--check` is present.
+- `scripts/router-corpus.ts` exports nothing shown; top-level code validates corpus cases, runs them, and uses `process.argv[2]` for the report path and `process.argv[3]` for receipts.
+- `scripts/run-calibration.ts` exports `main`, called by its `import.meta.main` guard through `process.exit(main(process.argv.slice(2)))`.
+- `scripts/run-tests.sh` exports nothing; it invokes `bun test`, filtering or enumerating test paths and passing explicit arguments through.
+- `scripts/security-gate.ts` exports policy, audit, SPDX/license, checks, ancestry, evidence, and manifest helpers including `parsePolicy`, `loadPolicy`, `parseAuditOutput`, `evaluateAudit`, `runBunAudit`, `parseSpdx`, `spdxAllowed`, `licenseExpression`, `collectLicenses`, `evaluateLicenses`, `latestChecks`, `evaluateChecks`, `isOnMain`, `readEvidence`, `buildManifest`, `parseArgs`, and `main`; `main` dispatches `audit`, `licenses`, `checks`, `report`, and `ancestry`.
+- `scripts/setup.ts` exports setup-state, path, MCP, linking, Grok, Prime Agent, Hermes-hint, report, `apply`, `status`, and `rollback` helpers plus `SETUP_MCP_URLS` and `PLUGIN_UNINSTALL_COMMANDS`; its internal `main` dispatches `apply`, `rollback`, or status.
+- `scripts/standalone-smoke.ts` exports smoke runners and evaluators including `runStdioSmoke`, `runStdioSignalSmoke`, `evaluateStdioSmoke`, `evaluateSignalSmoke`, `runServiceSmoke`, `runCheckConfig`, `secretsAbsent`, `stateDirForCleanEnv`, `listTree`, and `formatSmokeReport`; its CLI selects service mode only for exactly `--service`.
+- `scripts/trex-spool-watch.sh` exports shell functions only to subshells; it runs `main`, or one `emit_record` invocation for `--followup`.
 
-## Contracts
+## Contracts (invariants and failure behaviour the code enforces)
 
-- `scripts/release-check.ts`: `checkRelease` gathers `package.json` first, compares later sources only when an authority version exists, checks semver syntax, changelog sections, and optional `v<​version>` tag, and returns problems rather than throwing. `main` returns 0, 1, or 2 for success, failure, or bad arguments.
-- `scripts/render-env-docs.ts`: output is `HEAD` plus one table per listed scope in registry order filtered by scope, terminated by exactly one newline; `--check` writes nothing and exits 1 on mismatch.
-- `scripts/router-corpus.ts`: output paths must resolve inside the working tree with allowed extensions and must not traverse symlinks or use multi-link or non-regular destinations; writes use fd-relative checks and fail without a pathname fallback. Guardrail violations exit 1 before report or receipts are written.
-- `scripts/run-calibration.ts`: invalid `--suite` or missing `--ledger` path returns 2; certificate mode returns 0 only when `certificate.certified` is true; normal mode returns 0 only when every result is `ok`.
-- `scripts/run-tests.sh`: when Bun lacks `--path-ignore-patterns` and no arguments are given, it enumerates tracked `*.test.*` files outside `kb/**` via `git ls-files`.
-- `scripts/security-gate.ts`: parsers throw on malformed policy, audit, license, or check input; each gate clears its own prior evidence first, `report` treats missing evidence as failure, and `main` maps usage or tool errors to 2 and policy failures to 1.
-- `scripts/setup.ts`: unreadable or malformed setup state throws before apply or rollback changes records; `linkDir` retargets symlinks but keeps non-symlink occupants; rollback removes MCP servers only when recorded as added and still matching the recorded type and URL.
-- `scripts/standalone-smoke.ts`: child environments are constructed as fixed key sets; `secretsAbsent` throws for secrets shorter than eight characters; service smoke requires preflight checks before spawning.
-- `scripts/trex-spool-watch.sh`: invalid numeric caps fall back to defaults; duplicate spool events within two seconds are suppressed; snapshot and follow-up consumption is bounded by daily and per-minute counters.
+- `scripts/release-check.ts`: `checkRelease` collects problems and returns `ok` from their emptiness; missing files or fields become `version: undefined`; `main` returns 0, 1, or 2 for consistency, problems/missing notes, or bad arguments.
+- `scripts/render-env-docs.ts`: table cells flatten newlines and escape backslashes before pipes; output ends with one newline; missing committed docs return `undefined`; stale `--check` exits 1.
+- `scripts/router-corpus.ts`: output paths must resolve inside the working tree, use allowed extensions, avoid symlink components, hard-linked or non-regular destinations, and writes fail closed without usable fd-relative `O_NOFOLLOW` handling; guardrail violations exit 1 before report or receipt writes.
+- `scripts/run-calibration.ts`: invalid `--suite`, missing `--ledger` value, or unreadable ledger returns 2; otherwise exit follows case success or `certificate.certified`.
+- `scripts/run-tests.sh`: runs under `set -eu`; version-dependent discovery keeps `kb/**` excluded by pattern or tracked-file enumeration.
+- `scripts/security-gate.ts`: policy, audit, SPDX, and check-run parsers throw on malformed shapes; expired audit allows and license exceptions fail; missing `node_modules` throws; missing evidence counts as failure while wrong-gate or wrong-sha evidence throws; each gate clears its evidence first; `main` maps policy failure to 1 and usage/tool/shape errors to 2.
+- `scripts/setup.ts`: a missing setup-state file yields false flags, while unreadable or malformed state throws; non-symlink paths are kept by `linkDir`; rollback removes MCP servers only for recorded additions still matching the recorded HTTP URL; failed removals remain recorded for retry.
+- `scripts/standalone-smoke.ts`: clean-environment construction throws on an unexpected key set; `secretsAbsent` throws for secrets shorter than eight characters; failed preflight checks return before service startup.
+- `scripts/trex-spool-watch.sh`: non-numeric cap settings reset to defaults; token counters revalidate stored values under `flock`; duplicate spool events within the window are suppressed; event records append under `flock`.
 
-## Connections
+## Connections (what it depends on)
 
-These scripts depend on `node:fs`, `node:path`, `node:crypto`, and Bun APIs, plus `src/decisions/client.ts` in `scripts/release-check.ts` and `scripts/security-gate.ts`, `src/env-registry.ts` and `src/stack/cli.ts` in `scripts/render-env-docs.ts`, `src/router/*` in `scripts/router-corpus.ts`, calibration modules in `scripts/run-calibration.ts`, `src/claude/atomic.ts` and `src/shared.ts` in `scripts/setup.ts`, and host detection, package metadata, and the hosted service entry in `scripts/standalone-smoke.ts`. External programs invoked include `bun`, `git`, `claude`, `inotifywait`, `systemd-run`, `ps`, `jq`, and `flock`.
+These files import Node filesystem, path, process, crypto, OS, and URL APIs; `src/decisions/client.ts` for `isPlainObject`; `src/env-registry.ts` and `src/stack/cli.ts` for documentation rendering; `src/router/` accounting, corpus, and receipt modules plus corpus JSON; `src/review/calibration.ts`, `src/ship/calibration/`, `src/claude/atomic.ts`, `src/shared.ts`, `src/host/detect.ts`, `src/host/paths.ts`, and `package.json`. They invoke external `bun`, `bun audit`, `git`, `claude`, `gh`-produced check-run input files, `inotifywait`, `ps`, `jq`, `flock`, `systemd-run`, and `setsid` where those code paths run.
 
-## Review notes
+## Review notes (what to check when it changes)
 
-Check changes to source ordering and heading regexes in `scripts/release-check.ts`, SPDX and evidence handling in `scripts/security-gate.ts`, symlink, hardlink, and fd handling in `scripts/router-corpus.ts`, state and unlink ownership checks in `scripts/setup.ts`, environment construction and secret sweeping in `scripts/standalone-smoke.ts`, and shell quoting, counter files, and follow-up spawning in `scripts/trex-spool-watch.sh`.
+Check exit-code changes, argument-parser edge cases, and any new version source, evidence file, required flag, or exported helper against every dispatch site. For filesystem-writing changes, re-examine symlink, hardlink, FIFO, inode, permissions, atomic-write, and cleanup paths. For parsers, preserve throw-versus-record behaviour and expiry, latest-run, allow-list, and exact-match semantics. For setup and smoke changes, verify recorded-state retry behaviour, environment key sets, timeout handling, and that generated output or reports do not incorporate secret values.
 
 <!-- openwiki:generated -->
 

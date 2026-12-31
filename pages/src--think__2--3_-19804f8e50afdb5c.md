@@ -45,6 +45,7 @@ This part of the codebase builds a graph-of-thought plan from model completions,
 - `services/ultrathink/chaos/pipeline/drive.ts`
 - `services/ultrathink/chaos/pipeline/oracle.ts`
 - `services/ultrathink/engine/graph-view.ts`
+- `services/ultrathink/engine/record-evidence.ts`
 - `services/ultrathink/engine/render.ts`
 - `services/ultrathink/engine/sessions.ts`
 - `services/ultrathink/ui/fixtures.ts`
@@ -61,7 +62,6 @@ This part of the codebase builds a graph-of-thought plan from model completions,
 - `src/host/grokbot.ts`
 - `src/host/omp.ts`
 - `src/host/view.ts`
-- `src/track/create.ts`
 
 ## Files
 

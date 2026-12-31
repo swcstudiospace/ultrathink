@@ -43,6 +43,7 @@ This part of the codebase defines the thought-graph vocabulary and the sizing, b
 - `services/ultrathink/chaos/pipeline/drive.ts`
 - `services/ultrathink/chaos/pipeline/oracle.ts`
 - `services/ultrathink/engine/graph-view.ts`
+- `services/ultrathink/engine/record-evidence.ts`
 - `services/ultrathink/engine/render.ts`
 - `services/ultrathink/engine/sessions.ts`
 - `services/ultrathink/ui/fixtures.ts`
@@ -59,7 +60,6 @@ This part of the codebase defines the thought-graph vocabulary and the sizing, b
 - `src/host/grokbot.ts`
 - `src/host/omp.ts`
 - `src/host/view.ts`
-- `src/track/create.ts`
 
 ## Files
 

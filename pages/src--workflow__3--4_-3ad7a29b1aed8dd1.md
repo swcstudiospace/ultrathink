@@ -44,6 +44,7 @@ Check refusal order and completeness, especially first-failure paths in `applyAt
 - `scripts/gen-program-closeout.ts`
 - `scripts/generate-state.ts`
 - `scripts/reconcile-filing.ts`
+- `services/ultrathink/engine/record-evidence.ts`
 - `src/claude/hook.ts`
 - `src/completion-report.ts`
 - `src/continuum/kernel/phase-loop.machine.ts`
@@ -54,7 +55,6 @@ Check refusal order and completeness, especially first-failure paths in `applyAt
 - `src/pstack/envelope.ts`
 - `src/pstack/templates.ts`
 - `src/ship/cli.ts`
-- `src/think/graph.ts`
 
 ## Files
 
