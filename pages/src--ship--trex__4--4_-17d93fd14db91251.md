@@ -1,44 +1,33 @@
-<!-- openwiki:v1 {"module":"src/ship/trex (4/4)","sourcesHash":"ab87fb51c783de56881c31c8a1ced0c8722283d26519ee327c14ecb9cdcd706b","sourceSha":"ebe9d78f46c28c573db9de9ecea3d1a6dbc4edc3","sources":["src/ship/trex/runner-host.ts"]} -->
+<!-- openwiki:v1 {"module":"src/ship/trex (4/4)","sourcesHash":"423d02b8bee29ffec767d97ea4af3ea1d37bd83a6fa5dec10ffbffac1b352f33","sourceSha":"b143c7b36f60b295bd246f1f50b1b6300c04b2ee","sources":["src/ship/trex/runner-host.ts","src/ship/trex/runner-provenance.ts"]} -->
 # src/ship/trex (4/4)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of `src/ship/trex/runner-host.ts` materialises a pinned-commit git worktree, verifies it before and during execution, runs commands inside it, and removes it afterwards.
+This part of `src/ship/trex` materialises pinned Git worktrees for sandboxed command execution and verifies that the executing driver and pull request are trustworthy before that execution is allowed.
 
 ## Interface
 
-No `export` statement is visible in this part; the visible surface is the host object returned at the end, plus the internal helper `stageRecord(entry)`.
+In `src/ship/trex/runner-host.ts` (part 3), a factory returns an object exposing `limits`, `acquire(workdir, acquireOptions)`, `heartbeat(handle, heartbeatOptions)`, `yield(handle)`, `run(handle, cmd, runOptions)`, `kill(handle)`, `killAll()`, `liveHandles(now)`, and `whenIdle()`. No external caller of that object is shown in the given source. Internal helpers shown include `verifyPristine`, `materialiseWorktree` call sites, `cleanPlantedConfig`, `removeWorktree`, `scheduleRemoval`, `release`, `liveValid`, and `sweep`; the module-local `stageRecord(entry)` formats expected `git ls-files --stage` lines.
 
-- `limits` — the limits object captured by the closure.
-- `acquire(workdir, acquireOptions?)` — validates `workdir`, sweeps expired handles, picks a slot that is neither live nor in `pendingSlots`, resolves the repo root and `HEAD^{commit}` via `hostGit`, calls `materialiseWorktree`, requires `verifyPristine` to pass, then stores a `LiveHandle` and returns only its public fields (internal fields such as `source`, `pinnedSha`, `configFingerprint`, `inFlight` are stripped).
-- `heartbeat(handle, heartbeatOptions?)` — revalidates via `liveValid`, recomputes `expiresAt`, re-arms every callback in `record.expiryRearm`, returns the public handle.
-- `yield(handle)` — calls `release(handle, false)`.
-- `run(handle, cmd, runOptions)` — async; validates `cmd`, `timeoutMs`, `maxBytes`, then spawns through the injected `spawn` with `cwd` set to the stored record's `workdir`.
-- `kill(handle)`, `killAll()`, `liveHandles(now?)`, `whenIdle()` — abort/release live records, report live count after `sweep`, and drain `pendingRemovals` respectively.
-- Internal: `verifyPristine`, `materialiseWorktree` tail, `cleanPlantedConfig`, `removeWorktree`, `scheduleRemoval`, `releaseRecord`, `release`, `liveValid`, `sweep`, and mode/source helpers `exactMode`, `expectedLeafMode`, `sourceLeafIntact`, `sourceLinkIntact`, `sourceLeafDescriptor`, `sourceFileIntact`, `sourceLinkMatchesPin`.
+In `src/ship/trex/runner-provenance.ts`, exports are `RunnerProvenanceOk`, `RunnerProvenanceVerdict`, `VerifyRunnerProvenance`, `RunnerProvenanceSeams`, `createRunnerProvenanceVerifier(seams)`, and `defaultVerifyRunnerProvenance`. The last is created by calling the factory with no seams. A successful verifier returns `recheckTree`, a closure that re-runs its internal `treeProblem` check.
 
 ## Contracts
 
-- Materialisation writes regular files with `O_WRONLY|O_CREAT|O_EXCL` at `0o600`, then `fchmodSync` to `0o755` for mode `100755` else `0o644`; directories and gitlinks (mode `160000`) are pinned to `0o755`. A missing blob throws `missing blob <​oid> for <​path>`; a symlink whose target fails `symlinkTargetResolvesContained` throws. The index is built from a scratch `index-info-<​uuid>` file via `hostGit update-index -z --index-info`; on error the admin dir and scratch dir are removed and the error is rethrown.
-- `verifyPristine(dir, sha, sourceRoot, knownPlants?)` returns `false` rather than throwing for every mismatch it checks: `.git` file shape and its `gitdir`/`commondir`/`HEAD` targets, `HEAD` equal to `sha`, config and common-inputs baselines unchanged, `plantedAncestor` absent, tree entries passing `isSafeTreePath` and `unsupportedAttrReason`, `ls-files --stage` matching mode/OID/stage `0` for every entry, `ls-files -v` entries all flagged `H`, directory set equal to the expected ancestor set, leaves equal in count, type, exact mode and owner (`exactMode` requires `(mode & 0o7777)` equal and `uid === process.getuid()` when `getuid` exists), and blob content hashes equal across three passes including a final `lstat` stamp (`dev:ino:mode:size:mtimeNs:ctimeNs`) comparison. Any exception inside it also yields `false`.
-- `acquire` throws `SandboxError` with codes `bad-limits`, `no-slots` (with a retry-after derived from expiries), `transport`, and `filter`. It refuses a source in `sharedBrickedSources`, a `HEAD` not matching `expectedHeadSha` when set, or a `HEAD` differing from the `pinnedHeads` entry for that source. In anchored mode every source leaf must already match its blob or `link:<​target>` descriptor before pinning.
-- `liveValid` throws `unknown-handle` for slot/token mismatch or a killed record, and `expired` (after releasing with abort) when `now >= expiresAt`.
-- `run` throws `bad-command` for an empty/non-string command, non-positive `timeoutMs`, or non-positive-integer `maxBytes`. If fingerprints, `pinnedGitEnv`, config snapshot, index stamp/digest, `verifyPristine`, or ancestor/source-plant checks fail before or after the spawn, it deletes the live record, calls `releaseRecord(record, true)`, and throws `transport`. On success it returns `exitCode: null` when the controller was aborted, otherwise `result.code`, with `stdout`/`stderr` truncated to `maxBytes` when supplied.
-- `cleanPlantedConfig` computes excess dangerous config entries as a multiset of `(key, value)` pairs over the acquire baseline, strips only excess lines from the common config, `config.worktree`, per-worktree configs and their includes, restores or deletes `info/attributes` according to `infoAttrsBaseline`, and throws `SandboxError("transport", ...)` when the common dir is unresolvable, excess remains, a file was unscanned, or entries sat behind a symlinked include.
-- `removeWorktree` throws if the directory still exists after `worktree remove`/`rmSync` fallback, or if any recorded failure occurred, including `HEAD` no longer resolving to `record.pinnedSha`. `scheduleRemoval` is a no-op when `removalScheduled` is already set; with runs in flight it defers removal until `pendingRuns` settle and holds the slot in `pendingSlots`. `whenIdle` throws one aggregated `transport` error from `removalFailures` and clears them.
+`src/ship/trex/runner-host.ts` (part 3) writes regular files with `O_EXCL` at mode `0600`, then widens them to `0644` or `0755` according to tree entry mode, pins directories to `0755`, and rejects missing blobs, unsafe parents, and symlink targets that do not resolve inside the worktree. Exact mode bits and same-uid ownership are checked for directories, files, and symlinks. `verifyPristine` returns `false` on mismatched HEAD, `.git` layout, index stage or flags, config or common-input fingerprints, planted ancestors, file bytes digested from freshly fetched blobs, source-checkout leaves, modes, link targets, or directory sets; exceptions also produce `false`. `acquire` throws `SandboxError` for empty workdirs, exhausted slots, moved or mismatched pinned HEAD, unreadable drivers or config, changed driver configuration, and non-pristine fresh worktrees. `run` throws `SandboxError` for malformed commands, timeout, or `maxBytes`, burns the handle on detected tampering, and returns `exitCode: null` when its abort signal fired. Removal throws when the worktree remains, config cleanup is incomplete, or source HEAD no longer matches the pinned SHA.
+
+`src/ship/trex/runner-provenance.ts` returns `{ ok: false, reason }` for missing or malformed `REPO`, `PR_NUMBER`, or `GH_TOKEN`, for GitHub API failures, for a driver tree that is not a pristine worktree at the API-resolved default-branch head and tree, for masking index flags, replace refs, grafts, non-empty `info/attributes`, or listed dangerous local config keys, and when the API does not show a same-repo pull request.
 
 ## Connections
 
-This part calls filesystem primitives (`mkdirSync`, `chmodSync`, `openSync`, `writeSync`, `fstatSync`, `lstatSync`, `realpathSync`, `readlinkSync`, `symlinkSync`, `readdirSync`, `rmSync`, `mkdtempSync`) and closure-provided helpers whose definitions are outside this part: `hostGit`, `hostGitRecords`, `fetchBlobToFile`, `streamConvertedBlob`, `readLimitedTextFd`, `listTree`, `treeAttrs`, `hashFile`, `configSnapshot`, `dangerousConfigSnapshot`, `collectConfigIncludes`, `commonInputsSnapshot`, `anchoredCommonInputsInert`, `commonDirFor`, `plantedAncestor`, `cleanPlantedAncestors`, `driverSnapshot`, `driverOverrides`, `pinnedGitEnv`, `trustedConfigPairs`, `trustedRunEnv`, `makeTrustedHome`, `disposeTrustedHome`, `fingerprintPaths`, `fingerprintsUnchanged`, `indexDigest`, `indexStampFor`, `resolveCommandFiles`, and `spawn`. Shared closure state includes `live`, `pendingSlots`, `pendingRemovals`, `removalFailures`, `pinnedHeads`, `pinnedSourceLeaves`, `sharedPinnedCommonInputs`, `sharedBrickedSources`, `commandPins`, `tempRoot`, `runId`, and `expectedHeadSha`.
+`src/ship/trex/runner-host.ts` (part 3) calls Node filesystem, hashing, and child-result facilities through identifiers such as `lstatSync`, `realpathSync`, `createHash`, `randomUUID`, and `spawn`, and calls same-module helpers including `hostGit`, `hostGitRecords`, `listTree`, `treeAttrs`, `fetchBlobToFile`, `streamConvertedBlob`, `hashFile`, `configSnapshot`, `driverSnapshot`, `pinnedGitEnv`, and `trustedRunEnv`. Their definitions are not in the given part.
+
+`src/ship/trex/runner-provenance.ts` imports `spawnSync` from `node:child_process`, filesystem and path helpers, `fileURLToPath` from `node:url`, and `isRecord` from `../../shared.ts`. Its default seams run `git` with a sanitised environment and fetch `[link removed]` paths with the supplied token.
 
 ## Review notes
 
-- Check any change to mode constants against all three consumers: materialisation, `expectedLeafMode`/`exactMode` in `verifyPristine`, and the walk's rejection of modes other than `0o644`/`0o755`/`0o777`.
-- `verifyPristine` repeats its checks deliberately; removing a later pass, the `dirModesUnchanged` comparison, or the final stamp recheck weakens detection of changes made during earlier passes.
-- Pinning order matters: source leaves and command files are captured before `hostGit` calls in `run`, and new command pins are only committed after the pre-spawn gate passes. Moving a capture later re-baselines whatever is present then.
-- In `cleanPlantedConfig`, excess is a `(key, value)` multiset, not a key set; a change to key-only matching would strip legitimate baseline lines sharing a key.
-- Removal is asynchronous once runs are in flight; changes to `scheduleRemoval`, `pendingSlots`, or `whenIdle` must keep the slot occupied until removal and failure recording have both settled.
-- The expiry timer uses a generation counter and re-arms from `heartbeat`; changes there affect whether a shortened lease aborts an in-flight run.
+Check that changes to `src/ship/trex/runner-host.ts` (part 3) preserve pre-spawn and post-run pristine re-verification, blob-derived expected digests rather than worktree-derived baselines, handle burning on tamper checks, unique worktree paths, and failure propagation from `whenIdle`. Check that permission, ownership, index-flag, and symlink-containment checks remain exact rather than permissive.
+
+Check that changes to `src/ship/trex/runner-provenance.ts` keep every failure path returning `{ ok: false }`, keep trust decisions based on GitHub API responses and local Git state rather than event payload contents, and keep verifier Git calls insulated from inherited `GIT_*` location and config variables.
 
 <!-- openwiki:generated -->
 
@@ -49,3 +38,4 @@ This part calls filesystem primitives (`mkdirSync`, `chmodSync`, `openSync`, `wr
 ## Files
 
 - `src/ship/trex/runner-host.ts`
+- `src/ship/trex/runner-provenance.ts`
