@@ -523,8 +523,10 @@ function decodeLog(b64: string): ReviewNodeLog | undefined {
  * lines), backslashes are escaped first so a recorded backslash cannot
  * neutralise the escapes applied below (the CodeQL facet carried from
  * PR #632's F-20 follow-up), backticks and link brackets are
- * neutralised, and a mention gains a zero-width space so it displays
- * without notifying anyone.
+ * neutralised and angle brackets are escaped, so no recorded field
+ * can open or close an HTML comment or tag in the republished log,
+ * and a mention gains a zero-width space so it displays without
+ * notifying anyone.
  */
 function renderRecordText(value: string): string {
 	return value
@@ -533,6 +535,8 @@ function renderRecordText(value: string): string {
 		.replace(/`/g, "'")
 		.replace(/\[/g, "(")
 		.replace(/\]/g, ")")
+		.replace(/</g, "\\<")
+		.replace(/>/g, "\\>")
 		.replace(/\*/g, "\\*")
 		.replace(/_/g, "\\_")
 		.replace(/@/g, "@\u200B")

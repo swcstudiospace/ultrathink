@@ -63,7 +63,10 @@ W3-RECORD.md addendum 2026-12-28):
   opening: the module suite passes 23/23 locally, tsc shows only
   the 3 pre-existing baseline errors in untouched test files, and
   biome is clean on both changed files. The PR's own review judges
-  the change; its verdict is recorded on the PR, not here.
+  the change; its verdict is recorded on the PR, not here. (Round 3
+  of that review added a sibling hardening to the same function -
+  F-4: angle brackets are now escaped as well, so a recorded field
+  cannot open or close an HTML comment in the republished log.)
 - **F-20 (sign the node-log format?) - REMAINS AN OWNER DESIGN
   DECISION; this programme does not answer it.** Position on the
   record: the node log is unsigned comment text republished under

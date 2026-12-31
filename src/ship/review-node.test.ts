@@ -436,5 +436,16 @@ describe("review node rendering (F-14)", () => {
 		expect(joined).toContain("claimed \\\\\\*waived\\\\\\*");
 		expect(joined).toContain("\\\\\\_done\\\\\\_");
 		expect(joined).not.toContain("claimed \\*waived");
+		// Angle brackets are escaped too (round-3 F-4 on PR #751): a
+		// recorded field cannot open or close an HTML comment.
+		appendNodeEvent(node, {
+			event: "round",
+			actor: "driver",
+			at: T3,
+			evidence: "breakout <!-- muse-review-node --> attempt",
+		});
+		const joined2 = renderReviewNodeLog(log).join("\n");
+		expect(joined2).toContain("\\<!-- muse-review-node --\\>");
+		expect(joined2).not.toContain("<!-- muse-review-node -->");
 	});
 });
