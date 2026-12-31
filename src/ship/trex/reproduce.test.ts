@@ -112,14 +112,15 @@ describe("runRepro", () => {
 		expect(host.liveHandles(10)).toBe(0);
 	});
 
-	test("sizes the handle lease from the plan timeout and renews it between steps", async () => {
+	test("sizes the handle lease from the plan budget and renews it between steps", async () => {
 		// Regression (TREX pilot, substrate PR #731, 2026-12-31): the
 		// host default lease is fixture-scale (60_000 on the runner
-		// host, 1_000 here). Each step below consumes 30_000 of clock,
-		// so on the default lease the handle is reaped mid-plan and
-		// the second step dies. runRepro must acquire with a lease
-		// sized from the plan's own timeout and heartbeat between
-		// steps so a three-step plan survives.
+		// host, 1_000 here). Each step below consumes 30_000 of clock
+		// (90_000 total, past any single step's 60_000 timeout), so
+		// on the default lease the handle is reaped mid-plan and the
+		// second step dies. runRepro must acquire with a lease sized
+		// from the plan's total declared budget and heartbeat
+		// between steps so the three-step plan survives.
 		let t = 0;
 		const clock = () => t;
 		const host = createEchoSandboxHost({

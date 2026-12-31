@@ -11,7 +11,7 @@
  * An unreproduced run yields exactly one summary comment, never findings.
  */
 import { dryRun, stepsForClass, type RepoRunPlan, type PrClass } from "./plans.ts";
-import type { SandboxHandle, SandboxHost, SandboxRunResult } from "./host.ts";
+import type { SandboxHandle, SandboxHost } from "./host.ts";
 import {
 	resolveStageToggle,
 	stageRunForResolution,
@@ -52,6 +52,13 @@ export type ArtifactChecker = (workdir: string, paths: readonly string[]) => rea
 
 /** Maximum output excerpt chars per evidence comment. */
 export const EVIDENCE_EXCERPT_CHARS = 2_000;
+
+/**
+ * Longest handle lease runRepro will take out, however large a
+ * plan's declared timeouts are: the CI job ceiling (6h), past
+ * which no stage runs anyway.
+ */
+export const MAX_REPRO_LEASE_MS = 6 * 60 * 60 * 1000;
 
 export interface RunReproOptions {
 	cls: PrClass;
@@ -95,18 +102,23 @@ export async function runRepro(
 	const classSteps = stepsForClass(plan, options.cls);
 	const stepTimeoutMs = (index: number): number =>
 		options.timeoutMs ?? classSteps[index]?.timeoutMs ?? plan.timeoutMs;
-	// The handle lease is sized from the plan's own step budget and
-	// renewed while the plan runs. Hosts default to a fixture-scale
-	// lease (60_000 on the runner host) that a real step outlives:
-	// the host reaps the handle mid-plan and the next step dies with
+	// The handle lease is sized from the plan's own budget and
+	// renewed between steps. Hosts default to a fixture-scale lease
+	// (60_000 on the runner host) that a real plan outlives: the
+	// host reaps the handle mid-plan and the next step dies with
 	// unknown-handle (TREX pilot, substrate PR #731, 2026-12-31:
 	// provenance and materialisation passed, then the stage failed
-	// on exactly this). Renewal happens only while runRepro is
-	// actively executing, so a handle whose owner vanished is still
-	// reaped on the same bound.
-	const leaseMs = listed.steps.reduce(
-		(max, _step, index) => Math.max(max, stepTimeoutMs(index)),
-		0,
+	// on exactly this). The lease is the plan's TOTAL declared step
+	// budget, capped at MAX_REPRO_LEASE_MS, so any single stretch
+	// between renewals - acquire setup, one step, its pre-spawn
+	// re-verification - sits well inside it while the plan's own
+	// budget lasts. Renewal is a synchronous heartbeat in the step
+	// loop on the caller's clock, the same accounting acquire and
+	// run already use; a handle whose owner vanished is reaped
+	// when the lease lapses, on the same bound as before.
+	const leaseMs = Math.min(
+		listed.steps.reduce((total, _step, index) => total + stepTimeoutMs(index), 0),
+		MAX_REPRO_LEASE_MS,
 	);
 	const handle: SandboxHandle = host.acquire(workdir, {
 		now: options.now,
@@ -118,26 +130,11 @@ export async function runRepro(
 			if (index > 0 && leaseMs > 0) {
 				host.heartbeat(handle, { now: options.now, leaseMs });
 			}
-			const renew =
-				leaseMs > 0
-					? setInterval(() => {
-							try {
-								host.heartbeat(handle, { now: options.now, leaseMs });
-							} catch {
-								// A lapsed handle surfaces at the next run call.
-							}
-						}, Math.max(1, Math.floor(leaseMs / 3)))
-					: undefined;
-			let result: SandboxRunResult;
-			try {
-				result = await host.run(handle, step.cmd, {
-					timeoutMs: stepTimeoutMs(index),
-					...(maxBytes !== undefined ? { maxBytes } : {}),
-					now: options.now,
-				});
-			} finally {
-				if (renew !== undefined) clearInterval(renew);
-			}
+			const result = await host.run(handle, step.cmd, {
+				timeoutMs: stepTimeoutMs(index),
+				...(maxBytes !== undefined ? { maxBytes } : {}),
+				now: options.now,
+			});
 			const required = classSteps[index]?.requiredArtifacts ?? [];
 			const found = new Set(checkArtifacts(workdir, required));
 			const missing = required.filter((artifact) => !found.has(artifact));
