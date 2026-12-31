@@ -300,4 +300,28 @@ describe("createRunnerProvenanceVerifier", () => {
 			expect(verdict.reason).toContain("origin remote");
 		}
 	});
+
+	test("an unauthenticated git:// driver remote fails closed", async () => {
+		const verify = verifier({
+			head: HEAD,
+			porcelain: "",
+			inside: true,
+			remoteUrl: "git://github.com/acme/driver.git",
+		});
+		const verdict = await verify({ ...ENV });
+		expect(verdict.ok).toBe(false);
+		if (verdict.ok) throw new Error("expected failure");
+		expect(verdict.reason).toContain("does not resolve to a GitHub repository");
+	});
+
+	test("a driver repo under a different owner than the reviewed repo fails closed", async () => {
+		const verify = verifier(
+			{ head: HEAD, porcelain: "", inside: true, remoteUrl: "https://github.com/evil/driver.git" },
+			{ caller: true },
+		);
+		const verdict = await verify({ ...ENV });
+		expect(verdict.ok).toBe(false);
+		if (verdict.ok) throw new Error("expected failure");
+		expect(verdict.reason).toContain("owner/org");
+	});
 });

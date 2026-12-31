@@ -180,11 +180,12 @@ const REPO_SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
  */
 export function parseGitHubRemoteUrl(url: string): string | undefined {
 	const trimmed = url.trim();
+	// https and ssh forms only (PR #747 review F-1): the unauthenticated
+	// git:// form is deliberately not accepted.
 	const patterns = [
 		/^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/,
-		/^git:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/,
 		/^ssh:\/\/git@github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/,
-		/^git@github\.com:([^/\s]+)\/([^/\s]+?)(?:\.git)?$/,
+		/^git@github\.com:([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/,
 	];
 	for (const pattern of patterns) {
 		const match = pattern.exec(trimmed);
@@ -319,18 +320,46 @@ export function createRunnerProvenanceVerifier(
 		// repository, resolved from its origin remote - never to
 		// env.REPO, which names the reviewed repository and coincides
 		// with the driver repository only in the dogfood topology.
+		// The origin of the trusted checkout is set by the workflow's
+		// checkout step (its `repository:` input), not by tree content;
+		// two anchors keep the resolution from being self-asserted by a
+		// tampered tree (PR #747 review F-3/F-5): the remote must be a
+		// github.com https/ssh remote, and the driver repository must
+		// sit in the SAME owner/org as the reviewed repository - the
+		// estate's reviewer is always the org's own repository, so a
+		// tree repointed at an attacker-controlled repository under a
+		// different owner fails closed here.
 		let driverRepo: string | undefined;
+		let remoteStatus: number | null = null;
+		let remoteReadable = false;
 		try {
 			const remote = git(["remote", "get-url", "origin"], treeRoot);
-			if (remote.status === 0) driverRepo = parseGitHubRemoteUrl(remote.stdout);
+			remoteStatus = remote.status;
+			if (remote.status === 0) {
+				remoteReadable = true;
+				driverRepo = parseGitHubRemoteUrl(remote.stdout);
+			}
 		} catch {
-			driverRepo = undefined;
+			remoteReadable = false;
+		}
+		if (!remoteReadable) {
+			return {
+				ok: false,
+				reason: `the executing driver tree origin remote is unreadable (git remote get-url origin exited ${remoteStatus ?? "with an error"})`,
+			};
 		}
 		if (!driverRepo) {
 			return {
 				ok: false,
 				reason:
 					"the executing driver tree origin remote does not resolve to a GitHub repository",
+			};
+		}
+		if (driverRepo.split("/")[0] !== repo.split("/")[0]) {
+			return {
+				ok: false,
+				reason:
+					"the executing driver tree origin does not name a repository in the reviewed repository's owner/org",
 			};
 		}
 		try {
