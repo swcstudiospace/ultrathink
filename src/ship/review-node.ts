@@ -536,6 +536,7 @@ function renderRecordText(value: string): string {
 		.replace(/`/g, "'")
 		.replace(/\[/g, "(")
 		.replace(/\]/g, ")")
+		.replace(/&/g, "&amp;")
 		.replace(/</g, "&lt;")
 		.replace(/>/g, "&gt;")
 		.replace(/\*/g, "\\*")

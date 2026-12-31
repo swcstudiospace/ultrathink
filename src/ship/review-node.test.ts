@@ -449,6 +449,17 @@ describe("review node rendering (F-14)", () => {
 		expect(joined2).toContain("&lt;!-- muse-review-node --&gt;");
 		expect(joined2).not.toContain("<");
 		expect(joined2).toContain("\\~\\~struck\\~\\~");
+		// A recorded entity renders verbatim, never decoded (round-6
+		// F-7 on PR #751): the & is escaped before the entity replaces
+		// above it in the chain run.
+		appendNodeEvent(node, {
+			event: "round",
+			actor: "driver",
+			at: T4,
+			evidence: "recorded entity &lt;tag&gt; stays text",
+		});
+		const joined3 = renderReviewNodeLog(log).join("\n");
+		expect(joined3).toContain("&amp;lt;tag&amp;gt;");
 		expect(joined2).not.toContain("<!-- muse-review-node -->");
 	});
 });
