@@ -258,21 +258,32 @@ def flush_metrics(state, extra=None):
     from the state file alone - the 2026-12-11 forensic found all
     of them unmeasurable because nothing was ever counted (FORENSIC
     gaps §4.1/§4.2/§4.4; smoothness Wave 4, seam #2)."""
+    snap_total = _RPC_STATS["total"]
+    snap_by_tool = dict(_RPC_STATS["byTool"])
+    snap_errors = _RPC_STATS["errors"]
     metrics = dict(state.get("metrics") or {})
-    metrics["rpcTotal"] = metrics.get("rpcTotal", 0) + _RPC_STATS["total"]
+    metrics["rpcTotal"] = metrics.get("rpcTotal", 0) + snap_total
     by_tool = dict(metrics.get("rpcByTool") or {})
-    for tool, count in _RPC_STATS["byTool"].items():
+    for tool, count in snap_by_tool.items():
         by_tool[tool] = by_tool.get(tool, 0) + count
     metrics["rpcByTool"] = by_tool
-    metrics["rpcErrors"] = metrics.get("rpcErrors", 0) + _RPC_STATS["errors"]
-    _RPC_STATS["total"] = 0
-    _RPC_STATS["byTool"] = {}
-    _RPC_STATS["errors"] = 0
+    metrics["rpcErrors"] = metrics.get("rpcErrors", 0) + snap_errors
     for key, count in (extra or {}).items():
         metrics[key] = metrics.get(key, 0) + count
     metrics["updatedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     state["metrics"] = metrics
     save_state(state)
+    # Zero the in-process counters only after the persist succeeded,
+    # and only by the flushed amounts (review F-3): a failed save
+    # leaves the counts in _RPC_STATS for the next flush instead of
+    # losing them from both stores.
+    _RPC_STATS["total"] -= snap_total
+    for tool, count in snap_by_tool.items():
+        _RPC_STATS["byTool"][tool] = (_RPC_STATS["byTool"].get(tool, 0)
+                                      - count)
+        if _RPC_STATS["byTool"][tool] <= 0:
+            del _RPC_STATS["byTool"][tool]
+    _RPC_STATS["errors"] -= snap_errors
     return metrics
 
 
@@ -298,11 +309,21 @@ def _next_free(path):
 
 def _new_round_dir(state):
     jdir = journal_dir(state)
+    if jdir.is_symlink():
+        # A pre-planted symlink would redirect journal writes
+        # outside the state dir (review F-6); refuse it loudly,
+        # like every other unsafe path in this driver.
+        raise SystemExit(f"refusing symlinked journal dir: {jdir}")
     jdir.mkdir(parents=True, exist_ok=True)
+    # Skip numbers whose dirs already exist (a replayed round, a
+    # state file restored without its counter) so the recorded
+    # round number always names the directory it wrote (review
+    # F-2) - the append-only rule is kept by never reusing a dir.
     round_no = int(state.get("journalRounds", 0)) + 1
     round_dir = jdir / f"round-{round_no:04d}"
-    if round_dir.exists():
-        round_dir = _next_free(round_dir)
+    while round_dir.exists():
+        round_no += 1
+        round_dir = jdir / f"round-{round_no:04d}"
     round_dir.mkdir(parents=True)
     state["journalRounds"] = round_no
     state["journalDir"] = str(jdir)
@@ -313,8 +334,25 @@ def _new_round_dir(state):
 def _current_round_dir(state):
     current = state.get("currentJournalRound")
     if current and Path(current).exists():
+        if Path(current).is_symlink():
+            raise SystemExit(
+                f"refusing symlinked journal round dir: {current}")
         return Path(current)
     return _new_round_dir(state)
+
+
+def _meta_by_key(meta):
+    """Index pending metadata by key. Entries are dicts on every
+    current path, but the pending contract has carried plain key
+    strings before (review F-1): normalise instead of crashing on
+    a string entry."""
+    by_key = {}
+    for m in meta:
+        if isinstance(m, dict) and m.get("key"):
+            by_key[m["key"]] = m
+        elif isinstance(m, str):
+            by_key[m] = {"key": m}
+    return by_key
 
 
 def journal_round(state, bundle, meta):
@@ -329,7 +367,7 @@ def journal_round(state, bundle, meta):
     round_dir.joinpath("bundle.json").write_text(json.dumps(bundle, indent=2))
     round_dir.joinpath("answers-template.json").write_text(
         json.dumps({k: "" for k in bundle}, indent=2))
-    by_key = {m["key"]: m for m in meta}
+    by_key = _meta_by_key(meta)
 
     def stage_of(key, item):
         return by_key.get(key, {}).get("stage") or envelope_stage(item)
@@ -394,15 +432,23 @@ def find_predecessors(state):
         if not isinstance(other, dict) or not other.get("sessionId") \
                 or not isinstance(other.get("prompt"), str):
             continue
+        try:
+            # The id comes from an arbitrary state-dir file; it is
+            # used to build a path and printed, so it passes the
+            # same validation as every other filename component
+            # (review F-5).
+            other_sid = safe_component(other["sessionId"], "sessionId")
+        except SystemExit:
+            continue
         other_sha = other.get("promptSha256") or hashlib.sha256(
             other["prompt"].encode("utf-8")).hexdigest()
         if other_sha != sha:
             continue
         found.append({
-            "sessionId": other["sessionId"],
+            "sessionId": other_sid,
             "mtime": path.stat().st_mtime,
             "planned": (STATE_DIR
-                        / f"{other['sessionId']}.plan.json").exists()})
+                        / f"{other_sid}.plan.json").exists()})
     found.sort(key=lambda p: p["mtime"])
     return [{"sessionId": p["sessionId"], "planned": p["planned"]}
             for p in found]
@@ -490,7 +536,7 @@ def write_bundle_files(state, bundle, meta):
         for old in keys_dir.glob("*.json"):
             old.unlink()
     keys_dir.mkdir(parents=True, exist_ok=True)
-    by_key = {m["key"]: m for m in meta}
+    by_key = _meta_by_key(meta)
     key_info = []
     for key, item in bundle.items():
         m = by_key.get(key, {"key": key})
@@ -691,12 +737,22 @@ def submit_and_replan(state, answers):
     rejections = []
     retries = 0
     logged = []
+    flushed = {"answersSubmitted": 0, "rejections": 0, "retries": 0}
 
     def record_and_flush():
         journal_submit(state, answers, submitted, skipped, rejections)
-        flush_metrics(state, {"answersSubmitted": len(submitted),
-                              "rejections": len(rejections),
-                              "retries": retries})
+        # Fold only the delta since the last flush (review F-4):
+        # record_and_flush can run more than once for one
+        # submission (a fatal path after an earlier flush), and the
+        # cumulative lists must never be counted twice.
+        flush_metrics(state, {
+            "answersSubmitted": len(submitted)
+            - flushed["answersSubmitted"],
+            "rejections": len(rejections) - flushed["rejections"],
+            "retries": retries - flushed["retries"]})
+        flushed.update({"answersSubmitted": len(submitted),
+                        "rejections": len(rejections),
+                        "retries": retries})
         for record in rejections[len(logged):]:
             runlog(state, {"event": "answer-rejected",
                            "key": record["key"],

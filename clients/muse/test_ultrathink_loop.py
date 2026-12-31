@@ -979,6 +979,28 @@ class TestWave4JournalInstrumentation(LoopTestCase):
         self.assertEqual([k["key"] for k in meta["keys"]], ["k1"])
         self.assertEqual(state["metrics"]["rounds"], 2)
 
+    def test_journal_round_accepts_string_meta(self):
+        # Review F-1: meta entries can be plain key strings.
+        state = self._state()
+        bundle = {"k1": {"system": "s", "user": "u"}}
+        loop.write_bundle_files(state, bundle, ["k1"])
+        meta = json.loads((Path(state["journalDir"]) / "round-0001"
+                           / "meta.json").read_text())
+        self.assertEqual([k["key"] for k in meta["keys"]], ["k1"])
+
+    def test_symlinked_journal_dir_refused(self):
+        # Review F-6: a pre-planted symlink as the journal dir is
+        # refused, not followed.
+        state = self._state()
+        target = self.state_dir / "elsewhere"
+        target.mkdir()
+        (self.state_dir / "test-session-1.journal").symlink_to(
+            target, target_is_directory=True)
+        with self.assertRaises(SystemExit):
+            loop.write_bundle_files(
+                state, {"k1": {"system": "s", "user": "u"}}, self.META1)
+        self.assertEqual(list(target.iterdir()), [])
+
     def _flaky_call(self, fail_times):
         attempts = {"n": 0}
 
