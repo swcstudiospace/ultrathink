@@ -20,6 +20,7 @@
  * as a rationale, rendered wherever the route is recorded, so a
  * routed review can be audited after the fact.
  */
+import { escapeInlineText } from "./finding-clusters.ts";
 import type { FindingLedger } from "./findings.ts";
 import { isOpenForScoring } from "./findings.ts";
 import { PANEL_LENSES, type PanelLens } from "./panel/brief.ts";
@@ -53,7 +54,9 @@ export interface DiffRisk {
  * is a pattern nobody can audit.
  */
 const SENSITIVE_PATTERNS: readonly RegExp[] = [
-	/(^|\/)(auth|authentication|authorisation|authorization|session|secrets?|tokens?|credentials?|crypto|password|oauth|saml|jwt)(\/|\.|$)/i,
+	/(^|\/)(auth|authentication|authorisation|authorization|session|secrets?|tokens?|credentials?|crypto|password|oauth|saml|jwt|iam|login|keys?|keystore|permissions?|rbac|acl|vault)(\/|\.|$)/i,
+	/(^|[^a-z])jwt([^a-z]|$)/i,
+	/(^|\/)[^/]*jwt[^/]*$/i,
 	/\.github\/workflows\//,
 	/(^|\/)migrations?\//,
 	/(^|\/)\.env(\.|$)/,
@@ -67,21 +70,41 @@ export function isSensitivePath(path: string): boolean {
 }
 
 /** Reads the diff's risk shape from the diff stats and the ledger memory. */
-export function assessDiffRisk(files: readonly DiffFileStat[], ledger?: FindingLedger): DiffRisk {
+export function assessDiffRisk(
+	files: readonly DiffFileStat[],
+	ledger?: FindingLedger,
+	options?: {
+		/**
+		 * The file list hit the source's cap (gh returns at most 100
+		 * files), so the true shape is larger than the read shape:
+		 * the diff is routed as wide rather than read as small.
+		 */
+		truncated?: boolean;
+	},
+): DiffRisk {
 	const sensitivePaths = files.filter((file) => isSensitivePath(file.path)).map((f) => f.path);
 	const churn = files.reduce((sum, file) => sum + file.additions + file.deletions, 0);
 	const deletions = files.reduce((sum, file) => sum + file.deletions, 0);
 	const additions = files.reduce((sum, file) => sum + file.additions, 0);
 	const touched = new Set(files.map((file) => file.path));
+	const touchedDirs = new Set(files.map((file) => file.path.slice(0, file.path.lastIndexOf("/"))));
 	let priorOpenFindings = 0;
 	let priorOpenBlockers = 0;
+	let adjacentFindings = 0;
 	if (ledger) {
 		for (const finding of ledger.findings) {
 			if (!isOpenForScoring(finding)) continue;
 			const path = finding.location?.path;
-			if (path && touched.has(path)) {
+			if (!path) continue;
+			// Exact path, or the same directory: code that moved within
+			// its directory keeps its history — a rename must not reset
+			// the memory of the findings that already landed there.
+			const exact = touched.has(path);
+			const adjacent = !exact && touchedDirs.has(path.slice(0, path.lastIndexOf("/")));
+			if (exact || adjacent) {
 				priorOpenFindings += 1;
 				if (finding.severity === "blocker") priorOpenBlockers += 1;
+				if (adjacent) adjacentFindings += 1;
 			}
 		}
 	}
@@ -113,6 +136,15 @@ export function assessDiffRisk(files: readonly DiffFileStat[], ledger?: FindingL
 	if (files.length >= 25) {
 		points += 1;
 		signals.push(`wide diff (${files.length} files)`);
+	}
+	if (adjacentFindings > 0) {
+		signals.push(
+			`${adjacentFindings} open finding(s) on adjacent paths in the touched directories`,
+		);
+	}
+	if (options?.truncated) {
+		points += 2;
+		signals.push("diff file list truncated at the source cap — routed as a wide diff");
 	}
 	if (deletions >= 100 && deletions > additions * 2) {
 		points += 1;
@@ -152,8 +184,12 @@ export interface ReviewRoute {
 const ROUTES: Readonly<
 	Record<DiffRiskTier, { panelLenses: readonly PanelLens[]; maxRounds: number }>
 > = {
-	low: { panelLenses: ["ember", "claude"], maxRounds: 3 },
-	standard: { panelLenses: ["ember", "claude", "security"], maxRounds: 5 },
+	// The security lens runs at EVERY tier: the sensitive-path
+	// classifier is name-based and evadable, so a low tier may narrow
+	// the panel's breadth (kb-context, adversary) and the round
+	// budget, but it never removes the security read entirely.
+	low: { panelLenses: ["ember", "claude", "security"], maxRounds: 3 },
+	standard: { panelLenses: ["ember", "claude", "security", "kb-context"], maxRounds: 5 },
 	high: { panelLenses: PANEL_LENSES, maxRounds: 8 },
 	critical: { panelLenses: PANEL_LENSES, maxRounds: 10 },
 };
@@ -171,7 +207,12 @@ export function routeReview(risk: DiffRisk): ReviewRoute {
 
 /** One-line rendering of a route for the verdict comment. */
 export function renderReviewRoute(route: ReviewRoute): string {
+	// The rationale carries file paths from the diff — untrusted
+	// strings in a bot-authored comment, escaped like every other
+	// rendered path in this codebase.
 	const why =
-		route.rationale.length > 0 ? ` — ${route.rationale.join("; ")}` : " — no risk signals";
+		route.rationale.length > 0
+			? ` — ${route.rationale.map(escapeInlineText).join("; ")}`
+			: " — no risk signals";
 	return `**Review route:** ${route.tier} risk; panel of ${route.panelLenses.length} (${route.panelLenses.join(", ")}); round budget ${route.maxRounds}${why}.`;
 }

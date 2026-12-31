@@ -90,7 +90,7 @@ import {
 } from "./finding-evidence.ts";
 import { hasSecretShape, redactSecrets } from "../redact.ts";
 import { SAFE_DIFF_FLAGS, withSafeDiffFlags } from "./git-safe-diff.ts";
-import { createGithub, failedCheckNames, type Github } from "./github.ts";
+import { classifyChecks, createGithub, failedCheckNames, type Github } from "./github.ts";
 import {
 	buildKbRequestMarker,
 	countKbOmittedFiles,
@@ -571,6 +571,44 @@ export function prFileStatsWithGh(input: {
 		});
 	} catch {
 		return [];
+	}
+}
+
+/**
+ * The readiness oracle's CI leg (feature 25), read from the PR's own
+ * statusCheckRollup through the same classification the merge gate
+ * uses — never inferred from the run's outcome: an armed auto-merge
+ * is not CI green, and a failed rollup query is "unknown"
+ * (fail-closed in the oracle), never an empty failing list read as
+ * green. "none" (no CI checks on record) also reads unknown: the
+ * oracle does not certify what it cannot see.
+ */
+export function ciReadinessWithGh(input: {
+	run: Run;
+	cwd: string;
+	timeoutMs?: number;
+	prNumber: number;
+}): { state: "green" | "red" | "pending" | "unknown"; failingChecks: string[] } {
+	const reply = input.run(
+		["gh", "pr", "view", String(input.prNumber), "--json", "statusCheckRollup"],
+		{ cwd: input.cwd, timeoutMs: input.timeoutMs },
+	);
+	if (reply.exitCode !== 0) return { state: "unknown", failingChecks: [] };
+	try {
+		const parsed = JSON.parse(reply.stdout) as { statusCheckRollup?: unknown };
+		const rollup = parsed.statusCheckRollup;
+		switch (classifyChecks(rollup)) {
+			case "passing":
+				return { state: "green", failingChecks: [] };
+			case "failing":
+				return { state: "red", failingChecks: failedCheckNames(rollup) };
+			case "pending":
+				return { state: "pending", failingChecks: [] };
+			default:
+				return { state: "unknown", failingChecks: [] };
+		}
+	} catch {
+		return { state: "unknown", failingChecks: [] };
 	}
 }
 
@@ -1062,7 +1100,26 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		prNumber: input.prNumber,
 	});
 	const reviewRoute: ReviewRoute | undefined =
-		diffStats.length > 0 ? routeReview(assessDiffRisk(diffStats, ledger)) : undefined;
+		diffStats.length > 0
+			? routeReview(assessDiffRisk(diffStats, ledger, { truncated: diffStats.length >= 100 }))
+			: undefined;
+	// The panel route is re-read per round (feature 24, review
+	// finding F-5): the fix loop changes the head, the files and the
+	// ledger as it works, so a route computed once at the start can
+	// be stale by the round that matters. The round budget stays
+	// with the initial route — a cap that moved mid-loop would not
+	// be a cap — but the panel lenses follow the current shape.
+	const routeForRound = (): ReviewRoute | undefined => {
+		const stats = prFileStatsWithGh({
+			run,
+			cwd: input.cwd,
+			timeoutMs,
+			prNumber: input.prNumber,
+		});
+		return stats.length > 0
+			? routeReview(assessDiffRisk(stats, ledger, { truncated: stats.length >= 100 }))
+			: reviewRoute;
+	};
 	// A record in the comment means the run before this one was killed inside its
 	// fix loop: this run goes on from its last saved round. One that names a
 	// passing round is not the driver's, and a return leaves only the scoring pass.
@@ -1816,7 +1873,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				round,
 				headSha: result.headSha ?? head,
 				changedFiles: getPrFiles(),
-				...(reviewRoute ? { panelLenses: reviewRoute.panelLenses } : {}),
+				...(() => {
+					const roundRoute = routeForRound();
+					return roundRoute ? { panelLenses: roundRoute.panelLenses } : {};
+				})(),
 				incumbentRaws: shadowRaws,
 				incumbentStageRuns: [{ stage: "incumbent", status: "ran" }, ...security.stageRuns],
 				confidence: result.confidence,
@@ -2161,23 +2221,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// Advisory record on the verdict comment; it changes no
 			// gate behaviour.
 			const openForScoring = ledger.findings.filter(isOpenForScoring);
-			const outcomeMerged = outcome.status === "merged" || outcome.status === "armed";
-			const failingChecks = outcomeMerged
-				? []
-				: failedCheckNamesWithGh({
-						run,
-						cwd: input.cwd,
-						timeoutMs,
-						prNumber: input.prNumber,
-					});
 			const bindingDeclared = (process.env.ULTRATHINK_BINDING_STATUS ?? "").toLowerCase();
 			const readiness = assessReadiness({
 				gate: { score: latest.score, threshold: GREPTILE_MAX_SCORE },
-				ci: outcomeMerged
-					? { state: "green", failingChecks: [] }
-					: failingChecks.length > 0
-						? { state: "red", failingChecks }
-						: { state: "unknown", failingChecks: [] },
+				ci: ciReadinessWithGh({
+					run,
+					cwd: input.cwd,
+					timeoutMs,
+					prNumber: input.prNumber,
+				}),
 				ledger: {
 					openBlockers: openForScoring.filter((f) => f.severity === "blocker").length,
 					openMajors: openForScoring.filter((f) => f.severity === "major").length,

@@ -36,6 +36,13 @@ describe("isSensitivePath", () => {
 		expect(isSensitivePath("infra/main.tf")).toBe(true);
 	});
 
+	test("catches jwt in a filename and the widened segment terms", () => {
+		expect(isSensitivePath("src/jwtUtils.ts")).toBe(true);
+		expect(isSensitivePath("src/iam/policies.ts")).toBe(true);
+		expect(isSensitivePath("src/vault/reader.ts")).toBe(true);
+		expect(isSensitivePath("app/keystore/loader.ts")).toBe(true);
+	});
+
 	test("leaves ordinary paths alone", () => {
 		expect(isSensitivePath("src/ship/readiness.ts")).toBe(false);
 		expect(isSensitivePath("docs/guide.md")).toBe(false);
@@ -48,7 +55,9 @@ describe("assessDiffRisk", () => {
 		const risk = assessDiffRisk([stat("src/ship/readiness.ts"), stat("docs/guide.md")]);
 		expect(risk.tier).toBe("low");
 		const route = routeReview(risk);
-		expect(route.panelLenses).toEqual(["ember", "claude"]);
+		// The security lens runs at every tier (name-based routing is
+		// evadable; a low tier narrows breadth, never the security read).
+		expect(route.panelLenses).toEqual(["ember", "claude", "security"]);
 		expect(route.maxRounds).toBe(3);
 	});
 
@@ -91,6 +100,24 @@ describe("assessDiffRisk", () => {
 		expect(routeReview(risk).maxRounds).toBe(8);
 	});
 
+	test("priors follow code moved within its directory (F-6)", () => {
+		const ledger = createLedger("swcstudiospace/ultrathink", 42);
+		ledger.findings = [
+			finding({ severity: "blocker", location: { path: "src/ship/old-name.ts" } }),
+		];
+		const risk = assessDiffRisk([stat("src/ship/new-name.ts")], ledger);
+		expect(risk.priorOpenBlockers).toBe(1);
+		expect(risk.tier).toBe("critical");
+		expect(risk.signals.join(" ")).toContain("adjacent paths");
+	});
+
+	test("a truncated file list routes as a wide diff (F-3)", () => {
+		const files = Array.from({ length: 100 }, (_, i) => stat(`src/mod/f${i}.ts`, 1, 0));
+		const risk = assessDiffRisk(files, undefined, { truncated: true });
+		expect(risk.signals.join(" ")).toContain("truncated");
+		expect(risk.tier).not.toBe("low");
+	});
+
 	test("a removal-heavy diff signals risk", () => {
 		const risk = assessDiffRisk([stat("src/legacy.ts", 10, 500), stat("src/a.ts", 5, 5)]);
 		expect(risk.signals.join(" ")).toContain("removal-heavy");
@@ -102,7 +129,7 @@ describe("routeReview", () => {
 		const risk = assessDiffRisk([stat("src/auth/session.ts"), stat("src/a.ts"), stat("src/b.ts")]);
 		expect(risk.tier).toBe("standard");
 		const route = routeReview(risk);
-		expect(route.panelLenses).toEqual(["ember", "claude", "security"]);
+		expect(route.panelLenses).toEqual(["ember", "claude", "security", "kb-context"]);
 		expect(route.maxRounds).toBe(5);
 	});
 });

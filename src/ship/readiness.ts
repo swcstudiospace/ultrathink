@@ -21,6 +21,7 @@
  * The verdict is advisory record: it is rendered on the verdict
  * comment next to the score and changes no gate behaviour.
  */
+import { escapeInlineText } from "./finding-clusters.ts";
 import { GREPTILE_MAX_SCORE } from "./types.ts";
 
 export interface ReadinessInputs {
@@ -58,9 +59,12 @@ export function assessReadiness(input: ReadinessInputs): ReadinessVerdict {
 	}
 	switch (input.ci.state) {
 		case "red":
+			// Check names come from the rollup — untrusted strings in
+			// a bot-authored comment, escaped like every other
+			// rendered name in this codebase.
 			blockers.push(
 				input.ci.failingChecks.length > 0
-					? `CI failing: ${input.ci.failingChecks.slice(0, 3).join(", ")}${input.ci.failingChecks.length > 3 ? ` (+${input.ci.failingChecks.length - 3} more)` : ""}`
+					? `CI failing: ${input.ci.failingChecks.slice(0, 3).map(escapeInlineText).join(", ")}${input.ci.failingChecks.length > 3 ? ` (+${input.ci.failingChecks.length - 3} more)` : ""}`
 					: "CI failing",
 			);
 			break;

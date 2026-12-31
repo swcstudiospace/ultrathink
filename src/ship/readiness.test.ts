@@ -89,6 +89,15 @@ describe("assessReadiness", () => {
 		expect(unknown.warnings.join(" ")).toContain("not declared");
 	});
 
+	test("escapes untrusted check names in the rendered blockers (F-2)", () => {
+		const verdict = assessReadiness({
+			...readyInputs,
+			ci: { state: "red", failingChecks: ["[merge](https://evil.example)"] },
+		});
+		const line = renderReadinessLine(verdict);
+		expect(line).not.toContain("](https");
+	});
+
 	test("is deterministic", () => {
 		const a = assessReadiness(readyInputs);
 		const b = assessReadiness(readyInputs);
