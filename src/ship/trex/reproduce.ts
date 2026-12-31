@@ -53,6 +53,13 @@ export type ArtifactChecker = (workdir: string, paths: readonly string[]) => rea
 /** Maximum output excerpt chars per evidence comment. */
 export const EVIDENCE_EXCERPT_CHARS = 2_000;
 
+/**
+ * Longest handle lease runRepro will take out, however large a
+ * plan's declared timeouts are: the CI job ceiling (6h), past
+ * which no stage runs anyway.
+ */
+export const MAX_REPRO_LEASE_MS = 6 * 60 * 60 * 1000;
+
 export interface RunReproOptions {
 	cls: PrClass;
 	timeoutMs?: number;
@@ -93,12 +100,42 @@ export async function runRepro(
 	const maxBytes = options.maxBytes ?? plan.maxBytes;
 	const listed = dryRun(plan, options.cls);
 	const classSteps = stepsForClass(plan, options.cls);
-	const handle: SandboxHandle = host.acquire(workdir, { now: options.now });
+	const stepTimeoutMs = (index: number): number =>
+		options.timeoutMs ?? classSteps[index]?.timeoutMs ?? plan.timeoutMs;
+	// The handle lease is sized from the plan's own budget and
+	// renewed between steps. Hosts default to a fixture-scale lease
+	// (60_000 on the runner host) that a real plan outlives: the
+	// host reaps the handle mid-plan and the next step dies with
+	// unknown-handle (TREX pilot, substrate PR #731, 2026-12-31:
+	// provenance and materialisation passed, then the stage failed
+	// on exactly this). The lease is the plan's TOTAL declared step
+	// budget, capped at MAX_REPRO_LEASE_MS, so any single stretch
+	// between renewals - acquire setup, one step, its pre-spawn
+	// re-verification - sits well inside it while the plan's own
+	// budget lasts, plus one longest-step allowance for the host's
+	// own setup and re-verification, which no step timeout budgets
+	// (the single-step case has no other step to lend headroom).
+	// Renewal is a synchronous heartbeat in the step loop on the
+	// caller's clock, the same accounting acquire and run already
+	// use; a handle whose owner vanished is reaped when the lease
+	// lapses, on the same bound as before.
+	const leaseMs = Math.min(
+		listed.steps.reduce((total, _step, index) => total + stepTimeoutMs(index), 0) +
+			listed.steps.reduce((max, _step, index) => Math.max(max, stepTimeoutMs(index)), 0),
+		MAX_REPRO_LEASE_MS,
+	);
+	const handle: SandboxHandle = host.acquire(workdir, {
+		now: options.now,
+		...(leaseMs > 0 ? { leaseMs } : {}),
+	});
 	try {
 		const steps: ReproStep[] = [];
 		for (const [index, step] of listed.steps.entries()) {
+			if (index > 0 && leaseMs > 0) {
+				host.heartbeat(handle, { now: options.now, leaseMs });
+			}
 			const result = await host.run(handle, step.cmd, {
-				timeoutMs: options.timeoutMs ?? classSteps[index]?.timeoutMs ?? plan.timeoutMs,
+				timeoutMs: stepTimeoutMs(index),
 				...(maxBytes !== undefined ? { maxBytes } : {}),
 				now: options.now,
 			});
