@@ -1,43 +1,41 @@
-<!-- openwiki:v1 {"module":"src/router (1/2)","sourcesHash":"c24f54c6a598f5bcfa3734929db55cca4967eb9ff258804ac095467c6b2f6710","sourceSha":"c3e94e43ec126b96d2ea2c513404b1e86756d933","sources":["src/router/accounting.ts","src/router/classifier.ts","src/router/config.ts","src/router/corpus.ts","src/router/deadline.ts","src/router/escalation-receipts.ts","src/router/heuristics.ts","src/router/index.ts"]} -->
+<!-- openwiki:v1 {"module":"src/router (1/2)","sourcesHash":"30ff74b4bb9a34d5893abd6f007db8a50f088ee637258750ce2cc30f4bdc7af3","sourceSha":"1b91f83fc0d3207fb6df90b074c4bfc9f2a67def","sources":["src/router/accounting.ts","src/router/classifier.ts","src/router/config.ts","src/router/control-plane.ts","src/router/corpus.ts","src/router/deadline.ts","src/router/escalation-receipts.ts"]} -->
 # src/router (1/2)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module routes each turn to a model tier and audits whether Wonder-tier use traces to a valid escalation.
+This part of the codebase routes each turn to a tier and model, records that decision, and audits whether high-tier turns trace to an escalation.
 
 ## Interface
 
-- `src/router/index.ts` is the barrel: it re-exports the names below plus types from `src/router/types.ts`.
-- `src/router/accounting.ts`: `RouterAccounting` (`record`, `decisions`, `totals()`, `guardrail()`), `buildGuardrailReport(accounting, title)`, and types `RouterAccountingOptions`, `BucketTotals`, `AccountingTotals`, `WonderTrace`, `GuardrailReport`.
-- `src/router/classifier.ts`: `ClassifierChain` (`classify()`, `size`), `createJevTierClassifier(options)`, `confidencePromptView(prompt, deadlineAt?)`, `redactSecrets(text, deadlineAt?)`, and types `ClassifierInput`, `TierClassifier`.
-- `src/router/config.ts`: `DEFAULT_TIER_MODELS`, `DEFAULT_ROUTER_CONFIG`.
-- `src/router/corpus.ts`: `validateCorpusCases(value)`, `runCorpus(cases, config?)`, `buildCorpusReport(cases, decisions, guardrailMarkdown)`, type `CorpusCase`. `runCorpus` calls `routeTurn`; `buildCorpusReport` only embeds guardrail markdown supplied by its caller.
-- `src/router/deadline.ts`: `withTimeout(p, ms)`.
-- `src/router/escalation-receipts.ts`: `receiptFromDecision(decision)`, `EscalationReceiptLedger` (`record`, `recordAll`, `forEscalation`, `list`, `size`), type `EscalationReceipt`.
-- `src/router/heuristics.ts`: `decideHeuristics(input)`, `phaseForTier`, `tierForPhase`, `resolveAvailableTier`, `countWords`, `containsKeyword`, `containsAny`, types `HeuristicInput`, `HeuristicResult`.
+- `src/router/config.ts` exports `DEFAULT_TIER_MODELS` (frozen) and `DEFAULT_ROUTER_CONFIG`; consumed by `src/router/accounting.ts` and `src/router/corpus.ts`.
+- `src/router/accounting.ts` exports `RouterAccountingOptions`, `BucketTotals`, `AccountingTotals`, `WonderTrace`, `GuardrailReport`, `RouterAccounting` (`record`, `decisions`, `totals`, `guardrail`), and `buildGuardrailReport(accounting, title)`, which calls `guardrail()` and `totals()`.
+- `src/router/classifier.ts` exports `ClassifierInput`, `TierClassifier`, `ClassifierChain` (`size`, `classify`), `confidencePromptView`, `redactSecrets`, and `createJevTierClassifier`, which builds its `classify` via `buildJevClassify` from `src/router/jev-adapter.ts`.
+- `src/router/control-plane.ts` exports `TierPolicy`, `PolicyBounds`, `PolicyDocument`, `ResolvedPolicy`, `validatePolicy`, `stableBucket`, and `resolvePolicy`.
+- `src/router/corpus.ts` exports `CorpusCase`, `validateCorpusCases`, `runCorpus` (calls `routeTurn` from `src/router/router.ts`), and `buildCorpusReport`.
+- `src/router/deadline.ts` exports `withTimeout`, used by `ClassifierChain.classify`.
+- `src/router/escalation-receipts.ts` exports `EscalationReceipt`, `receiptFromDecision`, and `EscalationReceiptLedger` (`record`, `recordAll`, `forEscalation`, `list`, `size`).
 
 ## Contracts
 
-- `src/router/accounting.ts`: `record` ignores identical re-recording by `id`; a divergent decision under a reused `id` replaces the stored one and is remembered as a violation in `guardrail()`. `totals()` buckets tiers only via `isRouterTier`, uses `Map`s for model/classifier keys before `Object.fromEntries`, and re-buckets records detected by `relabelledWonder` as high/Wonder. `guardrail()` counts a Wonder turn by `tier === "high"` or by executed `model`/`modelLabel` matching the effective Wonder config, or by `relabelledWonder`; it traces only when `verifyWonderTraceMac` passes and the escalation record satisfies the code's id, decision, tier, score, and signal checks, and otherwise emits violations. Shares are `0` when the denominator is `0`.
-- `src/router/classifier.ts`: no providers returns `{status: "unavailable"}`; exhausted providers return the stripped tier outcome or `{status: "failed"}`. `validOk` requires a router tier and a nullish or finite score in `[0,1]`. A first ok high outcome with a score has that score set to `null`; a later provider restores a score only when the independence, provenance, endpoint/model, verbatim-donor-view, tier-agreement, and non-null-score checks in `classify()` all pass. Throwing or timed-out providers are caught and skipped. `createJevTierClassifier` returns `undefined` when `enabled` is false.
-- `src/router/heuristics.ts`: `decideHeuristics` precedence is pin, then highest-tier matching custom rule, then explicit-high, explicit-low, summary, planning, implementation, lookup, sticky-phase, plan-context, short-request, then default medium; `budgetExceeded` then downgrades high to medium and sets `isBudgetForced`.
-- `src/router/config.ts`: `DEFAULT_TIER_MODELS` is frozen, `adverseConfidenceAt` is `0.25`, `favourableConfidenceAbove` is `0.5`, `phaseBias` is `0.5`, and `classifier.jevEnabled` is `false`; no `wonderTraceKey` is set.
-- `src/router/corpus.ts`: `validateCorpusCases` throws `TypeError` on malformed fields, duplicate ids, report-breakout characters in interpolated fields, combined `previousCaseId`/`previousPhase`, or a `previousCaseId` not already seen.
-- `src/router/escalation-receipts.ts`: `receiptFromDecision` returns `undefined` unless the decision carries its own escalation, is high, is not `stickinessOverride`, and its `escalationId` and the escalation's `decisionId` cross-reference each other; the ledger keeps the first receipt per escalation id.
-- `src/router/deadline.ts`: `withTimeout` rejects with `Error("classifier provider timed out")` after `ms` and clears its timer on settle.
+- `RouterAccounting.record` deduplicates by `decision.id`; an identical re-record does not double-count, while a record whose divergence key differs replaces the stored decision and is remembered in `#divergentIds` for a `guardrail()` violation. `totals()` buckets via `Map` and `Object.fromEntries`, validates tier vocabulary with `isRouterTier`, and counts a relabelled record under `high` and the configured Wonder label. All shares in `guardrail()` are `0` when their denominator is `0`.
+- `guardrail()` registers an escalation only when the decision's Wonder MAC verifies (`macOk`/`verifyWonderTraceMac` under the effective config), `escalation.id` is `esc-<​decision.id>`, `escalation.decisionId` equals the decision id, classifier tier is `high`, the score is finite in `[0,1]` and at or below `adverseConfidenceAt`, and `signals` agree. A Wonder turn is `tier === "high"` or a model/label match to the configured Wonder model; untraceable, phase-mismatched, and tier/model-mismatched turns each append a violation string. Token shares use only finite positive token counts.
+- `ClassifierChain.classify` returns `{status:"unavailable"}` with no providers and `{status:"failed"}` when no tier outcome survives. A bundled `high` outcome with a score has its `confidenceScore` set to `null`; a later provider restores a score only when `donorMatchesVerbatim`, provenance/endpoint/model independence checks pass, and tiers agree. Non-`high` outcomes with a score return immediately. Provider throws and timeouts are caught and skipped.
+- `confidencePromptView` returns `""` for prompts over 16,000 characters, over 384 fragments, over 600 anchor evaluations, over 4,000 window evaluations, or after `deadlineAt`; `classify` likewise returns `failed` if sanitization exceeds `timeoutMs` (default 2000). `redactSecrets` returns `"[REDACTED]"` at recursion depth 12 or on expiry.
+- `validatePolicy` returns error strings rather than throwing: it requires finite ordered bounds, non-empty tier label/model, in-bounds thresholds, and `adverseConfidenceAt <​ favourableConfidenceAbove`, and it re-checks repo, canary, and composed repo+canary merges. `resolvePolicy` merges base, then repo override, then the canary patch when `stableBucket(subject) <​ percent` and the repo is in scope.
+- `validateCorpusCases` throws `TypeError` on malformed cases, duplicate ids, or a `previousCaseId` not seen earlier; `receiptFromDecision` returns `undefined` unless the decision is `high`, non-sticky, and its `escalation` names it back via both `decisionId` and `escalationId`.
 
 ## Connections
 
-- `src/router/accounting.ts` imports `DEFAULT_ROUTER_CONFIG` from `src/router/config.ts` and `MAX_WONDER_INHERITANCE_HOPS`, `verifyDecisionTraceMac`, `verifyWonderTraceMac`, `wasIssuedWonderId` from `src/router/router.ts`, plus types and `isRouterTier` from `src/router/types.ts`.
+- `src/router/accounting.ts` imports `DEFAULT_ROUTER_CONFIG` from `src/router/config.ts`; `MAX_WONDER_INHERITANCE_HOPS`, `verifyDecisionTraceMac`, `verifyWonderTraceMac`, and `wasIssuedWonderId` from `src/router/router.ts`; and types from `src/router/types.ts`.
 - `src/router/classifier.ts` imports `withTimeout` from `src/router/deadline.ts`, `buildJevClassify` from `src/router/jev-adapter.ts`, provenance helpers from `src/router/provenance.ts`, and types from `src/router/types.ts`.
-- `src/router/corpus.ts` imports `routeTurn` from `src/router/router.ts`; `src/router/heuristics.ts` imports `escapeRegExp` from `src/pattern-text.ts`; `src/router/config.ts` and `src/router/escalation-receipts.ts` import only types shown.
+- `src/router/corpus.ts` imports `DEFAULT_ROUTER_CONFIG` and `routeTurn`; `src/router/control-plane.ts` and `src/router/escalation-receipts.ts` import only types from `src/router/types.ts`; `src/router/deadline.ts` imports nothing.
 
 ## Review notes
 
-- Check any change to tier/phase/model derivation in `src/router/heuristics.ts` and `src/router/config.ts` against the phase, model-label, and relabelling checks in `src/router/accounting.ts` and the coherence checks in `src/router/escalation-receipts.ts`.
-- Check changes to MAC verification, inheritance walking, escalation registration, or divergent-id handling in `src/router/accounting.ts` for fail-closed behaviour on missing, malformed, or rewritten records.
-- Check changes to `src/router/classifier.ts` provider ordering, timeout, provenance capture, `confidencePromptView`, or `redactSecrets` bounds: several paths return `""`, `failed`, or `"[REDACTED]"` on expiry or excess size, and grafting depends on exact string equality and captured identities.
-- Check markdown emitters in `src/router/accounting.ts` and `src/router/corpus.ts` keep `mdCell`/`mdLine` escaping, and that `src/router/corpus.ts` validation still runs before routing.
+- In `src/router/accounting.ts`, check config precedence in the constructor and in `guardrail(config)` — `#config`, `#wonderTierModel`, and the argument must resolve the same Wonder model and MAC key, or tracing changes silently.
+- In `src/router/classifier.ts`, any change to `isSteeringFragment`, `agentTaskPredicate`, or the graft checks in `classify` alters when two signals may combine; also check that every provider still receives only `safePrompt` or `sanitizedPrompt`, never `recentConversation`.
+- In `src/router/control-plane.ts`, verify new patch fields are merged in `mergePolicy` and re-validated in every composed branch of `validatePolicy`.
+- In `src/router/corpus.ts` and `src/router/escalation-receipts.ts`, preserve id-derivation (`esc-`, `rcpt-`) and ordering assumptions, since `guardrail()` and `forEscalation` look records up by those ids.
 
 <!-- openwiki:generated -->
 
@@ -50,8 +48,7 @@ This module routes each turn to a model tier and audits whether Wonder-tier use 
 - `src/router/accounting.ts`
 - `src/router/classifier.ts`
 - `src/router/config.ts`
+- `src/router/control-plane.ts`
 - `src/router/corpus.ts`
 - `src/router/deadline.ts`
 - `src/router/escalation-receipts.ts`
-- `src/router/heuristics.ts`
-- `src/router/index.ts`
