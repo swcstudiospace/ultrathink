@@ -1,45 +1,42 @@
-<!-- openwiki:v1 {"module":"src/ship/trex (1/4)","sourcesHash":"53725301657578309a58314cf459d27cb0c5484c200cb9bfe9226c4e56183897","sourceSha":"b143c7b36f60b295bd246f1f50b1b6300c04b2ee","sources":["src/ship/trex/host.ts","src/ship/trex/interpreter.test.helpers.ts","src/ship/trex/ladder.ts","src/ship/trex/plans.ts","src/ship/trex/realm-host.ts","src/ship/trex/repo-plans.ts","src/ship/trex/reproduce.ts"]} -->
+<!-- openwiki:v1 {"module":"src/ship/trex (1/4)","sourcesHash":"ecf600f00c49cbbed78c58bfa1124d53eaf96c51b1e72f3f940aa761d10c6bd7","sourceSha":"2d8c0907796793dafa6ecf5b21cdc098daf2a4a5","sources":["src/ship/trex/host.ts","src/ship/trex/interpreter.test.helpers.ts","src/ship/trex/ladder.ts","src/ship/trex/plans.ts","src/ship/trex/realm-host.ts","src/ship/trex/repo-plans.ts","src/ship/trex/reproduce.ts"]} -->
 # src/ship/trex (1/4)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase defines the TREX sandbox host contract, degradation and budget policy, per-repo run plans, Realm/runner host resolution, and reproduction evidence reporting.
+This module defines TREX sandbox execution: acquiring bounded sandbox handles, running reproduction plans, degrading or stopping live work under pressure, and rendering reproduction evidence.
 
 ## Interface
 
-`src/ship/trex/host.ts` exports `SandboxLimits`, `SandboxHandle`, `SandboxRunResult`, `SandboxErrorKind`, `SandboxError`, `SandboxClock`, `AcquireOptions`, `RunOptions`, `SandboxHost`, `EchoHostOptions`, and `createEchoSandboxHost`. `SandboxHost` provides `acquire`, `heartbeat`, `yield`, `run`, `kill`, `killAll`, and `liveHandles`.
-
-`src/ship/trex/ladder.ts` exports `LADDER_LEVELS`, `LadderLevel`, `LadderReasonKind`, `LadderEvent`, `LadderSnapshot`, `LadderLedger`, `LadderError`, `LadderOptions`, `LadderReservation`, `KillSwitchResult`, `Ladder`, and `createLadder`, which wraps a `SandboxHost`.
-
-`src/ship/trex/plans.ts` exports `PR_CLASSES`, `PrClass`, `prClassForTier`, `PlannedStep`, `RepoRunPlan`, `RunPlanError`, `parseRunPlan`, `stepsForClass`, `dryRun`, and `rehearsePlan`.
-
-`src/ship/trex/realm-host.ts` exports `REALM_TOOL_CALL_TIMEOUT_MS`, `REALM_EXEC_RUNNER_TIMEOUT_MS`, `RealmUnavailableError`, `RealmExecOutcome`, `RealmTransport`, `RealmDaemonClientLike`, `createRealmTransportFromClient`, `RealmHostOptions`, `RealmSandboxHost`, and `createRealmSandboxHost`. `RealmSandboxHost` extends `SandboxHost` with `whenIdle`.
-
-`src/ship/trex/repo-plans.ts` exports `RUNNER_HOST_RUNG_ENABLED`, `RepoPlanLoad`, `RepoPlanSeams`, `loadRepoRunPlan`, `fsArtifactChecker`, `TrexHostSeams`, `TrexHostResolution`, and `resolveTrexHost`. It re-exports provenance types from `src/ship/trex/runner-provenance.ts`.
-
-`src/ship/trex/reproduce.ts` exports `ReproStep`, `ReproReport`, `EvidenceComment`, `ArtifactChecker`, `EVIDENCE_EXCERPT_CHARS`, `RunReproOptions`, `runRepro`, and `evidenceComments`. `runRepro` calls `host.acquire`, `host.run`, and `host.yield`.
-
-`src/ship/trex/interpreter.test.helpers.ts` exports `useReadOnlyInterpreter`, returning a copied interpreter path and a `restore` function.
+- `src/ship/trex/host.ts` exports `SandboxHost`, `SandboxHandle`, `SandboxLimits`, `SandboxRunResult`, `SandboxError`, `SandboxClock`, `AcquireOptions`, `RunOptions`, and `createEchoSandboxHost`, the in-memory host whose `run` delegates to an injected `onRun` responder.
+- `src/ship/trex/realm-host.ts` exports `createRealmSandboxHost`, `createRealmTransportFromClient`, `RealmTransport`, `RealmDaemonClientLike`, `RealmUnavailableError`, `REALM_TOOL_CALL_TIMEOUT_MS`, and `REALM_EXEC_RUNNER_TIMEOUT_MS`; the returned host also exposes `whenIdle()`.
+- `src/ship/trex/ladder.ts` exports `LADDER_LEVELS`, `LadderLevel`, `LadderEvent`, `LadderSnapshot`, `LadderLedger`, `LadderError`, `LadderReservation`, `KillSwitchResult`, and `createLadder`.
+- `src/ship/trex/plans.ts` exports `PR_CLASSES`, `PrClass`, `prClassForTier`, `PlannedStep`, `RepoRunPlan`, `RunPlanError`, `parseRunPlan`, `stepsForClass`, `dryRun`, and `rehearsePlan`.
+- `src/ship/trex/repo-plans.ts` exports `RUNNER_HOST_RUNG_ENABLED`, `loadRepoRunPlan`, `fsArtifactChecker`, `resolveTrexHost`, and the seam/resolution types; `resolveTrexHost` returns a host or a reason string, plus optional `drain` and `postRunCheck`.
+- `src/ship/trex/reproduce.ts` exports `runRepro`, `evidenceComments`, `ReproReport`, `ReproStep`, `EvidenceComment`, `ArtifactChecker`, `EVIDENCE_EXCERPT_CHARS`, and `MAX_REPRO_LEASE_MS`.
+- `src/ship/trex/interpreter.test.helpers.ts` exports `useReadOnlyInterpreter`, which copies `process.execPath` to a `0o555` file in a `0o555` temporary directory, repoints `process.execPath`, and returns a `restore` function.
 
 ## Contracts
 
-Both host implementations in `src/ship/trex/host.ts` and `src/ship/trex/realm-host.ts` validate positive integer slots and finite positive leases, reject empty workdirs, assign the first free slot, and throw `SandboxError` with kind `no-slots` and `retryAfterMs` derived from the earliest expiry when full. Handles are matched by slot and token; unknown, killed, or mismatched handles raise `unknown-handle`, and `now >= expiresAt` deletes the record and raises `expired`. `yield` and `kill` silently ignore mismatched handles. `run` rejects empty or non-string commands, non-finite or non-positive `timeoutMs`, and invalid `maxBytes`, then truncates `stdout` and `stderr` with `slice(0, maxBytes)`.
-
-In `src/ship/trex/ladder.ts`, `createLadder` rejects missing host methods, non-positive host slots, invalid `maxConcurrent`, `maxConcurrent` above host slots, malformed ledgers, and a ledger without `runId`. `degrade` rejects unknown levels, empty reasons, and upward moves; same-level calls return a copy of the last event or an unrecorded synthetic event at the initial level. Over-cap acquisition records a one-step degradation and throws `over-cap` without calling `host.acquire`. Budget reservation checks `headroom`, maps ceiling-shaped ledger errors to `budget-ceiling`, and degrades to `static-only`. `killSwitch` calls `host.killAll` once, forces `static-only`, and later calls return `alreadyKilled: true` without invoking the host again. `settleBudget` and `abandonBudget` reject unknown reservation ids and do not check the killed flag.
-
-In `src/ship/trex/plans.ts`, `parseRunPlan` enforces the `owner/name` repo pattern, 1 to 32 steps, non-empty string commands, finite positive timeouts and `maxBytes`, a boolean `rehearsalRequired`, and only `light`, `standard`, or `full` keys in `byClass`.
-
-In `src/ship/trex/repo-plans.ts`, `loadRepoRunPlan` returns reason strings instead of throwing for missing, unreadable, malformed-JSON, or invalid plans. `resolveTrexHost` tries injected host, injected transport, `REALM_SOCKET`, then the runner rung; a set-but-unusable socket returns its failure reason without falling through to the runner rung.
-
-In `src/ship/trex/reproduce.ts`, `runRepro` always yields its handle in a `finally` block. `reproduced` is true only when there is at least one step and every step has `exitCode === 0`, `timedOut === false`, and no missing artifacts.
+- Both hosts in `src/ship/trex/host.ts` and `src/ship/trex/realm-host.ts` allocate the lowest free slot, reject empty `workdir`, reject non-finite or non-positive leases, and throw `no-slots` with `retryAfterMs` derived from the earliest expiry when full. Handles are validated by slot plus token; expiry is `now >= expiresAt`, deletes the record, and throws `expired`. `yield` and `kill` silently ignore slot/token mismatches. Non-finite clocks throw `bad-clock`.
+- `run` in both hosts rejects empty or non-string commands, non-positive `timeoutMs`, and non-positive `maxBytes`, then truncates `stdout`/`stderr` with `slice(0, maxBytes)`. The Realm host resolves the workdir from the stored record, races transport `exec` against `timeoutMs`, maps code `TOOL_TIMEOUT` to `timedOut: true`, and maps other refusals or malformed outcomes to `transport` errors.
+- `src/ship/trex/ladder.ts` starts at `full`; `degrade` rejects upgrades and unknown levels, and same-level calls return the last event without appending. Over-cap `acquire` and host `no-slots` degrade one level and throw `over-cap` without calling host operations on existing holders. `static-only` refuses `acquire` and `reserveBudget`. Budget headroom shortfall or ceiling-shaped reserve errors degrade to `static-only` and throw `budget-ceiling`. `killSwitch` calls `killAll` once, forces `static-only`, and later calls return `alreadyKilled: true` without re-invoking the host; `settleBudget`/`abandonBudget` do not check the killed flag. `snapshot` copies events.
+- `src/ship/trex/plans.ts` requires `owner/name` repos, 1–32 steps, string commands, positive finite timeouts/bytes, a boolean `rehearsalRequired`, and only `light`/`standard`/`full` keys in `byClass`. `rehearsePlan` converts thrown errors to `{ ok: false, error }`.
+- `src/ship/trex/repo-plans.ts` `loadRepoRunPlan` never throws: missing files give `plan-missing`, other read failures `plan-unreadable`, malformed content `plan-malformed`. `resolveTrexHost` prefers injected host, injected transport, then `REALM_SOCKET`; a set-but-unusable socket returns its failure without reaching the runner rung. The runner rung additionally requires the enablement flag, `GITHUB_ACTIONS=true`, `RUNNER_ENVIRONMENT=github-hosted`, and a provenance verdict within a 60s deadline.
+- `src/ship/trex/reproduce.ts` `runRepro` returns early with `reproduced: false` when the `trex` stage toggle is disabled, sizes the lease from summed step timeouts plus the longest step capped at `MAX_REPRO_LEASE_MS`, heartbeats between steps, and always yields the handle in `finally`. `reproduced` requires every step to exit 0, not time out, and have no missing artifacts. `evidenceComments` emits one summary for unreproduced reports and one comment per step otherwise.
 
 ## Connections
 
-`src/ship/trex/ladder.ts`, `src/ship/trex/realm-host.ts`, `src/ship/trex/repo-plans.ts`, and `src/ship/trex/reproduce.ts` depend on types and `SandboxError` from `src/ship/trex/host.ts`. `src/ship/trex/repo-plans.ts` and `src/ship/trex/reproduce.ts` use `src/ship/trex/plans.ts`. `src/ship/trex/realm-host.ts` and `src/ship/trex/repo-plans.ts` use `isRecord` from `src/shared.ts`. `src/ship/trex/repo-plans.ts` also imports `redactSecrets`, `createRunnerSandboxHost`, and provenance verification; those source files were not provided. `src/ship/trex/reproduce.ts` imports stage-toggle and findings types from outside the module.
+- `src/ship/trex/ladder.ts`, `src/ship/trex/realm-host.ts`, and `src/ship/trex/reproduce.ts` depend on the types and `SandboxError` from `src/ship/trex/host.ts`; `src/ship/trex/reproduce.ts` also uses `src/ship/trex/plans.ts`.
+- `src/ship/trex/repo-plans.ts` depends on `src/ship/trex/plans.ts`, `src/ship/trex/realm-host.ts`, `src/ship/trex/runner-host.ts`, `src/ship/trex/runner-provenance.ts`, `../../redact.ts`, and `../../shared.ts`.
+- `src/ship/trex/plans.ts` imports `RiskTier` from `../../review/policy.ts`; `src/ship/trex/reproduce.ts` imports stage toggles from `../stage-toggles.ts` and types from `../findings.ts` and `../types.ts`.
 
 ## Review notes
 
-Check parity between the duplicated slot, lease, expiry, and validation logic in `src/ship/trex/host.ts` and `src/ship/trex/realm-host.ts`. In the Realm host, verify that expiry, `yield`, `kill`, and `killAll` correctly trigger `maybeDown`, that `run` waits for in-flight `down` before `up`, and that `whenIdle` surfaces stored `down` failures. Check that `maxBytes` slicing, ladder clock handling, provenance deadline racing, and the escaping helpers in `src/ship/trex/reproduce.ts` remain aligned with their callers when changed.
+- Check slot/token/expiry changes against both hosts in parallel: boundary `now == expiresAt`, token mismatch, `kill` versus `yield`, and Realm `maybeDown` firing only when the last handle for a workdir leaves.
+- Check any `maxBytes` change for character-versus-byte semantics, since truncation uses string `slice`.
+- In `src/ship/trex/ladder.ts`, verify clock handling in `killSwitch`, which catches clock errors and reuses the last reading, separately from the fail-closed `checkedAt` used elsewhere.
+- In `src/ship/trex/realm-host.ts`, verify `whenIdle` surfaces tracked `down` failures, `ensureUp` waits for in-flight `down`, and the local timeout race does not cancel the transport call itself.
+- In `src/ship/trex/repo-plans.ts`, verify resolution ordering, especially that socket failure blocks the runner rung and provenance timeout returns an unverified verdict rather than throwing.
 
 <!-- openwiki:generated -->
 
