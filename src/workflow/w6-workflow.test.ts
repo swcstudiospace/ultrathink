@@ -19,6 +19,11 @@ describe("buildClaimRegister (feature 26)", () => {
 			},
 		]);
 		expect(register.rows.map((r) => r.verdict)).toEqual(["backed", "unbacked", "refuted"]);
+		// Cited-but-unchecked evidence backs nothing (F-1).
+		const unchecked = buildClaimRegister("demo", [
+			{ text: "Fast", evidence: ["https://example/x"] },
+		]);
+		expect(unchecked.rows[0]!.verdict).toBe("unbacked");
 		expect(register.clean).toBe(false);
 		expect(register.rows[0]!.id).toBe("CLM-001");
 	});
@@ -60,7 +65,7 @@ describe("regenerateCorpus (feature 28)", () => {
 		);
 		expect(report.liveCases).toBe(1);
 		expect(report.unexercisedSeedCases).toBe(1);
-		expect(report.newSurfaceWalks).toEqual(["a>d"]);
+		expect(report.newSurfaceWalks).toEqual(["1:a|1:d"]);
 	});
 });
 
@@ -100,7 +105,19 @@ describe("attestDoctor (feature 40)", () => {
 		expect(SNAPSHOT.digest).toHaveLength(64);
 	});
 	test("the seal verifies — and a flipped verdict breaks it", () => {
+		expect(SNAPSHOT.seal).toBe("sha256-unkeyed");
 		expect(verifyAttestation(SNAPSHOT)).toBe(true);
 		expect(verifyAttestation({ ...SNAPSHOT, verdict: "healthy" })).toBe(false);
+	});
+
+	test("a KEYED seal is tamper-evident: it verifies only with the key (F-2)", () => {
+		const keyed = attestDoctor(
+			[{ name: "cosmo", version: "x", pins: {}, gates: { ci: "green" } }],
+			{ assembledAt: "2026-12-31T00:00:00Z", attestedBy: "seat-test", key: "test-key" },
+		);
+		expect(keyed.seal).toBe("hmac-sha256");
+		expect(verifyAttestation(keyed, "test-key")).toBe(true);
+		expect(verifyAttestation(keyed)).toBe(false);
+		expect(verifyAttestation({ ...keyed, verdict: "unhealthy" }, "test-key")).toBe(false);
 	});
 });

@@ -51,7 +51,10 @@ export interface RegenReport {
 }
 
 function walkKey(walk: readonly string[]): string {
-	return walk.join(">");
+	// Length-prefixed: state names may contain any separator, so a
+	// plain join would let ["a>b", "c"] and ["a", "b>c"] collide
+	// into one key and merge two different walks into one case.
+	return walk.map((state) => `${state.length}:${state}`).join("|");
 }
 
 /** Regenerate the corpus: merge live walks into the seed corpus with provenance. */
@@ -61,7 +64,17 @@ export function regenerateCorpus(
 ): RegenReport {
 	const byKey = new Map<string, CorpusCase>();
 	for (const seedCase of seed) {
-		byKey.set(walkKey(seedCase.walk), { ...seedCase, origin: "seed", observations: 0 });
+		const key = walkKey(seedCase.walk);
+		const existing = byKey.get(key);
+		if (existing) {
+			// Duplicate seed walks merge, observations summed — never
+			// a silent last-wins that loses a recorded count.
+			existing.observations += seedCase.observations;
+		} else {
+			// The seed's own recorded observations are the starting
+			// count; live traffic adds to them, never resets them.
+			byKey.set(key, { ...seedCase, origin: "seed" });
+		}
 	}
 	const newSurfaceWalks: string[] = [];
 	for (const liveWalk of live) {

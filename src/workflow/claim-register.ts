@@ -58,7 +58,9 @@ export function buildClaimRegister(programme: string, claims: readonly Claim[]):
 				basis: "the cited evidence contradicts the claim",
 			};
 		}
-		if (claim.evidence.length === 0 || claim.evidenceOutcome === "unresolved") {
+		if (claim.evidenceOutcome !== "supports") {
+			// Cited is not checked: evidence whose outcome nobody
+			// recorded does not back a claim — it merely decorates it.
 			return {
 				id,
 				claim: claim.text,
@@ -67,7 +69,9 @@ export function buildClaimRegister(programme: string, claims: readonly Claim[]):
 				basis:
 					claim.evidence.length === 0
 						? "no evidence cited — a claim without evidence is a hope"
-						: "the cited evidence does not resolve",
+						: claim.evidenceOutcome === "unresolved"
+							? "the cited evidence does not resolve"
+							: "evidence cited but its outcome was never recorded — cited is not checked",
 			};
 		}
 		return {

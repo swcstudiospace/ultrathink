@@ -51,7 +51,12 @@ export function checkLoopDrift(
 	contract: readonly ContractTransition[],
 	observed: readonly ObservedTransition[],
 ): DriftReport {
-	const legal = new Set(contract.map((t) => `${t.from}|${t.event}|${t.to}`));
+	// Length-prefixed field encoding: state and event names may
+	// contain any separator, so a plain join would let distinct
+	// transitions collide into one key and pass illegally.
+	const keyOf = (from: string, event: string, to: string) =>
+		`${from.length}:${from}|${event.length}:${event}|${to.length}:${to}`;
+	const legal = new Set(contract.map((t) => keyOf(t.from, t.event, t.to)));
 	const allowedByFrom = new Map<string, string[]>();
 	for (const t of contract) {
 		const list = allowedByFrom.get(t.from) ?? [];
@@ -60,7 +65,7 @@ export function checkLoopDrift(
 	}
 	const alarms: DriftAlarm[] = [];
 	observed.forEach((step, index) => {
-		if (!legal.has(`${step.from}|${step.event}|${step.to}`)) {
+		if (!legal.has(keyOf(step.from, step.event, step.to))) {
 			const allowed = allowedByFrom.get(step.from) ?? [];
 			alarms.push({
 				index,
