@@ -714,4 +714,4 @@ In-flight fix PRs at record time: **#516** (fix(ship): format bot fix-loop commi
 - Remaining programme state after this PR: Wave 2 closes on this merge. Wave 3 remainder = feature 25 (ship-readiness oracle) + feature 24's routing piece (18 carried by TREX, 19/22 landed). Waves 4–6 remainders per the census.
 ---
 
-Separate workstream (not a v1.42 phase): **Review Continuum Migration W3** (2026-12-28) - PR #631 merged as an owner gate exception (no 5/5 claimed for its head); the review gate is restored; PRs #625/#629/#632/#633 open at the states recorded in the phase 201 W3-RECORD.md. W3 not landed.
+Separate workstream (not a v1.42 phase): **Review Continuum Migration W3** (2026-12-28) - PR #631 merged as an owner gate exception (no 5/5 claimed for its head); the review gate is restored; PR #632 merged by owner gate exception and PR #633 landed at genuine 5/5 (states recorded in the phase 201 W3-RECORD.md); PR #625 landed 2026-12-31 (merge 1deae099, genuine 5/5); PR #629 open. W3 not landed.
