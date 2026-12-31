@@ -1,42 +1,43 @@
-<!-- openwiki:v1 {"module":"clients","sourcesHash":"32e585cb5bb28e4dfbf640a497213e53b6899637d36bc6064b97011bbe03cadc","sourceSha":"39678e35fc14503bef8c351fa98133a090b88459","sources":["clients/muse/test_ultrathink_loop.py","clients/muse/ultrathink-answer-minimal.py","clients/muse/ultrathink-loop.py","clients/muse/ultrathink-mcp.py"]} -->
+<!-- openwiki:v1 {"module":"clients","sourcesHash":"cdd019062dc8e742b4b0552a2dc227b4dd686ed487051f9a21c5d6cd03add31c","sourceSha":"787a22692daa0405e06c25ac3a8e214415011ee7","sources":["clients/muse/test_ultrathink_loop.py","clients/muse/ultrathink-answer-minimal.py","clients/muse/ultrathink-loop.py","clients/muse/ultrathink-mcp.py"]} -->
 # clients
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module provides file-based drivers, a transport client, and a minimal answerer for running Ultrathink planning sessions from the Muse client.
+This module is the client side of the Ultrathink planning loop, driving server-side planning sessions through file-based bundles, answers, and result files.
 
 ## Interface
 
-- `clients/muse/ultrathink-mcp.py` exports `rpc(method, params)`, `TOOLS`, and `main()` with `list-tools` and `call-tool` subcommands. `call-tool` rejects names outside `TOOLS`.
-- `clients/muse/ultrathink-loop.py` loads `ultrathink-mcp.py` by path and wraps it in `call(name, arguments)`. Its `main()` dispatches `start`, `answer`, and `drive` to `cmd_start`, `cmd_answer`, and `cmd_drive`.
-- Key loop functions are `start_session`, `fetch_bundle`, `write_bundle_files`, `advance`, `emit_planned`, `submit_and_replan`, `host_drive`, and `wait_for_host_answers`.
-- `clients/muse/ultrathink-answer-minimal.py` is invoked as a subprocess with `--bundle` and `--answers`. `main()` dispatches each bundle entry through `ANSWERERS`, keyed by `uplift`, `graph`, `tot`, `tot-select`, and `clarify`.
-- `clients/muse/test_ultrathink_loop.py` imports `ultrathink-loop.py` by path, replaces `loop.call` with fake servers and `loop.STATE_DIR` with a temporary directory, then calls the command and host-drive functions directly.
+- `clients/muse/ultrathink-loop.py` provides CLI subcommands `start`, `answer`, and `drive` via `main()`, dispatching to `cmd_start`, `cmd_answer`, and `cmd_drive`. Internal entry points used by those commands and by tests include `start_session`, `advance`, `submit_and_replan`, `emit_planned`, `host_drive`, `fetch_bundle`, `pending_meta`, and `write_plan_file`.
+- `clients/muse/ultrathink-mcp.py` exports `rpc(method, params)` and the `TOOLS` allowlist, and provides CLI subcommands `list-tools` and `call-tool`. `clients/muse/ultrathink-loop.py` loads it as `_mcp` and calls `_mcp.rpc("tools/call", ...)` through its own `call(name, arguments)`.
+- `clients/muse/ultrathink-answer-minimal.py` is invoked as `--bundle <​file> --answers <​file>`; its `ANSWERERS` map dispatches on stage names `uplift`, `graph`, `tot`, `tot-select`, and `clarify` to `answer_uplift`, `answer_graph`, `answer_tot`, `answer_tot_select`, and `answer_clarify`.
+- `clients/muse/test_ultrathink_loop.py` loads `clients/muse/ultrathink-loop.py` by file path, replaces `loop.call` with `FakeServer`, `TwoStageServer`, or variants, and exercises the functions above offline.
 
 ## Contracts
 
-- `call()` raises `SystemExit` when the result has `isError`, concatenating text content parts and truncating the message.
-- `safe_component` rejects empty values, `.`, `..`, leading-dot values, `/`, `\`, and control characters. It guards session IDs and pending keys used to build state, bundle, key, plan, run-log, and host-channel paths.
-- `pending_meta` normalises string entries to `{"key": [redacted] and copies dict entries that have `key`; other entries are ignored.
-- `submit_and_replan` submits only answers whose keys are still pending, returns skipped keys, stores them as `lastSubmitSkipped` when present, and always re-calls `ultrathink_plan` with the stored prompt and session ID.
-- `server_plan_verdict` prefers `structuredContent.status`. Otherwise it only accepts a bare JSON text body, rejecting a body whose `sessionId` differs; prefixed or mixed text yields no verdict. `completion_status` maps a missing verdict to `unknown`.
-- `advance` returns only `needs-model` or `planned`. `emit_planned` and `host_drive` store the headline in `lastServerStatus`; `exit_for_verdict` returns 5 when that value exists and is not `planned`.
-- `wait_for_host_answers` accepts a signal only when `seq` matches, the answers come from the signal or answers file, keys exactly cover the expected set, and all values are non-empty. On acceptance it unlinks the signal; mismatches are logged once per distinct signal hash and waiting continues.
-- `host_drive` returns exit 4 on host timeout, 3 when every submitted key was skipped, 2 on max-stages, and `exit_for_verdict` on completion. Non-host `drive` exits 3 on answerer timeout, non-zero exit, unreadable answers JSON, or empty answers; 2 on max-stages.
+- `safe_component` in `clients/muse/ultrathink-loop.py` raises `SystemExit` for empty values, `.`, `..`, leading `.`, `/`, `\`, or control characters; it gates session IDs and pending keys used as filename components.
+- `call` raises `SystemExit` when the result has `isError`, and counts every invocation in `_RPC_STATS`; `flush_metrics` folds those counters into `state["metrics"]` and subtracts only the flushed amounts after `save_state` succeeds.
+- `advance` returns only `"needs-model"` or `"planned"`. Completion summaries set headline `status` from `server_plan_verdict` — structured `status`, or a bare JSON text body whose `sessionId` matches when present — otherwise `"unknown"`, with `protocolStatus: "complete"` kept separate. `exit_for_verdict` returns `5` when that verdict is set and is not `"planned"`, else `0`.
+- Exit codes in the shown code: `2` for max-stages, `3` for answerer/submit failures and all-skipped submission, `4` for host timeout, `5` for a non-`"planned"` server verdict.
+- `submit_and_replan` submits only keys still in `pending_meta`, returns skipped keys, retries a rejected `ultrathink_answer` once, journals rejections via `journal_submit`, and re-raises on a second rejection.
+- `wait_for_host_answers` accepts only a signal whose `seq` matches, whose answer keys exactly equal the pending set, and whose values are all non-empty; it unlinks an accepted signal and returns `None` on timeout. `host_drive` writes terminal states `host-timeout`, `submit-skipped`, and `max-stages` into the host-request file.
+- Journal writes in `_new_round_dir` and `_current_round_dir` raise `SystemExit` on a symlinked journal dir; `_next_free` treats a dangling symlink as occupied; `_current_round_dir` accepts a stored round path only as a direct child of the session journal dir.
+- `rpc` in `clients/muse/ultrathink-mcp.py` raises `SystemExit` on SSH/curl failure, on an MCP `error` frame when no `result` was seen, and when no result is present; a `result` frame takes precedence over an earlier `error` frame. Its CLI rejects tool names outside `TOOLS` and exits `1` when a call result has `isError`.
+- `main` in `clients/muse/ultrathink-answer-minimal.py` raises `SystemExit` for a stage with no template and writes an answer for every bundle key.
 
 ## Connections
 
-- `ultrathink-loop.py` depends on the adjacent `ultrathink-mcp.py`, a state directory at `HERE.parent / "state"`, JSON state files, and subprocesses for answerers and wiki consultation.
-- `ultrathink-mcp.py` runs `~/workspace/vps-ssh/texas-ssh.sh` with a remote `sudo`/`curl` command against `[link removed]`, using paths under `/etc/ultrathink/` for the connector key and TLS material.
-- `wiki_consultation` in `ultrathink-loop.py` shells to the same SSH helper to run the OpenWiki query tool, and `emit_wiki_outage` invokes a local NATS publish script; both are wrapped in broad exception handling.
-- The minimal answerer reads `{key: {"system", "user"}}` and writes `{key: answer}`; unknown stages cause `SystemExit`.
+- `clients/muse/ultrathink-loop.py` depends on the server tools `ultrathink_plan`, `ultrathink_pending`, `ultrathink_show`, `ultrathink_answer`, `ultrathink_result`, and `ultrathink_graph`, reached only through `call`.
+- State lives under `STATE_DIR` (`HERE.parent / "state"`) as `<​sessionId>.json`, `.bundle.json`, `.answers.json`, `.keys/`, `.plan.json`, `.runlog.jsonl`, `.journal/`, `.host-request.json`, and `.host-answers.json` files.
+- `clients/muse/ultrathink-mcp.py` builds a remote command run through `~/workspace/vps-ssh/texas-ssh.sh`, posting to `[link removed]` with the connector key and mTLS flags interpolated into that remote string.
+- `clients/muse/ultrathink-loop.py` also shells out to an `--answerer` command, to the Texas SSH helper for `wiki_consultation`, and to a NATS publish script in `emit_wiki_outage`; `wiki_consultation` catches exceptions and records a status instead of propagating.
 
 ## Review notes
 
-- Check any new server call against the argument shapes asserted in `clients/muse/test_ultrathink_loop.py`, and confirm `hostModel` is kept in state, summaries, and host-request records rather than added to `call()` arguments.
-- Re-test verdict handling for structured status, bare-JSON text, foreign-session JSON, prefixed text, and missing verdict, including the exit-5 paths.
-- Re-test `safe_component` traversal cases, stale host signals by `seq`, exact-key and empty-answer rejection, accepted-signal consumption, and resume after host timeout.
-- Check quiet paths still keep the marker payload out of stdout while non-quiet `emit_planned` retains full result and graph text.
+- Check any change to `call`, `start_session`, or `cmd_drive` against the wire-key shapes and host-model exclusion asserted by `assert_wire_clean` in `clients/muse/test_ultrathink_loop.py`: argument sets per tool must stay within the listed shapes and contain no model label.
+- Check verdict handling end to end: `server_plan_verdict`, `completion_status`, `emit_planned`, `host_drive`, and `exit_for_verdict` must keep protocol completion and server verdict separate, including the bare-JSON, prefixed-text, and foreign-session cases in the tests.
+- Check state-file writes for `safe_component` coverage, journal append-only behaviour (`_next_free`, round numbering), and symlink handling before following any path derived from server or state-file data.
+- Check stdout paths: `quiet` and drive/host summaries must carry metadata only, while full result and graph text go to the plan file via `write_plan_file`.
+- Check host-mode sequencing: `seq` monotonicity across timeout and resume, exact key coverage in `wait_for_host_answers`, and that no code path deletes a signal it has not read.
 
 <!-- openwiki:generated -->
 
