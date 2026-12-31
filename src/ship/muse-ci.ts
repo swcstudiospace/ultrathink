@@ -70,6 +70,7 @@ import {
 	type ReAdjudicationSnapshot,
 	type StageRun,
 } from "./findings.ts";
+import { buildAdjudicationPacket, renderAdjudicationPacket } from "./adjudication.ts";
 import {
 	buildFindingsReturnBundle,
 	postFindingsReturnComment,
@@ -3730,8 +3731,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					body,
 					timeoutMs,
 				}));
-		const bundleFor = (record: FindingsReturnRecord, findings: Finding[]): string =>
-			buildFindingsReturnBundle({
+		const bundleFor = (
+			record: FindingsReturnRecord,
+			findings: Finding[],
+			withPacket: boolean,
+		): string => {
+			const bundle = buildFindingsReturnBundle({
 				repo: input.repo,
 				prNumber: input.prNumber,
 				addressedTo: record.addressedTo,
@@ -3743,6 +3748,29 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				caps: lastRound.driverScore?.caps ?? [],
 				findings,
 			});
+			if (!withPacket) return bundle;
+			// Feature 2's adjudication packet rides the same comment: the
+			// halt's structured record (rounds, scores, open findings by
+			// root cause, churn) for whoever adjudicates the cap. It is
+			// attached only when a return is first recorded and posted:
+			// a re-post of an already-recorded return reproduces the
+			// recorded bundle bytes exactly, so the posted body always
+			// matches the record it was written for.
+			const packet = buildAdjudicationPacket({
+				repo: input.repo,
+				pr: input.prNumber,
+				headSha: returnHead,
+				haltReason: `round cap reached (${Math.min(roundsUsed, maxRounds)}/${maxRounds}) with findings still open`,
+				roundsUsed: Math.min(roundsUsed, maxRounds),
+				maxRounds,
+				roundScores: loop.rounds.map((round, index) => ({
+					round: startRound + index,
+					score: round.driverScore?.score ?? null,
+				})),
+				ledger,
+			});
+			return `${bundle}\n\n${renderAdjudicationPacket(packet)}`;
+		};
 		const existing = ledger.findingsReturn;
 		if (existing && existing.headSha === returnHead && existing.bundlePosted === false) {
 			// The return was recorded but its bundle never posted - the
@@ -3752,7 +3780,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			const returned = ledger.findings.filter((finding) =>
 				existing.findingIds.includes(finding.id),
 			);
-			const posted = postBundle(bundleFor(existing, returned));
+			const posted = postBundle(bundleFor(existing, returned, false));
 			existing.bundlePosted = posted.ok;
 			stopNote = posted.ok
 				? `Round cap reached (${Math.min(roundsUsed, maxRounds)}/${maxRounds}): the findings returned in round ${existing.round} were re-posted to the originating session (${existing.addressedTo}) - the original bundle post had failed, and the return is not complete until the session can see it. The PR merges after that session's push is scored once more and CI is green - the recorded score does not gate (owner ruling, 2026-12-29). Nothing was merged or armed.`
@@ -3789,7 +3817,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				addressedTo: addressee.addressedTo,
 				addressedVia: addressee.addressedVia,
 			};
-			const posted = postBundle(bundleFor(returnRecord, open));
+			const posted = postBundle(bundleFor(returnRecord, open, true));
 			returnRecord.bundlePosted = posted.ok;
 			ledger.findingsReturn = returnRecord;
 			stopNote = posted.ok

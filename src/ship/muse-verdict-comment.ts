@@ -20,6 +20,7 @@ import {
 	type FindingLedger,
 	type StageRun,
 } from "./findings.ts";
+import { clusterFindings, clusterSummaryLines } from "./finding-clusters.ts";
 import { FIX_LOOP_RECORD_MARKER } from "./fix-loop-record.ts";
 import type { KbVerdictInfo } from "./kb-context.ts";
 import type { Cp02VerdictInfo } from "./cp02/export.ts";
@@ -492,6 +493,9 @@ export function buildVerdictComment(input: {
 					lines.push(`- … and ${unlocated.length - 50} more (full text in the ledger below)`);
 				}
 			}
+		}
+		if (openFindings.length > 0) {
+			lines.push(...clusterSummaryLines(clusterFindings(openFindings)));
 		}
 	} else if (finalFindings.length > 0) {
 		lines.push("", "Outstanding findings:");

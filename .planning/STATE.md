@@ -704,3 +704,11 @@ In-flight fix PRs at record time: **#516** (fix(ship): format bot fix-loop commi
 - Not live: the web and review services need a deploy, and CI reviews use the continuum only once the pinned driver ref moves.
 - The loop contract other projects read did not change.
 
+
+## Run record 2026-12-31 (Ultrathink 40 resumption — census + Wave 2 remainder)
+
+- The Ultrathink 40 enhancements programme (paused under the 2026-12-19 estate pause) resumed on the owner's word in the main chat 2026-12-31 (Card 8 of the board card run). First act was a full re-verification census of all 40 features against this tree (record: `~/workspace/programmes/ultrathink-40/CENSUS-2026-12-31.md` on the Muse side): landed 10, carried by the TREX/multi-provider programme 1, partial 15, missing 14. No count padded; every landed claim names its PR.
+- Unit C closed on evidence: PR #547 (feature 7, GoT branch provenance) merged 2026-12-21 at 81afbfd7 — the 2026-12-18 owner hold was discharged by the P-SPE-21 re-adjudication driver generation, the same basis as #544/#545; PR #548 (feature 14, escalation receipts) merged 2026-12-20 at f4c2d48e after its base #536 landed.
+- Wave 2 dispositions: features 1 and 3 landed via P-SPE-21 (#538, #544, #549, #732); feature 20 via the fix-loop programme (#546, #516); feature 21 via the VEYRA CP02 port (#545). Feature 2 was partial (budgets and cycling detection landed; no adjudication packet existed) and feature 23 (finding clustering) was missing — both are built in this PR: `src/ship/finding-clusters.ts` (pure root-cause clustering, reporting-only; the verdict comment summarises outstanding findings by root cause) and `src/ship/adjudication.ts` (the structured packet emitted on the round-cap halt, riding the findings-return bundle).
+- Verification for this PR's head: new suites 17/17; muse-ci 97/97; verdict/findings/findings-return 118/118; biome clean on touched files; tsc error set identical to pristine main (3 pre-existing errors in untouched test files: src/ship/github.test.ts, src/workflow/projection-cli.test.ts, src/workflow/reconcile-cli.test.ts).
+- Remaining programme state after this PR: Wave 2 closes on this merge. Wave 3 remainder = feature 25 (ship-readiness oracle) + feature 24's routing piece (18 carried by TREX, 19/22 landed). Waves 4–6 remainders per the census.
