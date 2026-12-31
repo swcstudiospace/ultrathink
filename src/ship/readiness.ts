@@ -36,6 +36,13 @@ export interface ReadinessInputs {
 	ledger: { openBlockers: number; openMajors: number; openTotal: number };
 	/** The fix-loop round budget: used against the cap. */
 	budget: { roundsUsed: number; maxRounds: number };
+	/**
+	 * Executable acceptance criteria (feature 9), when the caller has
+	 * compiled and evaluated them: failing checks block; checks that
+	 * were never run warn — a gate does not certify what it has not
+	 * seen. Absent entirely when the spec carried no criteria.
+	 */
+	acceptance?: { total: number; passing: number; failing: number; unrun: number };
 	/** Realm binding status for the workspace, as declared by the caller. */
 	binding: { status: "pass" | "fail" | "off" | "unknown" };
 }
@@ -80,6 +87,15 @@ export function assessReadiness(input: ReadinessInputs): ReadinessVerdict {
 	if (input.ledger.openBlockers > 0) {
 		blockers.push(`${input.ledger.openBlockers} blocker finding(s) still open on the ledger`);
 	}
+	if (input.acceptance) {
+		if (input.acceptance.failing > 0) {
+			blockers.push(`${input.acceptance.failing} acceptance check(s) failing`);
+		}
+		if (input.acceptance.unrun > 0) {
+			warnings.push(`${input.acceptance.unrun} acceptance check(s) not yet run`);
+		}
+	}
+
 	if (input.budget.roundsUsed >= input.budget.maxRounds && input.ledger.openTotal > 0) {
 		blockers.push(
 			`round budget exhausted (${input.budget.roundsUsed}/${input.budget.maxRounds}) with ${input.ledger.openTotal} finding(s) still open`,
