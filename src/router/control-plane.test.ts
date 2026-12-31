@@ -74,6 +74,14 @@ describe("validatePolicy (feature 13)", () => {
 		expect(validatePolicy(breaching).join(" ")).toContain("repos.swc/ultrathink+canary");
 	});
 
+	test("a document with missing structure earns defects, never a crash (F-6)", () => {
+		const noBounds = { ...DOC, bounds: undefined } as unknown as PolicyDocument;
+		expect(validatePolicy(noBounds).length).toBeGreaterThan(0);
+		const noBase = { ...DOC, base: null } as unknown as PolicyDocument;
+		expect(validatePolicy(noBase).join(" ")).toContain("base");
+		expect(validatePolicy(null as unknown as PolicyDocument)[0]).toContain("missing");
+	});
+
 	test("a missing tier model is a defect", () => {
 		const bad: PolicyDocument = {
 			...DOC,

@@ -4,6 +4,11 @@ import { describe, expect, test } from "bun:test";
 import { cacheReport, lintStablePrefix, structurePrompt } from "./prompt-cache.ts";
 
 describe("structurePrompt (feature 17)", () => {
+	test("empty SEGMENTS are dropped, not just empty lists (F-8)", () => {
+		const prompt = structurePrompt(["", "ROLE"], ["diff"]);
+		expect(prompt.text).toBe("ROLE\ndiff");
+	});
+
 	test("an empty prefix produces no leading newline (F-5)", () => {
 		const prompt = structurePrompt([], ["only volatile"]);
 		expect(prompt.text).toBe("only volatile");

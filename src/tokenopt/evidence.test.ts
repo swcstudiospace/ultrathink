@@ -66,6 +66,19 @@ describe("judgeStrategy (feature 16)", () => {
 		expect(verdict.verdict).toBe("reject");
 	});
 
+	test("malformed trial data fails closed — a NaN trial adopts nothing (F-7)", () => {
+		const verdict = judgeStrategy({
+			repo: "swc/edge",
+			strategy: "elision",
+			baselineTokens: Number.NaN,
+			strategyTokens: 10,
+			qualityGate: "pass",
+			runs: 10,
+		});
+		expect(verdict.verdict).toBe("insufficient-evidence");
+		expect(verdict.basis).toContain("malformed");
+	});
+
 	test("evidence is per repo: the same strategy earns different verdicts", () => {
 		const verdicts = judgeStrategies([
 			{

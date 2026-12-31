@@ -35,8 +35,8 @@ export function structurePrompt(
 	stableSegments: readonly string[],
 	volatileSegments: readonly string[],
 ): StructuredPrompt {
-	const prefix = stableSegments.join("\n");
-	const suffix = volatileSegments.join("\n");
+	const prefix = stableSegments.filter((segment) => segment.length > 0).join("\n");
+	const suffix = volatileSegments.filter((segment) => segment.length > 0).join("\n");
 	const parts = [prefix, suffix].filter((part) => part.length > 0);
 	return { prefix, suffix, text: parts.join("\n") };
 }

@@ -50,6 +50,29 @@ export interface StrategyEvidence {
 
 /** Judge one repo × strategy from its trial record. */
 export function judgeStrategy(trial: StrategyTrial): StrategyEvidence {
+	// Malformed data fails CLOSED: non-finite or negative counts
+	// make every comparison below false in the dangerous direction
+	// (NaN is never < the bar, NaN runs are never < the minimum),
+	// so without this guard a corrupted trial would ADOPT. It is
+	// named insufficient-evidence: the trial must be re-measured,
+	// not believed.
+	if (
+		!Number.isFinite(trial.baselineTokens) ||
+		!Number.isFinite(trial.strategyTokens) ||
+		!Number.isFinite(trial.runs) ||
+		trial.baselineTokens < 0 ||
+		trial.strategyTokens < 0 ||
+		trial.runs < 0
+	) {
+		return {
+			repo: trial.repo,
+			strategy: trial.strategy,
+			runs: trial.runs,
+			savingFraction: 0,
+			verdict: "insufficient-evidence",
+			basis: `malformed trial data for ${trial.strategy} in ${trial.repo} (non-finite or negative counts) — re-measure; a corrupted trial adopts nothing`,
+		};
+	}
 	const rawSaving =
 		trial.baselineTokens === 0
 			? 0

@@ -12,6 +12,13 @@
  * the document: a policy whose thresholds sit outside them is
  * invalid on its face, whoever wrote it.
  *
+ * AUTHORITY IS NOT THIS MODULE EITHER. The bounds travel inside
+ * the document, so this validator can only enforce INTERNAL
+ * consistency — it cannot tell an owner's bounds from an author's
+ * widened ones. Who may write policy is enforced where the
+ * document is stored and loaded (the store's write authority),
+ * never by a pure validator pretending to authenticate its input.
+ *
  * ACTIVATION IS NOT THIS MODULE. The original commission reserved
  * live activation of the router as an owner decision, and that
  * reservation stands: this plane validates and resolves policy;
@@ -72,6 +79,15 @@ function mergePolicy(base: TierPolicy, patch: Partial<TierPolicy>): TierPolicy {
  */
 export function validatePolicy(doc: PolicyDocument): string[] {
 	const errors: string[] = [];
+	if (!doc || typeof doc !== "object") {
+		return ["the policy document itself is missing or not an object"];
+	}
+	if (!doc.base || typeof doc.base !== "object") {
+		errors.push("base: the base tier policy is missing");
+	}
+	if (!doc.bounds || typeof doc.bounds !== "object") {
+		errors.push("bounds: the owner-set bounds are missing");
+	}
 	for (const field of ["phaseBias", "adverseConfidenceAt", "favourableConfidenceAbove"] as const) {
 		const bound = doc.bounds?.[field];
 		if (
@@ -82,6 +98,9 @@ export function validatePolicy(doc: PolicyDocument): string[] {
 		) {
 			errors.push(`bounds.${field}: the owner-set bounds themselves must be finite and ordered`);
 		}
+	}
+	if (!doc.base || typeof doc.base !== "object") {
+		return errors;
 	}
 	const checkTierPolicy = (policy: TierPolicy, where: string): void => {
 		for (const tier of TIERS) {
@@ -106,8 +125,13 @@ export function validatePolicy(doc: PolicyDocument): string[] {
 				errors.push(`${where}: ${field} must be a finite number, got ${String(value)}`);
 				continue;
 			}
-			const bound = doc.bounds[field];
-			if (bound && (value < bound.min || value > bound.max)) {
+			const bound = doc.bounds?.[field];
+			if (
+				bound &&
+				Number.isFinite(bound.min) &&
+				Number.isFinite(bound.max) &&
+				(value < bound.min || value > bound.max)
+			) {
 				errors.push(
 					`${where}: ${field}=${value} is outside the owner-set bounds [${bound.min}, ${bound.max}]`,
 				);
