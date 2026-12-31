@@ -20,6 +20,7 @@ import type { CaseResult } from "./calibration/harness.ts";
 import type { LensAdapter } from "./panel/waves.ts";
 import { SHIP_STAGE_KEYS } from "./stage-toggles.ts";
 import { createEchoSandboxHost } from "./trex/host.ts";
+import { useReadOnlyInterpreter } from "./trex/interpreter.test.helpers.ts";
 import type { Run } from "./types.ts";
 
 const SHA_A = "a".repeat(40);
@@ -200,6 +201,53 @@ describe("TREX wiring", () => {
 		expect(outcome.verdictInfo.trex.evidence?.[0]).toContain("TREX reproduced");
 		expect(artifacts.some((entry) => entry.name === "trex-1.json")).toBe(true);
 		await s.close();
+	});
+
+	test("a post-stage provenance violation blocks the round (F-1/F-2)", async () => {
+		const interpreter = useReadOnlyInterpreter();
+		try {
+			const s = await session({
+				cwd: repoWithPlan(),
+				env: { GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted" },
+				seams: {
+					verifyRunnerProvenance: async () => ({
+						ok: true as const,
+						recheckTree: async () => "driver tree changed during the stage: M src/ship/cli.ts",
+					}),
+				},
+			});
+			const outcome = await s.runRound(roundInput());
+			expect(outcome.blocked).toBe(true);
+			expect(outcome.trexStageRun.status).toBe("failed");
+			expect(outcome.trexStageRun.detail).toContain("provenance lost during the stage");
+			await s.close();
+		} finally {
+			interpreter.restore();
+		}
+	});
+
+	test("a rejecting post-stage recheck also blocks the round (F-13)", async () => {
+		const interpreter = useReadOnlyInterpreter();
+		try {
+			const s = await session({
+				cwd: repoWithPlan(),
+				env: { GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted" },
+				seams: {
+					verifyRunnerProvenance: async () => ({
+						ok: true as const,
+						recheckTree: async () => {
+							throw new Error("git unavailable");
+						},
+					}),
+				},
+			});
+			const outcome = await s.runRound(roundInput());
+			expect(outcome.blocked).toBe(true);
+			expect(outcome.trexStageRun.detail).toContain("re-verification failed");
+			await s.close();
+		} finally {
+			interpreter.restore();
+		}
 	});
 });
 

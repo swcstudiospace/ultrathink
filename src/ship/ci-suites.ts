@@ -173,6 +173,7 @@ export interface CiSuitesSeams {
 	sandboxHost?: SandboxHost;
 	realmTransport?: RealmTransport;
 	realmClientForWorkdir?: TrexHostSeams["realmClientForWorkdir"];
+	verifyRunnerProvenance?: TrexHostSeams["verifyRunnerProvenance"];
 	kbBuilder?: (diff: string) => Promise<KbPackResult>;
 	fetchDiff?: (input: {
 		headSha: string;
@@ -1643,6 +1644,11 @@ export async function createCiSuitesSession(
 
 		// ---- TREX (shadow) ----
 		let trex: CiSuitesVerdictInfo["trex"] = { status: "skipped", detail: "no plan" };
+		// Amendment 2 (2026-12-18): set when the runner rung fired and
+		// the post-stage driver-tree re-verification fails. Surfaced
+		// after the trex block as a blocked round - no verdict is
+		// published from a tampered driver tree.
+		let trexProvenanceViolation: string | undefined;
 		// F-57: a quarantined (abandoned-but-live) trexLoop may still race
 		// this shared cwd, so later rounds skip the shadow TREX block too.
 		if (trexLoopQuarantined) {
@@ -1675,6 +1681,9 @@ export async function createCiSuitesSession(
 							...(seams.realmClientForWorkdir
 								? { realmClientForWorkdir: seams.realmClientForWorkdir }
 								: {}),
+							...(seams.verifyRunnerProvenance
+								? { verifyRunnerProvenance: seams.verifyRunnerProvenance }
+								: {}),
 						});
 						if (!hostResolution.host) {
 							trex = { status: "skipped", detail: hostResolution.reason };
@@ -1697,35 +1706,54 @@ export async function createCiSuitesSession(
 							} else if (ladderLevel === "static-only") {
 								trex = { status: "skipped", detail: "ladder-static-only" };
 							} else {
-								const report = await runRepro(plan, hostResolution.host, cwd, {
-									cls,
-									stages: options.stages,
-									env,
-									timeoutMs: options.timeoutMs,
-									artifactChecker: fsArtifactChecker,
-								});
-								const evidence = evidenceComments(report);
-								if (!trexLoopQuarantined)
-									writeArtifact(`trex-${input.round}.json`, { report, evidence });
 								try {
-									await hostResolution.drain?.();
-								} catch {
-									// Teardown drain is best-effort evidence hygiene.
-								}
-								if (report.stageRun) {
-									trex = {
-										status: report.stageRun.status === "ran" ? "ran" : report.stageRun.status,
-										detail: report.stageRun.detail ?? "trex stage did not run",
-										reproduced: report.reproduced,
-										evidence: evidence.map((entry) => entry.body),
-									};
-								} else {
-									trex = {
-										status: "ran",
-										detail: `${report.steps.length} step(s) reproduced=${report.reproduced} ladder=${ladderLevel ?? "full"}`,
-										reproduced: report.reproduced,
-										evidence: evidence.map((entry) => entry.body),
-									};
+									const report = await runRepro(plan, hostResolution.host, cwd, {
+										cls,
+										stages: options.stages,
+										env,
+										timeoutMs: options.timeoutMs,
+										artifactChecker: fsArtifactChecker,
+									});
+									const evidence = evidenceComments(report);
+									if (!trexLoopQuarantined)
+										writeArtifact(`trex-${input.round}.json`, { report, evidence });
+									try {
+										await hostResolution.drain?.();
+									} catch {
+										// Teardown drain is best-effort evidence hygiene.
+									}
+									if (report.stageRun) {
+										trex = {
+											status: report.stageRun.status === "ran" ? "ran" : report.stageRun.status,
+											detail: report.stageRun.detail ?? "trex stage did not run",
+											reproduced: report.reproduced,
+											evidence: evidence.map((entry) => entry.body),
+										};
+									} else {
+										trex = {
+											status: "ran",
+											detail: `${report.steps.length} step(s) reproduced=${report.reproduced} ladder=${ladderLevel ?? "full"}`,
+											reproduced: report.reproduced,
+											evidence: evidence.map((entry) => entry.body),
+										};
+									}
+								} finally {
+									// Amendment 2 re-verification runs on every exit from
+									// the stage - success, failure or throw - so a tree
+									// dirtied during a failing stage still fails the round
+									// closed (review F-1).
+									if (hostResolution.postRunCheck) {
+										try {
+											trexProvenanceViolation = await hostResolution.postRunCheck();
+										} catch (error) {
+											// A re-verification that cannot run is itself a
+											// provenance failure (review F-13): without the
+											// catch, the rejection would escape the finally and
+											// the violation would never reach the blocked
+											// return below.
+											trexProvenanceViolation = `post-stage provenance re-verification failed: ${shortDetail(error, secrets)}`;
+										}
+									}
 								}
 							}
 						}
@@ -2147,6 +2175,38 @@ export async function createCiSuitesSession(
 				},
 			};
 		}
+		if (trexProvenanceViolation) {
+			// Amendment 2, on the blocked channel (review F-2): the December
+			// shape threw here, but the caller (muse-ci) catches round errors
+			// as advisory and would publish over the prior round's info - a
+			// throw records nothing. A blocked verdict is what the caller
+			// honours, so the violation travels on it, like the F-46
+			// quarantine return above.
+			const detail = `TREX runner-host provenance lost during the stage: ${trexProvenanceViolation}`;
+			const provenanceInfo: CiSuitesVerdictInfo = {
+				panel: {
+					status: "skipped",
+					detail:
+						"provenance-blocked: runner-host provenance lost during the TREX stage; round blocked, no verdict published from a tampered driver tree",
+				},
+				blocked: true,
+				trex: { status: "failed", detail },
+				enforcement: enforcementInfo,
+				calibration,
+				kbFed,
+				...(kbReason ? { kbReason } : {}),
+				uplift,
+				substrate,
+			};
+			lastInfo = provenanceInfo;
+			return {
+				verdictInfo: provenanceInfo,
+				blocked: true,
+				panelStageRun: { stage: "panel", status: "skipped", detail: provenanceInfo.panel.detail },
+				trexStageRun: { stage: "trex", status: "failed", detail },
+			};
+		}
+
 		const verdictInfo: CiSuitesVerdictInfo = {
 			panel,
 			trex,
