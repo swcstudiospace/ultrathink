@@ -19,23 +19,32 @@
  * runner host on a GitHub-hosted Actions runner. Anything else is
  * `realm-transport-missing`, recorded as a skipped TREX stage.
  *
- * The runner rung fires only when ALL THREE signals hold (design
- * §C-1/§5/§6, as amended 2026-12-17 by owner ruling): (1)
- * `GITHUB_ACTIONS` is `true` (the job is an Actions job), (2)
- * `RUNNER_ENVIRONMENT` is `github-hosted` (the runner is a
- * GitHub-hosted single-use VM - this signal enforces the disposal
- * premise; self-hosted runners, where it is false, are excluded),
- * and (3) `ULTRATHINK_TREX_RUNNER_HOST` is `true` (an explicit
- * opt-in set only by the review workflow, `muse-review.yml`, whose
- * token scope, fork guard and `persist-credentials: false` were
- * designed for review work - activation is that workflow's
- * deliberate act, never a side effect of merely running in
- * Actions). Any signal missing or different -> the rung does not
- * fire. The echo host remains test-only.
+ * The runner rung's activation is provenance, not env (design
+ * §C-1/§5/§6, Amendment 2, 2026-12-18 owner ruling after PR #541
+ * findings F-12/F-15/F-14): env strings are settable by the code
+ * under review, so they cannot be a trust boundary. The rung fires
+ * only when ALL of the following hold:
+ * (1) Enablement: {@link RUNNER_HOST_RUNG_ENABLED} in this module -
+ * committed driver code. The driver that executes in the review job
+ * is always the default-branch checkout (or a caller's pinned
+ * REVIEWER_REF), never the PR head, so enablement changes only by a
+ * reviewed merge or a pin bump, never by the PR under review. There
+ * is no env opt-in; the 2026-12-17 three-signal shape (including the
+ * `ULTRATHINK_TREX_RUNNER_HOST` workflow opt-in) is superseded.
+ * (2) Context: `GITHUB_ACTIONS` is `true` and `RUNNER_ENVIRONMENT`
+ * is `github-hosted`. These scope where the rung is meaningful;
+ * they are NOT claimed as a trust boundary.
+ * (3) Provenance: `verifyRunnerProvenance` passes - the executing
+ * driver tree is a pristine git worktree whose HEAD equals the
+ * default-branch head resolved from the GitHub API, and the
+ * API-resolved PR object is same-repo (see runner-provenance.ts).
+ * Any element missing, different or unverifiable -> the rung does
+ * not fire. The echo host remains test-only.
  *
  * Env read here: `REALM_SOCKET` (path of the per-workspace Realm
- * daemon socket), `GITHUB_ACTIONS`, `RUNNER_ENVIRONMENT` and
- * `ULTRATHINK_TREX_RUNNER_HOST` (the three runner-rung signals).
+ * daemon socket), `GITHUB_ACTIONS`, `RUNNER_ENVIRONMENT` (context),
+ * and - as provenance lookup coordinates only - `REPO`,
+ * `PR_NUMBER`, `GH_TOKEN`.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -49,7 +58,22 @@ import {
 	type RealmTransport,
 } from "./realm-host.ts";
 import { createRunnerSandboxHost } from "./runner-host.ts";
+import { defaultVerifyRunnerProvenance, type VerifyRunnerProvenance } from "./runner-provenance.ts";
 import { isRecord } from "../../shared.ts";
+
+export type { RunnerProvenanceVerdict, VerifyRunnerProvenance } from "./runner-provenance.ts";
+
+/**
+ * Runner-rung enablement (Amendment 2, 2026-12-18). This constant is
+ * the opt-in: it ships in the driver source, so it can change only
+ * through a reviewed change to the driver itself - a merge to the
+ * default branch, or a caller pin bump to a driver that carries it.
+ * The PR under review can never flip it, because the executing
+ * driver is the default-branch/pinned checkout, not the PR head.
+ * Per-repo adoption remains the plan opt-in (`loadRepoRunPlan`) plus
+ * the pin rollout; `MUSE_TREX=off` still sits above the rung.
+ */
+export const RUNNER_HOST_RUNG_ENABLED = true;
 
 /** One line of a failure message, at most 200 chars, secrets masked. */
 function short(text: string): string {
@@ -124,6 +148,17 @@ export interface TrexHostSeams {
 	realmTransport?: RealmTransport;
 	/** Builds a Realm daemon client for one socket + workdir (production embedders, tests). */
 	realmClientForWorkdir?: (socketPath: string, workdir: string) => RealmDaemonClientLike;
+	/**
+	 * Test/embedder override for {@link RUNNER_HOST_RUNG_ENABLED}.
+	 * Production callers leave it unset: the in-source constant governs.
+	 */
+	runnerRungEnabled?: boolean;
+	/**
+	 * Provenance verification for the runner rung (Amendment 2).
+	 * Production default is the real verifier (git + GitHub API);
+	 * tests inject verdicts.
+	 */
+	verifyRunnerProvenance?: VerifyRunnerProvenance;
 }
 
 /** Outcome of host resolution: a live host, or the reason none exists. */
@@ -133,6 +168,13 @@ export interface TrexHostResolution {
 	reason: string;
 	/** Awaits tracked host teardown (`whenIdle`) when the host has any. */
 	drain?: () => Promise<void>;
+	/**
+	 * Runner rung only (Amendment 2): re-verifies the executing
+	 * driver tree after the stage. Returns a failure detail, or
+	 * undefined when the tree is intact. The caller fails the review
+	 * closed on a detail - no verdict from a tampered tree.
+	 */
+	postRunCheck?: () => Promise<string | undefined>;
 }
 
 /**
@@ -175,13 +217,13 @@ async function loadBundledRealmClientFactory(): Promise<
 /**
  * Resolves the live TREX sandbox host, in order: an injected seam, a
  * real Realm transport built over the daemon client named by
- * `REALM_SOCKET`, then the runner host - and only when all three
- * runner signals hold together (`GITHUB_ACTIONS` is `true`,
- * `RUNNER_ENVIRONMENT` is `github-hosted`, and
- * `ULTRATHINK_TREX_RUNNER_HOST` is `true`; see the module header for
- * why each signal is required). The runner host is a real host; the
- * echo host remains test-only and is never substituted for live
- * claims.
+ * `REALM_SOCKET`, then the runner host - and only when the rung is
+ * enabled in the driver source, the runner context signals hold
+ * (`GITHUB_ACTIONS` is `true`, `RUNNER_ENVIRONMENT` is
+ * `github-hosted`; scoping only), and provenance verification
+ * passes (see the module header and runner-provenance.ts). The
+ * runner host is a real host; the echo host remains test-only and
+ * is never substituted for live claims.
  *
  * A `REALM_SOCKET` that is set but unusable (no daemon client
  * available in this checkout, or client/host construction throws)
@@ -218,13 +260,22 @@ export async function resolveTrexHost(
 		}
 	}
 	if (socketFailure) return { reason: socketFailure };
-	if (
-		env.GITHUB_ACTIONS === "true" &&
-		env.RUNNER_ENVIRONMENT === "github-hosted" &&
-		env.ULTRATHINK_TREX_RUNNER_HOST === "true"
-	) {
+	const rungEnabled = seams.runnerRungEnabled ?? RUNNER_HOST_RUNG_ENABLED;
+	if (rungEnabled && env.GITHUB_ACTIONS === "true" && env.RUNNER_ENVIRONMENT === "github-hosted") {
+		const verify = seams.verifyRunnerProvenance ?? defaultVerifyRunnerProvenance;
+		const verdict = await verify(env);
+		if (!verdict.ok) {
+			return {
+				reason: `realm-transport-missing: runner-host provenance unverified (${verdict.reason})`,
+			};
+		}
 		const host = createRunnerSandboxHost({ env });
-		return { host, reason: "runner-host", drain: () => host.whenIdle() };
+		return {
+			host,
+			reason: "runner-host",
+			drain: () => host.whenIdle(),
+			postRunCheck: verdict.recheckTree,
+		};
 	}
 	return { reason: "realm-transport-missing" };
 }

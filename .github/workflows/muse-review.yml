@@ -50,11 +50,11 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ vars.CI_REVIEW_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 360
-    env:
-      # TREX runner-host opt-in (SPE-51265, amended design): the rung
-      # fires only with this plus GITHUB_ACTIONS=true and
-      # RUNNER_ENVIRONMENT=github-hosted, both set by the runner.
-      ULTRATHINK_TREX_RUNNER_HOST: "true"
+    # No TREX runner-host opt-in lives here (SPE-51265, Amendment 2,
+    # 2026-12-18): env is settable by the code under review, so the
+    # rung's enablement is committed driver code and its firing is
+    # gated on API-verified provenance in resolveTrexHost - never on
+    # a job-wide env line an earlier step could inherit or persist.
     # The driver's write grants, job-scoped: push fix-loop commits, post the
     # verdict check run, arm auto-merge. Everything else stays read/none.
     permissions:

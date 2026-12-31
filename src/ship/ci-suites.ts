@@ -173,6 +173,7 @@ export interface CiSuitesSeams {
 	sandboxHost?: SandboxHost;
 	realmTransport?: RealmTransport;
 	realmClientForWorkdir?: TrexHostSeams["realmClientForWorkdir"];
+	verifyRunnerProvenance?: TrexHostSeams["verifyRunnerProvenance"];
 	kbBuilder?: (diff: string) => Promise<KbPackResult>;
 	fetchDiff?: (input: {
 		headSha: string;
@@ -1643,6 +1644,11 @@ export async function createCiSuitesSession(
 
 		// ---- TREX (shadow) ----
 		let trex: CiSuitesVerdictInfo["trex"] = { status: "skipped", detail: "no plan" };
+		// Amendment 2 (2026-12-18): set when the runner rung fired and
+		// the post-stage driver-tree re-verification fails. Thrown
+		// after the trex block so the round fails closed - no verdict
+		// is published from a tampered driver tree.
+		let trexProvenanceViolation: string | undefined;
 		// F-57: a quarantined (abandoned-but-live) trexLoop may still race
 		// this shared cwd, so later rounds skip the shadow TREX block too.
 		if (trexLoopQuarantined) {
@@ -1674,6 +1680,9 @@ export async function createCiSuitesSession(
 							...(seams.realmTransport ? { realmTransport: seams.realmTransport } : {}),
 							...(seams.realmClientForWorkdir
 								? { realmClientForWorkdir: seams.realmClientForWorkdir }
+								: {}),
+							...(seams.verifyRunnerProvenance
+								? { verifyRunnerProvenance: seams.verifyRunnerProvenance }
 								: {}),
 						});
 						if (!hostResolution.host) {
@@ -1711,6 +1720,9 @@ export async function createCiSuitesSession(
 									await hostResolution.drain?.();
 								} catch {
 									// Teardown drain is best-effort evidence hygiene.
+								}
+								if (hostResolution.postRunCheck) {
+									trexProvenanceViolation = await hostResolution.postRunCheck();
 								}
 								if (report.stageRun) {
 									trex = {
@@ -2147,6 +2159,12 @@ export async function createCiSuitesSession(
 				},
 			};
 		}
+		if (trexProvenanceViolation) {
+			throw new Error(
+				`TREX runner-host provenance lost during the stage: ${trexProvenanceViolation}`,
+			);
+		}
+
 		const verdictInfo: CiSuitesVerdictInfo = {
 			panel,
 			trex,

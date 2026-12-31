@@ -103,51 +103,135 @@ describe("resolveTrexHost", () => {
 		expect(resolved.host).toBeDefined();
 	});
 
-	// Amended design (2026-12-17 owner ruling; design §C-1/§5/§6):
-	// the runner rung fires only when ALL THREE signals hold together.
+	// Amendment 2 (2026-12-18 owner ruling; design §C-1/§5/§6): the
+	// runner rung fires only when the in-source enablement is on, the
+	// runner context signals hold (scoping only), AND provenance
+	// verification passes. There is no env opt-in: the 2026-12-17
+	// three-signal shape, including ULTRATHINK_TREX_RUNNER_HOST, is
+	// superseded and the variable is never consulted.
 	const runnerEnv = {
 		GITHUB_ACTIONS: "true",
 		RUNNER_ENVIRONMENT: "github-hosted",
-		ULTRATHINK_TREX_RUNNER_HOST: "true",
+	};
+	const provenanceOk = {
+		verifyRunnerProvenance: async () => ({
+			ok: true as const,
+			recheckTree: async () => undefined,
+		}),
 	};
 
-	test("all three runner signals with no socket or seams resolves the runner host", async () => {
+	test("runner context with verified provenance resolves the runner host", async () => {
 		const interpreter = useReadOnlyInterpreter();
 		try {
-			const resolved = await resolveTrexHost({ ...runnerEnv });
+			const resolved = await resolveTrexHost({ ...runnerEnv }, { ...provenanceOk });
 			expect(resolved.reason).toBe("runner-host");
 			const host = resolved.host;
 			if (!host) throw new Error("expected a host");
 			// The runner host is the one-slot-per-job adapter (SPE-51264).
 			expect(host.limits.slots).toBe(1);
 			expect(resolved.drain).toBeDefined();
+			expect(resolved.postRunCheck).toBeDefined();
+			expect(await resolved.postRunCheck?.()).toBeUndefined();
 			await resolved.drain?.();
 		} finally {
 			interpreter.restore();
 		}
 	});
 
-	test("each runner signal missing or different in turn falls through to realm-transport-missing", async () => {
+	test("provenance failure keeps the rung closed, with the reason recorded", async () => {
+		const resolved = await resolveTrexHost(
+			{ ...runnerEnv },
+			{
+				verifyRunnerProvenance: async () => ({
+					ok: false as const,
+					reason: "the executing driver tree is not pristine: ?? planted.ts",
+				}),
+			},
+		);
+		expect(resolved.host).toBeUndefined();
+		expect(resolved.reason).toContain("runner-host provenance unverified");
+		expect(resolved.reason).toContain("not pristine");
+	});
+
+	test("without an injected verifier the production default fails closed on missing coordinates", async () => {
+		// The hand-built env carries no REPO/PR_NUMBER/GH_TOKEN, so the
+		// real verifier cannot verify anything: the rung must not fire
+		// on context signals alone (F-12: env is not a trust boundary).
+		const resolved = await resolveTrexHost({ ...runnerEnv });
+		expect(resolved.host).toBeUndefined();
+		expect(resolved.reason).toContain("runner-host provenance unverified");
+	});
+
+	test("the rung disabled in source stays closed even with context and provenance", async () => {
+		const resolved = await resolveTrexHost(
+			{ ...runnerEnv },
+			{ ...provenanceOk, runnerRungEnabled: false },
+		);
+		expect(resolved.host).toBeUndefined();
+		expect(resolved.reason).toBe("realm-transport-missing");
+	});
+
+	test("postRunCheck surfaces a driver tree dirtied during the stage", async () => {
+		const interpreter = useReadOnlyInterpreter();
+		try {
+			const resolved = await resolveTrexHost(
+				{ ...runnerEnv },
+				{
+					verifyRunnerProvenance: async () => ({
+						ok: true as const,
+						recheckTree: async () => "the executing driver tree is not pristine: ?? survivor.ts",
+					}),
+				},
+			);
+			expect(resolved.reason).toBe("runner-host");
+			expect(await resolved.postRunCheck?.()).toContain("not pristine");
+			await resolved.drain?.();
+		} finally {
+			interpreter.restore();
+		}
+	});
+
+	test("each context signal missing or different in turn falls through to realm-transport-missing", async () => {
 		for (const env of [
 			{ GITHUB_ACTIONS: "true" },
-			{ GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted" },
-			{ GITHUB_ACTIONS: "true", ULTRATHINK_TREX_RUNNER_HOST: "true" },
-			{ RUNNER_ENVIRONMENT: "github-hosted", ULTRATHINK_TREX_RUNNER_HOST: "true" },
+			{ RUNNER_ENVIRONMENT: "github-hosted" },
 			{ ...runnerEnv, RUNNER_ENVIRONMENT: "self-hosted" },
 			{ ...runnerEnv, GITHUB_ACTIONS: "false" },
-			{ ...runnerEnv, ULTRATHINK_TREX_RUNNER_HOST: "false" },
 			{ ...runnerEnv, GITHUB_ACTIONS: " TRUE " },
 			{ ...runnerEnv, RUNNER_ENVIRONMENT: " GitHub-Hosted " },
-			// Opt-in set but not in Actions:
+			// The superseded opt-in variable, alone or set, changes nothing:
 			{ ULTRATHINK_TREX_RUNNER_HOST: "true", RUNNER_ENVIRONMENT: "github-hosted" },
+			{ ULTRATHINK_TREX_RUNNER_HOST: "true" },
 		]) {
-			const resolved = await resolveTrexHost(env);
+			const resolved = await resolveTrexHost(env, { ...provenanceOk });
 			expect(resolved.host).toBeUndefined();
 			expect(resolved.reason).toBe("realm-transport-missing");
 		}
 	});
 
-	test("an unusable REALM_SOCKET fails closed even with all three runner signals", async () => {
+	test("the superseded opt-in variable is not consulted either way", async () => {
+		const interpreter = useReadOnlyInterpreter();
+		try {
+			// Set + provenance ok -> fires (the variable is not the gate).
+			const withVar = await resolveTrexHost(
+				{ ...runnerEnv, ULTRATHINK_TREX_RUNNER_HOST: "true" },
+				{ ...provenanceOk },
+			);
+			expect(withVar.reason).toBe("runner-host");
+			await withVar.drain?.();
+			// "false" + provenance ok -> still fires (the variable is not read).
+			const varFalse = await resolveTrexHost(
+				{ ...runnerEnv, ULTRATHINK_TREX_RUNNER_HOST: "false" },
+				{ ...provenanceOk },
+			);
+			expect(varFalse.reason).toBe("runner-host");
+			await varFalse.drain?.();
+		} finally {
+			interpreter.restore();
+		}
+	});
+
+	test("an unusable REALM_SOCKET fails closed even on a provenance-eligible runner", async () => {
 		// No bundled daemon client: socket cause is reported, never
 		// silently discarded in favour of the runner rung.
 		const noClient = await resolveTrexHost({
@@ -168,7 +252,7 @@ describe("resolveTrexHost", () => {
 		expect(resolved.reason).toContain("REALM_SOCKET is set but no Realm daemon client");
 	});
 
-	test("all three runner signals with REALM_SOCKET and a daemon client still resolves realm-socket", async () => {
+	test("runner context with REALM_SOCKET and a daemon client still resolves realm-socket", async () => {
 		const resolved = await resolveTrexHost(
 			{ ...runnerEnv, REALM_SOCKET: "/tmp/realm.sock" },
 			{
