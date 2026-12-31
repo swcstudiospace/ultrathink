@@ -731,3 +731,6 @@ PR-A builds F5 + F6 + the F9 compiler: src/uplift/spec-quality.ts (scoreSpec: co
 
 Separate workstream (not a v1.42 phase): **Review Continuum Migration W3** (2026-12-28) - PR #631 merged as an owner gate exception (no 5/5 claimed for its head); the review gate is restored; PR #632 merged by owner gate exception and PR #633 landed at genuine 5/5 (states recorded in the phase 201 W3-RECORD.md); PR #625 landed 2026-12-31 (merge 1deae099, genuine 5/5); PR #629 open. W3 not landed.
 
+---
+
+Separate workstream (not a v1.42 phase): **Continuum Migration W4** (2026-12-31) - the three remaining conversions landed 2026-12-29 via PR #708 (planning transition ledger, ULTRATHINK-58/59/60), PR #709 (continuum watchdog, ULTRATHINK-61/62/63) and PR #710 (kb build node, ULTRATHINK-64/65/66); acceptance re-verified on main `03c3395c` by the W4 seat (107/107 change-surface tests; tsc/biome per the record). W3 landed the same day on PR #629's merge (`03c3395c`), superseding the "W3 not landed" line above. Full record: `.planning/phases/202-continuum-migration-w4/W4-RECORD.md`. Remaining: W5 proof + closeout.
