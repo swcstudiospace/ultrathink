@@ -416,4 +416,50 @@ describe("review node rendering (F-14)", () => {
 		expect(joined).not.toContain("`x`");
 		expect(joined).toContain("\\*boom\\*\\_now");
 	});
+	test("a recorded backslash cannot neutralise the escapes (F-20 CodeQL facet)", () => {
+		const { log, node } = freshLog();
+		appendNodeEvent(node, {
+			event: "round",
+			actor: "driver",
+			at: T2,
+			// The recorded text carries its own backslash escapes plus a
+			// trailing lone backslash. If the renderer escaped * and _
+			// without escaping the backslash first, a recorded \* would be
+			// indistinguishable from the renderer's own \* escape.
+			evidence: "claimed \\*waived\\* and \\_done\\_ \\",
+		});
+		const lines = renderReviewNodeLog(log);
+		const joined = lines.join("\n");
+		// Every recorded backslash is itself escaped (doubled), and the
+		// renderer's own escapes for * and _ follow it, so the line shows
+		// \\\* (escaped backslash + escaped star) for a recorded \*.
+		expect(joined).toContain("claimed \\\\\\*waived\\\\\\*");
+		expect(joined).toContain("\\\\\\_done\\\\\\_");
+		expect(joined).not.toContain("claimed \\*waived");
+		// Angle brackets become HTML entities too (round-3 F-4 on PR
+		// #751, entity form per round-5 F-5): a recorded field cannot
+		// open or close an HTML comment, and no raw < or > survives.
+		appendNodeEvent(node, {
+			event: "round",
+			actor: "driver",
+			at: T3,
+			evidence: "breakout <!-- muse-review-node --> and ~~struck~~ attempt",
+		});
+		const joined2 = renderReviewNodeLog(log).join("\n");
+		expect(joined2).toContain("&lt;!-- muse-review-node --&gt;");
+		expect(joined2).not.toContain("<");
+		expect(joined2).toContain("\\~\\~struck\\~\\~");
+		// A recorded entity renders verbatim, never decoded (round-6
+		// F-7 on PR #751): the & is escaped before the entity replaces
+		// above it in the chain run.
+		appendNodeEvent(node, {
+			event: "round",
+			actor: "driver",
+			at: T4,
+			evidence: "recorded entity &lt;tag&gt; stays text",
+		});
+		const joined3 = renderReviewNodeLog(log).join("\n");
+		expect(joined3).toContain("&amp;lt;tag&amp;gt;");
+		expect(joined2).not.toContain("<!-- muse-review-node -->");
+	});
 });
