@@ -112,6 +112,35 @@ describe("runRepro", () => {
 		expect(host.liveHandles(10)).toBe(0);
 	});
 
+	test("sizes the handle lease from the plan timeout and renews it between steps", async () => {
+		// Regression (TREX pilot, substrate PR #731, 2026-12-31): the
+		// host default lease is fixture-scale (60_000 on the runner
+		// host, 1_000 here). Each step below consumes 30_000 of clock,
+		// so on the default lease the handle is reaped mid-plan and
+		// the second step dies. runRepro must acquire with a lease
+		// sized from the plan's own timeout and heartbeat between
+		// steps so a three-step plan survives.
+		let t = 0;
+		const clock = () => t;
+		const host = createEchoSandboxHost({
+			limits: { leaseMs: 1_000 },
+			onRun: () => {
+				t += 30_000;
+				return { exitCode: 0, stdout: "ok", stderr: "", timedOut: false };
+			},
+		});
+		const three = parseRunPlan({
+			repo: "o/r",
+			steps: [{ cmd: ["a"] }, { cmd: ["b"] }, { cmd: ["c"] }],
+			timeoutMs: 60_000,
+			rehearsalRequired: false,
+		});
+		const report = await runRepro(three, host, "/w/1", { cls: "standard", now: clock });
+		expect(report.reproduced).toBe(true);
+		expect(report.steps).toHaveLength(3);
+		expect(host.liveHandles(clock())).toBe(0);
+	});
+
 	test("fails the reproduction on nonzero exit and always yields", async () => {
 		const host = createEchoSandboxHost({
 			onRun: () => ({ exitCode: 1, stdout: "boom", stderr: "", timedOut: false }),

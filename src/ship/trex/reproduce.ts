@@ -11,7 +11,7 @@
  * An unreproduced run yields exactly one summary comment, never findings.
  */
 import { dryRun, stepsForClass, type RepoRunPlan, type PrClass } from "./plans.ts";
-import type { SandboxHandle, SandboxHost } from "./host.ts";
+import type { SandboxHandle, SandboxHost, SandboxRunResult } from "./host.ts";
 import {
 	resolveStageToggle,
 	stageRunForResolution,
@@ -93,15 +93,51 @@ export async function runRepro(
 	const maxBytes = options.maxBytes ?? plan.maxBytes;
 	const listed = dryRun(plan, options.cls);
 	const classSteps = stepsForClass(plan, options.cls);
-	const handle: SandboxHandle = host.acquire(workdir, { now: options.now });
+	const stepTimeoutMs = (index: number): number =>
+		options.timeoutMs ?? classSteps[index]?.timeoutMs ?? plan.timeoutMs;
+	// The handle lease is sized from the plan's own step budget and
+	// renewed while the plan runs. Hosts default to a fixture-scale
+	// lease (60_000 on the runner host) that a real step outlives:
+	// the host reaps the handle mid-plan and the next step dies with
+	// unknown-handle (TREX pilot, substrate PR #731, 2026-12-31:
+	// provenance and materialisation passed, then the stage failed
+	// on exactly this). Renewal happens only while runRepro is
+	// actively executing, so a handle whose owner vanished is still
+	// reaped on the same bound.
+	const leaseMs = listed.steps.reduce(
+		(max, _step, index) => Math.max(max, stepTimeoutMs(index)),
+		0,
+	);
+	const handle: SandboxHandle = host.acquire(workdir, {
+		now: options.now,
+		...(leaseMs > 0 ? { leaseMs } : {}),
+	});
 	try {
 		const steps: ReproStep[] = [];
 		for (const [index, step] of listed.steps.entries()) {
-			const result = await host.run(handle, step.cmd, {
-				timeoutMs: options.timeoutMs ?? classSteps[index]?.timeoutMs ?? plan.timeoutMs,
-				...(maxBytes !== undefined ? { maxBytes } : {}),
-				now: options.now,
-			});
+			if (index > 0 && leaseMs > 0) {
+				host.heartbeat(handle, { now: options.now, leaseMs });
+			}
+			const renew =
+				leaseMs > 0
+					? setInterval(() => {
+							try {
+								host.heartbeat(handle, { now: options.now, leaseMs });
+							} catch {
+								// A lapsed handle surfaces at the next run call.
+							}
+						}, Math.max(1, Math.floor(leaseMs / 3)))
+					: undefined;
+			let result: SandboxRunResult;
+			try {
+				result = await host.run(handle, step.cmd, {
+					timeoutMs: stepTimeoutMs(index),
+					...(maxBytes !== undefined ? { maxBytes } : {}),
+					now: options.now,
+				});
+			} finally {
+				if (renew !== undefined) clearInterval(renew);
+			}
 			const required = classSteps[index]?.requiredArtifacts ?? [];
 			const found = new Set(checkArtifacts(workdir, required));
 			const missing = required.filter((artifact) => !found.has(artifact));
