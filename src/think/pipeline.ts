@@ -24,6 +24,17 @@ import {
 	runWithAttemptReporting,
 } from "../completion-report.ts";
 import { TRUNCATED_REPLY, type UpliftResult } from "../types.ts";
+import {
+	andaShadow,
+	buildPlanDocument,
+	createEdgeContext,
+	recallMemory,
+	retainPlan,
+	type AndaGovernanceSlot,
+	type EdgeDeps,
+	type MemoryRecallSlot,
+	type MemoryWritebackSlot,
+} from "./edge.ts";
 import { escapeXml } from "../uplift/xml.ts";
 import {
 	dependencyLevels,
@@ -69,6 +80,12 @@ import {
 
 export interface ThinkResult extends UpliftResult {
 	stageMetrics?: StageMetrics;
+	/** Edge layer (Wave 3): Hindsight recall at planning start; present only when `RunThinkOptions.edge` was given. */
+	memoryRecall?: MemoryRecallSlot;
+	/** Edge layer (Wave 3): Hindsight settled-decisions writeback at plan completion; present only with `edge`. */
+	memoryWriteback?: MemoryWritebackSlot;
+	/** Edge layer (Wave 3): Anda governance check, SHADOW mode only; present only with `edge`. Never alters the plan. */
+	andaGovernance?: AndaGovernanceSlot;
 	/** Shape block (SHAPE §7.2): node/branch counts, dependency levels and record-only shape flags. */
 	shape?: ShapeBlock;
 	promptAccounting?: string;
@@ -116,6 +133,10 @@ export interface RunThinkOptions {
 	prescribedNodeCount?: number;
 	/** Per-flight limiter every fill attempt acquires before it calls the model. */
 	throttle?: FlightThrottle;
+	/** Edge layer (Wave 3): Hindsight memory + Anda shadow governance seams. Absent: no edge leg runs and no slot is recorded. */
+	edge?: EdgeDeps;
+	/** Bounded memory section folded into the graph stage's payload; set by runThink from the edge recall, not by callers. */
+	memoryContext?: string;
 	/** Test seams for the retry backoff. */
 	sleep?: typeof abortableSleep;
 	random?: () => number;
@@ -283,8 +304,9 @@ function xmlWithoutOriginal(xml: string): string {
 	return xml.replace(/<ORIGINAL>[\s\S]*?<\/ORIGINAL>\n?/g, "");
 }
 
-function graphUserPayload(uplift: UpliftResult): string {
-	return `<original>${escapeXml(uplift.original)}</original>\n\n${xmlWithoutOriginal(uplift.xml)}`;
+function graphUserPayload(uplift: UpliftResult, memoryContext?: string): string {
+	const base = `<original>${escapeXml(uplift.original)}</original>\n\n${xmlWithoutOriginal(uplift.xml)}`;
+	return memoryContext ? `${base}\n\n${memoryContext}` : base;
 }
 
 /** The branch lenses live in shape.ts (SHAPE §3.1): five base lenses plus second-pass variants, in branch order. */
@@ -502,7 +524,7 @@ async function buildGraph(
 	const once = async () => {
 		const raw = await opts.complete(
 			GRAPH_SYSTEM_PROMPT,
-			graphUserPayload(opts.uplift),
+			graphUserPayload(opts.uplift, opts.memoryContext),
 			opts.signal,
 		);
 		const graph = normalizeGraph(extractJsonObject(raw), opts.uplift.original, minNodes, maxNodes);
@@ -1743,6 +1765,12 @@ async function repairPass(
 	}
 }
 
+/** Budget for both edge completion legs together at plan completion (F-1): a finished plan is never held longer than this by a slow memory/governance endpoint. */
+const EDGE_COMPLETION_BUDGET_MS = 10_000;
+
+/** Budget for the planning-start recall leg (F-10): the graph stage is never held longer than this by a slow Hindsight. */
+const EDGE_RECALL_BUDGET_MS = 10_000;
+
 export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	const minNodes = opts.minNodes ?? MIN_NODES;
 	const maxNodes = opts.maxNodes ?? MAX_NODES;
@@ -1777,8 +1805,36 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 		doneNodes: undefined,
 	};
 
+	// Edge layer (Wave 3): Hindsight recall at planning start, folded into the graph stage's payload.
+	// Fail-open: every outcome is a typed slot; the plan proceeds identically when the leg is off or down.
+	// The recall leg rides the caller's own signal AND an edge-level deadline, so a cancelled or
+	// expired flight — or a hanging Hindsight — never holds the graph stage longer than the budget.
+	const recallDeadline = AbortSignal.timeout(EDGE_RECALL_BUDGET_MS);
+	const recallSignal = opts.signal
+		? AbortSignal.any([opts.signal, recallDeadline])
+		: recallDeadline;
+	const edgeCtx = opts.edge
+		? createEdgeContext({
+				...opts.edge,
+				hindsight: opts.edge.hindsight
+					? { ...opts.edge.hindsight, signal: opts.edge.hindsight.signal ?? recallSignal }
+					: undefined,
+				anda: opts.edge.anda
+					? { ...opts.edge.anda, signal: opts.edge.anda.signal ?? opts.signal }
+					: undefined,
+			})
+		: undefined;
+	let memoryRecall: MemoryRecallSlot | undefined;
+	let memorySection = "";
+	if (edgeCtx && opts.edge) {
+		const recalled = await recallMemory(edgeCtx, opts.uplift.original);
+		memoryRecall = recalled.slot;
+		memorySection = recalled.section;
+	}
+	const graphOpts = memorySection ? { ...opts, memoryContext: memorySection } : opts;
+
 	ctx.progress("Graph of Thought…");
-	const built = await buildGraph(opts, minNodes, maxNodes);
+	const built = await buildGraph(graphOpts, minNodes, maxNodes);
 	const graph = mutableGraphCopy(built.graph);
 	graph.nodes = topoSort(graph.nodes);
 	// Branch allocation by node kind under the 48-branch ceiling (SHAPE §4), stamped before filling.
@@ -1835,7 +1891,7 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	// attempts are unverifiable in-code and are not attested either way.
 	// F-30: no second flag -- chargeCalls already charged reported attempts into branchCalls, so buildShapeBlock emitted branch_budget_exceeded once when measured spend exceeded the ceiling.
 	const finalXml = injectGraphXml(opts.uplift.xml, graph);
-	return {
+	const result: ThinkResult = {
 		...opts.uplift,
 		xml: finalXml,
 		graph,
@@ -1856,6 +1912,30 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 			...(repaired.length > 0 ? { repaired } : {}),
 		},
 	};
+	// Edge layer (Wave 3) at plan completion: retain the settled decisions to Hindsight and run the Anda
+	// governance check in SHADOW mode. Both legs are fail-open and typed; neither alters the plan.
+	if (edgeCtx && opts.edge) {
+		// Completion legs get a FRESH context bounded by the caller's signal and a short deadline: a slow
+		// or hanging endpoint can delay a finished plan by at most EDGE_COMPLETION_BUDGET_MS, never longer.
+		const deadline = AbortSignal.timeout(EDGE_COMPLETION_BUDGET_MS);
+		const completionSignal = opts.signal ? AbortSignal.any([opts.signal, deadline]) : deadline;
+		const completionCtx = createEdgeContext({
+			...opts.edge,
+			hindsight: opts.edge.hindsight
+				? { ...opts.edge.hindsight, signal: completionSignal }
+				: undefined,
+			anda: opts.edge.anda ? { ...opts.edge.anda, signal: completionSignal } : undefined,
+		});
+		const doc = buildPlanDocument({ graph, finalXml, sessionId: opts.edge.sessionId });
+		result.memoryRecall = memoryRecall;
+		result.memoryWriteback = await retainPlan(completionCtx, doc);
+		result.andaGovernance = await andaShadow(completionCtx, {
+			graph,
+			finalXml,
+			sessionId: opts.edge.sessionId,
+		});
+	}
+	return result;
 }
 
 /** Hand the graph as far as it got to whoever catches the abort; the nodes not filled yet are marked degraded. */

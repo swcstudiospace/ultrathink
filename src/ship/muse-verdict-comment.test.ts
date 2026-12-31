@@ -119,6 +119,34 @@ describe("buildVerdictComment - CP02 section (VEYRA Wave 2)", () => {
 		expect(noAccepted).toContain("billing complete, but no accepted tasks");
 	});
 
+	test("an invalid count renders the section as not computable, never verbatim (F-6)", () => {
+		const base = {
+			attemptCount: 4,
+			acceptedTasks: 1,
+			contestedTasks: 0,
+			missingBilling: 0,
+			missingTokens: 0,
+			runningAttempts: 0,
+			usdPerAcceptedTask: "0.055000",
+			billingComplete: true,
+		};
+		for (const bad of [
+			{ ...base, attemptCount: -1 },
+			{ ...base, acceptedTasks: 1.5 },
+			{ ...base, missingBilling: Number.NaN },
+			{ ...base, runningAttempts: Number.MAX_SAFE_INTEGER + 1 },
+		]) {
+			const body = buildVerdictComment({
+				rounds: [result({})],
+				outcome: { status: "armed", reason: "gate passed" },
+				cp02: bad,
+			});
+			expect(body).toContain("counts not computable (invalid count in seam input)");
+			expect(body).not.toContain("attempt(s) reconciled");
+			expect(body).not.toContain("$0.055000 per accepted task");
+		}
+	});
+
 	test("a malformed per-accepted figure renders as not computable, never verbatim", () => {
 		const hostile = buildVerdictComment({
 			rounds: [result({})],

@@ -293,10 +293,10 @@ describe("shutdown", () => {
 });
 
 describe("the stdio host", () => {
-	test("serves the client-driven surface: nine tools, no ultrathink_uplift", async () => {
+	test("serves the client-driven surface: ten tools, no ultrathink_uplift", async () => {
 		const [reply] = await run(realHost(), [`${request(1, "tools/list")}\n`]);
 		const names = Array.from(Object(at(reply, "result", "tools")), (tool) => at(tool, "name"));
-		expect(names).toHaveLength(9);
+		expect(names).toHaveLength(10);
 		expect(names).not.toContain("ultrathink_uplift");
 	});
 

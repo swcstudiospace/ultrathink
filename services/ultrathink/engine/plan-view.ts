@@ -10,6 +10,11 @@ import { buildGraphView } from "./graph-view.ts";
 import type { JobStatus, JobUsage, ResultView } from "./headless.ts";
 import type { JournalResult } from "./journal.ts";
 import { DEFAULT_MAX_CHARS, renderChatPlan } from "./render.ts";
+import {
+	buildBranchEvidence,
+	buildResultProvenance,
+	resultStageMetrics,
+} from "./record-evidence.ts";
 
 /** What a server-planned job exposes to its result view. */
 export interface ServerJobSnapshot {
@@ -73,12 +78,21 @@ function renderPlanView(
 	const rendered = renderChatPlan(record, { detail, maxChars: DEFAULT_MAX_CHARS[detail] });
 	const graph = buildGraphView(record);
 	const flagged = flaggedSentencesOf(record);
+	// Wave 3 record layer (F5 + enhancement 10): surface what the persisted record already holds —
+	// stage metrics, plan provenance and per-node branch evidence — computed here, at result time,
+	// so historical sessions gain them on read. Each is omitted when the record does not hold it.
+	const stageMetrics = resultStageMetrics(record);
+	const provenance = buildResultProvenance(record, sessionId);
+	const branchEvidence = buildBranchEvidence(record);
 	return {
 		sessionId,
 		status: "planned",
 		mode,
 		text: rendered.text,
 		...(flagged.length > 0 ? { flaggedSentences: flagged } : {}),
+		...(stageMetrics ? { stageMetrics } : {}),
+		...(provenance ? { provenance } : {}),
+		...(branchEvidence ? { branchEvidence } : {}),
 		...(rendered.truncated ? { truncated: true } : {}),
 		...(rendered.questions.length > 0 ? { questions: rendered.questions } : {}),
 		...(graph ? { graph } : {}),

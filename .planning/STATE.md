@@ -721,10 +721,13 @@ In-flight fix PRs at record time: **#516** (fix(ship): format bot fix-loop commi
   - Feature 24 (diff-risk routing): `src/ship/diff-risk.ts` — the diff's risk shape (sensitive paths, churn, width, removal-heaviness) read together with the ledger's memory of open findings on the touched paths, routed to a tier with panel lenses and a round budget. Wired as defaults only: the routed budget fills the fix loop's cap when none is configured (an explicit cap wins), and the routed lenses filter the default panel adapters (an injected panel wins). The route is rendered on the verdict comment with its signals.
 - Verification for this PR's head: new suites 18/18 (diff-risk 9, readiness 9); verdict-comment + ci-suites suites green; muse-ci 97/97; biome clean on touched files; tsc error set identical to pristine main (the same 3 pre-existing errors in untouched test files).
 - Remaining programme state after this PR: Wave 3 closes on this merge. Waves 4–6 remainders per the census (Wave 4 next: features 5 and 4 built, 36/39/38 missing, partials 6/9/35 completed).
-
-
 ## Run record 2026-12-31 (Ultrathink 40 Wave 4 PR-A — spec quality)
 
 Wave 4 (Planning Intelligence) census re-verified against the current tree: F4 partial (history seam landed; the pipeline consumes history records in compile; the Substrate production source is SB-7, another programme's lane — carried, not duplicated), F5 missing, F6 missing in-repo, F9 partial (completion gate validates wholeness; criteria were never compiled into runnable checks), F35/F36/F38/F39 missing. F7/F8 already landed.
 
 PR-A builds F5 + F6 + the F9 compiler: src/uplift/spec-quality.ts (scoreSpec: completeness/ambiguity/testability vs a named bar, revision directives as the below-bar work order; ambiguityRadar: ranked HITL questions with defaults) and src/think/acceptance.ts (criteria compiled to file/command/test/metric/manual checks, evaluated against caller-supplied facts, absence = unrun never pass). The readiness oracle gains an optional acceptance leg (failing blocks, unrun warns). PR-B (plan memory: F39/F36/F35/F38) follows in the same wave.
+
+---
+
+Separate workstream (not a v1.42 phase): **Review Continuum Migration W3** (2026-12-28) - PR #631 merged as an owner gate exception (no 5/5 claimed for its head); the review gate is restored; PR #632 merged by owner gate exception and PR #633 landed at genuine 5/5 (states recorded in the phase 201 W3-RECORD.md); PR #625 landed 2026-12-31 (merge 1deae099, genuine 5/5); PR #629 open. W3 not landed.
+
