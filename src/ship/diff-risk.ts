@@ -88,6 +88,9 @@ export function assessDiffRisk(
 	const additions = files.reduce((sum, file) => sum + file.additions, 0);
 	const touched = new Set(files.map((file) => file.path));
 	const touchedDirs = new Set(files.map((file) => file.path.slice(0, file.path.lastIndexOf("/"))));
+	const touchedBasenames = new Set(
+		files.map((file) => file.path.slice(file.path.lastIndexOf("/") + 1)),
+	);
 	let priorOpenFindings = 0;
 	let priorOpenBlockers = 0;
 	let adjacentFindings = 0;
@@ -96,11 +99,17 @@ export function assessDiffRisk(
 			if (!isOpenForScoring(finding)) continue;
 			const path = finding.location?.path;
 			if (!path) continue;
-			// Exact path, or the same directory: code that moved within
-			// its directory keeps its history — a rename must not reset
-			// the memory of the findings that already landed there.
 			const exact = touched.has(path);
-			const adjacent = !exact && touchedDirs.has(path.slice(0, path.lastIndexOf("/")));
+			// Exact path, the same directory, or the same basename
+			// anywhere: code that moved — within its directory or
+			// across the tree under its own name — keeps its history.
+			// A rename that also renames the file defeats this, which
+			// is the recorded limit of a path-only memory: the ledger
+			// carries no content identity to match on.
+			const adjacent =
+				!exact &&
+				(touchedDirs.has(path.slice(0, path.lastIndexOf("/"))) ||
+					touchedBasenames.has(path.slice(path.lastIndexOf("/") + 1)));
 			if (exact || adjacent) {
 				priorOpenFindings += 1;
 				if (finding.severity === "blocker") priorOpenBlockers += 1;
@@ -150,7 +159,7 @@ export function assessDiffRisk(
 		points += 1;
 		signals.push(`removal-heavy diff (${deletions} deletions against ${additions} additions)`);
 	}
-	const tier: DiffRiskTier =
+	const scored: DiffRiskTier =
 		priorOpenBlockers > 0 ||
 		sensitivePaths.length >= 2 ||
 		(sensitivePaths.length >= 1 && priorOpenFindings >= 3)
@@ -160,6 +169,12 @@ export function assessDiffRisk(
 				: points >= 2
 					? "standard"
 					: "low";
+	// A truncated shape is an UNREADABLE shape: files past the cap
+	// were never assessed, and any of them could carry the risk the
+	// read files do not. It floors at high — full panel, raised
+	// budget — rather than earning a discount for being unread.
+	const tier: DiffRiskTier =
+		options?.truncated && (scored === "low" || scored === "standard") ? "high" : scored;
 	return {
 		tier,
 		signals,
@@ -175,7 +190,15 @@ export interface ReviewRoute {
 	tier: DiffRiskTier;
 	/** Panel lenses this tier runs, in canonical panel order. */
 	panelLenses: readonly PanelLens[];
-	/** Fix-loop round budget this tier earns when none is configured. */
+	/**
+	 * Fix-loop round budget this tier earns. RAISE-ONLY: name-based
+	 * tiering is evadable by a determined author, so a consumer must
+	 * never let a route narrow a budget below its own configured
+	 * default — the route raises attention for high tiers (8/10) and
+	 * leaves lower tiers at the consumer's default. (The panel is a
+	 * shadow surface and may be narrowed; the budget gates real
+	 * convergence work and may not.)
+	 */
 	maxRounds: number;
 	/** The risk signals that produced the tier (from the assessment). */
 	rationale: readonly string[];

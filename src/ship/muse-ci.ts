@@ -2240,7 +2240,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					maxRounds:
 						input.maxRounds !== undefined
 							? resolveFixLoopMaxRoundsInput(input.maxRounds)
-							: (reviewRoute?.maxRounds ?? resolveFixLoopMaxRoundsInput(undefined)),
+							: Math.max(reviewRoute?.maxRounds ?? 0, resolveFixLoopMaxRoundsInput(undefined)),
 				},
 				binding: {
 					status:
@@ -2852,10 +2852,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 	};
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
+		// The route's budget is raise-only (feature 24, review finding
+		// F-7): it may widen the loop past the default for high-risk
+		// diffs, never narrow it below the default for low ones.
 		...(input.maxRounds !== undefined
 			? { maxRounds: input.maxRounds }
 			: reviewRoute
-				? { maxRounds: reviewRoute.maxRounds }
+				? {
+						maxRounds: Math.max(reviewRoute.maxRounds, resolveFixLoopMaxRoundsInput(undefined)),
+					}
 				: {}),
 		// startRound is this run's first round (1-based, ledger lastRound + 1), or the
 		// first of the killed run it continues; priorRounds excludes it, since the loop

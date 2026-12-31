@@ -111,11 +111,20 @@ describe("assessDiffRisk", () => {
 		expect(risk.signals.join(" ")).toContain("adjacent paths");
 	});
 
-	test("a truncated file list routes as a wide diff (F-3)", () => {
+	test("a truncated file list routes as a wide diff (F-3) and floors at high (F-8)", () => {
 		const files = Array.from({ length: 100 }, (_, i) => stat(`src/mod/f${i}.ts`, 1, 0));
 		const risk = assessDiffRisk(files, undefined, { truncated: true });
 		expect(risk.signals.join(" ")).toContain("truncated");
-		expect(risk.tier).not.toBe("low");
+		// An unreadable shape is never read as a small one.
+		expect(risk.tier).toBe("high");
+	});
+
+	test("priors follow a cross-directory rename that keeps the basename (F-9)", () => {
+		const ledger = createLedger("swcstudiospace/ultrathink", 42);
+		ledger.findings = [finding({ severity: "blocker", location: { path: "src/auth/session.ts" } })];
+		const risk = assessDiffRisk([stat("src/util/session.ts")], ledger);
+		expect(risk.priorOpenBlockers).toBe(1);
+		expect(risk.tier).toBe("critical");
 	});
 
 	test("a removal-heavy diff signals risk", () => {
