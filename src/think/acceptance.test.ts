@@ -20,11 +20,14 @@ const SPEC = `<UPLIFTED_PROMPT>
 
 const EMPTY_FACTS: AcceptanceFacts = {
 	filesPresent: new Set(),
+	filesAbsent: new Set(),
 	commandExitCodes: new Map(),
 	testsPassing: new Set(),
 	testsFailing: new Set(),
 	metricSatisfied: new Set(),
+	metricViolated: new Set(),
 	manualSettled: new Set(),
+	manualRejected: new Set(),
 };
 
 describe("compileAcceptanceCriteria (feature 9)", () => {
@@ -37,8 +40,8 @@ describe("compileAcceptanceCriteria (feature 9)", () => {
 			"metric",
 			"manual",
 		]);
-		expect(checks[0].target).toBe("src/ship/readiness.ts");
-		expect(checks[1].target).toBe("bun test src/ship");
+		expect(checks[0]!.target).toBe("src/ship/readiness.ts");
+		expect(checks[1]!.target).toBe("bun test src/ship");
 	});
 
 	test("nothing is dropped: prose criteria become manual checks", () => {
@@ -49,23 +52,43 @@ describe("compileAcceptanceCriteria (feature 9)", () => {
 });
 
 describe("evaluateAcceptance", () => {
-	test("absence of a fact is unrun, never a pass", () => {
+	test("absence of a fact is unrun, never a pass — or a fail", () => {
 		const summary = evaluateAcceptance(compileAcceptanceCriteria(SPEC), EMPTY_FACTS);
-		// file-exists against a complete (empty) listing is a fail;
-		// everything never observed is unrun.
-		expect(summary.failing).toBe(1);
+		expect(summary.failing).toBe(0);
 		expect(summary.passing).toBe(0);
-		expect(summary.unrun).toBe(4);
+		expect(summary.unrun).toBe(5);
 		expect(summary.manual).toBe(1);
+	});
+
+	test("a probed-absent file fails; a violated metric and a rejected manual fail too", () => {
+		const checks = compileAcceptanceCriteria(SPEC);
+		const facts: AcceptanceFacts = {
+			...EMPTY_FACTS,
+			filesAbsent: new Set(["src/ship/readiness.ts"]),
+			metricViolated: new Set([checks[3]!.criterion]),
+			manualRejected: new Set([checks[4]!.criterion]),
+		};
+		const summary = evaluateAcceptance(checks, facts);
+		expect(summary.failing).toBe(3);
+	});
+
+	test("a backticked literal phrase is not a command (F-2)", () => {
+		const check = compileCriterion("The line containing `Ship readiness:` is rendered.");
+		expect(check.kind).toBe("manual");
+	});
+
+	test("'tests pass' prose does not compile to a test named 'pass' (F-3)", () => {
+		const check = compileCriterion("All 18 readiness tests pass.");
+		expect(check.kind).not.toBe("test");
 	});
 
 	test("supplied facts settle their checks", () => {
 		const checks = compileAcceptanceCriteria(SPEC);
 		const facts: AcceptanceFacts = {
+			...EMPTY_FACTS,
 			filesPresent: new Set(["src/ship/readiness.ts"]),
 			commandExitCodes: new Map([["bun test src/ship", 0]]),
 			testsPassing: new Set(["readiness-blocks-on-open-blockers"]),
-			testsFailing: new Set(),
 			metricSatisfied: new Set([checks[3]!.criterion]),
 			manualSettled: new Set([checks[4]!.criterion]),
 		};

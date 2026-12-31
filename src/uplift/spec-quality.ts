@@ -58,7 +58,7 @@ const HEDGE_PATTERNS: readonly { pattern: RegExp; label: string }[] = [
 /** Extract a section's inner text (sections are flat children of the root; first occurrence wins). */
 export function extractSection(xml: string, tag: string): string | null {
 	const match = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(xml);
-	return match ? match[1].trim() : null;
+	return match ? (match[1] as string).trim() : null;
 }
 
 export interface AmbiguitySignal {
@@ -185,12 +185,16 @@ export function scoreSpec(xml: string): SpecQuality {
 	}
 
 	const overall = completeness * 0.4 + ambiguity * 0.3 + testability * 0.3;
+	const roundedOverall = round2(overall);
 	return {
 		completeness: round2(completeness),
 		ambiguity: round2(ambiguity),
 		testability: round2(testability),
-		overall: round2(overall),
-		belowBar: overall < SPEC_QUALITY_BAR,
+		overall: roundedOverall,
+		// The verdict is computed from the ROUNDED score — the number
+		// the reader sees — so a rendered 0.70 can never sit beside a
+		// contradictory verdict.
+		belowBar: roundedOverall < SPEC_QUALITY_BAR,
 		signals,
 		directives,
 	};
@@ -228,7 +232,7 @@ export function ambiguityRadar(xml: string): RadarQuestion[] {
 			source: `${signal.section}: ${signal.kind}`,
 		});
 	}
-	if (extractSection(xml, "CONSTRAINTS") === null) {
+	if (!extractSection(xml, "CONSTRAINTS")) {
 		questions.push({
 			question:
 				"The spec names no constraints — what binds this work (budgets, gates, forbidden moves)?",
@@ -237,7 +241,7 @@ export function ambiguityRadar(xml: string): RadarQuestion[] {
 			source: "missing CONSTRAINTS",
 		});
 	}
-	if (extractSection(xml, "OUT_OF_SCOPE") === null) {
+	if (!extractSection(xml, "OUT_OF_SCOPE")) {
 		questions.push({
 			question: "The spec does not say what is out of scope — where does this work stop?",
 			defaultAnswer: "Scope is exactly the SCOPE section; anything outside it is out.",

@@ -18,9 +18,10 @@
  * passed: it is the honest residue — criteria a human must settle —
  * and the summary counts it as unrun until a fact says otherwise.
  * Facts come from the caller through `AcceptanceFacts`; this module
- * never touches a filesystem, a shell or a test runner itself. The
- * file set must be the caller's COMPLETE observed listing: a target
- * absent from it is absent, not merely unchecked.
+ * never touches a filesystem, a shell or a test runner itself. Every
+ * kind is symmetric: a positive fact passes, a negative fact fails,
+ * and no fact at all is UNRUN — partial caller knowledge degrades
+ * to unrun, never to a fabricated pass or fail.
  */
 import { criteriaLines } from "../uplift/spec-quality.ts";
 
@@ -39,6 +40,43 @@ export interface AcceptanceCheck {
 const METRIC_PATTERN =
 	/(>=|<=|≥|≤|>|<|\bno more than\b|\bat least\b|\bat most\b|\bunder\b|\bover\b)[^.;\n]*\d/;
 
+const COMMAND_RUNNERS: ReadonlySet<string> = new Set([
+	"bun",
+	"bunx",
+	"npm",
+	"npx",
+	"node",
+	"deno",
+	"git",
+	"gh",
+	"python3",
+	"python",
+	"cargo",
+	"mix",
+	"yarn",
+	"pnpm",
+	"make",
+	"docker",
+	"kubectl",
+	"tailscale",
+	"curl",
+]);
+
+/**
+ * Does a backticked span read as a command line? A span ending in a
+ * colon is a literal label (\`Ship readiness:\`), and a prose phrase
+ * is not a command just because it is backticked: the first token
+ * must be a known runner or a path-like executable, with arguments
+ * after it.
+ */
+function looksLikeCommand(span: string): boolean {
+	if (span.endsWith(":")) return false;
+	const tokens = span.split(/\s+/);
+	if (tokens.length < 2) return false;
+	const head = tokens[0] as string;
+	return COMMAND_RUNNERS.has(head) || /[/.]/.test(head);
+}
+
 export function compileCriterion(criterion: string): AcceptanceCheck {
 	const backticked = /`([^`]+)`/.exec(criterion)?.[1]?.trim();
 	if (backticked) {
@@ -55,13 +93,24 @@ export function compileCriterion(criterion: string): AcceptanceCheck {
 				basis: "backticked bare name — read as a test name",
 			};
 		}
-		return { criterion, kind: "command", target: backticked, basis: "backticked command line" };
+		if (looksLikeCommand(backticked)) {
+			return { criterion, kind: "command", target: backticked, basis: "backticked command line" };
+		}
+		// A backticked literal or phrase: fall through — the rest of
+		// the chain classifies the criterion as written.
 	}
 	const testNamed = /\btest(?:s|ing)?\s+(?:named\s+|called\s+)?["']?([A-Za-z0-9_./-]+)["']?/i.exec(
 		criterion,
 	);
-	if (testNamed && !METRIC_PATTERN.test(criterion)) {
-		return { criterion, kind: "test", target: testNamed[1], basis: "names a test" };
+	// The captured word must be shaped like a test NAME (an internal
+	// separator or path character): "All 18 readiness tests pass"
+	// captures "pass." — a verb with the sentence's full stop — and
+	// must not become a test check.
+	const testName = (testNamed?.[1] as string | undefined)?.replace(/\.$/, "");
+	const nameShaped =
+		testName !== undefined && (/[-_/]/.test(testName) || /\.[a-z]/i.test(testName));
+	if (testNamed && nameShaped && !METRIC_PATTERN.test(criterion)) {
+		return { criterion, kind: "test", target: testName as string, basis: "names a test" };
 	}
 	if (METRIC_PATTERN.test(criterion)) {
 		const hit = METRIC_PATTERN.exec(criterion);
@@ -90,12 +139,18 @@ export function compileAcceptanceCriteria(source: string): AcceptanceCheck[] {
 
 export interface AcceptanceFacts {
 	filesPresent: ReadonlySet<string>;
+	/** Files the caller probed and found ABSENT — absence from filesPresent alone is unrun, not fail. */
+	filesAbsent: ReadonlySet<string>;
 	commandExitCodes: ReadonlyMap<string, number>;
 	testsPassing: ReadonlySet<string>;
 	testsFailing: ReadonlySet<string>;
 	metricSatisfied: ReadonlySet<string>;
+	/** Criteria (exact text) whose threshold the caller observed VIOLATED. */
+	metricViolated: ReadonlySet<string>;
 	/** Criteria (exact text) a human has settled, with the outcome recorded elsewhere. */
 	manualSettled: ReadonlySet<string>;
+	/** Criteria (exact text) a human examined and REJECTED. */
+	manualRejected: ReadonlySet<string>;
 }
 
 export type CheckOutcome = "pass" | "fail" | "unrun";
@@ -127,7 +182,11 @@ export function evaluateAcceptance(
 		switch (check.kind) {
 			case "file-exists":
 				if (check.target) {
-					outcome = facts.filesPresent.has(check.target) ? "pass" : "fail";
+					outcome = facts.filesPresent.has(check.target)
+						? "pass"
+						: facts.filesAbsent.has(check.target)
+							? "fail"
+							: "unrun";
 				}
 				break;
 			case "command":
@@ -145,10 +204,18 @@ export function evaluateAcceptance(
 				}
 				break;
 			case "metric":
-				outcome = facts.metricSatisfied.has(check.criterion) ? "pass" : "unrun";
+				outcome = facts.metricSatisfied.has(check.criterion)
+					? "pass"
+					: facts.metricViolated.has(check.criterion)
+						? "fail"
+						: "unrun";
 				break;
 			case "manual":
-				outcome = facts.manualSettled.has(check.criterion) ? "pass" : "unrun";
+				outcome = facts.manualSettled.has(check.criterion)
+					? "pass"
+					: facts.manualRejected.has(check.criterion)
+						? "fail"
+						: "unrun";
 				break;
 		}
 		return { ...check, outcome };
