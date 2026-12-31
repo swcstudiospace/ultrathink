@@ -1,12 +1,24 @@
 [Unit]
 Description=TREX spool create-watch (SPE-51268) — records trex-spool-* creations in /tmp
 After=network.target
+# Install: script -> /usr/local/bin/trex-spool-watch.sh,
+# this unit -> /etc/systemd/system/trex-spool-watch.service,
+# trex-spool-watch.logrotate -> /etc/logrotate.d/trex-spool-watch,
+# then: systemctl daemon-reload && systemctl enable --now trex-spool-watch
 
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/trex-spool-watch.sh
 Restart=always
 RestartSec=5
+# Detached +10s/+60s follow-up snapshots must survive a restart
+# of the main watcher; stopping the service still reaps them via
+# their short lifetimes (<=60s).
+KillMode=process
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/trex-spool-watch
 StateDirectory=trex-spool-watch
 Environment=TREX_SPOOL_WATCH_DIR=/tmp
 Environment=TREX_SPOOL_WATCH_STATE=/var/lib/trex-spool-watch
