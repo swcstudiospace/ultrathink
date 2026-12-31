@@ -24,6 +24,17 @@ import {
 	runWithAttemptReporting,
 } from "../completion-report.ts";
 import { TRUNCATED_REPLY, type UpliftResult } from "../types.ts";
+import {
+	andaShadow,
+	buildPlanDocument,
+	createEdgeContext,
+	recallMemory,
+	retainPlan,
+	type AndaGovernanceSlot,
+	type EdgeDeps,
+	type MemoryRecallSlot,
+	type MemoryWritebackSlot,
+} from "./edge.ts";
 import { escapeXml } from "../uplift/xml.ts";
 import {
 	dependencyLevels,
@@ -69,6 +80,12 @@ import {
 
 export interface ThinkResult extends UpliftResult {
 	stageMetrics?: StageMetrics;
+	/** Edge layer (Wave 3): Hindsight recall at planning start; present only when `RunThinkOptions.edge` was given. */
+	memoryRecall?: MemoryRecallSlot;
+	/** Edge layer (Wave 3): Hindsight settled-decisions writeback at plan completion; present only with `edge`. */
+	memoryWriteback?: MemoryWritebackSlot;
+	/** Edge layer (Wave 3): Anda governance check, SHADOW mode only; present only with `edge`. Never alters the plan. */
+	andaGovernance?: AndaGovernanceSlot;
 	/** Shape block (SHAPE §7.2): node/branch counts, dependency levels and record-only shape flags. */
 	shape?: ShapeBlock;
 	promptAccounting?: string;
@@ -116,6 +133,10 @@ export interface RunThinkOptions {
 	prescribedNodeCount?: number;
 	/** Per-flight limiter every fill attempt acquires before it calls the model. */
 	throttle?: FlightThrottle;
+	/** Edge layer (Wave 3): Hindsight memory + Anda shadow governance seams. Absent: no edge leg runs and no slot is recorded. */
+	edge?: EdgeDeps;
+	/** Bounded memory section folded into the graph stage's payload; set by runThink from the edge recall, not by callers. */
+	memoryContext?: string;
 	/** Test seams for the retry backoff. */
 	sleep?: typeof abortableSleep;
 	random?: () => number;
@@ -283,8 +304,9 @@ function xmlWithoutOriginal(xml: string): string {
 	return xml.replace(/<ORIGINAL>[\s\S]*?<\/ORIGINAL>\n?/g, "");
 }
 
-function graphUserPayload(uplift: UpliftResult): string {
-	return `<original>${escapeXml(uplift.original)}</original>\n\n${xmlWithoutOriginal(uplift.xml)}`;
+function graphUserPayload(uplift: UpliftResult, memoryContext?: string): string {
+	const base = `<original>${escapeXml(uplift.original)}</original>\n\n${xmlWithoutOriginal(uplift.xml)}`;
+	return memoryContext ? `${base}\n\n${memoryContext}` : base;
 }
 
 /** The branch lenses live in shape.ts (SHAPE §3.1): five base lenses plus second-pass variants, in branch order. */
@@ -502,7 +524,7 @@ async function buildGraph(
 	const once = async () => {
 		const raw = await opts.complete(
 			GRAPH_SYSTEM_PROMPT,
-			graphUserPayload(opts.uplift),
+			graphUserPayload(opts.uplift, opts.memoryContext),
 			opts.signal,
 		);
 		const graph = normalizeGraph(extractJsonObject(raw), opts.uplift.original, minNodes, maxNodes);
@@ -1777,8 +1799,20 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 		doneNodes: undefined,
 	};
 
+	// Edge layer (Wave 3): Hindsight recall at planning start, folded into the graph stage's payload.
+	// Fail-open: every outcome is a typed slot; the plan proceeds identically when the leg is off or down.
+	const edgeCtx = opts.edge ? createEdgeContext(opts.edge) : undefined;
+	let memoryRecall: MemoryRecallSlot | undefined;
+	let memorySection = "";
+	if (edgeCtx && opts.edge) {
+		const recalled = await recallMemory(edgeCtx, opts.uplift.original);
+		memoryRecall = recalled.slot;
+		memorySection = recalled.section;
+	}
+	const graphOpts = memorySection ? { ...opts, memoryContext: memorySection } : opts;
+
 	ctx.progress("Graph of Thought…");
-	const built = await buildGraph(opts, minNodes, maxNodes);
+	const built = await buildGraph(graphOpts, minNodes, maxNodes);
 	const graph = mutableGraphCopy(built.graph);
 	graph.nodes = topoSort(graph.nodes);
 	// Branch allocation by node kind under the 48-branch ceiling (SHAPE §4), stamped before filling.
@@ -1835,7 +1869,7 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	// attempts are unverifiable in-code and are not attested either way.
 	// F-30: no second flag -- chargeCalls already charged reported attempts into branchCalls, so buildShapeBlock emitted branch_budget_exceeded once when measured spend exceeded the ceiling.
 	const finalXml = injectGraphXml(opts.uplift.xml, graph);
-	return {
+	const result: ThinkResult = {
 		...opts.uplift,
 		xml: finalXml,
 		graph,
@@ -1856,6 +1890,19 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 			...(repaired.length > 0 ? { repaired } : {}),
 		},
 	};
+	// Edge layer (Wave 3) at plan completion: retain the settled decisions to Hindsight and run the Anda
+	// governance check in SHADOW mode. Both legs are fail-open and typed; neither alters the plan.
+	if (edgeCtx && opts.edge) {
+		const doc = buildPlanDocument({ graph, finalXml, sessionId: opts.edge.sessionId });
+		result.memoryRecall = memoryRecall;
+		result.memoryWriteback = await retainPlan(edgeCtx, doc);
+		result.andaGovernance = await andaShadow(edgeCtx, {
+			graph,
+			finalXml,
+			sessionId: opts.edge.sessionId,
+		});
+	}
+	return result;
 }
 
 /** Hand the graph as far as it got to whoever catches the abort; the nodes not filled yet are marked degraded. */
