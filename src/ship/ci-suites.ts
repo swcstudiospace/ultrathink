@@ -77,7 +77,7 @@ import {
 	LENS_TOKEN_ESTIMATES,
 	securityAdapter,
 } from "./panel/adapters.ts";
-import { PANEL_LENSES, parsePanelBrief, type PanelBrief } from "./panel/brief.ts";
+import { PANEL_LENSES, parsePanelBrief, type PanelBrief, type PanelLens } from "./panel/brief.ts";
 import { runShadow, type IncumbentRunner } from "./panel/shadow.ts";
 import { parseEngagementConfig, shouldEngagePanel } from "./panel/threshold.ts";
 import type { LensAdapter } from "./panel/waves.ts";
@@ -217,6 +217,13 @@ export interface CiSuitesRoundInput {
 	round: number;
 	headSha: string;
 	changedFiles: readonly string[];
+	/**
+	 * Diff-risk route for this PR (feature 24): when present, the
+	 * default panel adapters are filtered to these lenses. An
+	 * injected seams.panelAdapters set still wins outright — the
+	 * route routes defaults, never an operator's explicit panel.
+	 */
+	panelLenses?: readonly PanelLens[];
 	/** Incumbent + security raws for this round, as the shadow incumbent runner returns them. */
 	incumbentRaws: readonly RawFinding[];
 	incumbentStageRuns: readonly StageRun[];
@@ -1577,7 +1584,7 @@ export async function createCiSuitesSession(
 									timeoutMs: options.timeoutMs,
 									env,
 								});
-							const adapters: readonly LensAdapter[] = seams.panelAdapters ?? [
+							const defaultAdapters: readonly LensAdapter[] = [
 								kbContext ? emberAdapterWithKb(completer, kbContext) : emberAdapter(completer),
 								claudeAdapter({ run }),
 								securityAdapter({ run, env, stages: options.stages }),
@@ -1588,6 +1595,11 @@ export async function createCiSuitesSession(
 									adversaryFindingsCap(DEFAULT_PANEL_TOKEN_CEILING),
 								),
 							];
+							const adapters: readonly LensAdapter[] =
+								seams.panelAdapters ??
+								(input.panelLenses
+									? defaultAdapters.filter((adapter) => input.panelLenses?.includes(adapter.lens))
+									: defaultAdapters);
 							const incumbent: IncumbentRunner = async () => ({
 								stageRuns: [...input.incumbentStageRuns],
 								raws: [...input.incumbentRaws],

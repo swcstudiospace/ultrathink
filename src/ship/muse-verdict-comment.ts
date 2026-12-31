@@ -24,6 +24,8 @@ import { clusterFindings, clusterSummaryLines } from "./finding-clusters.ts";
 import { FIX_LOOP_RECORD_MARKER } from "./fix-loop-record.ts";
 import type { KbVerdictInfo } from "./kb-context.ts";
 import type { Cp02VerdictInfo } from "./cp02/export.ts";
+import { renderReviewRoute, type ReviewRoute } from "./diff-risk.ts";
+import { renderReadinessLine, type ReadinessVerdict } from "./readiness.ts";
 import { defaultRun } from "./run.ts";
 import type { CiSuitesVerdictInfo } from "./ci-suites.ts";
 import { GREPTILE_MAX_SCORE, type ReviewComment, type ReviewResult, type Run } from "./types.ts";
@@ -387,6 +389,19 @@ export function buildVerdictComment(input: {
 	 * the verdict then carries no CP02 section at all. Never a gate input.
 	 */
 	cp02?: Cp02VerdictInfo;
+	/**
+	 * Ship-readiness oracle verdict for this PR (feature 25): the one
+	 * pre-merge answer combining gate, CI, ledger, budget and binding.
+	 * Absent when the caller did not compute it: the verdict then
+	 * carries no readiness line. Advisory record; never a gate input.
+	 */
+	readiness?: ReadinessVerdict;
+	/**
+	 * The diff-risk route this run applied (feature 24): tier, panel
+	 * lenses and round budget, with the risk signals that produced
+	 * them. Absent when no diff shape could be read for the run.
+	 */
+	reviewRoute?: ReviewRoute;
 	/** Findings closed by re-adjudication this run (DESIGN §3.3), rendered human-visibly. */
 	readjudicated?: readonly Finding[];
 	/** Disposition markers ignored this run (DESIGN §4), rendered human-visibly. */
@@ -440,6 +455,8 @@ export function buildVerdictComment(input: {
 	if (input.wiki) lines.push("", wikiLine(input.wiki));
 	if (input.cp02) lines.push("", cp02Line(input.cp02));
 	if (input.ciSuites) lines.push("", ...ciSuitesLines(input.ciSuites));
+	if (input.readiness) lines.push("", renderReadinessLine(input.readiness));
+	if (input.reviewRoute) lines.push("", renderReviewRoute(input.reviewRoute));
 	if (input.readjudicated && input.readjudicated.length > 0) {
 		lines.push("", "Re-adjudicated this run:");
 		for (const finding of input.readjudicated) {
