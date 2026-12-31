@@ -57,16 +57,18 @@ W3-RECORD.md addendum 2026-12-28):
   backslash was not itself escaped, so a recorded `\*` was
   indistinguishable from the renderer's own `\*` escape.
   `renderRecordText` now escapes the backslash first, before every
-  escape it applies. Regression test: "a recorded backslash cannot
-  neutralise the escapes (F-20 CodeQL facet)" in
-  `src/ship/review-node.test.ts`. Verified by the W5 seat before
-  opening: the module suite passes 23/23 locally, tsc shows only
-  the 3 pre-existing baseline errors in untouched test files, and
-  biome is clean on both changed files. The PR's own review judges
-  the change; its verdict is recorded on the PR, not here. (Round 3
-  of that review added a sibling hardening to the same function -
-  F-4: angle brackets are now escaped as well, so a recorded field
-  cannot open or close an HTML comment in the republished log.)
+  escape it applies. Round 3 of this PR's own review added a
+  sibling hardening to the same function (its F-4): angle brackets
+  are escaped as well, so a recorded field cannot open or close an
+  HTML comment in the republished log. Regression test: "a recorded
+  backslash cannot neutralise the escapes (F-20 CodeQL facet)" in
+  `src/ship/review-node.test.ts`, extended in the F-4 commit with
+  the angle-bracket assertions. Verified by the W5 seat on the
+  final head (both changes in): the module suite passes 23/23
+  locally, tsc shows only the 3 pre-existing baseline errors in
+  untouched test files, and biome is clean on both changed files.
+  The PR's own review judges the change; its verdict is recorded
+  on the PR, not here.
 - **F-20 (sign the node-log format?) - REMAINS AN OWNER DESIGN
   DECISION; this programme does not answer it.** Position on the
   record: the node log is unsigned comment text republished under
