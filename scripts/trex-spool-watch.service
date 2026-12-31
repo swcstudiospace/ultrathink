@@ -1,0 +1,17 @@
+[Unit]
+Description=TREX spool create-watch (SPE-51268) — records trex-spool-* creations in /tmp
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/trex-spool-watch.sh
+Restart=always
+RestartSec=5
+StateDirectory=trex-spool-watch
+Environment=TREX_SPOOL_WATCH_DIR=/tmp
+Environment=TREX_SPOOL_WATCH_STATE=/var/lib/trex-spool-watch
+Environment=TREX_SPOOL_WATCH_LOG=/var/lib/trex-spool-watch/events.jsonl
+Environment=TREX_SPOOL_WATCH_SNAPSHOT_CAP=3
+
+[Install]
+WantedBy=multi-user.target
