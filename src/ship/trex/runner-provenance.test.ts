@@ -71,7 +71,7 @@ function fetchStub(options: { fork?: boolean; failPath?: string; caller?: boolea
 		const repoMatch = /^\/repos\/([^/]+\/[^/]+)(?:\/(.*))?$/.exec(path);
 		const slug = repoMatch?.[1];
 		const rest = repoMatch?.[2];
-		const entry = slug ? heads[slug] : undefined;
+		const entry = slug ? heads[slug.toLowerCase()] : undefined;
 		if (!slug || !entry) throw new Error(`unexpected api path: ${path}`);
 		if (rest === undefined) return { default_branch: "main" };
 		if (rest === "branches/main") return { commit: { sha: entry.head } };
@@ -325,6 +325,24 @@ describe("createRunnerProvenanceVerifier", () => {
 		expect(verdict.ok).toBe(false);
 		if (verdict.ok) throw new Error("expected failure");
 		expect(verdict.reason).toContain("rewrites remote URLs");
+	});
+
+	test("owner comparison is case-insensitive, and dot-segment remote components fail closed", async () => {
+		const cased = verifier(
+			{ head: HEAD, porcelain: "", inside: true, remoteUrl: "https://github.com/ACME/driver.git" },
+			{ caller: true },
+		);
+		expect((await cased({ ...ENV })).ok).toBe(true);
+		const dotted = verifier({
+			head: HEAD,
+			porcelain: "",
+			inside: true,
+			remoteUrl: "https://github.com/acme/..",
+		});
+		const verdict = await dotted({ ...ENV });
+		expect(verdict.ok).toBe(false);
+		if (verdict.ok) throw new Error("expected failure");
+		expect(verdict.reason).toContain("does not resolve to a GitHub repository");
 	});
 
 	test("a driver repo under a different owner than the reviewed repo fails closed", async () => {

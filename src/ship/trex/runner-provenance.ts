@@ -191,6 +191,11 @@ export function parseGitHubRemoteUrl(url: string): string | undefined {
 		const match = pattern.exec(trimmed);
 		if (!match) continue;
 		const slug = `${match[1]}/${match[2]}`;
+		// "." / ".." components are not GitHub names and would turn the
+		// API path into a traversal (PR #747 review F-7).
+		if (match[1] === "." || match[1] === ".." || match[2] === "." || match[2] === "..") {
+			return undefined;
+		}
 		return REPO_SLUG.test(slug) ? slug : undefined;
 	}
 	return undefined;
@@ -366,7 +371,8 @@ export function createRunnerProvenanceVerifier(
 					"the executing driver tree origin remote does not resolve to a GitHub repository",
 			};
 		}
-		if (driverRepo.split("/")[0] !== repo.split("/")[0]) {
+		// GitHub owner names are case-insensitive (PR #747 review F-6).
+		if (driverRepo.split("/")[0]?.toLowerCase() !== repo.split("/")[0]?.toLowerCase()) {
 			return {
 				ok: false,
 				reason:
