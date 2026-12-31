@@ -37,6 +37,7 @@ Check any change to `assignmentPayload`, `canonicalBrief`, `canonicalJson`, or `
 
 - `scripts/hosted-swarm-experiment.ts`
 - `src/ship/ci-suites.ts`
+- `src/ship/diff-risk.ts`
 
 ## Files
 
