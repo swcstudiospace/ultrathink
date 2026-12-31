@@ -2260,6 +2260,14 @@ async function planTurn(
 						hindsight: { config: deps.config.hindsight, env: process.env },
 						anda: { env: process.env },
 					},
+					// Grounding layer (Wave 3, enhancement 6): RAGFlow grounding for the request and each
+					// node, via the settled groundDocs surface. Fail-closed: when RAGFlow is off or degraded
+					// nothing is injected; the typed outcome lands on the plan result and node records.
+					grounding: {
+						config: deps.config.ragflow,
+						gateway: deps.config.gateway,
+						env: process.env,
+					},
 					signal: lifetime,
 					minNodes: deps.config.think.minNodes,
 					maxNodes: deps.config.think.maxNodes,
