@@ -225,16 +225,21 @@ export function variantClusters(clusters: readonly FindingCluster[]): FindingClu
 /**
  * The verdict-comment summary lines for a set of clusters: one
  * headline (open findings → root causes and same-rule groups) plus
- * one line per variant cluster, capped so a pathological round stays
- * readable; the cap names how many clusters it left out. Counts and
- * member lists cover OPEN members only (scoring openness, computed
- * from the findings — never a caller's say-so). Returns no lines when
- * no variant cluster exists: a round with no variants renders exactly
+ * one line per variant cluster. Every variant cluster is rendered by
+ * default: a cap could let decoy clusters bury a real one (even
+ * severity-first, an attacker can mint decoys at the top severity),
+ * so truncation is only available as an explicit caller opt-in — and
+ * even then the clusters past the cap render in the same full format
+ * under an overflow lead-in, so no cluster's title, severity or
+ * paths are ever withheld from the comment. Counts and member lists
+ * cover OPEN members only (scoring openness, computed from the
+ * findings — never a caller's say-so). Returns no lines when no
+ * variant cluster exists: a round with no variants renders exactly
  * as before.
  */
 export function clusterSummaryLines(
 	clusters: readonly FindingCluster[],
-	maxClusters = 10,
+	maxClusters = Number.POSITIVE_INFINITY,
 ): string[] {
 	const variants = variantClusters(clusters);
 	if (variants.length === 0) return [];
@@ -254,7 +259,7 @@ export function clusterSummaryLines(
 		"",
 		`**Finding clusters:** ${openTotal} outstanding finding(s) form ${parts.join(" and ")}; ${variantTotal} of them are variants of a shared cause or rule.`,
 	];
-	for (const cluster of variants.slice(0, maxClusters)) {
+	const lineFor = (cluster: FindingCluster): string => {
 		const openPaths = [
 			...new Set(
 				cluster.openMembers
@@ -266,18 +271,16 @@ export function clusterSummaryLines(
 		const ids = cluster.openMembers.map((member) => member.id).join(", ");
 		const lead = cluster.basis === "rule" ? "Same-rule group" : "Root cause";
 		const label = cluster.openMembers[0]?.title ?? cluster.label;
-		lines.push(
-			`- ${lead}: "${escapeInlineText(label)}" — ${cluster.openCount} open variants (${escapeInlineText(ids)})${where}; most severe: ${cluster.openMembers[0]?.severity ?? cluster.representative.severity}.`,
-		);
+		return `- ${lead}: "${escapeInlineText(label)}" — ${cluster.openCount} open variants (${escapeInlineText(ids)})${where}; most severe: ${cluster.openMembers[0]?.severity ?? cluster.representative.severity}.`;
+	};
+	for (const cluster of variants.slice(0, maxClusters)) {
+		lines.push(lineFor(cluster));
 	}
 	if (variants.length > maxClusters) {
-		const omitted = variants
-			.slice(maxClusters)
-			.map((cluster) => `${cluster.representative.id} (${cluster.openCount} open)`)
-			.join(", ");
-		lines.push(
-			`- … and ${variants.length - maxClusters} more cluster(s), represented by: ${omitted}`,
-		);
+		lines.push(`- … and ${variants.length - maxClusters} more cluster(s):`);
+		for (const cluster of variants.slice(maxClusters)) {
+			lines.push(lineFor(cluster));
+		}
 	}
 	return lines;
 }

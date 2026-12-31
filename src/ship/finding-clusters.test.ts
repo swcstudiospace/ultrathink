@@ -259,7 +259,21 @@ describe("variantClusters ordering and overflow (F-9)", () => {
 		expect(variants[0]?.representative.severity).toBe("blocker");
 	});
 
-	test("the summary names clusters omitted by the cap", () => {
+	test("renders every variant cluster by default — no cap to hide behind", () => {
+		const many: Finding[] = [];
+		for (let i = 0; i < 12; i += 1) {
+			many.push(
+				finding({ id: `F-${100 + i * 2}`, provenance: `opengrep:rule-${i}` }),
+				finding({ id: `F-${101 + i * 2}`, provenance: `opengrep:rule-${i}` }),
+			);
+		}
+		const lines = clusterSummaryLines(clusterFindings(many));
+		const clusterLines = lines.filter((line) => line.startsWith("- Same-rule group:"));
+		expect(clusterLines).toHaveLength(12);
+		expect(lines.some((line) => line.includes("more cluster(s)"))).toBe(false);
+	});
+
+	test("an explicit cap still renders omitted clusters in full, never withholding them", () => {
 		const many: Finding[] = [];
 		for (let i = 0; i < 12; i += 1) {
 			many.push(
@@ -268,9 +282,9 @@ describe("variantClusters ordering and overflow (F-9)", () => {
 			);
 		}
 		const lines = clusterSummaryLines(clusterFindings(many), 10);
-		const overflow = lines.find((line) => line.includes("more cluster(s)"));
-		expect(overflow).toBeDefined();
-		expect(overflow).toContain("represented by:");
-		expect(overflow).toContain("2 open");
+		expect(lines.some((line) => line.includes("and 2 more cluster(s):"))).toBe(true);
+		const clusterLines = lines.filter((line) => line.startsWith("- Same-rule group:"));
+		// 10 under the cap + 2 past it, all in the same full format.
+		expect(clusterLines).toHaveLength(12);
 	});
 });
