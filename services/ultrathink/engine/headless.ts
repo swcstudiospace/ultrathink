@@ -47,6 +47,7 @@ import type { RunStatus, Store } from "../store/store.ts";
 import { writeAtomic } from "../worker/atomic.ts";
 import type { Acquire, BreakerState, CircuitBreaker, ReleaseOutcome } from "./breaker.ts";
 import type { GraphView } from "./graph-view.ts";
+import type { BranchEvidence, ResultProvenance, ResultStageMetrics } from "./record-evidence.ts";
 import {
 	type JournalErrorCode,
 	type JournalResult,
@@ -93,6 +94,12 @@ export interface ResultView {
 	error?: string;
 	/** Rationale sentences flagged (never removed) by the install filter, with their reasons; present when any node of the plan carries flags. */
 	flaggedSentences?: Array<{ nodeId: string; sentence: string; reasons: string[] }>;
+	/** Per-stage Double Uplift metrics the pipeline recorded (Wave 3 record layer, enhancement 10), projected from the persisted record exactly as the host view projects them; absent on records without them. */
+	stageMetrics?: ResultStageMetrics;
+	/** Plan provenance (Wave 3 record layer): digest over the canonical plan plus the record's correlation id (or the session id, named as itself); absent when no digest can be computed. */
+	provenance?: ResultProvenance;
+	/** Per-node Tree of Thought branch evidence as persisted (Wave 3 record layer, F5), labelled unauthenticated; absent when the record holds none. */
+	branchEvidence?: BranchEvidence;
 }
 
 export interface StartView {
