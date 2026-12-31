@@ -212,6 +212,10 @@ export function buildBranchEvidence(record: SessionRecord): BranchEvidence | und
 			});
 		}
 		const winner = rows.find((row) => row.index === selectedIndex + 1);
+		// F-1 (review): the winner must be one of the projected rows — a selectedBranch past the
+		// branch cap, or pointing at a skipped non-record entry, attests a branch this payload
+		// does not carry, so the node surfaces no fallback evidence at all.
+		if (!winner) continue;
 		out.push({
 			nodeId,
 			selectedBranch: {
@@ -227,14 +231,38 @@ export function buildBranchEvidence(record: SessionRecord): BranchEvidence | und
 		: undefined;
 }
 
-/** Recursively key-sorted copy of a JSON-shaped value (arrays keep their order; `undefined` values drop). */
-function canonicalise(value: unknown): unknown {
-	if (Array.isArray(value)) return value.map(canonicalise);
+/**
+ * Bounds for canonicalisation (F-3, review): a persisted graph is unauthenticated and may be deeply
+ * nested or huge, so the traversal is depth-capped and string-budgeted like graph-view's field caps.
+ * Past a bound the digest is not computed at all — typed absence, never an unbounded walk.
+ */
+const CANONICAL_MAX_DEPTH = 32;
+const CANONICAL_TEXT_BUDGET = 4 * 1024 * 1024;
+
+/** Recursively key-sorted copy of a JSON-shaped value (arrays keep their order; `undefined` values drop). Returns `undefined` past the depth/text bounds. */
+function canonicalise(value: unknown, depth: number, budget: { left: number }): unknown {
+	if (depth > CANONICAL_MAX_DEPTH) return undefined;
+	if (typeof value === "string") {
+		budget.left -= value.length;
+		return budget.left < 0 ? undefined : value;
+	}
+	if (Array.isArray(value)) {
+		const out: unknown[] = [];
+		for (const item of value) {
+			const inner = canonicalise(item, depth + 1, budget);
+			if (inner === undefined && item !== undefined) return undefined;
+			out.push(inner);
+		}
+		return out;
+	}
 	if (isRecord(value)) {
 		const out: Record<string, unknown> = {};
 		for (const key of Object.keys(value).sort()) {
 			const inner = value[key];
-			if (inner !== undefined) out[key] = canonicalise(inner);
+			if (inner === undefined) continue;
+			const projected = canonicalise(inner, depth + 1, budget);
+			if (projected === undefined) return undefined;
+			out[key] = projected;
 		}
 		return out;
 	}
@@ -251,7 +279,10 @@ export function canonicalPlanText(record: SessionRecord): string | undefined {
 	const xml = typeof record.result?.xml === "string" ? record.result.xml : "";
 	const graph = isRecord(record.graph) ? record.graph : undefined;
 	if (xml === "" && !graph) return undefined;
-	return JSON.stringify(canonicalise({ specXml: xml, ...(graph ? { graph } : {}) }));
+	const canonical = canonicalise({ specXml: xml, ...(graph ? { graph } : {}) }, 0, {
+		left: CANONICAL_TEXT_BUDGET,
+	});
+	return canonical === undefined ? undefined : JSON.stringify(canonical);
 }
 
 /** SHA-256 (lowercase hex) of `canonicalPlanText`; absent when the record holds no plan to digest. */
@@ -261,6 +292,8 @@ export function planDigestOf(record: SessionRecord): string | undefined {
 }
 
 export interface ResultProvenance {
+	/** Always false: the digest is an unsigned SHA-256 recomputed over the persisted record itself (F-23 posture) — it identifies the record's content, it does not authenticate it. */
+	authenticated: false;
 	/** `planDigestOf` over the persisted record's canonical plan (final spec XML + graph). */
 	planDigest: string;
 	/** The record's own correlation id (record field, or the spec root's stamped `corr`), when one exists. */
@@ -294,6 +327,7 @@ export function buildResultProvenance(
 		(isCorrelationId(record.correlationId) ? record.correlationId : undefined) ??
 		specRootCorrelationId(record);
 	return {
+		authenticated: false,
 		planDigest,
 		...(correlationId !== undefined ? { correlationId } : { sessionId }),
 	};

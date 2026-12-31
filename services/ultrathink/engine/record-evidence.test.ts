@@ -215,6 +215,63 @@ describe("record layer surfacing in the delivered result payload (F5 + enhanceme
 		expect(provenance?.planDigest).toMatch(/^[0-9a-f]{64}$/);
 	});
 
+	test("F-2: provenance is labelled unauthenticated, like the branch evidence", () => {
+		const data = plannedView(richRecord);
+		expect(data.provenance?.authenticated).toBe(false);
+	});
+
+	test("F-1: a fallback selectedBranch past the projected rows surfaces no evidence for the node", () => {
+		const branches = Array.from({ length: 20 }, (_, i) => ({
+			thinking: "t",
+			conclusion: `c${i + 1}`,
+			lens: "direct",
+		}));
+		const record = {
+			sessionId: "77777777-8888-9999-0000-111111111111",
+			at: 1,
+			result: {
+				xml: "<BUILD_PROMPT><TASK>x</TASK></BUILD_PROMPT>",
+				original: "x",
+				root: "BUILD_PROMPT",
+				source: "llm",
+			},
+			graph: {
+				goal: "g",
+				nodes: [
+					{
+						id: "n1",
+						title: "t",
+						kind: "generate",
+						question: "q",
+						dependsOn: [],
+						branches,
+						selectedBranch: 19,
+					},
+				],
+			},
+		} as unknown as SessionRecord;
+		expect(buildBranchEvidence(record)).toBeUndefined();
+	});
+
+	test("F-3: a deeply nested graph yields no digest instead of an unbounded walk", () => {
+		let deep: Record<string, unknown> = { leaf: "x" };
+		for (let i = 0; i < 200; i++) deep = { nested: deep };
+		const record = {
+			sessionId: "88888888-9999-0000-1111-222222222222",
+			at: 1,
+			result: {
+				xml: "<BUILD_PROMPT><TASK>x</TASK></BUILD_PROMPT>",
+				original: "x",
+				root: "BUILD_PROMPT",
+				source: "llm",
+			},
+			graph: { goal: "g", nodes: [], ...deep },
+		} as unknown as SessionRecord;
+		expect(canonicalPlanText(record)).toBeUndefined();
+		expect(planDigestOf(record)).toBeUndefined();
+		expect(buildResultProvenance(record, record.sessionId)).toBeUndefined();
+	});
+
 	test("malformed evidence and metrics are dropped, never guessed", () => {
 		const record = {
 			sessionId: "66666666-7777-8888-9999-000000000000",
