@@ -297,12 +297,16 @@ def _next_free(path):
     `path`-N sibling. Journal entries are never overwritten - a
     replayed round or a second submission in one round adds a
     sibling record instead of erasing the first."""
-    if not path.exists():
+    # A dangling symlink counts as occupied (review F-15):
+    # exists() follows links, so a planted dangling symlink would
+    # otherwise be picked and write_text would create its target
+    # outside the journal.
+    if not path.exists() and not path.is_symlink():
         return path
     n = 2
     while True:
         candidate = path.with_name(f"{path.stem}-{n}{path.suffix}")
-        if not candidate.exists():
+        if not candidate.exists() and not candidate.is_symlink():
             return candidate
         n += 1
 
@@ -315,6 +319,14 @@ def _new_round_dir(state):
         # like every other unsafe path in this driver.
         raise SystemExit(f"refusing symlinked journal dir: {jdir}")
     jdir.mkdir(parents=True, exist_ok=True)
+    if jdir.is_symlink():
+        # Swapped for a symlink between the check and the mkdir
+        # (review F-9): refuse rather than write into the link
+        # target. The state dir is a local per-user directory, so
+        # check-before + check-after is the proportionate guard;
+        # full TOCTOU-proofing would need fd-relative opens
+        # throughout the driver.
+        raise SystemExit(f"refusing symlinked journal dir: {jdir}")
     # Skip numbers whose dirs already exist (a replayed round, a
     # state file restored without its counter) so the recorded
     # round number always names the directory it wrote (review
@@ -332,6 +344,12 @@ def _new_round_dir(state):
 
 
 def _current_round_dir(state):
+    if journal_dir(state).is_symlink():
+        # Same refusal as _new_round_dir (review F-14): a round
+        # path resolved through a symlinked journal dir is not
+        # contained, whatever its resolved parent says.
+        raise SystemExit(
+            f"refusing symlinked journal dir: {journal_dir(state)}")
     current = state.get("currentJournalRound")
     if current:
         candidate = Path(current)
@@ -373,9 +391,18 @@ def journal_round(state, bundle, meta):
     readers depend on that - the journal is the preservation
     layer beside it, never a replacement."""
     round_dir = _new_round_dir(state)
-    round_dir.joinpath("bundle.json").write_text(json.dumps(bundle, indent=2))
-    round_dir.joinpath("answers-template.json").write_text(
-        json.dumps({k: "" for k in bundle}, indent=2))
+    try:
+        round_dir.joinpath("bundle.json").write_text(
+            json.dumps(bundle, indent=2))
+        round_dir.joinpath("answers-template.json").write_text(
+            json.dumps({k: "" for k in bundle}, indent=2))
+    except Exception:
+        # A half-written round is never pointed at (review F-10):
+        # the partial dir stays on disk as evidence, unreferenced,
+        # and the next fetch creates a fresh round (numbers are
+        # never reused, per F-2).
+        state.pop("currentJournalRound", None)
+        raise
     by_key = _meta_by_key(meta)
 
     def stage_of(key, item):
@@ -436,6 +463,9 @@ def find_predecessors(state):
             continue
         try:
             other = json.loads(path.read_text())
+            # Inside the try (review F-12): the file can vanish
+            # between the glob and the stat.
+            mtime = path.stat().st_mtime
         except (ValueError, OSError):
             continue
         if not isinstance(other, dict) or not other.get("sessionId") \
@@ -455,7 +485,7 @@ def find_predecessors(state):
             continue
         found.append({
             "sessionId": other_sid,
-            "mtime": path.stat().st_mtime,
+            "mtime": mtime,
             "planned": (STATE_DIR
                         / f"{other_sid}.plan.json").exists()})
     found.sort(key=lambda p: p["mtime"])

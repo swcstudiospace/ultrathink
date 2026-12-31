@@ -81,10 +81,15 @@ class LoopTestCase(unittest.TestCase):
         self.server = FakeServer()
         self._old_call = loop.call
         loop.call = self.server
+        # Review F-13: a test that swaps loop._mcp (the real-call
+        # metrics test) must not leak the fake into later tests.
+        self._old_mcp = loop._mcp
 
     def tearDown(self):
         loop.STATE_DIR = self._old_state_dir
         loop.call = self._old_call
+        loop._mcp = self._old_mcp
+        loop._RPC_STATS = {"total": 0, "byTool": {}, "errors": 0}
         self.tmp.cleanup()
 
     def capture(self, fn, *a, **kw):
@@ -1000,6 +1005,35 @@ class TestWave4JournalInstrumentation(LoopTestCase):
             loop.write_bundle_files(
                 state, {"k1": {"system": "s", "user": "u"}}, self.META1)
         self.assertEqual(list(target.iterdir()), [])
+
+    def test_dangling_symlink_submit_name_skipped(self):
+        # Review F-15: a dangling symlink planted at submit.json
+        # counts as occupied - the record lands in submit-2.json
+        # and the link target is never created.
+        state = self._state()
+        loop.write_bundle_files(
+            state, {"k1": {"system": "s", "user": "u"}}, self.META1)
+        round_dir = Path(state["currentJournalRound"])
+        victim = self.state_dir / "victim.json"
+        (round_dir / "submit.json").symlink_to(victim)
+        loop.call = self._flaky_call(fail_times=0)
+        loop.submit_and_replan(state, {"k1": "the answer"})
+        self.assertFalse(victim.exists())
+        self.assertTrue((round_dir / "submit-2.json").exists())
+
+    def test_symlinked_journal_dir_refused_on_submit(self):
+        # Review F-14: the submit path applies the same symlinked
+        # journal refusal as round creation.
+        state = self._state()
+        loop.write_bundle_files(
+            state, {"k1": {"system": "s", "user": "u"}}, self.META1)
+        jdir = Path(state["journalDir"])
+        moved = self.state_dir / "journal-real"
+        jdir.rename(moved)
+        jdir.symlink_to(moved, target_is_directory=True)
+        loop.call = self._flaky_call(fail_times=0)
+        with self.assertRaises(SystemExit):
+            loop.submit_and_replan(state, {"k1": "the answer"})
 
     def test_crafted_current_round_dir_not_trusted(self):
         # Review F-7: a state file pointing currentJournalRound
