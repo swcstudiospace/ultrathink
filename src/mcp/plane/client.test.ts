@@ -283,3 +283,41 @@ describe("PlaneClient wire discipline", () => {
 		expect(item.identifier).toBe("UTGRAPH-1");
 	});
 });
+
+describe("PlaneClient list envelopes (v1 results / v2 data)", () => {
+	const project = {
+		id: "bdb9b241-a6e5-4a84-aa4b-13a262907a24",
+		name: "claude-ultrathink v1.30",
+		identifier: "UL130",
+		external_id: "ut:ms:claude-ultrathink:v1.30",
+		external_source: "ultrathink",
+	};
+
+	test("a v2 data-envelope list returns its items", async () => {
+		const { fetchStub } = queuedFetch([jsonResponse({ data: [project] })]);
+		const projects = await clientWith(fetchStub).listProjects();
+		expect(projects).toEqual([project]);
+	});
+
+	test("a v1 results-envelope list is unchanged", async () => {
+		const { fetchStub } = queuedFetch([jsonResponse({ results: [project], next: null })]);
+		const projects = await clientWith(fetchStub).listProjects();
+		expect(projects).toEqual([project]);
+	});
+
+	test("listProjects by externalId finds the existing project in a v2 envelope (adoption)", async () => {
+		const { fetchStub, calls } = queuedFetch([jsonResponse({ data: [project] })]);
+		const found = await clientWith(fetchStub).listProjects({
+			externalId: "ut:ms:claude-ultrathink:v1.30",
+		});
+		expect(found).toEqual([project]);
+		expect(calls[0]?.url).toContain("external_id=ut%3Ams%3Aclaude-ultrathink%3Av1.30");
+	});
+
+	test("a v2 data-envelope work-item list returns its items", async () => {
+		const item = fixture("work-item.json") as { id: string };
+		const { fetchStub } = queuedFetch([jsonResponse({ data: [item] })]);
+		const items = await clientWith(fetchStub).listWorkItems("proj-1");
+		expect(items.map((entry) => entry.id)).toEqual([item.id]);
+	});
+});

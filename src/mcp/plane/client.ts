@@ -180,6 +180,8 @@ class Semaphore {
 
 interface ListBody<T> {
 	results?: T[];
+	/** Plane v2 list endpoints wrap items in `data`, not the v1 `results`. */
+	data?: T[];
 	next?: string | null;
 }
 
@@ -379,7 +381,8 @@ export class PlaneClient {
 				break;
 			}
 			const listBody = asRecord(body) as ListBody<T> | undefined;
-			if (listBody?.results) items.push(...listBody.results);
+			const pageItems = listBody?.results ?? listBody?.data;
+			if (pageItems) items.push(...pageItems);
 			const next = listBody?.next;
 			url = typeof next === "string" && next !== "" ? next : undefined;
 		}
