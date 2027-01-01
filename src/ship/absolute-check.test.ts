@@ -149,7 +149,7 @@ describe("the absolute check's exclusions", () => {
 /** A gh fake: routes by API path; check-runs keyed by commit sha. */
 function fakeRun(input: {
 	pulls: unknown;
-	checkRuns: Record<string, { name: string; conclusion: string | null }[]>;
+	checkRuns: Record<string, { name: string; conclusion: string | null; status?: string }[]>;
 	failPaths?: string[];
 }): Run {
 	return (argv: string[]): RunResult => {
@@ -165,7 +165,11 @@ function fakeRun(input: {
 			const runs = input.checkRuns[match[1] as string] ?? [];
 			return {
 				exitCode: 0,
-				stdout: JSON.stringify({ total_count: runs.length, check_runs: runs }),
+				stdout: JSON.stringify({
+					total_count: runs.length,
+					// Real check-runs always carry a status; fixtures default to completed.
+					check_runs: runs.map((entry) => ({ status: "completed", ...entry })),
+				}),
 				stderr: "",
 			};
 		}
@@ -258,7 +262,10 @@ describe("evaluateAbsoluteCheck", () => {
 	test("check-runs are paginated to total_count: a failure past page 1 is seen (F-4)", () => {
 		const pageOf = (runs: { name: string; conclusion: string | null }[], total: number) => ({
 			exitCode: 0,
-			stdout: JSON.stringify({ total_count: total, check_runs: runs }),
+			stdout: JSON.stringify({
+				total_count: total,
+				check_runs: runs.map((entry) => ({ status: "completed", ...entry })),
+			}),
 			stderr: "",
 		});
 		const firstPage = Array.from({ length: 100 }, (_, i) => ({
@@ -313,6 +320,63 @@ describe("evaluateAbsoluteCheck", () => {
 		// ...and at the head, a timed_out leg is red CI, not a pass.
 		expect(verdict?.passed).toBe(false);
 		expect(verdict?.failingChecks).toEqual(["Flaky", "Slow leg"]);
+	});
+
+	test("a head with a judged run still in progress is unavailable, never judged half-run (F-22)", () => {
+		const runs = {
+			...checkRuns,
+			headP: [
+				{ name: "Build", conclusion: "failure", status: "completed" },
+				{ name: "Unit tests", conclusion: null, status: "in_progress" },
+			],
+		};
+		expect(
+			evaluateAbsoluteCheck({
+				...base,
+				run: fakeRun({ pulls, checkRuns: runs }),
+				headSha: "headP",
+			}),
+		).toBeUndefined();
+	});
+
+	test("a head with no judged check-runs is unavailable, never a vacuous pass (F-24)", () => {
+		const onlyReview = {
+			...checkRuns,
+			headE: [{ name: "Ultrathink Muse Review", conclusion: "failure", status: "completed" }],
+		};
+		expect(
+			evaluateAbsoluteCheck({
+				...base,
+				run: fakeRun({ pulls, checkRuns: onlyReview }),
+				headSha: "headE",
+			}),
+		).toBeUndefined();
+		const none = { ...checkRuns, headZ: [] as { name: string; conclusion: string | null }[] };
+		expect(
+			evaluateAbsoluteCheck({
+				...base,
+				run: fakeRun({ pulls, checkRuns: none }),
+				headSha: "headZ",
+			}),
+		).toBeUndefined();
+	});
+
+	test("the review's own in-progress run does not block judgement of a concluded head", () => {
+		const runs = {
+			...checkRuns,
+			headR: [
+				{ name: "Ultrathink Muse Review", conclusion: null, status: "in_progress" },
+				{ name: "Build", conclusion: "failure", status: "completed" },
+				{ name: "Unit tests", conclusion: "success", status: "completed" },
+			],
+		};
+		const verdict = evaluateAbsoluteCheck({
+			...base,
+			run: fakeRun({ pulls, checkRuns: runs }),
+			headSha: "headR",
+		});
+		expect(verdict?.passed).toBe(true);
+		expect(verdict?.headCheckRuns).toBe(3);
 	});
 
 	test("a frame under 3 merges declares the baseline-red set empty", () => {

@@ -93,7 +93,11 @@ leave below the score minimum:
   samples' baseline-red qualification counts FAILURE conclusions only,
   exactly as section 5 adjudicates. Check-runs are read paginated to
   the API's total; a read that cannot complete makes the check
-  unavailable, never a pass.
+  unavailable, never a pass. The head observation must also be
+  complete: at least one judged run present and none still in
+  progress - a half-run or empty head is unavailable, not a pass
+  (the rollup alone reads "failing" the moment one leg fails, even
+  with others pending, so it cannot be the settle evidence).
 - **Baseline-red, corrected section 5**: the set is computed per task
   from the 6 same-repo merge commits nearest in time to the task's
   merge moment (for a live PR, the evaluation time), the task itself

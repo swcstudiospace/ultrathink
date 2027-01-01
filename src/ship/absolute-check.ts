@@ -32,6 +32,15 @@
  * plain CI rollup under a Candidate B acceptance, and that rollup treats
  * those conclusions as failing; the check that replaces it is at least as
  * strict as what it replaces. A timed-out leg is red CI, not a pass.
+ *
+ * The head observation must also be COMPLETE (PR #757 F-22/F-24): a
+ * verdict is unavailable when the head has no judged check-runs at all,
+ * or when any judged run is still in progress. The driver's own rollup
+ * reads "failing" the moment one leg fails, even with others pending,
+ * so a settle on the rollup alone could judge a half-run head - and a
+ * head with no runs would pass vacuously. Review checks are not judged
+ * runs here (excluded by name in any case); every other run must have
+ * concluded before its head can be judged.
  */
 import { defaultRun } from "./run.ts";
 import type { Run } from "./types.ts";
@@ -252,8 +261,8 @@ function checkRunsAt(
 	repo: string,
 	sha: string,
 	timeoutMs: number,
-): { name: string; conclusion: string | null }[] | undefined {
-	const all: { name: string; conclusion: string | null }[] = [];
+): { name: string; conclusion: string | null; status: string | null }[] | undefined {
+	const all: { name: string; conclusion: string | null; status: string | null }[] = [];
 	for (let page = 1; page <= CHECK_RUNS_MAX_PAGES; page++) {
 		const body = ghJson(
 			run,
@@ -267,9 +276,17 @@ function checkRunsAt(
 		if (!Array.isArray(runs) || typeof total !== "number") return undefined;
 		for (const entry of runs) {
 			if (typeof entry !== "object" || entry === null) return undefined;
-			const { name, conclusion } = entry as { name?: unknown; conclusion?: unknown };
+			const { name, conclusion, status } = entry as {
+				name?: unknown;
+				conclusion?: unknown;
+				status?: unknown;
+			};
 			if (typeof name !== "string") return undefined;
-			all.push({ name, conclusion: typeof conclusion === "string" ? conclusion : null });
+			all.push({
+				name,
+				conclusion: typeof conclusion === "string" ? conclusion : null,
+				status: typeof status === "string" ? status : null,
+			});
 		}
 		if (all.length >= total || runs.length === 0) return all;
 	}
@@ -353,22 +370,26 @@ export function evaluateAbsoluteCheck(input: {
 	}
 	const baselineRed = computeBaselineRed(samples.map((sample) => sample.failing));
 	const carryOvers = carryOverChecks(input.repo, evaluatedAt);
-	const head = failingAt(
-		run,
-		input.cwd,
-		input.repo,
-		input.headSha,
-		timeoutMs,
-		HEAD_FAILING_CONCLUSIONS,
-	);
-	if (!head) return undefined;
-	const failingChecks = judgeAbsoluteCheck(head.failing, baselineRed, carryOvers);
+	const headRuns = checkRunsAt(run, input.cwd, input.repo, input.headSha, timeoutMs);
+	if (!headRuns) return undefined;
+	// The judged runs are the head's check-runs minus the review checks
+	// (excluded by name in any case - and the review's own run is still
+	// in progress whenever the driver itself asks). The observation is
+	// complete only when at least one judged run exists and every one
+	// of them has concluded (the completeness rule in the module doc).
+	const judged = headRuns.filter((entry) => !isReviewCheckName(entry.name));
+	if (judged.length === 0) return undefined;
+	if (judged.some((entry) => entry.status !== "completed")) return undefined;
+	const headFailing = judged
+		.filter((entry) => entry.conclusion !== null && HEAD_FAILING_CONCLUSIONS.has(entry.conclusion))
+		.map((entry) => entry.name);
+	const failingChecks = judgeAbsoluteCheck(headFailing, baselineRed, carryOvers);
 	return {
 		headSha: input.headSha,
 		passed: failingChecks.length === 0,
 		failingChecks,
-		headFailing: [...new Set(head.failing)],
-		headCheckRuns: head.total,
+		headFailing: [...new Set(headFailing)],
+		headCheckRuns: headRuns.length,
 		baselineRed: [...baselineRed].sort(),
 		carryOvers: [...carryOvers].sort(),
 		samples,
