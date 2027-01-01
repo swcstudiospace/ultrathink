@@ -36,8 +36,10 @@ import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
 import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
 import { normaliseFindingPath } from "./findings.ts";
+import type { AbsoluteCheckVerdict } from "./absolute-check.ts";
 import {
 	type FixLoopState,
+	isQuietRound,
 	judgeFix,
 	judgeReview,
 	latestRound,
@@ -569,6 +571,20 @@ export interface MuseFixLoopInput {
 	 */
 	stop?: () => string | undefined;
 	/**
+	 * Candidate B's absolute check (VEYRA W4 pilot; adopted as the estate
+	 * review policy 2027-01-01): asked for the head of a quiet round - a
+	 * completed round that raised no new blocker or major finding and did
+	 * not pass - before any fix is requested for it. A verdict ends the
+	 * loop at that round (fix-loop-rules judgeReview): a pass accepts the
+	 * head with the score recorded as achieved, a failure settles
+	 * needs-fixes naming the checks red beyond the baseline-red set.
+	 * Undefined means the check could not run, and the loop falls back to
+	 * the baseline rule for that round: no acceptance is ever taken from
+	 * a check that did not run. Absent (the local ship CLI), the loop is
+	 * the baseline loop unchanged.
+	 */
+	absoluteCheck?: (headSha: string) => Promise<AbsoluteCheckVerdict | undefined>;
+	/**
 	 * Rounds this loop finished before it was killed, oldest first, when `initial` continues it. They are part of the
 	 * outcome and count against the cap here, so `priorRounds` leaves them out.
 	 */
@@ -593,6 +609,13 @@ export interface MuseFixLoopOutcome {
 	reason?: string;
 	/** True when the loop stopped at the hard round cap - a terminal handoff, not convergence. */
 	capped?: boolean;
+	/**
+	 * Candidate B's record when the loop ended at a quiet round: the round
+	 * (1-based within this run's rounds) and the absolute check's verdict
+	 * for its head. The status carries the verdict's effect (passed on a
+	 * pass, needs-fixes on a failure); this record is the evidence.
+	 */
+	candidateB?: { round: number; verdict: AbsoluteCheckVerdict };
 	/** True when the loop stopped because its last round could not be saved; a later run clears that by itself. */
 	unsaved?: boolean;
 }
@@ -709,7 +732,24 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 				return `round ${round} could not be saved, so nothing was built on it: ${shortError(why)}`;
 			}
 		},
-		judge: (state) => judgeReview(state, chart, input.stop),
+		judge: async (state) => {
+			// Candidate B: a quiet round that did not pass is judged by the
+			// one absolute check at its head. The baseline judgement runs
+			// first (PR #757 F-6): every settle it reaches without a
+			// Candidate B verdict - a pass, a block, the caller's stop, the
+			// round cap, the empty-findings settle - is final, and no
+			// verdict is fetched only to be discarded by that precedence.
+			// Only a round that would otherwise go to fix, and is quiet,
+			// earns the check; an unavailable verdict (undefined) leaves
+			// the baseline judgement standing.
+			const first = judgeReview(state, chart, input.stop);
+			if ("done" in first || input.absoluteCheck === undefined) return first;
+			const latest = latestRound(state);
+			if (passes(latest.result) || !isQuietRound(state)) return first;
+			const verdict = await input.absoluteCheck(latest.headSha).catch(() => undefined);
+			if (verdict === undefined || verdict.headSha !== latest.headSha) return first;
+			return judgeReview(state, chart, input.stop, verdict);
+		},
 		fix: ({ findings, headSha, round }) => fix(findings, headSha, round),
 		check(state, fixed) {
 			const checked = judgeFix(state, fixed, git);

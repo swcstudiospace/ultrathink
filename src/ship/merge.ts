@@ -215,6 +215,21 @@ export function mergeGate(input: {
 	 * open, mergeable, CI checks) still applies in full.
 	 */
 	findingsReturn?: { score: number; headSha: string };
+	/**
+	 * The Candidate B acceptance (VEYRA W4 pilot; adopted as the estate
+	 * review policy 2027-01-01): the absolute check's verdict for the head
+	 * being gated, computed by the caller (mergeGate judges no CI itself).
+	 * The record carries the head it was evaluated at, and the acceptance
+	 * is applied only when the review being gated is a completed scored
+	 * review of that head - the binding is verified here, not trusted to
+	 * the caller. When it applies and the verdict passed, the score and
+	 * open-comments checks do not gate (the score is recorded exactly as
+	 * achieved), and the plain CI checks condition is replaced by the
+	 * verdict: the absolute check is the CI judgement for this head, its
+	 * baseline-red exclusions included. Every other condition (a completed
+	 * review of this head, PR open, mergeable) still applies in full.
+	 */
+	candidateB?: { headSha: string; passed: boolean };
 }): {
 	ok: boolean;
 	reason: string;
@@ -233,6 +248,18 @@ export function mergeGate(input: {
 		input.findingsReturn !== undefined &&
 		(latest.headSha ?? status.headSha) === input.findingsReturn.headSha
 			? input.findingsReturn
+			: undefined;
+	// The Candidate B acceptance, bound to the head its absolute check
+	// evaluated (see the input doc): defined only for a passed verdict on
+	// a completed scored review of exactly that head.
+	const bAccepted =
+		!waived &&
+		latest !== undefined &&
+		latest.verdict === undefined &&
+		input.candidateB !== undefined &&
+		input.candidateB.passed &&
+		(latest.headSha ?? status.headSha) === input.candidateB.headSha
+			? input.candidateB
 			: undefined;
 	if (!waived) {
 		if (!latest) return fail("no review has run");
@@ -254,8 +281,10 @@ export function mergeGate(input: {
 			if (score === null) return fail("review has no score");
 			// With the exemption in force the final pass's score is the
 			// record, not a bar: neither it nor the comments it left open
-			// hold the merge.
-			if (returned === undefined) {
+			// hold the merge. Candidate B's acceptance is the same shape:
+			// the quiet round's score is recorded as achieved, and the
+			// absolute check - not the score - judged this head.
+			if (returned === undefined && bAccepted === undefined) {
 				if (score < config.minScore) {
 					const onDriver =
 						driverScoreGateMode(config, env) === "gate" && latest.driverScore !== undefined;
@@ -274,14 +303,22 @@ export function mergeGate(input: {
 	if (status.state !== "OPEN") return fail(`PR is ${status.state.toLowerCase()}`);
 	if (status.mergeable === "CONFLICTING") return fail("merge conflicts");
 	if (status.mergeable === "UNKNOWN") return fail("GitHub has not computed mergeability yet");
-	if (status.checks === "failing") return fail("CI checks failing");
-	if (status.checks === "pending") return fail("CI checks pending");
+	// Under a Candidate B acceptance the plain CI rollup is not the
+	// judgement: the caller's absolute check at this head - baseline-red
+	// legs excluded under the corrected section 5 - already judged the
+	// checks, and a baseline-red leg failing is exactly what it excludes.
+	if (bAccepted === undefined) {
+		if (status.checks === "failing") return fail("CI checks failing");
+		if (status.checks === "pending") return fail("CI checks pending");
+	}
 	return {
 		ok: true,
 		reason: waived
 			? "ready to merge (review waived: reviewer none)"
 			: returned !== undefined
 				? `ready to merge (final score ${returned.score}/${GREPTILE_MAX_SCORE} recorded after findings return; the score does not gate - owner ruling 2026-12-29)`
-				: "ready to merge",
+				: bAccepted !== undefined
+					? "ready to merge (candidate B: quiet round; the absolute check passed at this head and the score is recorded as achieved - owner adoption 2027-01-01)"
+					: "ready to merge",
 	};
 }
