@@ -7593,6 +7593,33 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// refs are all untouched below, and a mid-run write,
 					// delete, or swap-and-restore of a tracked file
 					// still trips the judgement.
+					// Gate 3 directories (owner ruling, 2027-01-01
+					// 18:12): the git admin DIRECTORIES themselves -
+					// the source's commonDir and the worktree's gitDir,
+					// as directory stamps - join the exclusion their
+					// files already have. Pilot run 5 isolated the
+					// last refusing path to the source .git directory's
+					// own stamp: device, inode, mode and size identical,
+					// only the time fields moved, under the host's own
+					// git activity in the source (the judgement's own
+					// verifyPristine spawns git there, and index-lock
+					// create/delete inside either admin directory moves
+					// its stamp). Only the two directory stamps leave:
+					// everything INSIDE them stays exactly as verified
+					// today - the index, HEAD, refs, objects and loose
+					// files keep their fingerprints, and the area's
+					// content/presence checks (commonInputsSnapshot,
+					// configSnapshot, plantedAncestor, pinnedGitEnv)
+					// are unchanged and still enforced at poll and
+					// post-run.
+					// Membership in this set is exact-path only:
+					// fingerprintPaths stamps a flat list of paths, and
+					// removing a directory's own entry here never
+					// touches the separate entries for its interior -
+					// join(gitDir, "index") and the other interior
+					// files keep their own entries in `required` below,
+					// and the objects/refs interiors stay fingerprinted
+					// via gitMeta and looseObjects.
 					const fpExclude = new Set<string>([
 						trustedHome,
 						join(trustedHome, ".config"),
@@ -7602,6 +7629,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						join(commonDir, "objects", "info", "commit-graph"),
 						join(gitDir, "config.worktree"),
 						join(commonDir, "info"),
+						commonDir,
+						realpathOrResolve(commonDir),
+						gitDir,
+						realpathOrResolve(gitDir),
 						...included,
 						...included.map((p) => realpathOrResolve(p)),
 					]);
@@ -7648,11 +7679,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							if (isPlantProbe(rp)) optSet.delete(p);
 						}
 					}
-					// F-2: gitDir and the raw index stay fingerprinted —
-					// a swapped-in forged index restored within one poll
-					// slice still moves index/gitDir ctime, so the
-					// post-run fingerprint check catches it even when
-					// indexDigest is unchanged at every poll.
+					// F-2: the raw index stays fingerprinted - a
+					// swapped-in forged index restored within one poll
+					// slice still moves the index file's own ctime (a
+					// rename updates it), so the post-run fingerprint
+					// check catches it even when indexDigest is
+					// unchanged at every poll; the digest and the
+					// indexStamp are also rechecked at poll and
+					// post-run. The gitDir directory stamp itself
+					// leaves the set under the gate-3 directories
+					// ruling (see fpExclude above).
 					const required = [
 						join(record.workdir, ".git"),
 						join(gitDir, "index"),
