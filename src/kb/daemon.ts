@@ -157,6 +157,7 @@ interface AcquireDaemonLockOptions {
 
 interface DaemonLockHandle {
 	lockPath: string;
+	startedAt: string;
 	reclaimed: boolean;
 	release: () => void;
 }
@@ -176,20 +177,23 @@ export function acquireDaemonLock(
 	const lockPath = daemonLockPath(dir);
 	mkdirSync(dirname(lockPath), { recursive: true });
 
-	const writeContent = (fd: number): void => {
+	const writeContent = (fd: number): string => {
+		const startedAt = now().toISOString();
 		try {
-			writeSync(fd, formatLockContent(pid, now().toISOString(), now().toISOString()));
+			writeSync(fd, formatLockContent(pid, startedAt, startedAt));
 		} catch {
 			// Lock is held regardless; holder info is best-effort.
 		}
+		return startedAt;
 	};
 
 	try {
 		const fd = openSync(lockPath, "wx");
-		writeContent(fd);
+		const startedAt = writeContent(fd);
 		let released = false;
 		return {
 			lockPath,
+			startedAt,
 			reclaimed: false,
 			release: () => {
 				if (released) return;
@@ -213,10 +217,11 @@ export function acquireDaemonLock(
 	}
 	rmSync(lockPath, { force: true });
 	const fd = openSync(lockPath, "wx");
-	writeContent(fd);
+	const startedAt = writeContent(fd);
 	let released = false;
 	return {
 		lockPath,
+		startedAt,
 		reclaimed: true,
 		release: () => {
 			if (released) return;
@@ -668,7 +673,7 @@ export class Daemon {
 			staleAfterMs: this.staleAfterMs,
 		});
 		this.handle = handle;
-		this.lockStartedAt = this.now().toISOString();
+		this.lockStartedAt = handle.startedAt;
 		this.log({
 			event: "daemon-start",
 			dir: this.dir,
