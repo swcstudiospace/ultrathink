@@ -563,6 +563,89 @@ describe("review round-2 fixes (F-1..F-5)", () => {
 	});
 });
 
+describe("gate 3: tracked-content verification", () => {
+	test("an untracked install tree created during a run passes, and a second run on the handle passes", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		// The install/build step effect: a node_modules-style tree and
+		// build output appear inside the workdir during the run. None
+		// of it is tracked content, so neither the during-run poll,
+		// the post-run judgement, nor the next run's entry gate may
+		// treat it as tampering.
+		const install = await sandbox.run(
+			handle,
+			[
+				BUN,
+				"-e",
+				"const fs = require('fs'); fs.mkdirSync('node_modules/pkg/sub', { recursive: true }); fs.writeFileSync('node_modules/pkg/index.js', 'module.exports = 1;\\n'); fs.writeFileSync('node_modules/pkg/sub/deep.txt', 'deep\\n'); fs.mkdirSync('build-out', { recursive: true }); fs.writeFileSync('build-out/out.bin', 'x'.repeat(1024));",
+			],
+			{ timeoutMs: 10_000, now: 1 },
+		);
+		expect(install.exitCode).toBe(0);
+		expect(existsSync(join(handle.workdir, "node_modules", "pkg", "index.js"))).toBe(true);
+		const second = await sandbox.run(
+			handle,
+			[BUN, "-e", "console.log(require('fs').readFileSync('file.txt', 'utf8').trim())"],
+			{ timeoutMs: 10_000, now: 2 },
+		);
+		expect(second.exitCode).toBe(0);
+		expect(second.stdout).toContain("source-v1");
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
+	test("a run that modifies a tracked file mid-run still fails as tampered", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		await expect(
+			sandbox.run(handle, [BUN, "-e", "require('fs').writeFileSync('file.txt', 'tampered\\n');"], {
+				timeoutMs: 10_000,
+				now: 1,
+			}),
+		).rejects.toThrow("transport");
+		// The rejection burned the handle, so the tampered tree is gone.
+		await sandbox.whenIdle();
+		expect(existsSync(handle.workdir)).toBe(false);
+	});
+
+	test("a run that deletes a tracked file mid-run still fails as tampered", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		await expect(
+			sandbox.run(handle, [BUN, "-e", "require('fs').rmSync('file.txt');"], {
+				timeoutMs: 10_000,
+				now: 1,
+			}),
+		).rejects.toThrow("transport");
+		await sandbox.whenIdle();
+		expect(existsSync(handle.workdir)).toBe(false);
+	});
+
+	test("tracked tamper between judged runs is refused at the next entry gate", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		const first = await sandbox.run(
+			handle,
+			[
+				BUN,
+				"-e",
+				"require('fs').mkdirSync('node_modules/pkg', { recursive: true }); require('fs').writeFileSync('node_modules/pkg/index.js', 'module.exports = 1;\\n');",
+			],
+			{ timeoutMs: 10_000, now: 1 },
+		);
+		expect(first.exitCode).toBe(0);
+		// The handle is judged now, so the next entry gate runs in
+		// tracked-content mode - which must still refuse a tracked
+		// file changed since the judged run.
+		writeFileSync(join(handle.workdir, "file.txt"), "tampered\n");
+		await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 2 })).rejects.toThrow(
+			"transport",
+		);
+		await sandbox.whenIdle();
+		expect(existsSync(handle.workdir)).toBe(false);
+	});
+});
+
 describe("isolation regressions", () => {
 	test("tokens are unguessable random values, not a counter", async () => {
 		const sandbox = host({ slots: 2, leaseMs: 60_000 });
