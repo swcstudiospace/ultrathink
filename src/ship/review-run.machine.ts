@@ -32,7 +32,9 @@ import type { MuseFixLoopOutcome, MuseFixResult } from "./muse-fix-loop.ts";
 export interface ReviewRunPorts {
 	/** Records the latest round. Gives the reason when it could not be saved: then nothing may be built on it. */
 	record(state: FixLoopState): Promise<string | undefined>;
-	judge(state: FixLoopState): ReturnType<typeof judgeReview>;
+	judge(
+		state: FixLoopState,
+	): ReturnType<typeof judgeReview> | Promise<ReturnType<typeof judgeReview>>;
 	fix(request: FixRequest): Promise<MuseFixResult>;
 	check(state: FixLoopState, fixed: MuseFixResult): ReturnType<typeof judgeFix>;
 	/** Reviews a head and gives the state with that round added. */
@@ -71,7 +73,10 @@ const reviewRunMachine = setup({
 	},
 	actors: {
 		record: hosted<string | undefined, FixLoopState>(),
-		judge: hosted<ReturnType<ReviewRunPorts["judge"]>, FixLoopState>(),
+		// The actor's output is the port's RESOLVED return: the host may
+		// judge asynchronously (the fix loop's Candidate B absolute check),
+		// and the promise unwraps before the chart sees the judgement.
+		judge: hosted<ReturnType<typeof judgeReview>, FixLoopState>(),
 		fix: hosted<MuseFixResult, FixRequest>(),
 		check: hosted<
 			ReturnType<ReviewRunPorts["check"]>,

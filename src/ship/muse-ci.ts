@@ -108,6 +108,7 @@ import {
 	mergeGate,
 	reviewPasses,
 } from "./merge.ts";
+import { evaluateAbsoluteCheck, type AbsoluteCheckVerdict } from "./absolute-check.ts";
 import {
 	botRun,
 	mintMuseBotToken,
@@ -673,6 +674,55 @@ async function waitForCiGreen(input: {
 				if (noneSince === undefined) noneSince = now;
 				if (now - noneSince >= 60_000) return { state: "green", noChecks: true };
 			}
+		} else {
+			noneSince = undefined;
+		}
+		if (now >= deadline) return { state: "timeout" };
+		await input.sleepMs(input.config.pollMs);
+		const next = input.github.prStatus(input.prNumber);
+		if (next) current = next;
+	}
+}
+
+type CiSettledResult =
+	{ state: "settled"; status: PrStatus } | { state: "held"; reason: string } | { state: "timeout" };
+
+/**
+ * Waits for a head's CI rollup to conclude (Candidate B): the absolute
+ * check judges concluded check-runs, so this wait is for conclusion, not
+ * for green - a failing rollup settles too, and the absolute check then
+ * decides which failures count. Mirrors waitForCiGreen's guards (head
+ * moved, PR closed, conflicts appeared) and its no-checks grace: a
+ * sustained absence of checks settles, with the absence on the record.
+ */
+async function waitForCiSettled(input: {
+	github: Github;
+	prNumber: number;
+	headSha: string;
+	config: ShipConfig;
+	now: () => number;
+	sleepMs: (ms: number) => Promise<void>;
+	initial: PrStatus;
+}): Promise<CiSettledResult> {
+	const deadline = input.now() + input.config.mergeTimeoutMs;
+	let noneSince: number | undefined;
+	let current = input.initial;
+	for (;;) {
+		const now = input.now();
+		if (current.headSha !== input.headSha)
+			return { state: "held", reason: "the PR head moved while waiting for CI to conclude" };
+		if (current.state !== "OPEN")
+			return {
+				state: "held",
+				reason: `the PR became ${current.state.toLowerCase()} while waiting for CI to conclude`,
+			};
+		if (current.mergeable === "CONFLICTING")
+			return { state: "held", reason: "merge conflicts appeared while waiting for CI to conclude" };
+		if (current.checks === "passing" || current.checks === "failing")
+			return { state: "settled", status: current };
+		if (current.checks === "none") {
+			if (noneSince === undefined) noneSince = now;
+			if (now - noneSince >= 60_000) return { state: "settled", status: current };
 		} else {
 			noneSince = undefined;
 		}
@@ -1901,6 +1951,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// escalation trigger fires (DESIGN §7.2). The review host turns the mark
 	// into a queued work order; the driver itself never talks to the queue.
 	let workOrder: WorkOrder | undefined;
+	// Candidate B (adopted 2027-01-01): the fix loop's acceptance when it
+	// ended at a quiet round - the PR-cumulative round and the absolute
+	// check's verdict for the final head. Set from the loop outcome below;
+	// finishOutcome's gate reads it for exactly that head. Undefined on
+	// every path that never ran the loop to a quiet round.
+	let candidateBAcceptance: { round: number; verdict: AbsoluteCheckVerdict } | undefined;
 	// The parts the KB context request named on this run's verdict check,
 	// for the verdict comment's KB section (Greptile-Parity Phase 3).
 	let kbRequestedParts: string[] = [];
@@ -2034,14 +2090,26 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			latest.headSha === headSha
 				? { score: finalScore.score, headSha: finalScore.headSha }
 				: undefined;
+		// Candidate B, bound the same way as the findings-return record:
+		// the acceptance covers exactly the head its absolute check
+		// evaluated, and only under this run's completed review of it.
+		const bFor = (headSha: string): { round: number; verdict: AbsoluteCheckVerdict } | undefined =>
+			candidateBAcceptance !== undefined &&
+			candidateBAcceptance.verdict.headSha === headSha &&
+			latest.status === "completed" &&
+			latest.headSha === headSha
+				? candidateBAcceptance
+				: undefined;
 		const gateFor = (status: PrStatus) => {
 			const exemption = returnFor(status.headSha);
+			const b = bFor(status.headSha);
 			return mergeGate({
 				config,
 				status,
 				latest,
 				env,
 				...(exemption ? { findingsReturn: exemption } : {}),
+				...(b ? { candidateB: { headSha: b.verdict.headSha, passed: b.verdict.passed } } : {}),
 			});
 		};
 		const gate = gateFor(fresh);
@@ -2065,7 +2133,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			return armAndReport(
 				returnFor(fresh.headSha)
 					? `final score ${finalScore?.score}/5 recorded after findings return; GitHub auto-merge armed (the score does not gate - owner ruling 2026-12-29)`
-					: "gate passed; GitHub auto-merge armed",
+					: bFor(fresh.headSha)
+						? `candidate B: round ${bFor(fresh.headSha)?.round} was quiet and the absolute check passed at this head; the score is recorded as achieved; GitHub auto-merge armed (owner adoption 2027-01-01)`
+						: "gate passed; GitHub auto-merge armed",
 			);
 		// Owner ruling (2026-12-08): the driver itself verifies CI before any
 		// merge. No repo has required checks configured, so GitHub auto-merge
@@ -2073,6 +2143,79 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// and OmpOS PR #75 merged at 5/5 over red/unfinished CI that way. When
 		// the review side has passed, wait for the checks to conclude and arm
 		// only on green; on red, hold the merge and name the failed checks.
+		// Candidate B (adopted 2027-01-01): when the fix loop accepted this
+		// head at a quiet round, the review side is satisfied by that
+		// acceptance and the CI side is the one absolute check at this
+		// head - re-evaluated now, once the checks have concluded, because
+		// this is the revision that would merge. The loop-time verdict
+		// justified stopping the rounds; this evaluation judges the merge.
+		const bAcceptance = bFor(fresh.headSha);
+		if (
+			bAcceptance !== undefined &&
+			(latest.headSha ?? finalHead) === fresh.headSha &&
+			fresh.state === "OPEN" &&
+			fresh.mergeable !== "CONFLICTING"
+		) {
+			const settled = await waitForCiSettled({
+				github,
+				prNumber: input.prNumber,
+				headSha: fresh.headSha,
+				config,
+				now,
+				sleepMs,
+				initial: fresh,
+			});
+			if (settled.state === "held")
+				return {
+					status: "blocked",
+					headSha: finalHead,
+					rounds,
+					reason: `candidate B acceptance held: ${settled.reason}`,
+				};
+			if (settled.state === "timeout")
+				return {
+					status: "blocked",
+					headSha: finalHead,
+					rounds,
+					reason: `candidate B acceptance held: CI checks still pending after ${Math.round(config.mergeTimeoutMs / 1000)}s`,
+				};
+			const verdict = evaluateAbsoluteCheck({
+				run,
+				cwd: input.cwd,
+				repo: input.repo,
+				prNumber: input.prNumber,
+				headSha: fresh.headSha,
+				now,
+				timeoutMs,
+			});
+			if (!verdict)
+				return {
+					status: "blocked",
+					headSha: finalHead,
+					rounds,
+					reason:
+						"candidate B acceptance held: the absolute check could not be re-evaluated at the merge head",
+				};
+			if (!verdict.passed) {
+				const label = `candidate B: the absolute check at ${fresh.headSha} failed: ${verdict.failingChecks.join(", ")}`;
+				waveUnlessSuspended("checks_failing", label, finalHead);
+				return { status: "blocked", headSha: finalHead, rounds, reason: label };
+			}
+			// The gate recheck judges on the fresh verdict, not the
+			// loop-time one: rebind the acceptance before gateFor reads it.
+			candidateBAcceptance = { round: bAcceptance.round, verdict };
+			const recheck = gateFor(settled.status);
+			if (!recheck.ok)
+				return {
+					status: "blocked",
+					headSha: finalHead,
+					rounds,
+					reason: `candidate B acceptance held: ${recheck.reason}`,
+				};
+			return armAndReport(
+				`candidate B: round ${bAcceptance.round} was quiet (no new blocker or major finding) and the absolute check passed at ${fresh.headSha} (baseline-red excluded: ${verdict.baselineRed.length > 0 ? verdict.baselineRed.join(", ") : "none"}); score ${latest.score ?? "none"}/5 recorded as achieved; GitHub auto-merge armed (owner adoption 2027-01-01)`,
+			);
+		}
 		const reviewOk =
 			(reviewPasses(config, latest, undefined, env) || returnFor(fresh.headSha) !== undefined) &&
 			(latest.headSha ?? finalHead) === fresh.headSha &&
@@ -3886,6 +4029,21 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			return fixed;
 		},
 		passes: (result) => reviewPasses(config, result, undefined, env),
+		// Candidate B (adopted 2027-01-01): the absolute check the loop
+		// asks for a quiet round's head. Reads only (gh api check-runs and
+		// the repo's merge history), so it runs inside the trex quarantine
+		// window without touching the tree; an unavailable check
+		// (undefined) leaves the round to the baseline rules.
+		absoluteCheck: async (headSha) =>
+			evaluateAbsoluteCheck({
+				run,
+				cwd: input.cwd,
+				repo: input.repo,
+				prNumber: input.prNumber,
+				headSha,
+				now,
+				timeoutMs,
+			}),
 		detail: (result) => result.error,
 		stop: () =>
 			advisory((session) => {
@@ -3896,6 +4054,21 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					: undefined;
 			}),
 	});
+	if (loop.candidateB) {
+		// Candidate B (adopted 2027-01-01): the loop ended at a quiet
+		// round. The note rides the verdict comment on passing and
+		// non-passing outcomes alike (the loopNotes surface below); a
+		// passed verdict also sets the acceptance finishOutcome's gate
+		// reads for the final head.
+		const cumulativeRound = startRound - 1 + loop.candidateB.round;
+		const bVerdict = loop.candidateB.verdict;
+		loopNotes.push(
+			bVerdict.passed
+				? `Candidate B (owner adoption 2027-01-01): round ${cumulativeRound} was quiet (no new blocker or major finding), so discriminating rounds stopped and the one absolute check at ${bVerdict.headSha} passed (baseline-red excluded: ${bVerdict.baselineRed.length > 0 ? bVerdict.baselineRed.join(", ") : "none"}; ${bVerdict.samples.length} contemporaneous merge(s) sampled, qualify at ${bVerdict.qualifyAt ?? "n/a"}). The round's score is recorded as achieved; the remaining open findings stand as recorded.`
+				: `Candidate B (owner adoption 2027-01-01): round ${cumulativeRound} was quiet (no new blocker or major finding), but the one absolute check at ${bVerdict.headSha} failed: ${bVerdict.failingChecks.join(", ")}.`,
+		);
+		if (bVerdict.passed) candidateBAcceptance = { round: cumulativeRound, verdict: bVerdict };
+	}
 	if (loop.status !== "passed" && loop.capped) {
 		// The round-cap end-state (owner review-flow ruling, 2026-12-29,
 		// replacing the held + Session Lane handoff): the outstanding
