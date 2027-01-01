@@ -586,13 +586,13 @@ export class PlaneClient {
 		});
 	}
 
-	/** Records `itemId` as blocked by `blockerId` (§3.5). */
+	/** Records `itemId` as blocked by `blockerId` (§3.5; v2 body: relation_type + work_item_ids). */
 	async addDependency(projectId: string, itemId: string, blockerId: string): Promise<void> {
 		await this.write(async () => {
 			await this.request(
 				"POST",
 				this.apiV2(`/projects/${projectId}/work-items/${itemId}/dependencies/`),
-				{ blocked_by_id: blockerId },
+				{ relation_type: "blocked_by", work_item_ids: [blockerId] },
 			);
 		});
 	}

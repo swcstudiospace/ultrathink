@@ -263,13 +263,28 @@ export class FakePlane {
 				return json(out);
 			}
 			if (tail === "/dependencies/" && method === "POST") {
-				const blockerId = (body as { blocked_by_id: string }).blocked_by_id;
+				const depBody = body as { relation_type: string; work_item_ids: string[] };
+				const reverseOf: Record<string, string> = {
+					blocked_by: "blocking",
+					blocking: "blocked_by",
+					start_before: "start_after",
+					start_after: "start_before",
+					finish_before: "finish_after",
+					finish_after: "finish_before",
+				};
 				const map = this.dependencies.get(item.id) ?? {};
-				map.blocked_by = [...new Set([...(map.blocked_by ?? []), blockerId])];
+				map[depBody.relation_type] = [
+					...new Set([...(map[depBody.relation_type] ?? []), ...depBody.work_item_ids]),
+				];
 				this.dependencies.set(item.id, map);
-				const reverse = this.dependencies.get(blockerId) ?? {};
-				reverse.blocking = [...new Set([...(reverse.blocking ?? []), item.id])];
-				this.dependencies.set(blockerId, reverse);
+				const reverseType = reverseOf[depBody.relation_type];
+				if (reverseType) {
+					for (const otherId of depBody.work_item_ids) {
+						const reverse = this.dependencies.get(otherId) ?? {};
+						reverse[reverseType] = [...new Set([...(reverse[reverseType] ?? []), item.id])];
+						this.dependencies.set(otherId, reverse);
+					}
+				}
 				return json({}, 201);
 			}
 			const removeMatch = tail.match(/^\/dependencies\/([^/]+)\/$/);

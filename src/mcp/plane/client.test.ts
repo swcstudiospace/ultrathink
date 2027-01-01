@@ -265,6 +265,18 @@ describe("PlaneClient wire discipline", () => {
 		expect(fixtureMap.blocked_by?.length).toBe(1);
 	});
 
+	test("addDependency posts the v2 contract body (relation_type + work_item_ids)", async () => {
+		const { fetchStub, calls } = queuedFetch([jsonResponse({}, 201)]);
+		await clientWith(fetchStub).addDependency("proj-1", "item-1", "blocker-1");
+		expect(calls[0]?.url).toBe(
+			"https://api.plane.so/api/v2/workspaces/acme/projects/proj-1/work-items/item-1/dependencies/",
+		);
+		expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+			relation_type: "blocked_by",
+			work_item_ids: ["blocker-1"],
+		});
+	});
+
 	test("createWebhook returns only the id — the one-time secret is never surfaced", async () => {
 		const fake = new FakePlane();
 		const { client } = fakeClient(fake);

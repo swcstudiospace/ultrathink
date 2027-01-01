@@ -144,7 +144,10 @@ describe("materialiseTrackPlan (Flow A)", () => {
 		expect(dependencyPosts.length).toBe(1);
 		const n1Ref = outcome.plane.nodes.n1;
 		if (!n1Ref) throw new Error("expected a verified ref for node n1");
-		expect((dependencyPosts[0]?.body as { blocked_by_id: string }).blocked_by_id).toBe(n1Ref.id);
+		expect(dependencyPosts[0]?.body).toEqual({
+			relation_type: "blocked_by",
+			work_item_ids: [n1Ref.id],
+		});
 	});
 
 	test("a dependency on a node with no issue defers with zero dependency POSTs for it", async () => {
