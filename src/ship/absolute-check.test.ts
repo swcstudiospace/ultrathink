@@ -379,6 +379,56 @@ describe("evaluateAbsoluteCheck", () => {
 		expect(verdict?.headCheckRuns).toBe(3);
 	});
 
+	test("a stale conclusion at the head is red (F-28), and an empty later page fails closed (F-29)", () => {
+		const staleRuns = {
+			...checkRuns,
+			headS: [{ name: "Leg", conclusion: "stale" }],
+		};
+		const staleVerdict = evaluateAbsoluteCheck({
+			...base,
+			run: fakeRun({ pulls, checkRuns: staleRuns }),
+			headSha: "headS",
+		});
+		expect(staleVerdict?.passed).toBe(false);
+		expect(staleVerdict?.failingChecks).toEqual(["Leg"]);
+
+		const hundred = Array.from({ length: 100 }, (_, i) => ({
+			name: `Leg ${i}`,
+			conclusion: "success",
+		}));
+		const racingRun: Run = (argv: string[]) => {
+			const path = argv[2] ?? "";
+			if (path.includes("/pulls?")) {
+				return { exitCode: 0, stdout: JSON.stringify(pulls), stderr: "" };
+			}
+			const match = /\/commits\/([^/]+)\/check-runs/.exec(path);
+			if (!match) return { exitCode: 1, stdout: "", stderr: `unexpected path ${path}` };
+			const sha = match[1] as string;
+			if (sha === "racy") {
+				const page = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? "1");
+				const runs = page === 1 ? hundred : [];
+				return {
+					exitCode: 0,
+					stdout: JSON.stringify({
+						total_count: 150,
+						check_runs: runs.map((entry) => ({ status: "completed", ...entry })),
+					}),
+					stderr: "",
+				};
+			}
+			const runs = checkRuns[sha] ?? [];
+			return {
+				exitCode: 0,
+				stdout: JSON.stringify({
+					total_count: runs.length,
+					check_runs: runs.map((entry) => ({ status: "completed", ...entry })),
+				}),
+				stderr: "",
+			};
+		};
+		expect(evaluateAbsoluteCheck({ ...base, run: racingRun, headSha: "racy" })).toBeUndefined();
+	});
+
 	test("a frame under 3 merges declares the baseline-red set empty", () => {
 		const verdict = evaluateAbsoluteCheck({
 			...base,

@@ -692,8 +692,12 @@ type CiSettledResult =
  * check judges concluded check-runs, so this wait is for conclusion, not
  * for green - a failing rollup settles too, and the absolute check then
  * decides which failures count. Mirrors waitForCiGreen's guards (head
- * moved, PR closed, conflicts appeared) and its no-checks grace: a
- * sustained absence of checks settles, with the absence on the record.
+ * moved, PR closed, conflicts appeared). Every label must SUSTAIN for
+ * the grace window before it settles (PR #757 F-27): a workflow whose
+ * check-runs have not been created yet is invisible to the rollup, and
+ * one appearing inside the window flips the label back to pending -
+ * the same sustained-absence rule the no-checks case always had, now
+ * applied to concluded labels too.
  */
 async function waitForCiSettled(input: {
 	github: Github;
@@ -705,7 +709,8 @@ async function waitForCiSettled(input: {
 	initial: PrStatus;
 }): Promise<CiSettledResult> {
 	const deadline = input.now() + input.config.mergeTimeoutMs;
-	let noneSince: number | undefined;
+	let label: PrStatus["checks"] | undefined;
+	let labelSince: number | undefined;
 	let current = input.initial;
 	for (;;) {
 		const now = input.now();
@@ -718,14 +723,12 @@ async function waitForCiSettled(input: {
 			};
 		if (current.mergeable === "CONFLICTING")
 			return { state: "held", reason: "merge conflicts appeared while waiting for CI to conclude" };
-		if (current.checks === "passing" || current.checks === "failing")
-			return { state: "settled", status: current };
-		if (current.checks === "none") {
-			if (noneSince === undefined) noneSince = now;
-			if (now - noneSince >= 60_000) return { state: "settled", status: current };
-		} else {
-			noneSince = undefined;
+		if (current.checks !== label) {
+			label = current.checks;
+			labelSince = now;
 		}
+		if (label !== "pending" && labelSince !== undefined && now - labelSince >= 60_000)
+			return { state: "settled", status: current };
 		if (now >= deadline) return { state: "timeout" };
 		await input.sleepMs(input.config.pollMs);
 		const next = input.github.prStatus(input.prNumber);

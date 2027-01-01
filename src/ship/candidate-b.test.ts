@@ -149,6 +149,40 @@ describe("candidate B in the fix loop (adopted 2027-01-01)", () => {
 		expect(outcome.rounds).toHaveLength(2);
 	});
 
+	test("a finding escalated in severity is new, not a stale re-raise (F-30)", async () => {
+		// Round 1 raises f-x as a minor; the round is quiet but the
+		// absolute check is unavailable, so the baseline loop fixes.
+		// Round 2 re-raises f-x as a BLOCKER: an escalation, so the round
+		// is NOT quiet - the check is not consulted again and another fix
+		// round runs. Round 3 passes outright.
+		let checks = 0;
+		let fixes = 0;
+		const rounds = [
+			completed(3, [comment("src/x.ts: wart, now serious", "blocker", "f-x")], "h1"),
+			completed(5, [], "h2"),
+		];
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, [comment("src/x.ts: wart", "minor", "f-x")], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async () => rounds.shift() as ReviewResult,
+			fix: async () => {
+				fixes++;
+				return { ok: true, headSha: `h${fixes}`, committed: true };
+			},
+			passes,
+			absoluteCheck: async (headSha) => {
+				checks++;
+				return checks === 1 ? undefined : verdict(headSha, true);
+			},
+		});
+		expect(outcome.status).toBe("passed");
+		expect(outcome.candidateB).toBeUndefined();
+		expect(fixes).toBe(2);
+		expect(checks).toBe(1);
+	});
+
 	test("an unavailable absolute check falls back to the baseline loop for that round", async () => {
 		let fixes = 0;
 		const outcome = await runMuseFixLoop({

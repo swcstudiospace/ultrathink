@@ -79,7 +79,12 @@ leave below the score minimum:
 - **Quiet round**: a completed round that raises **no new blocker or
   major finding** in the ledger. A re-raise of a finding an earlier
   round already raised is not new - the driver's known stale re-raises
-  are exactly what the quiet round discounts.
+  are exactly what the quiet round discounts. A re-raise at a HIGHER
+  severity than any earlier raise of the same finding is new (an
+  escalation is fresh signal, not repetition). Before a B-accepted
+  head arms, the driver also waits for the head's rollup label to
+  sustain (a late-starting workflow flips it back to pending), then
+  re-evaluates the absolute check at that head.
 - On a quiet round, discriminating rounds **stop**. The remaining
   verification is **one absolute check at the final revision**: the CI
   check-runs at the final head must show nothing red outside the task's

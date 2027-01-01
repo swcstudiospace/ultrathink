@@ -244,6 +244,11 @@ export const HEAD_FAILING_CONCLUSIONS: ReadonlySet<string> = new Set([
 	"cancelled",
 	"action_required",
 	"startup_failure",
+	// "stale" is terminal non-success (a superseded run): the plain
+	// rollup does not fail on it, but as the sole CI judgement the check
+	// fails closed on it rather than passing a head whose leg went
+	// stale (PR #757 F-28).
+	"stale",
 ]);
 
 /** Pages of check-runs read per commit before the read fails closed (100 runs a page). */
@@ -288,7 +293,11 @@ function checkRunsAt(
 				status: typeof status === "string" ? status : null,
 			});
 		}
-		if (all.length >= total || runs.length === 0) return all;
+		if (all.length >= total) return all;
+		// An empty page before the total is reached is a racing or
+		// truncated read, not the end of the enumeration (PR #757
+		// F-29): fail closed rather than judge a partial list.
+		if (runs.length === 0) return undefined;
 	}
 	return undefined;
 }

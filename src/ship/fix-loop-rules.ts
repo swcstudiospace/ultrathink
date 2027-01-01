@@ -138,16 +138,33 @@ function findingKey(comment: ReviewComment): string {
  * The latest round's NEW blocker/major findings (Candidate B): comments of blocker or major severity (the
  * ledger's normalisation - an unclassified comment counts as major) whose identity no earlier round raised.
  * A re-raise of an already-seen finding is not new: the driver's known stale re-raises are exactly what the
- * quiet round discounts.
+ * quiet round discounts. A re-raise at a HIGHER severity than any earlier raise of the same identity is new
+ * (an escalation is fresh signal, not repetition).
  */
+/** Severity ranks for the escalation rule in newSevereFindings. */
+const SEVERITY_RANK: Record<string, number> = { blocker: 4, major: 3, minor: 2, nit: 1 };
+
 export function newSevereFindings(state: FixLoopState): ReviewComment[] {
-	const seen = new Set<string>();
+	// The highest severity each finding identity has been raised at in
+	// earlier rounds. A latest-round blocker/major is NEW when its
+	// identity was never raised, or when it is raised ABOVE every
+	// earlier severity for that identity (PR #757 F-30): an escalation
+	// (a minor re-judged a blocker) is new signal, where a same-severity
+	// re-raise is the driver's known stale repetition. This strengthens
+	// the pilot's identity rule in the safe direction only - it can
+	// keep rounds running, never stop them earlier.
+	const seen = new Map<string, number>();
 	for (const round of state.rounds.slice(0, -1)) {
-		for (const comment of round.result.comments) seen.add(findingKey(comment));
+		for (const comment of round.result.comments) {
+			const key = findingKey(comment);
+			const rank = SEVERITY_RANK[normaliseSeverity(comment.severity)] ?? 0;
+			if (rank > (seen.get(key) ?? 0)) seen.set(key, rank);
+		}
 	}
 	return latestRound(state).result.comments.filter((comment) => {
 		const severity = normaliseSeverity(comment.severity);
-		return (severity === "blocker" || severity === "major") && !seen.has(findingKey(comment));
+		if (severity !== "blocker" && severity !== "major") return false;
+		return (SEVERITY_RANK[severity] ?? 0) > (seen.get(findingKey(comment)) ?? 0);
 	});
 }
 
