@@ -2129,7 +2129,17 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			if (armed.merged) return { status: "merged", headSha: finalHead, rounds };
 			return { status: "armed", headSha: finalHead, rounds, reason };
 		};
-		if (gate.ok && fresh.checks === "passing" && !pushedThisRun)
+		// A Candidate B head is armed ONLY by the settle + re-evaluate
+		// block below, never here (PR #757 F-1): this early return reads
+		// the loop-time verdict, and a rollup can read "passing" on an
+		// incomplete check set (a late-starting workflow is not in it
+		// yet), which would arm over CI that has not concluded.
+		if (
+			gate.ok &&
+			fresh.checks === "passing" &&
+			!pushedThisRun &&
+			bFor(fresh.headSha) === undefined
+		)
 			return armAndReport(
 				returnFor(fresh.headSha)
 					? `final score ${finalScore?.score}/5 recorded after findings return; GitHub auto-merge armed (the score does not gate - owner ruling 2026-12-29)`
@@ -2203,8 +2213,21 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			}
 			// The gate recheck judges on the fresh verdict, not the
 			// loop-time one: rebind the acceptance before gateFor reads it.
+			// The status is re-read AFTER the evaluation (PR #757 F-2):
+			// the evaluation's gh reads take time, and a head that moved
+			// during them was never absolutely checked - the acceptance
+			// holds rather than arming over the new head.
+			const current = github.prStatus(input.prNumber);
+			if (!current || current.headSha !== fresh.headSha)
+				return {
+					status: "blocked",
+					headSha: finalHead,
+					rounds,
+					reason:
+						"candidate B acceptance held: the PR head moved (or could not be re-read) during the absolute check re-evaluation",
+				};
 			candidateBAcceptance = { round: bAcceptance.round, verdict };
-			const recheck = gateFor(settled.status);
+			const recheck = gateFor(current);
 			if (!recheck.ok)
 				return {
 					status: "blocked",

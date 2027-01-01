@@ -102,6 +102,23 @@ describe("carryOverChecks (corrected section 5(6))", () => {
 	test("other repos carry nothing", () => {
 		expect(carryOverChecks("swcstudiospace/Cosmo", "2026-12-30T20:00:00Z")).toEqual([]);
 	});
+
+	test("the substrate window compares parsed instants, milliseconds included (F-5)", () => {
+		// toISOString() output carries milliseconds; a string compare
+		// would hand the carry-overs to the first second past the until.
+		expect(carryOverChecks("swcstudiospace/agent-substrate", "2026-12-31T01:11:00.000Z")).toEqual(
+			[],
+		);
+		expect(
+			carryOverChecks("swcstudiospace/agent-substrate", "2026-12-31T01:10:59.999Z"),
+		).toHaveLength(2);
+		expect(
+			carryOverChecks("swcstudiospace/agent-substrate", "2026-12-30T17:24:07.000Z"),
+		).toHaveLength(2);
+		expect(carryOverChecks("swcstudiospace/agent-substrate", "2026-12-30T17:24:06.999Z")).toEqual(
+			[],
+		);
+	});
 });
 
 describe("the absolute check's exclusions", () => {
@@ -236,6 +253,66 @@ describe("evaluateAbsoluteCheck", () => {
 			headSha: "head1",
 		});
 		expect(verdict).toBeUndefined();
+	});
+
+	test("check-runs are paginated to total_count: a failure past page 1 is seen (F-4)", () => {
+		const pageOf = (runs: { name: string; conclusion: string | null }[], total: number) => ({
+			exitCode: 0,
+			stdout: JSON.stringify({ total_count: total, check_runs: runs }),
+			stderr: "",
+		});
+		const firstPage = Array.from({ length: 100 }, (_, i) => ({
+			name: `Leg ${i}`,
+			conclusion: "success",
+		}));
+		const run: Run = (argv: string[]) => {
+			const path = argv[2] ?? "";
+			if (path.includes("/pulls?")) {
+				return { exitCode: 0, stdout: JSON.stringify(pulls), stderr: "" };
+			}
+			const match = /\/commits\/([^/]+)\/check-runs/.exec(path);
+			if (!match) return { exitCode: 1, stdout: "", stderr: `unexpected path ${path}` };
+			const sha = match[1] as string;
+			if (sha === "big") {
+				const page = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? "1");
+				return page === 1
+					? pageOf(firstPage, 101)
+					: pageOf([{ name: "Late guard", conclusion: "failure" }], 101);
+			}
+			const runs = checkRuns[sha] ?? [];
+			return pageOf(runs, runs.length);
+		};
+		const verdict = evaluateAbsoluteCheck({ ...base, run, headSha: "big" });
+		expect(verdict?.headCheckRuns).toBe(101);
+		expect(verdict?.passed).toBe(false);
+		expect(verdict?.failingChecks).toEqual(["Late guard"]);
+	});
+
+	test("terminal non-success conclusions count at the head but not toward baseline-red (F-3)", () => {
+		const timedOutSamples: Record<string, { name: string; conclusion: string | null }[]> = {
+			m50: [{ name: "Flaky", conclusion: "timed_out" }],
+			m49: [{ name: "Flaky", conclusion: "timed_out" }],
+			m48: [{ name: "Flaky", conclusion: "timed_out" }],
+			m47: [{ name: "Flaky", conclusion: "timed_out" }],
+			m46: [],
+			m45: [],
+			headT: [
+				{ name: "Flaky", conclusion: "failure" },
+				{ name: "Slow leg", conclusion: "timed_out" },
+				{ name: "Build", conclusion: "success" },
+			],
+		};
+		const verdict = evaluateAbsoluteCheck({
+			...base,
+			run: fakeRun({ pulls, checkRuns: timedOutSamples }),
+			headSha: "headT",
+		});
+		// Samples qualify on FAILURE only (section 5 as adjudicated), so
+		// four timed_out samples do not make Flaky baseline-red...
+		expect(verdict?.baselineRed).toEqual([]);
+		// ...and at the head, a timed_out leg is red CI, not a pass.
+		expect(verdict?.passed).toBe(false);
+		expect(verdict?.failingChecks).toEqual(["Flaky", "Slow leg"]);
 	});
 
 	test("a frame under 3 merges declares the baseline-red set empty", () => {

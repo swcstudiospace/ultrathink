@@ -23,6 +23,15 @@
  * The evaluator fails closed by absence: any gh or parse failure returns
  * undefined ("unavailable"), and the caller falls back to the baseline loop
  * - no acceptance is ever taken from a check that did not run.
+ *
+ * One strengthening beyond the pilot text, taken on review (PR #757 F-3):
+ * the samples' baseline-red qualification counts FAILURE conclusions
+ * exactly as section 5 adjudicates, but at the JUDGED HEAD every terminal
+ * non-success conclusion counts (timed_out, cancelled, action_required,
+ * startup_failure - not only failure). The verdict replaces the driver's
+ * plain CI rollup under a Candidate B acceptance, and that rollup treats
+ * those conclusions as failing; the check that replaces it is at least as
+ * strict as what it replaces. A timed-out leg is red CI, not a pass.
  */
 import { defaultRun } from "./run.ts";
 import type { Run } from "./types.ts";
@@ -49,11 +58,11 @@ export interface SampleObservation {
 /** The absolute check's verdict for one head, with the evidence it was computed from. */
 export interface AbsoluteCheckVerdict {
 	headSha: string;
-	/** True when no check-run at the head concludes FAILURE outside the excluded sets. */
+	/** True when no check-run at the head concludes red (see HEAD_FAILING_CONCLUSIONS) outside the excluded sets. */
 	passed: boolean;
-	/** FAILURE names at the head outside baseline-red, carry-overs and review checks. */
+	/** Red names at the head outside baseline-red, carry-overs and review checks. */
 	failingChecks: string[];
-	/** Every FAILURE name at the head, before exclusions. */
+	/** Every red name at the head, before exclusions. */
 	headFailing: string[];
 	/** Check-runs seen at the head. */
 	headCheckRuns: number;
@@ -113,12 +122,18 @@ export const SUBSTRATE_BROKEN_WINDOW = {
 export function carryOverChecks(repo: string, atIso: string): string[] {
 	const out: string[] = [];
 	if (repo.endsWith("ultrathink")) out.push(...ULTRATHINK_CARRY_OVER_CHECKS);
-	if (
-		repo.endsWith("agent-substrate") &&
-		SUBSTRATE_BROKEN_WINDOW.from <= atIso &&
-		atIso < SUBSTRATE_BROKEN_WINDOW.until
-	) {
-		out.push(...SUBSTRATE_CARRY_OVER_CHECKS);
+	if (repo.endsWith("agent-substrate")) {
+		// Parsed instants, never string order (PR #757 F-5): toISOString()
+		// carries milliseconds ('...01:11:00.000Z'), the window bounds do
+		// not, and '.' sorts before 'Z' - a string compare would hand the
+		// carry-overs to instants at and past the exclusive until.
+		const at = Date.parse(atIso);
+		if (
+			Date.parse(SUBSTRATE_BROKEN_WINDOW.from) <= at &&
+			at < Date.parse(SUBSTRATE_BROKEN_WINDOW.until)
+		) {
+			out.push(...SUBSTRATE_CARRY_OVER_CHECKS);
+		}
 	}
 	return out;
 }
@@ -206,26 +221,78 @@ function ghJson(
 	}
 }
 
-/** Check names concluding FAILURE at one commit, plus how many check-runs were seen. */
+/** Conclusions that qualify a sample name toward baseline-red: FAILURE only, as section 5 adjudicates. */
+const SAMPLE_FAILING_CONCLUSIONS: ReadonlySet<string> = new Set(["failure"]);
+
+/**
+ * Conclusions that make a check-run red at the judged head: every terminal
+ * non-success state. `skipped` and `neutral` are not red - the plain rollup
+ * does not fail on them either.
+ */
+export const HEAD_FAILING_CONCLUSIONS: ReadonlySet<string> = new Set([
+	"failure",
+	"timed_out",
+	"cancelled",
+	"action_required",
+	"startup_failure",
+]);
+
+/** Pages of check-runs read per commit before the read fails closed (100 runs a page). */
+const CHECK_RUNS_MAX_PAGES = 10;
+
+/**
+ * Every check-run at one commit, paginated to the API's total_count
+ * (PR #757 F-4): a failure beyond the first page is still a failure.
+ * More pages than the cap reads as unavailable - the caller falls back
+ * rather than judging from a partial enumeration.
+ */
+function checkRunsAt(
+	run: Run,
+	cwd: string,
+	repo: string,
+	sha: string,
+	timeoutMs: number,
+): { name: string; conclusion: string | null }[] | undefined {
+	const all: { name: string; conclusion: string | null }[] = [];
+	for (let page = 1; page <= CHECK_RUNS_MAX_PAGES; page++) {
+		const body = ghJson(
+			run,
+			cwd,
+			`repos/${repo}/commits/${sha}/check-runs?per_page=100&page=${page}`,
+			timeoutMs,
+		);
+		if (!body || Array.isArray(body)) return undefined;
+		const runs = body.check_runs;
+		const total = body.total_count;
+		if (!Array.isArray(runs) || typeof total !== "number") return undefined;
+		for (const entry of runs) {
+			if (typeof entry !== "object" || entry === null) return undefined;
+			const { name, conclusion } = entry as { name?: unknown; conclusion?: unknown };
+			if (typeof name !== "string") return undefined;
+			all.push({ name, conclusion: typeof conclusion === "string" ? conclusion : null });
+		}
+		if (all.length >= total || runs.length === 0) return all;
+	}
+	return undefined;
+}
+
+/** Check names concluding in `conclusions` at one commit, plus how many check-runs were seen. */
 function failingAt(
 	run: Run,
 	cwd: string,
 	repo: string,
 	sha: string,
 	timeoutMs: number,
+	conclusions: ReadonlySet<string>,
 ): { failing: string[]; total: number } | undefined {
-	const page = ghJson(run, cwd, `repos/${repo}/commits/${sha}/check-runs?per_page=100`, timeoutMs);
-	if (!page || Array.isArray(page)) return undefined;
-	const runs = page.check_runs;
-	if (!Array.isArray(runs)) return undefined;
-	const failing: string[] = [];
-	for (const entry of runs) {
-		if (typeof entry !== "object" || entry === null) return undefined;
-		const { name, conclusion } = entry as { name?: unknown; conclusion?: unknown };
-		if (typeof name !== "string") return undefined;
-		if (conclusion === "failure") failing.push(name);
-	}
-	return { failing, total: runs.length };
+	const runs = checkRunsAt(run, cwd, repo, sha, timeoutMs);
+	if (!runs) return undefined;
+	return {
+		failing: runs
+			.filter((entry) => entry.conclusion !== null && conclusions.has(entry.conclusion))
+			.map((entry) => entry.name),
+		total: runs.length,
+	};
 }
 
 /**
@@ -273,13 +340,27 @@ export function evaluateAbsoluteCheck(input: {
 	const picked = selectSamples(frame, input.prNumber, evaluatedAt);
 	const samples: SampleObservation[] = [];
 	for (const sample of picked) {
-		const observed = failingAt(run, input.cwd, input.repo, sample.mergeCommitSha, timeoutMs);
+		const observed = failingAt(
+			run,
+			input.cwd,
+			input.repo,
+			sample.mergeCommitSha,
+			timeoutMs,
+			SAMPLE_FAILING_CONCLUSIONS,
+		);
 		if (!observed) return undefined;
 		samples.push({ ...sample, failing: observed.failing, checkRuns: observed.total });
 	}
 	const baselineRed = computeBaselineRed(samples.map((sample) => sample.failing));
 	const carryOvers = carryOverChecks(input.repo, evaluatedAt);
-	const head = failingAt(run, input.cwd, input.repo, input.headSha, timeoutMs);
+	const head = failingAt(
+		run,
+		input.cwd,
+		input.repo,
+		input.headSha,
+		timeoutMs,
+		HEAD_FAILING_CONCLUSIONS,
+	);
 	if (!head) return undefined;
 	const failingChecks = judgeAbsoluteCheck(head.failing, baselineRed, carryOvers);
 	return {

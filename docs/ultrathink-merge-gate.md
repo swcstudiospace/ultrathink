@@ -82,10 +82,18 @@ leave below the score minimum:
   are exactly what the quiet round discounts.
 - On a quiet round, discriminating rounds **stop**. The remaining
   verification is **one absolute check at the final revision**: the CI
-  check-runs at the final head must show no FAILURE outside the task's
+  check-runs at the final head must show nothing red outside the task's
   baseline-red set and the evidenced carry-overs, with review checks
   excluded by name (a name containing "Muse Review", or equal to
-  "Review").
+  "Review"). At the judged head, "red" is every terminal non-success
+  conclusion (failure, timed_out, cancelled, action_required,
+  startup_failure) - the verdict replaces the plain CI rollup under a
+  Candidate B acceptance, and the rollup treats those conclusions as
+  failing, so the check is at least as strict as what it replaces. The
+  samples' baseline-red qualification counts FAILURE conclusions only,
+  exactly as section 5 adjudicates. Check-runs are read paginated to
+  the API's total; a read that cannot complete makes the check
+  unavailable, never a pass.
 - **Baseline-red, corrected section 5**: the set is computed per task
   from the 6 same-repo merge commits nearest in time to the task's
   merge moment (for a live PR, the evaluation time), the task itself

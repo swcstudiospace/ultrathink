@@ -734,19 +734,21 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 		},
 		judge: async (state) => {
 			// Candidate B: a quiet round that did not pass is judged by the
-			// one absolute check at its head, fetched before judgeReview
-			// applies the verdict. A passing round, a non-quiet round and
-			// an unavailable check (undefined) all leave judgeReview to
-			// the baseline rules untouched.
-			let candidateB: AbsoluteCheckVerdict | undefined;
+			// one absolute check at its head. The baseline judgement runs
+			// first (PR #757 F-6): every settle it reaches without a
+			// Candidate B verdict - a pass, a block, the caller's stop, the
+			// round cap, the empty-findings settle - is final, and no
+			// verdict is fetched only to be discarded by that precedence.
+			// Only a round that would otherwise go to fix, and is quiet,
+			// earns the check; an unavailable verdict (undefined) leaves
+			// the baseline judgement standing.
+			const first = judgeReview(state, chart, input.stop);
+			if ("done" in first || input.absoluteCheck === undefined) return first;
 			const latest = latestRound(state);
-			if (input.absoluteCheck !== undefined && !passes(latest.result) && isQuietRound(state)) {
-				candidateB = await input.absoluteCheck(latest.headSha).catch(() => undefined);
-				if (candidateB !== undefined && candidateB.headSha !== latest.headSha) {
-					candidateB = undefined;
-				}
-			}
-			return judgeReview(state, chart, input.stop, candidateB);
+			if (passes(latest.result) || !isQuietRound(state)) return first;
+			const verdict = await input.absoluteCheck(latest.headSha).catch(() => undefined);
+			if (verdict === undefined || verdict.headSha !== latest.headSha) return first;
+			return judgeReview(state, chart, input.stop, verdict);
 		},
 		fix: ({ findings, headSha, round }) => fix(findings, headSha, round),
 		check(state, fixed) {

@@ -170,6 +170,7 @@ describe("candidate B in the fix loop (adopted 2027-01-01)", () => {
 	});
 
 	test("the round cap keeps precedence: a quiet round at the cap hands off capped, unchecked", async () => {
+		let checks = 0;
 		const outcome = await runMuseFixLoop({
 			cwd: "/repo",
 			initial: completed(4, [comment("src/x.ts: minor wart", "minor", "f-minor")], "h0"),
@@ -179,11 +180,17 @@ describe("candidate B in the fix loop (adopted 2027-01-01)", () => {
 			review: async (headSha) => completed(5, [], headSha),
 			fix: async () => ({ ok: true, headSha: "h1", committed: true }),
 			passes,
-			absoluteCheck: async (headSha) => verdict(headSha, true),
+			absoluteCheck: async (headSha) => {
+				checks++;
+				return verdict(headSha, true);
+			},
 		});
 		expect(outcome.status).toBe("needs-fixes");
 		expect(outcome.capped).toBe(true);
 		expect(outcome.candidateB).toBeUndefined();
+		// The cap settles in the baseline judgement, so the absolute check
+		// is never fetched for a verdict precedence would discard (F-6/F-7).
+		expect(checks).toBe(0);
 	});
 
 	test("without an absoluteCheck port the loop is the baseline loop, quiet rounds included", async () => {
