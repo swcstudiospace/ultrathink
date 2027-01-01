@@ -7604,8 +7604,6 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						join(commonDir, "info"),
 						...included,
 						...included.map((p) => realpathOrResolve(p)),
-						...included.map((p) => dirname(p)),
-						...included.map((p) => dirname(realpathOrResolve(p))),
 					]);
 					const optionalScoped = optional.filter((p) => !fpExclude.has(p));
 					const homePlantsScoped = homePlants.filter((p) => !fpExclude.has(p));
@@ -7614,9 +7612,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						parents.delete(p);
 					}
 					{
-						const srcRoot = resolve(record.source);
-						const commonRoot = resolve(commonDir);
-						const gitRoot = resolve(gitDir);
+						const srcRoot = realpathOrResolve(record.source);
+						const commonRoot = realpathOrResolve(commonDir);
+						const gitRoot = realpathOrResolve(gitDir);
 						const insideKept = (rp: string): boolean =>
 							rp === srcRoot ||
 							rp.startsWith(`${srcRoot}/`) ||
@@ -7625,7 +7623,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							rp === gitRoot ||
 							rp.startsWith(`${gitRoot}/`);
 						const ancestorDirs = new Set<string>();
-						for (const startAnc of [dirname(resolve(record.workdir)), tempRootReal, srcRoot]) {
+						for (const startAnc of [dirname(realpathOrResolve(record.workdir)), tempRootReal, srcRoot]) {
 							let a = startAnc;
 							for (;;) {
 								ancestorDirs.add(a);
@@ -7640,12 +7638,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						const isPlantProbe = (rp: string): boolean =>
 							plantProbes.some((pp) => rp === pp || rp.startsWith(`${pp}/`));
 						for (const p of [...parents]) {
-							const rp = resolve(p);
+							const rp = realpathOrResolve(p);
 							if (rp === srcRoot || insideKept(rp)) continue;
 							if (ancestorDirs.has(rp) || isPlantProbe(rp)) parents.delete(p);
 						}
 						for (const p of [...optSet]) {
-							const rp = resolve(p);
+							const rp = realpathOrResolve(p);
 							if (insideKept(rp)) continue;
 							if (isPlantProbe(rp)) optSet.delete(p);
 						}
