@@ -182,6 +182,53 @@ describe("daemon single-flight", () => {
 			handle.release();
 		}
 	});
+
+	test("acquireDaemonLock returns the startedAt it wrote, even when the clock ticks", () => {
+		const dir = daemonDir();
+		// Every now() call lands 1ms after the previous one, so any second
+		// stamp taken after the write can never equal the written startedAt.
+		let at = NOW_MS;
+		const tickingNow = () => new Date(at++);
+		const handle = acquireDaemonLock(dir, { now: tickingNow, pid: 4242 });
+		try {
+			expect(handle.startedAt).toBe(readDaemonLock(dir)?.startedAt);
+			expect(handle.startedAt).toBe(new Date(NOW_MS).toISOString());
+		} finally {
+			handle.release();
+		}
+	});
+
+	test("heartbeats survive a clock that ticks between lock acquisition and start", async () => {
+		const dir = daemonDir();
+		let at = NOW_MS;
+		const tickingNow = () => new Date(at++);
+		const seen = events();
+		const daemon = new Daemon({
+			dir,
+			build: async () => ({ buildSha: SHA, model: "m", chunkCount: 0, docCount: 0 }),
+			now: tickingNow,
+			pid: 4242,
+			pollMs: 60_000,
+			heartbeatMs: 5,
+			log: seen.log,
+		});
+		daemon.start({ runNow: false });
+		try {
+			await new Promise((resolve) => setTimeout(resolve, 60));
+			const lost = seen.all.filter(
+				(event) => event.event === "run-fail" && event.error.includes("daemon lock lost"),
+			);
+			expect(lost).toEqual([]);
+			const holder = readDaemonLock(dir);
+			expect(holder?.pid).toBe(4242);
+			expect(holder?.startedAt).toBe(new Date(NOW_MS).toISOString());
+			// The heartbeat field advanced past the lock's birth: refresh is live.
+			expect(holder?.heartbeatMs).not.toBeNull();
+			expect(holder?.heartbeatMs ?? 0).toBeGreaterThan(NOW_MS);
+		} finally {
+			daemon.stop();
+		}
+	});
 });
 
 describe("daemon backoff then park", () => {
