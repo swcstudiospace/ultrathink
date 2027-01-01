@@ -644,6 +644,106 @@ describe("gate 3: tracked-content verification", () => {
 		await sandbox.whenIdle();
 		expect(existsSync(handle.workdir)).toBe(false);
 	});
+
+	test("a run that replaces a tracked file with a directory still fails as tampered", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		// The replacement directory carries the tracked path's name,
+		// so the tracked-content walk classifies it as a directory
+		// where a leaf is pinned: the leaf is missing and the
+		// directory set no longer matches the pinned tree.
+		await expect(
+			sandbox.run(
+				handle,
+				[
+					BUN,
+					"-e",
+					"const fs = require('fs'); fs.rmSync('file.txt'); fs.mkdirSync('file.txt'); fs.writeFileSync('file.txt/inner.txt', 'plant\\n');",
+				],
+				{ timeoutMs: 10_000, now: 1 },
+			),
+		).rejects.toThrow("transport");
+		await sandbox.whenIdle();
+		expect(existsSync(handle.workdir)).toBe(false);
+	});
+
+	test("a run that replaces a tracked file with a symlink still fails as tampered", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		await expect(
+			sandbox.run(
+				handle,
+				[
+					BUN,
+					"-e",
+					"const fs = require('fs'); fs.rmSync('file.txt'); fs.symlinkSync('/etc/hostname', 'file.txt');",
+				],
+				{ timeoutMs: 10_000, now: 1 },
+			),
+		).rejects.toThrow("transport");
+		await sandbox.whenIdle();
+		expect(existsSync(handle.workdir)).toBe(false);
+	});
+
+	test("a run that creates a file inside a workdir gitlink still fails as tampered", async () => {
+		const repo2 = mkdtempSync(join(tmpdir(), "trex-gate3-gitlink-"));
+		try {
+			git(repo2, ["init", "--quiet"]);
+			git(repo2, ["config", "user.email", "t@t.invalid"]);
+			git(repo2, ["config", "user.name", "t"]);
+			writeFileSync(join(repo2, "file.txt"), "v1\n");
+			git(repo2, ["add", "file.txt"]);
+			git(repo2, ["commit", "--quiet", "-m", "f"]);
+			const head = spawnSync("git", ["-C", repo2, "rev-parse", "HEAD"], {
+				encoding: "utf8",
+			}).stdout.trim();
+			git(repo2, ["update-index", "--add", "--cacheinfo", `160000,${head},sub`]);
+			git(repo2, ["commit", "--quiet", "-m", "gitlink"]);
+			mkdirSync(join(repo2, "sub"));
+			const sandbox = host();
+			const handle = sandbox.acquire(repo2, { now: 0 });
+			// Gitlink emptiness is part of tracked verification in
+			// both modes, and gitlink dirs stay fingerprinted: a
+			// file appearing inside the workdir gitlink is tampering,
+			// not a step effect.
+			await expect(
+				sandbox.run(
+					handle,
+					[BUN, "-e", "require('fs').writeFileSync('sub/plant.txt', 'plant\\n');"],
+					{ timeoutMs: 10_000, now: 1 },
+				),
+			).rejects.toThrow("transport");
+			await sandbox.whenIdle();
+		} finally {
+			rmSync(repo2, { recursive: true, force: true });
+		}
+	});
+
+	test("ruling conformance: a transient untracked file created and deleted mid-run in a tracked directory does not fail the run", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		// The gate-3 ruling's accepted trade, pinned as a test so it
+		// cannot drift silently: an untracked file that exists only
+		// during the run, inside a tracked directory, leaves no
+		// tracked evidence - in-workdir directory stamps are no
+		// longer fingerprinted (they move identically for install
+		// steps), and tracked-content verification sees no leftover.
+		// Tracked files themselves remain fully fingerprinted and
+		// hash-verified (the tests above).
+		const result = await sandbox.run(
+			handle,
+			[
+				BUN,
+				"-e",
+				"const fs = require('fs'); fs.writeFileSync('plant.txt', 'transient\\n'); console.log(fs.readFileSync('plant.txt', 'utf8').trim()); fs.rmSync('plant.txt');",
+			],
+			{ timeoutMs: 10_000, now: 1 },
+		);
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).toContain("transient");
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
 });
 
 describe("isolation regressions", () => {
