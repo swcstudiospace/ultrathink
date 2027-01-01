@@ -63,3 +63,16 @@ Pending exactly one input: the **workspace slug**. On its arrival the runbook fi
 
 - The seed JSONs and `plane-seed.ts` ride the same `w3/plane-mcp` branch; the `feat/plane-tracking` collision recorded in W3 is unchanged by this wave (no new overlap: this wave adds new files only, touches no W3/W4 file).
 - The repo's own `.planning/STATE.md` GSD position (v1.42 / Phase 188) was not rewritten — it is the stale record the W1 forensic flagged; STATE.md carries only a dated separate-workstream note for this branch, per the file's own convention. The programme's state lives in the programme state file, updated with this wave.
+
+---
+
+## Re-fire addendum — 2027-01-01 (client fixes landed in this lane; seed COMPLETE)
+
+Full record: programme folder wave5-seeding.md, "Re-fire addendum — 2027-01-01". Summary:
+
+- Fix 1 (4fcdeae7): PlaneClient.list() accepts the v2 data envelope alongside v1 results — the defect that stopped the first live seed. Four new discriminating tests (v2 tests fail pre-fix, pass after; v1 unchanged; UL130 adoption by externalId).
+- Fix 2 (8a018290): found during the re-fire — addDependency posted {blocked_by_id}, rejected by Plane v2 with HTTP 400; now posts the documented {relation_type: "blocked_by", work_item_ids: [...]} (client, FakePlane, wire assertions, new pinning test).
+- Evidence: bun test src/track src/mcp = 628 pass / 1 fail (the failure is the host-store-sensitive resolvePlaneClient test, failing identically on pristine code on this host); tsc 117 errors = W5 baseline, none in touched files; biome clean.
+- Live re-fire: v1.30 complete (UL130 adopted by external pair, id bdb9b241-a6e5-4a84-aa4b-13a262907a24), v1.42 complete pendingLinks=0 after Fix 2, v1.15 complete pendingLinks=8 (by-design phase-67 deferrals); errors=0 throughout.
+- Independent read-back (Muse VM, raw v2 API): counts 4 / 34 / 48 = 86 items, all external_source=ultrathink; excluded phases 67/187 absent; links exact (UL142 3 blocked_by; UL115 1 + 8 deferred); state/label spot checks all as specified; states/labels upsert risk settled live.
+- PR #577 stays HELD (release wait + billing lock), head 8a018290; no checks/review on the new head yet (billing lock); mergeable CONFLICTING vs advanced main — W6 train work when the lane unholds.
