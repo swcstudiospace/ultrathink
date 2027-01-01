@@ -7548,6 +7548,106 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							parents.delete(p);
 						}
 					}
+					// Gate 3 extension (owner ruling, 2027-01-01 15:28):
+					// the tracked-content scope applies to the whole
+					// ctime fingerprint judgement, not only to the
+					// in-workdir directories above. Pilot run 4 proved
+					// the remaining during/tamperFp refusal came from
+					// paths outside tracked working-tree content alone:
+					// the host's own trusted-HOME directory, the
+					// source's git admin files the host itself maintains
+					// (.git/config, .git/info/attributes, .git/info,
+					// config.worktree), and absent-path plant probes in
+					// ancestor directories. Those leave the fingerprint
+					// set here:
+					// - The trusted-HOME directories themselves: the
+					//   spawn's own caches and temp files live there by
+					//   design (makeTrustedHome gives temp files a
+					//   folder of their own inside it), so their stamps
+					//   move on every real run. The plant probes under
+					//   HOME/.config stay fingerprinted, and a plant
+					//   that REMAINS in HOME at post-run still refuses
+					//   via plantedAncestor, which lists live trusted
+					//   homes - only the directory stamps leave.
+					// - The git admin files below: their CONTENT stays
+					//   verified by content checks that are not ctime
+					//   fingerprints - configSnapshot pins the dangerous
+					//   config keys/values visible from both config
+					//   files (and any included config) and the post-run
+					//   judgement re-checks it, and commonInputsSnapshot
+					//   content-hashes info/exclude, info/attributes and
+					//   the commit-graph inside verifyPristine. Only
+					//   their stamps stop being fingerprinted, because
+					//   the host's own git maintenance moves them.
+					// - Ancestor directories and their plant probes:
+					//   transient create+delete activity in an ancestor
+					//   (the host's own temp scratch beside the workdir,
+					//   the caller's RUNNER_TEMP files) moves those
+					//   stamps without touching tracked content. A plant
+					//   that REMAINS in an ancestor at post-run still
+					//   refuses via plantedAncestor, a presence check,
+					//   not a fingerprint.
+					// Tracked content keeps full fingerprinting:
+					// workdir files, source files, gitlink contents,
+					// the index/HEAD/gitdir files, loose objects and
+					// refs are all untouched below, and a mid-run write,
+					// delete, or swap-and-restore of a tracked file
+					// still trips the judgement.
+					const fpExclude = new Set<string>([
+						trustedHome,
+						join(trustedHome, ".config"),
+						join(commonDir, "config"),
+						join(commonDir, "info", "attributes"),
+						join(commonDir, "info", "exclude"),
+						join(commonDir, "objects", "info", "commit-graph"),
+						join(gitDir, "config.worktree"),
+						join(commonDir, "info"),
+						...included,
+						...included.map((p) => realpathOrResolve(p)),
+					]);
+					const optionalScoped = optional.filter((p) => !fpExclude.has(p));
+					const homePlantsScoped = homePlants.filter((p) => !fpExclude.has(p));
+					for (const p of fpExclude) {
+						optSet.delete(p);
+						parents.delete(p);
+					}
+					{
+						const srcRoot = realpathOrResolve(record.source);
+						const commonRoot = realpathOrResolve(commonDir);
+						const gitRoot = realpathOrResolve(gitDir);
+						const insideKept = (rp: string): boolean =>
+							rp === srcRoot ||
+							rp.startsWith(`${srcRoot}/`) ||
+							rp === commonRoot ||
+							rp.startsWith(`${commonRoot}/`) ||
+							rp === gitRoot ||
+							rp.startsWith(`${gitRoot}/`);
+						const ancestorDirs = new Set<string>();
+						for (const startAnc of [dirname(realpathOrResolve(record.workdir)), tempRootReal, srcRoot]) {
+							let a = startAnc;
+							for (;;) {
+								ancestorDirs.add(a);
+								const p = dirname(a);
+								if (p === a) break;
+								a = p;
+							}
+						}
+						const plantProbes: string[] = [];
+						for (const a of ancestorDirs)
+							for (const n of ANCESTOR_PLANTS) plantProbes.push(join(a, n));
+						const isPlantProbe = (rp: string): boolean =>
+							plantProbes.some((pp) => rp === pp || rp.startsWith(`${pp}/`));
+						for (const p of [...parents]) {
+							const rp = realpathOrResolve(p);
+							if (rp === srcRoot || insideKept(rp)) continue;
+							if (ancestorDirs.has(rp) || isPlantProbe(rp)) parents.delete(p);
+						}
+						for (const p of [...optSet]) {
+							const rp = realpathOrResolve(p);
+							if (insideKept(rp)) continue;
+							if (isPlantProbe(rp)) optSet.delete(p);
+						}
+					}
 					// F-2: gitDir and the raw index stay fingerprinted —
 					// a swapped-in forged index restored within one poll
 					// slice still moves index/gitDir ctime, so the
@@ -7560,7 +7660,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 
 						join(gitDir, "commondir"),
 						join(gitDir, "gitdir"),
-						...optional,
+						...optionalScoped,
 						...[...optSet].filter((p) => !optional.includes(p)),
 						...workdirFiles,
 						...gitlinkDirs,
@@ -7568,7 +7668,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						...gitlinkContents,
 						...sourceFiles,
 						...gitMeta,
-						...homePlants,
+						...homePlantsScoped,
 						...looseObjects,
 						...parents,
 					];
