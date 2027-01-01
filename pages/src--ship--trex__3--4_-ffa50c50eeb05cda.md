@@ -1,45 +1,44 @@
-<!-- openwiki:v1 {"module":"src/ship/trex (3/4)","sourcesHash":"3ee0b1188fe02a7bf36a7c08c722cd2e71719df471e4aada29ae4ddb496416b7","sourceSha":"ebfca923a414f9911faf6ab109e50e43282eb2a2","sources":["src/ship/trex/runner-host.ts"]} -->
+<!-- openwiki:v1 {"module":"src/ship/trex (3/4)","sourcesHash":"b58fb7d9bb116efa14028632125802c72214025ba2214d17abfc517d1f15d9cd","sourceSha":"55af30c72bfabeeb66a6c4b3f66ec0622bdb6970","sources":["src/ship/trex/runner-host.ts"]} -->
 # src/ship/trex (3/4)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of `src/ship/trex/runner-host.ts` implements guarded host-side git execution, verified object and tree reading, attribute handling, ancestor-plant checks, and pinned-tree materialisation.
+This part of `src/ship/trex/runner-host.ts` runs git and materialises pinned trees on the host while detecting configuration, driver, index, and filesystem changes around each operation.
 
 ## Interface
 
-No `export` declarations appear in this part; the visible functions are internal to `src/ship/trex/runner-host.ts`.
+No `export` declarations appear in this part; the functions are internal to the enclosing scope.
 
-- `hostGit(args, cwd, hostOptions)` runs git and returns a `SpawnSyncReturns<​string>`; it supports in-memory or file input, buffered or streamed output, a caller-owned output fd, a pipe-buffer cap, and raw stdout. `hostGitRecords(cwd, args)` uses it for NUL-delimited listings.
-- Driver guarding uses `listDriverNames` (partially visible), `driverSnapshotOf(names)`, `driverSnapshot(cwd)`, `driverOverrides(cwd)`, `configGuardStamp(cwd)`, and `infoAttrDriverBindingPresent(cwd)`.
-- Object access uses `fetchObjectToFile(cwd, type, oid, scratchDir, maxBytes)`, `fetchBlobToFile(cwd, oid, scratchDir)`, `verifyObjectFd(fd, type, oid, size)`, and `readLimitedTextFd(obj, maxBytes)`.
-- Tree and file handling uses `listTree(cwd, sha)`, `treeAttrs(cwd, entries)`, `unsupportedAttrReason(record)`, `conversionTarget(record, isBinary)`, `identApplies(record, isBinary)`, `streamConvertedBlob(blobObj, entry, record, sink)`, `hashFile(dir, relPath, oid, as)`, `gitBlobId(bytes, oid)`, `isSafeTreePath(path)`, and `assertSafeParents(workdir, relPath)`.
-- Symlink checks are `symlinkTargetContained(relPath, target)` and `symlinkTargetResolvesContained(dir, relPath, target)`.
-- Ancestor-plant handling uses `listPlantedAncestorPaths(startDir)`, `isTrackedAncestorPlant(plantPath)`, `sourcePlantsViolated(sourceRoot, trackedPaths)`, `pinPlantPaths(paths)`, `plantedAncestor(startDir, knownPlants, fast)`, and `cleanPlantedAncestors(startDir, stopDir, exclude)`.
-- `materialiseWorktree(sourceRoot, sha, dir, token)` creates a linked-worktree registration and writes the pinned tree; this part ends inside its file-writing loop.
+- `hostGit(args, cwd, hostOptions)` executes git and returns a `SpawnSyncReturns<​string>`; it is called by `hostGitRecords`, `isTrackedAncestorPlant`, and `materialiseWorktree`.
+- `hostGitRecords(cwd, args)` returns NUL-delimited records from `hostGit` or `null`.
+- `listTree(cwd, sha)`, `fetchObjectToFile`, and `fetchBlobToFile` return verified tree entries or fd-pinned objects; callers include `pinnedTreeEntry`, `treeAttrs`, `isTrackedAncestorPlant`, and `materialiseWorktree`.
+- `treeAttrs(cwd, entries)`, `unsupportedAttrReason(record)`, `conversionTarget`, and `identApplies` derive and classify `.gitattributes` behaviour.
+- `materialiseWorktree(sourceRoot, sha, dir, token)` writes the worktree registration and files and throws on failure.
+- Ancestor-plant helpers include `listPlantedAncestorPaths`, `isTrackedAncestorPlant`, `sourcePlantsViolated`, `plantedAncestor`, `pinPlantPaths`, and `cleanPlantedAncestors`.
 
 ## Contracts
 
-- Driver and configuration guards fail closed: unreadable, unstable, or malformed driver names and values make `driverSnapshot`, `driverOverrides`, or `configGuardStamp` return `null`, and `hostGit` returns a synthetic refused result with `status: null` and an `Error` instead of spawning.
-- `driverOverrides` enumerates drivers twice per attempt, up to three attempts, and requires both snapshots to agree before building `-c` overrides for filter, diff, and merge drivers.
-- `hostGit` compares driver and config stamps before enumeration, after enumeration, immediately before execution, and after execution; a mismatch discards the result. It also hides config and attribute inputs behind sentinels immediately before spawning, verifies sentinel inode and contents, restores the originals afterwards, and refuses if restoration or sentinel integrity cannot be established.
-- `hostGitRecords` returns `null` on git failure, decode failure, overflow, or an index-stamp change; a missing initial index stamp also fails.
-- `listTree` requires a 40- or 64-hex sha, rehashes fetched commit and tree objects through `fetchObjectToFile`, and enforces caps on entries, depth, per-tree bytes, and aggregate tree bytes. It rejects duplicate paths, empty or slash-containing names, `.` and `..`, and non-UTF-8 names.
-- `fetchObjectToFile` checks declared type and size before streaming, writes through uniquely named scratch files, unlinks them while keeping fds open, and verifies the object hash before returning a `VerifiedObject`.
-- Attribute handling returns `null` for unsupported syntax; `materialiseWorktree` throws for unsafe paths, duplicate paths, missing blobs, and unsupported attribute requirements, mapping only `filter-driver` to `FilterAttrError`.
-- Symlink materialisation requires targets to remain inside the workdir both lexically and after following existing intermediate symlinks, with more than 40 hops failing.
-- Ancestor-plant checks treat plants inside the host temp root as violations, require above-root tolerated plants to be pinned and tracked-and-intact, and never delete plants listed in the acquire-time exclusion set during cleanup.
+- `driverOverrides` lists drivers twice per attempt, allows three attempts, and returns `null` on unreadable, unstable, or malformed driver names. `hostGit` converts `null` snapshots, stamps, or overrides into a refused result with `pid: 0`, `status: null`, and an `Error`.
+- `hostGit` snapshots drivers and config stamps before enumeration, rechecks them before execution, and rechecks them after execution through `guardResult`; a post-execution mismatch replaces the result with an error.
+- Before execution, `hostGit` quarantines `info/attributes`, common and per-worktree configs, and recursively included configs, replacing them with read-only sentinels. A sha256 common config sentinel retains only repository-format and object-format lines. Sentinels are validated by inode and content immediately before spawn, and restoration removes swapped sentinel replacements instead of restoring over them.
+- Git arguments pin hooks, fsmonitor, pager, attribute and exclude files, SSH, askpass, editor, credential helper, diff, GPG, signature, symlink, line-ending, file-mode, and worktree-config settings, then append enumerated filter, diff, and merge driver overrides.
+- `listTree` accepts only 40- or 64-hex SHAs, fetches and rehashes commit and tree objects, rejects ancestor cycles, duplicate leaf paths, invalid UTF-8 names, `.`/`..`/slash-containing names, and enforces caps of 1,000,000 entries, depth 1024, and 256 MiB total tree bytes.
+- `fetchObjectToFile` checks declared type and size before streaming, writes through uniquely named `O_EXCL` files, unlinks the scratch paths while retaining open fds, and verifies the copied bytes against the pinned OID before returning the fd.
+- `treeAttrs` builds attributes only from pinned `.gitattributes` blobs. `materialiseWorktree` throws for unsafe paths, duplicate paths, plumbing failures, unsupported attributes, and missing blobs; a `filter-driver` reason throws `FilterAttrError`. Symlink blobs must resolve inside the workdir after following on-disk intermediate symlinks.
+- `plantedAncestor` refuses plants inside the host temp root and refuses above-temp-root plants unless they were known at acquire, retain their pin, and are tracked-and-intact pinned content. `cleanPlantedAncestors` deletes non-excluded plants inside host-owned directories and records undeleted or above-temp-root plants in `deniedPlants`.
 
 ## Connections
 
-This part depends on Node filesystem, path, crypto-hash, child-process, and buffer facilities, plus identifiers defined elsewhere in `src/ship/trex/runner-host.ts` or imported by it: `commonDirFor`, `streamConfigNames`, `resolveTrustedGit`, `sanitisedEnv`, `emptyTreeForCwd`, `emptyTreeSha256`, `readBoundedText`, `readBoundedBuffer`, `sourceLeafIntact`, `FilterAttrError`, `tempRoot`, `tempRootReal`, `hostGitTimeoutMs`, `devNull`, `liveTrustedHomes`, `pinnedHeads`, `expectedHeadSha`, and `deniedPlants`.
+- This part uses Node filesystem, process, path, crypto-hash, UUID, temporary-directory, and synchronous child-process APIs visible in the code.
+- It depends on enclosing-scope helpers and state not defined in this part, including `driverSnapshot`, `listDriverNames`, `commonDirFor`, `sanitisedEnv`, `emptyTreeForCwd`, `resolveTrustedGit`, `readBoundedText`, `readBoundedBuffer`, `gitBlobId` callers' context, `pinnedHeads`, `expectedHeadSha`, `liveTrustedHomes`, `deniedPlants`, `tempRoot`, `hostGitTimeoutMs`, and `FilterAttrError`.
+- It invokes the resolved git executable for `cat-file`, `rev-parse`, `update-index`, and caller-supplied `hostGit` operations.
 
 ## Review notes
 
-- Check every new failure path still returns `null`, a refused `hostGit` result, or a thrown error rather than proceeding with partial guard data.
-- Check snapshot timing around enumeration, sentinel hiding, spawning, restoration, and the post-execution guard, especially ctime-only stamp adoption for hidden files.
-- Check size, depth, entry, include, and plant-walk bounds when changing parsing or traversal.
-- Check attribute glob, macro, dir-only rule, EOL, and ident behaviour against both refusal and conversion paths.
-- Check that symlink, parent-directory, realpath-containment, and `O_EXCL`/`O_NOFOLLOW` handling remain in place before any new file write or hash.
+- Check that every new git invocation goes through `hostGit` or the verified `cat-file` path, and that new config-readable files are added to both the stamp set and the sentinel-hide set.
+- Check sentinel creation, inode/content validation, quarantine restoration, and ctime-only stamp adoption together; changing one without the others can change refusal behaviour.
+- Check caps and fd ownership in `listTree`, `fetchObjectToFile`, `hostGitRecords`, and `streamConvertedBlob`, especially early returns that must close fds or remove scratch directories.
+- Check attribute changes against `unsupportedAttrReason`, `conversionTarget`, `identApplies`, and directory-only rule propagation, and mode changes against materialisation pinning of `0644`/`0755`.
 
 <!-- openwiki:generated -->
 
