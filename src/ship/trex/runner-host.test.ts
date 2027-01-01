@@ -901,6 +901,90 @@ describe("gate 3 extension: fingerprint judgement scoped to tracked content", ()
 });
 
 
+describe("gate 3 directories: git admin directory stamps excluded", () => {
+	test("git admin directory stamp movement during a run does not fail the run", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		// Pilot run 5's last refusing path: a file created and
+		// deleted DIRECTLY inside the source's .git directory
+		// (and inside the worktree's gitDir) moves those
+		// directories' own stamps - device, inode, mode and
+		// size identical, only the time fields move. That is
+		// the shape of the host's own git activity in the
+		// source (index-lock create/delete, verifyPristine's
+		// own git spawns). No admin content changes, so the
+		// directory stamps alone must not refuse (owner
+		// ruling, 2027-01-01 18:12).
+		const result = await sandbox.run(
+			handle,
+			[
+				BUN,
+				"-e",
+				"const fs = require('fs'); const path = require('path'); const gitDir = fs.readFileSync('.git', 'utf8').trim().replace(/^gitdir:\\s*/, ''); const commonDir = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim()); for (const d of [commonDir, gitDir]) { const tmp = path.join(d, 'trex-dirs-noise.tmp'); fs.writeFileSync(tmp, 'x'); fs.rmSync(tmp); } console.log('admin-dir-noise');",
+			],
+			{ timeoutMs: 10_000, now: 1 },
+		);
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).toContain("admin-dir-noise");
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
+	test("a content change to info/exclude mid-run still fails the run", async () => {
+		const repo = privateSource();
+		try {
+			const sandbox = host();
+			const handle = sandbox.acquire(repo, { now: 0 });
+			// The admin directories' stamps are excluded, not
+			// their content: info/exclude is content-hashed by
+			// commonInputsSnapshot inside verifyPristine, so
+			// appending a pattern mid-run still refuses even
+			// though no fingerprinted stamp needs to move.
+			await expect(
+				sandbox.run(
+					handle,
+					[
+						BUN,
+						"-e",
+						"const fs = require('fs'); const path = require('path'); const gitDir = fs.readFileSync('.git', 'utf8').trim().replace(/^gitdir:\\s*/, ''); const commonDir = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim()); fs.appendFileSync(path.join(commonDir, 'info', 'exclude'), '\\ntrex-excluded-noise\\n');",
+					],
+					{ timeoutMs: 10_000, now: 1 },
+				),
+			).rejects.toThrow("transport");
+			await sandbox.whenIdle();
+		} finally {
+			removeTree(repo);
+		}
+	});
+
+	test("a plant left inside .git/objects still fails the run", async () => {
+		const repo = privateSource();
+		try {
+			const sandbox = host();
+			const handle = sandbox.acquire(repo, { now: 0 });
+			// Only the two admin directory stamps leave the
+			// fingerprint set; the interior stays fingerprinted.
+			// A file planted inside .git/objects and LEFT there
+			// moves the objects directory stamp, which is still
+			// fingerprinted via gitMeta, and still refuses.
+			await expect(
+				sandbox.run(
+					handle,
+					[
+						BUN,
+						"-e",
+						"const fs = require('fs'); const path = require('path'); const gitDir = fs.readFileSync('.git', 'utf8').trim().replace(/^gitdir:\\s*/, ''); const commonDir = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim()); fs.writeFileSync(path.join(commonDir, 'objects', 'trex-plant'), 'plant\\n');",
+					],
+					{ timeoutMs: 10_000, now: 1 },
+				),
+			).rejects.toThrow("transport");
+			await sandbox.whenIdle();
+		} finally {
+			removeTree(repo);
+		}
+	});
+});
+
 describe("isolation regressions", () => {
 	test("tokens are unguessable random values, not a counter", async () => {
 		const sandbox = host({ slots: 2, leaseMs: 60_000 });
