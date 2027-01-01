@@ -510,20 +510,28 @@ describe("review round-2 fixes (F-1..F-5)", () => {
 		await sandbox.whenIdle();
 	});
 
-	test("F-2: a transient HOME plant created and deleted during the run fails the run", async () => {
+	test("F-2 (as rescoped by the gate-3 extension ruling): a transient HOME plant created and deleted during the run does not fail the run", async () => {
 		const sandbox = host();
 		const handle = sandbox.acquire(source, { now: 0 });
-		await expect(
-			sandbox.run(
-				handle,
-				[
-					BUN,
-					"-e",
-					"const fs=require('fs'); const p=require('path'); const f=p.join(process.env.HOME,'.bunfig.toml'); fs.writeFileSync(f,'x'); fs.unlinkSync(f);",
-				],
-				{ timeoutMs: 10_000, now: 1 },
-			),
-		).rejects.toThrow("transport");
+		// Owner ruling, 2027-01-01 15:28: the fingerprint judgement
+		// is scoped to tracked content; changes confined to the
+		// host's own trusted-home paths are not tampering, so the
+		// trusted-home directory stamps no longer refuse this.
+		// A plant that REMAINS in HOME at post-run still refuses
+		// via plantedAncestor (see the F1 trusted-HOME test and
+		// the gate-3 extension tests below).
+		const result = await sandbox.run(
+			handle,
+			[
+				BUN,
+				"-e",
+				"const fs=require('fs'); const p=require('path'); const f=p.join(process.env.HOME,'.bunfig.toml'); fs.writeFileSync(f,'x'); fs.unlinkSync(f); console.log('transient-home');",
+			],
+			{ timeoutMs: 10_000, now: 1 },
+		);
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).toContain("transient-home");
+		sandbox.yield(handle);
 		await sandbox.whenIdle();
 	});
 
@@ -745,6 +753,153 @@ describe("gate 3: tracked-content verification", () => {
 		await sandbox.whenIdle();
 	});
 });
+
+describe("gate 3 extension: fingerprint judgement scoped to tracked content", () => {
+	test("trusted-HOME directory noise during a run does not fail the run", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		// The spawn's own runtime writes caches and temp files
+		// under its HOME: entries appear in the trusted home and
+		// in .config during the run and are gone by post-run.
+		// Those directory stamps are the host's own, not tracked
+		// content (owner ruling, 2027-01-01 15:28).
+		const result = await sandbox.run(
+			handle,
+			[
+				BUN,
+				"-e",
+				"const fs = require('fs'); const path = require('path'); const home = process.env.HOME; fs.mkdirSync(path.join(home, '.bun', 'install', 'cache'), { recursive: true }); fs.writeFileSync(path.join(home, '.bun', 'install', 'cache', 'pkg.tgz'), 'cache\\n'); fs.mkdirSync(path.join(home, '.config', 'tool'), { recursive: true }); fs.writeFileSync(path.join(home, '.config', 'tool', 'state.json'), '{}\\n'); fs.writeFileSync(path.join(home, 'tmp', 'scratch.tmp'), 'tmp\\n'); console.log('home-noise');",
+			],
+			{ timeoutMs: 10_000, now: 1 },
+		);
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).toContain("home-noise");
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
+	test("a plant left in the trusted HOME at post-run still fails the run", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		// The extension removes the HOME directory STAMPS, not
+		// plant detection: a bunfig plant that remains in HOME
+		// at post-run is refused by plantedAncestor, which lists
+		// live trusted homes (and its probe stays fingerprinted).
+		await expect(
+			sandbox.run(
+				handle,
+				[
+					BUN,
+					"-e",
+					"const fs = require('fs'); const path = require('path'); fs.writeFileSync(path.join(process.env.HOME, '.bunfig.toml'), 'x');",
+				],
+				{ timeoutMs: 10_000, now: 1 },
+			),
+		).rejects.toThrow("transport");
+		await sandbox.whenIdle();
+	});
+
+	test("git admin stamp noise with unchanged content does not fail the run", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		// The host's own git maintenance rewrites the source's
+		// admin files with identical content: stamps move on
+		// .git/config, config.worktree and the info/ files, and
+		// a temp entry appears and disappears inside .git/info.
+		// Content is unchanged - configSnapshot and the
+		// common-inputs content hash still verify it - so the
+		// ctime fingerprint judgement must not refuse.
+		const result = await sandbox.run(
+			handle,
+			[
+				BUN,
+				"-e",
+				"const fs = require('fs'); const path = require('path'); const gitDir = fs.readFileSync('.git', 'utf8').trim().replace(/^gitdir:\\s*/, ''); const commonDir = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim()); const now = new Date(); for (const p of [path.join(commonDir, 'config'), path.join(commonDir, 'info', 'exclude'), path.join(gitDir, 'config.worktree')]) { try { fs.utimesSync(p, now, now); } catch {} } const tmp = path.join(commonDir, 'info', '.trex-noise-tmp'); fs.writeFileSync(tmp, 'x'); fs.rmSync(tmp); console.log('admin-noise');",
+			],
+			{ timeoutMs: 10_000, now: 1 },
+		);
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).toContain("admin-noise");
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
+	test("a dangerous config key planted mid-run still fails the run", async () => {
+		const repo = privateSource();
+		try {
+			const sandbox = host();
+			const handle = sandbox.acquire(repo, { now: 0 });
+			// Scoping the admin files out of the ctime fingerprint
+			// set does not scope out their content: appending a
+			// dangerous key to .git/config changes configSnapshot,
+			// which the post-run judgement still compares.
+			await expect(
+				sandbox.run(
+					handle,
+					[
+						BUN,
+						"-e",
+						"const fs = require('fs'); const path = require('path'); const gitDir = fs.readFileSync('.git', 'utf8').trim().replace(/^gitdir:\\s*/, ''); const commonDir = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim()); fs.appendFileSync(path.join(commonDir, 'config'), '\\n[core]\\n\\tfsmonitor = /bin/false\\n');",
+					],
+					{ timeoutMs: 10_000, now: 1 },
+				),
+			).rejects.toThrow("transport");
+			await sandbox.whenIdle();
+		} finally {
+			removeTree(repo);
+		}
+	});
+
+	test("transient activity in an ancestor directory does not fail the run", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		// A file created and deleted in an ancestor of the
+		// workdir during the run (the caller's RUNNER_TEMP, the
+		// host's own temp scratch) moves that directory's stamp
+		// without touching tracked content. Ancestor directory
+		// stamps and their absent-path plant probes are outside
+		// the fingerprint judgement now; a plant that REMAINS
+		// in an ancestor still refuses via plantedAncestor
+		// (covered by the F-3/F-4 ancestor tests).
+		const result = await sandbox.run(
+			handle,
+			[
+				BUN,
+				"-e",
+				"const fs = require('fs'); const path = require('path'); const anc = path.dirname(process.cwd()); const tmp = path.join(anc, 'trex-ancestor-noise.tmp'); fs.writeFileSync(tmp, 'x\\n'); fs.rmSync(tmp); const up = path.join(path.dirname(anc), 'trex-ancestor-noise-2.tmp'); fs.writeFileSync(up, 'x\\n'); fs.rmSync(up); console.log('ancestor-noise');",
+			],
+			{ timeoutMs: 10_000, now: 1 },
+		);
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).toContain("ancestor-noise");
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
+	test("a tracked file swapped and restored mid-run still fails the run", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		// Content verification alone would pass this: the file
+		// ends byte-identical. The tracked file's own ctime
+		// fingerprint - which the extension keeps - is what
+		// refuses, so the fingerprint half stays discriminating
+		// for tracked working-tree content.
+		await expect(
+			sandbox.run(
+				handle,
+				[
+					BUN,
+					"-e",
+					"const fs = require('fs'); const orig = fs.readFileSync('file.txt', 'utf8'); fs.writeFileSync('file.txt', 'tampered\\n'); fs.writeFileSync('file.txt', orig);",
+				],
+				{ timeoutMs: 10_000, now: 1 },
+			),
+		).rejects.toThrow("transport");
+		await sandbox.whenIdle();
+		expect(existsSync(handle.workdir)).toBe(false);
+	});
+});
+
 
 describe("isolation regressions", () => {
 	test("tokens are unguessable random values, not a counter", async () => {
@@ -2579,7 +2734,7 @@ describe("review round-11 fixes (F-1..F-7)", () => {
 		);
 		await sandbox.whenIdle().catch(() => undefined);
 	});
-	test("F-3: transient tempRoot plant during run fails the run", async () => {
+	test("F-3 (as rescoped by the gate-3 extension ruling): transient tempRoot plant during run does not fail the run", async () => {
 		const plant = join(tempRoot, "package.json");
 		const sandbox = createRunnerSandboxHost({
 			limits: { slots: 1, leaseMs: 60_000 },
@@ -2602,9 +2757,16 @@ describe("review round-11 fixes (F-1..F-7)", () => {
 		});
 		const handle = sandbox.acquire(source, { now: 0 });
 		try {
-			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
-				"transport",
-			);
+			// Owner ruling, 2027-01-01 15:28: ancestor directory
+			// stamps and their absent-path plant probes are outside
+			// the fingerprint judgement (tracked content only), so
+			// this transient plant no longer refuses. A plant that
+			// REMAINS at tempRoot still refuses via plantedAncestor
+			// (F-3/F-4 plant-at-tempRoot test above).
+			const result = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
+			expect(result.exitCode).toBe(0);
+			expect(result.stdout).toContain("forged");
+			sandbox.yield(handle);
 		} finally {
 			rmSync(plant, { force: true });
 			await sandbox.whenIdle().catch(() => undefined);
