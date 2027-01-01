@@ -237,6 +237,15 @@ interface LiveHandle extends SandboxHandle {
 	 * originally armed timer happens to fire.
 	 */
 	expiryRearm: Set<(expiresAt: number, baseNow: number) => void>;
+	/**
+	 * Gate 3 (owner ruling, 2027-01-01): set only on run()'s normal
+	 * return path, once a run on this handle has passed the post-run
+	 * tamper judgement. A judged handle's tree may legitimately
+	 * carry untracked plan-step effects (node_modules/, build
+	 * output), so its later run-entry gates verify tracked content
+	 * only; acquire and the first run's entry gate stay strict.
+	 */
+	completedJudgedRun: boolean;
 }
 
 /** The four variables that pin git to one worktree of the source repository. */
@@ -5552,12 +5561,28 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * suppress) - matches the expected bytes/mode/link target for
 	 * the pinned tree. No command here runs a clean/smudge filter
 	 * or a hook, so planted drivers cannot execute or hide bytes.
+	 *
+	 * Tracked-content mode (`trackedOnly`, TREX gate 3, owner
+	 * ruling 2027-01-01) relaxes exactly one clause: the walk
+	 * tolerates untracked additions - it neither records nor
+	 * descends into them - because a repro plan's own steps are
+	 * expected to create filesystem state (an install creates
+	 * node_modules/). Everything tracked is still verified
+	 * exactly as above: index stage records and flags re-derived
+	 * against the pinned tree, per-entry blob/mode/symlink
+	 * checks, .git/HEAD/config/common-inputs validation, and
+	 * gitlink emptiness. Used only for the post-run tamper
+	 * judgement and for the run-entry gate of a handle that has
+	 * already completed a judged run; acquire and a first run's
+	 * entry gate stay strict, so the fresh-materialisation
+	 * guarantee is unchanged.
 	 */
 	function verifyPristine(
 		dir: string,
 		sha: string,
 		sourceRoot: string,
 		knownPlants?: ReadonlySet<string>,
+		trackedOnly = false,
 	): boolean {
 		let verifyScratch = "";
 		try {
@@ -5687,6 +5712,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					.map((r) => (r.startsWith("100664 ") ? `100644 ${r.slice(7)}` : r));
 			const entryPaths = new Set(entries.map((entry) => entry.path));
 			if (!sameMultiset(flagPaths, [...entryPaths])) return false;
+			// Every directory the pinned tree implies: each entry's
+			// ancestors, plus each gitlink path itself. Computed
+			// before the walk because tracked-content mode decides
+			// per path whether the walk records/descends into it.
+			const expectedDirs = new Set<string>();
+			for (const entry of entries) {
+				const parts = entry.path.split("/");
+				for (let i = 1; i < parts.length; i += 1) expectedDirs.add(parts.slice(0, i).join("/"));
+				if (entry.mode === "160000") expectedDirs.add(entry.path);
+			}
 			verifyScratch = mkdtempSync(join(tempRoot, "trex-verify-"));
 			const gitlinks = new Set(
 				entries.filter((entry) => entry.mode === "160000").map((entry) => entry.path),
@@ -5710,11 +5745,18 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					return false;
 				}
 				for (const name of names) {
+					if (base === "" && name === ".git") continue;
+					const rel = base === "" ? name : `${base}/${name}`;
+					// Tracked-content mode: an untracked path (neither a
+					// pinned entry nor a directory the pinned tree
+					// implies) is an expected step effect - skip it
+					// without counting, recording, or descending into
+					// it, so its size can never fail the tracked
+					// verification either.
+					if (trackedOnly && !entryPaths.has(rel) && !expectedDirs.has(rel)) continue;
 					visited += 1;
 					if (visited > maxVisited) return false;
 					if (base !== "" && base.split("/").length > maxDepth) return false;
-					if (base === "" && name === ".git") continue;
-					const rel = base === "" ? name : `${base}/${name}`;
 					const full = join(abs, name);
 					let stat: ReturnType<typeof lstatSync>;
 					try {
@@ -5750,12 +5792,6 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (!walk(dir, "")) return false;
 			const expectedLeaves = entries.filter((entry) => entry.mode !== "160000");
 			if (leaves.size !== expectedLeaves.length) return false;
-			const expectedDirs = new Set<string>();
-			for (const entry of entries) {
-				const parts = entry.path.split("/");
-				for (let i = 1; i < parts.length; i += 1) expectedDirs.add(parts.slice(0, i).join("/"));
-				if (entry.mode === "160000") expectedDirs.add(entry.path);
-			}
 			if (dirs.size !== expectedDirs.size || [...dirs].some((d) => !expectedDirs.has(d))) {
 				return false;
 			}
@@ -6774,6 +6810,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				pendingRuns: new Set(),
 				removalScheduled: false,
 				expiryRearm: new Set(),
+				completedJudgedRun: false,
 			};
 			live.set(free, handle);
 			const {
@@ -6789,6 +6826,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				pendingRuns: _pendingRuns,
 				removalScheduled: _removalScheduled,
 				expiryRearm: _expiryRearm,
+				completedJudgedRun: _completedJudgedRun,
 				...publicHandle
 			} = handle;
 			return publicHandle;
@@ -6819,6 +6857,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				pendingRuns: _pendingRuns,
 				removalScheduled: _removalScheduled,
 				expiryRearm: _expiryRearm,
+				completedJudgedRun: _completedJudgedRun,
 				...publicHandle
 			} = { ...record };
 			return publicHandle;
@@ -7052,8 +7091,19 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					"runner worktree git configuration changed since acquire; refusing to run in a tampered checkout",
 				);
 			}
+			// Gate 3: once this handle has completed a judged run, its
+			// tree may carry that run's untracked step effects, so the
+			// entry gate verifies tracked content only. The first
+			// run's gate (completedJudgedRun still false) stays
+			// strict, exactly like acquire.
 			if (
-				!verifyPristine(record.workdir, record.pinnedSha, record.source, record.plantsAtAcquire)
+				!verifyPristine(
+					record.workdir,
+					record.pinnedSha,
+					record.source,
+					record.plantsAtAcquire,
+					record.completedJudgedRun,
+				)
 			) {
 				live.delete(record.slot);
 				releaseRecord(record, true);
@@ -7192,6 +7242,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// fingerprint parent dirs of every tracked file so a
 				// create+delete plant in a tracked directory (whose
 				// ctime moves even when file stamps restore) is caught.
+				// Gate 3 rider: the in-workdir members of that parent
+				// set are removed again before capture (see the gate-3
+				// block at `required` below) - the create+delete plant
+				// they caught is indistinguishable from an install
+				// step's own effects, and the owner ruling accepts
+				// that trade for in-workdir directories only.
 				const commonDir = pinnedGitFinal.GIT_COMMON_DIR;
 				const gitDir = pinnedGitFinal.GIT_DIR;
 				const included = collectConfigIncludes(
@@ -7467,6 +7523,31 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						? indexDigest(join(gitDir, "index"), record.pinnedSha.length)
 						: null;
 
+					// Gate 3 (owner ruling, 2027-01-01): ancestor
+					// directories INSIDE the workdir - the workdir root
+					// included - leave the fingerprint set. Creating
+					// node_modules/ or build output inside a tracked
+					// directory moves those directories' stamps even
+					// though no tracked file changed, which tripped
+					// during/tamperFp for every install/build step.
+					// Tracked files keep their own fingerprints
+					// (workdirFiles above), so a mid-run write, delete,
+					// or swap-and-restore of a tracked file still moves
+					// its stamp or makes it absent and still trips the
+					// judgement; git metadata, source-side, ancestor,
+					// config, and index checks are untouched. Gitlink
+					// dirs and everything under them stay fingerprinted:
+					// pinned git can read submodule content mid-run.
+					{
+						const wdRoot = resolve(record.workdir);
+						const gitlinkRoots = gitlinkDirs.map((p) => resolve(p));
+						for (const p of [...parents]) {
+							const rp = resolve(p);
+							if (rp !== wdRoot && !rp.startsWith(`${wdRoot}/`)) continue;
+							if (gitlinkRoots.some((g) => rp === g || rp.startsWith(`${g}/`))) continue;
+							parents.delete(p);
+						}
+					}
 					// F-2: gitDir and the raw index stay fingerprinted —
 					// a swapped-in forged index restored within one poll
 					// slice still moves index/gitDir ctime, so the
@@ -7710,11 +7791,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							commandFingerprints.length > 0 &&
 							!fingerprintsUnchanged(commandFingerprints)) ||
 						!fingerprintsUnchanged(tamperFingerprints) ||
+						// Gate 3: the post-run judgement always verifies
+						// tracked content only - the run's own untracked
+						// step effects are not tampering.
 						!verifyPristine(
 							record.workdir,
 							record.pinnedSha,
 							record.source,
 							record.plantsAtAcquire,
+							true,
 						) ||
 						configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
 						plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
@@ -7743,6 +7828,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					);
 				}
 				if (spawnError !== null) throw spawnError;
+				// Gate 3: the judgement passed and this run returns
+				// normally, so the handle is now a judged handle -
+				// later entry gates verify tracked content only.
+				record.completedJudgedRun = true;
 				return {
 					// A run ended by kill has no exit code of its own, whatever
 					// the shell of the child reported while being terminated.
