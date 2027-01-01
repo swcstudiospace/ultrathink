@@ -7612,6 +7612,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// configSnapshot, plantedAncestor, pinnedGitEnv)
 					// are unchanged and still enforced at poll and
 					// post-run.
+					// Membership in this set is exact-path only:
+					// fingerprintPaths stamps a flat list of paths, and
+					// removing a directory's own entry here never
+					// touches the separate entries for its interior -
+					// join(gitDir, "index") and the other interior
+					// files keep their own entries in `required` below,
+					// and the objects/refs interiors stay fingerprinted
+					// via gitMeta and looseObjects.
 					const fpExclude = new Set<string>([
 						trustedHome,
 						join(trustedHome, ".config"),
