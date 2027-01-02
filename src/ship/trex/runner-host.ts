@@ -5591,7 +5591,26 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * equality in run()'s own pre-spawn capture, executed on
 	 * every run, not only at acquire - so a staged index left
 	 * behind by a judged run refuses the NEXT run unspawned
-	 * rather than passing silently. Used
+	 * rather than passing silently.
+	 *
+	 * Object-store ruling (owner ruling, 2027-01-02):
+	 * tracked-content mode also does not judge the worktree
+	 * admin HEAD's pointer value. Pilot run 7 isolated the
+	 * remaining refusal to the shared object store's stamps
+	 * (see run()) and to this function's HEAD equality: the
+	 * plan's own workload left the runner worktree's HEAD at
+	 * a commit whose tree is the pinned tree (the
+	 * instrumented repro's VPFAIL #8) while every tracked
+	 * file stayed byte-identical to the pin. HEAD is a
+	 * pointer, not content: the pinned tree is enumerated
+	 * by SHA and every workdir file is blob-hashed against
+	 * it below, so the pointer's value adds no content
+	 * verification in this mode. The HEAD file must still
+	 * be readable and rev-parse must still resolve it - a
+	 * broken or unreadable admin state fails closed in
+	 * both modes - and strict mode keeps the equality, so
+	 * acquire and a first run's entry gate are unchanged.
+	 * Used
 	 * only for the post-run tamper
 	 * judgement and for the run-entry gate of a handle that has
 	 * already completed a judged run; acquire and a first run's
@@ -5639,10 +5658,17 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				canon(expectedCommon)
 			)
 				return false;
-			if (readBoundedText(join(gitdir, "HEAD")).trim() !== sha) return false;
+			// Object-store ruling (owner ruling, 2027-01-02):
+			// tracked-content mode does not judge the HEAD
+			// pointer's value (see the header comment) - the
+			// read still fails closed on an unreadable HEAD,
+			// and rev-parse must still resolve it.
+			const headText = readBoundedText(join(gitdir, "HEAD")).trim();
+			if (!trackedOnly && headText !== sha) return false;
 			const headHost = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], dir);
 			const headSha = typeof headHost.stdout === "string" ? headHost.stdout.trim() : "";
-			if (headHost.error || headHost.status !== 0 || headSha !== sha) return false;
+			if (headHost.error || headHost.status !== 0 || (!trackedOnly && headSha !== sha))
+				return false;
 			// F-1: safe-named dangerous config is neutralised by
 			// hostGit/materialise, not refused (legitimate repos
 			// carry it and tests plant it expecting success). Pin
@@ -5891,12 +5917,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				canon(expectedCommon)
 			)
 				return false;
-			if (readBoundedText(join(gitdir, "HEAD")).trim() !== sha) return false;
+			const headText2 = readBoundedText(join(gitdir, "HEAD")).trim();
+			if (!trackedOnly && headText2 !== sha) return false;
 			if (canon(resolve(gitdir, readBoundedText(join(gitdir, "gitdir")).trim())) !== canon(dotPath))
 				return false;
 			const headHost2 = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], dir);
 			const headSha2 = typeof headHost2.stdout === "string" ? headHost2.stdout.trim() : "";
-			if (headHost2.error || headHost2.status !== 0 || headSha2 !== sha) return false;
+			if (headHost2.error || headHost2.status !== 0 || (!trackedOnly && headSha2 !== sha))
+				return false;
 			// Full index revalidation (mode/OID/stage), not only the
 			// record count, streamed via hostGitRecords (no ENOBUFS).
 			const stage2 = hostGitRecords(dir, ["ls-files", "--stage", "-z"]);
@@ -6028,7 +6056,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				return false;
 			if (canon(resolve(gitdir, readBoundedText(join(gitdir, "gitdir")).trim())) !== canon(dotPath))
 				return false;
-			if (readBoundedText(join(gitdir, "HEAD")).trim() !== sha) return false;
+			const headTextF = readBoundedText(join(gitdir, "HEAD")).trim();
+			if (!trackedOnly && headTextF !== sha) return false;
 			if (configSnapshot(dir, sourceRoot) !== configBaseline) return false;
 			if (!commonInputsIntact()) return false;
 			const stageF = hostGitRecords(dir, ["ls-files", "--stage", "-z"]);
@@ -7506,6 +7535,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// (subtree/pack/ref-reachable) object in place, or
 					// creating+restoring one in a fanout dir (parent
 					// dir stamps are also fingerprinted), fails.
+					// Object-store ruling (2027-01-02): the objects/
+					// and refs/ portions of this enumeration leave
+					// the fingerprint set at the scoping below
+					// (onStoreSurface).
 					const looseObjects = [record.pinnedSha, ...tamperEntries.map((entry) => entry.oid)].map(
 						(oid) => join(commonDir, "objects", oid.slice(0, 2), oid.slice(2)),
 					);
@@ -7697,9 +7730,52 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// removing a directory's own entry here never
 					// touches the separate entries for its interior -
 					// join(gitDir, "index") and the other interior
-					// files keep their own entries in `required` below,
-					// and the objects/refs interiors stay fingerprinted
-					// via gitMeta and looseObjects.
+					// files keep their own entries in `required` below.
+					// The objects/ and refs/ interiors are the exception
+					// carved out by the object-store ruling immediately
+					// below: their entries are filtered out of every
+					// fingerprint set.
+					// Object-store ruling (owner ruling, 2027-01-02):
+					// the judgement
+					// keys on the pinned tree's REACHABLE CONTENT, not
+					// the object store's file stamps. Pilot run 7 cleared
+					// every other surface and isolated the test step's
+					// refusal to the source's shared object store - the
+					// objects directory and fanout stamps, every loose
+					// object and pack file, refs/remotes/origin - plus
+					// the runner worktree's admin HEAD: the plan's own
+					// test suite runs real git maintenance against the
+					// repo under test (fetch --prune, gc), which rewrites
+					// the store's layout without changing a byte of the
+					// pinned commit's reachable content. That surface
+					// leaves the fingerprint set here (onStoreSurface
+					// below): every path under objects/, every path
+					// under refs/ - heads, tags and remotes alike - and
+					// packed-refs, the packed form of the same ref
+					// bookkeeping (gc's pack-refs housekeeping moves
+					// the refs/heads directory stamp the same way); no
+					// ref value is ever resolved by the judgement,
+					// which addresses
+					// content by the pinned SHA alone. The worktree
+					// admin HEAD stamp leaves `required` below, and
+					// verifyPristine's tracked-content mode no longer
+					// judges the HEAD pointer's value (see its header
+					// comment). What still guards the store: every
+					// tracked file is verified by direct blob hashing
+					// against the pinned tree (listTree by SHA, per-entry
+					// blob fetch), so changed blob, tree or commit
+					// content at the pin still refuses; a structurally
+					// corrupt store fails closed because its content no
+					// longer reads; the config and common-inputs CONTENT
+					// checks (configSnapshot, commonInputsSnapshot -
+					// including the commit-graph hash) are unchanged;
+					// and the pre-spawn capture baseline still runs
+					// before any workload. The known trade, accepted by
+					// the ruling: the F-5 stamp catches for the store
+					// interior (a loose object shadowing a pinned OID,
+					// created and restored inside one run) are no longer
+					// caught by stamps - the gate-3 trade shape, one
+					// level deeper.
 					const fpExclude = new Set<string>([
 						trustedHome,
 						join(trustedHome, ".config"),
@@ -7718,12 +7794,50 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						...included,
 						...included.map((p) => realpathOrResolve(p)),
 					]);
-					const optionalScoped = optional.filter((p) => !fpExclude.has(p));
+					const objectsRoot = join(commonDir, "objects");
+					const objectsRootReal = realpathOrResolve(objectsRoot);
+					const refsRoot = join(commonDir, "refs");
+					const refsRootReal = realpathOrResolve(refsRoot);
+					const packedRefsPath = join(commonDir, "packed-refs");
+					const packedRefsReal = realpathOrResolve(packedRefsPath);
+					const gitDirRealPrefix = `${realpathOrResolve(gitDir)}/`;
+					const commonRealPrefix = `${realpathOrResolve(commonDir)}/`;
+					const underStoreRoot = (p: string, raw: string, real: string): boolean => {
+						if (p === raw || p.startsWith(`${raw}/`)) return true;
+						const rp = realpathOrResolve(p);
+						return rp === real || rp.startsWith(`${real}/`);
+					};
+					const onStoreSurface = (p: string): boolean => {
+						if (p === packedRefsPath) return true;
+						// PR #763 review F-4: the realpath-bearing checks
+						// below run only for paths lexically under the git
+						// dir at all. Store entries are enumerated from the
+						// gitdir, so they always carry that prefix; the
+						// workdir / temp entries that dominate the
+						// fingerprint set never pay the syscall.
+						if (
+							!p.startsWith(`${gitDir}/`) &&
+							!p.startsWith(gitDirRealPrefix) &&
+							!p.startsWith(`${commonDir}/`) &&
+							!p.startsWith(commonRealPrefix)
+						)
+							return false;
+						return (
+							realpathOrResolve(p) === packedRefsReal ||
+							underStoreRoot(p, objectsRoot, objectsRootReal) ||
+							underStoreRoot(p, refsRoot, refsRootReal)
+						);
+					};
+					const optionalScoped = optional.filter((p) => !fpExclude.has(p) && !onStoreSurface(p));
 					const homePlantsScoped = homePlants.filter((p) => !fpExclude.has(p));
 					for (const p of fpExclude) {
 						optSet.delete(p);
 						parents.delete(p);
 					}
+					for (const p of [...optSet]) if (onStoreSurface(p)) optSet.delete(p);
+					for (const p of [...parents]) if (onStoreSurface(p)) parents.delete(p);
+					const gitMetaScoped = gitMeta.filter((p) => !onStoreSurface(p));
+					const looseObjectsScoped = looseObjects.filter((p) => !onStoreSurface(p));
 					{
 						const srcRoot = realpathOrResolve(record.source);
 						const commonRoot = realpathOrResolve(commonDir);
@@ -7776,8 +7890,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// ruling (see fpExclude above).
 					const required = [
 						join(record.workdir, ".git"),
-						join(gitDir, "HEAD"),
-
+						// Object-store ruling (2027-01-02): the worktree
+						// admin HEAD stamp leaves the set (see fpExclude
+						// above); its pointer value is not judged in
+						// tracked-content mode (verifyPristine).
 						join(gitDir, "commondir"),
 						join(gitDir, "gitdir"),
 						...optionalScoped,
@@ -7787,9 +7903,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						...sourceGitlinkDirs,
 						...gitlinkContents,
 						...sourceFiles,
-						...gitMeta,
+						...gitMetaScoped,
 						...homePlantsScoped,
-						...looseObjects,
+						...looseObjectsScoped,
 						...parents,
 					];
 					// Parents of absent-optional included files may not
