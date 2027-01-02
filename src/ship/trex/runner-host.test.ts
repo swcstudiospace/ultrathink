@@ -1069,10 +1069,12 @@ describe("index ruling: index staging by the plan's own workload excluded", () =
 		expect(first.exitCode).toBe(0);
 		// The ruling excludes staging from the staging run's
 		// own judgement; it does not re-baseline the index.
-		// The next run's capture still requires the pinned
-		// index (refresh + stage/flag equality) before any
-		// workload runs, so it refuses unspawned and burns
-		// the handle - the containment the ruling keeps.
+		// The next run's own pre-spawn capture - inside run(),
+		// executed on every run, not only at acquire - still
+		// requires the pinned index (refresh + stage/flag
+		// equality) before any workload runs, so it refuses
+		// unspawned and burns the handle: the containment the
+		// ruling keeps.
 		await expect(
 			sandbox.run(handle, ["true"], { timeoutMs: 10_000, now: 2 }),
 		).rejects.toThrow("transport");

@@ -5586,10 +5586,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * here as in strict mode), but their equality against the
 	 * pinned tree is not enforced - index staging produced by
 	 * the plan's own workload is not tampering. Strict mode is
-	 * unchanged, and every run still baselines the index
-	 * against the pinned tree at capture (see run()), so a
-	 * staged index left behind by a judged run refuses the
-	 * NEXT run unspawned rather than passing silently. Used
+	 * unchanged, and run() re-baselines the index against the
+	 * pinned tree before EVERY spawn - refresh plus stage/flag
+	 * equality in run()'s own pre-spawn capture, executed on
+	 * every run, not only at acquire - so a staged index left
+	 * behind by a judged run refuses the NEXT run unspawned
+	 * rather than passing silently. Used
 	 * only for the post-run tamper
 	 * judgement and for the run-entry gate of a handle that has
 	 * already completed a judged run; acquire and a first run's
