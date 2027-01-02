@@ -985,6 +985,103 @@ describe("gate 3 directories: git admin directory stamps excluded", () => {
 	});
 });
 
+describe("index ruling: index staging by the plan's own workload excluded", () => {
+	test("a step that stages a new index entry does not fail the run", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		// Pilot run 6's refusing shape: the plan's own test
+		// step staged a change into the runner worktree's
+		// index - an entry-set change, on which indexDigest,
+		// the index stamp, the raw index fingerprint and
+		// verifyPristine's stage-record equality all fired.
+		// The host's own workdir git calls are read-only, so
+		// staging inside a run is the workload's own act;
+		// under the index ruling (owner ruling, 2027-01-02)
+		// the judgement excludes it. Staging is done with
+		// cacheinfo over file.txt's existing blob: a real
+		// `git add` would freshen that blob's loose-object
+		// file (utime), and loose-object fingerprints are
+		// not the index's staged state - they stay judged.
+		const result = await sandbox.run(
+			handle,
+			[
+				BUN,
+				"-e",
+				"const fs = require('fs'); const {execFileSync} = require('child_process'); fs.copyFileSync('file.txt', 'staged-copy.txt'); const out = execFileSync('git', ['ls-files', '--stage', 'file.txt'], { encoding: 'utf8' }); const oid = out.split(' ')[1]; execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${oid},staged-copy.txt`]); console.log('staged');",
+			],
+			{ timeoutMs: 10_000, now: 1 },
+		);
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).toContain("staged");
+		// The staging really happened and was tolerated, not
+		// silently absent: the entry is in the worktree index.
+		const staged = spawnSync("git", ["-C", handle.workdir, "ls-files", "--stage"], {
+			encoding: "utf8",
+		});
+		expect(staged.stdout).toContain("staged-copy.txt");
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
+	test("a step that stages a tracked entry's mode change does not fail the run", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		// The sharpest form of run 6: the index entry for a
+		// tracked path ends the run staged at a different
+		// mode than the pinned tree, while the worktree file
+		// itself is untouched - bytes and on-disk mode are
+		// exactly as pinned, verified directly by the
+		// per-entry blob/mode checks. Only the index's
+		// staged state differs, which the ruling excludes.
+		// cacheinfo with the entry's existing oid writes no
+		// new loose object.
+		const result = await sandbox.run(
+			handle,
+			[
+				BUN,
+				"-e",
+				"const {execFileSync} = require('child_process'); const out = execFileSync('git', ['ls-files', '--stage', 'file.txt'], { encoding: 'utf8' }); const oid = out.split(' ')[1]; execFileSync('git', ['update-index', '--cacheinfo', `100755,${oid},file.txt`]); console.log('mode-staged');",
+			],
+			{ timeoutMs: 10_000, now: 1 },
+		);
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).toContain("mode-staged");
+		const staged = spawnSync("git", ["-C", handle.workdir, "ls-files", "--stage"], {
+			encoding: "utf8",
+		});
+		expect(staged.stdout).toContain("100755");
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
+	test("a staged index left by a judged run refuses the NEXT run unspawned", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		const first = await sandbox.run(
+			handle,
+			[
+				BUN,
+				"-e",
+				"const {execFileSync} = require('child_process'); const out = execFileSync('git', ['ls-files', '--stage', 'file.txt'], { encoding: 'utf8' }); const oid = out.split(' ')[1]; execFileSync('git', ['update-index', '--cacheinfo', `100755,${oid},file.txt`]);",
+			],
+			{ timeoutMs: 10_000, now: 1 },
+		);
+		expect(first.exitCode).toBe(0);
+		// The ruling excludes staging from the staging run's
+		// own judgement; it does not re-baseline the index.
+		// The next run's own pre-spawn capture - inside run(),
+		// executed on every run, not only at acquire - still
+		// requires the pinned index (refresh + stage/flag
+		// equality) before any workload runs, so it refuses
+		// unspawned and burns the handle: the containment the
+		// ruling keeps.
+		await expect(
+			sandbox.run(handle, ["true"], { timeoutMs: 10_000, now: 2 }),
+		).rejects.toThrow("transport");
+		await sandbox.whenIdle();
+		expect(existsSync(handle.workdir)).toBe(false);
+	});
+});
 describe("isolation regressions", () => {
 	test("tokens are unguessable random values, not a counter", async () => {
 		const sandbox = host({ slots: 2, leaseMs: 60_000 });
@@ -1911,7 +2008,7 @@ describe("review round-6 fixes (F-1..F-4)", () => {
 });
 
 describe("review round-8 fixes (F-1..F-6)", () => {
-	test("F-8-F4: read-only pinned git succeeds; forged or swap-and-restored index fails", async () => {
+	test("F-8-F4: read-only pinned git succeeds; swap-and-restored index no longer fails (index ruling)", async () => {
 		const sandbox = host();
 		const handle = sandbox.acquire(source, { now: 0 });
 		const ok = await sandbox.run(
@@ -1924,20 +2021,25 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 			{ timeoutMs: 10_000, now: 1 },
 		);
 		expect(ok.exitCode).toBe(0);
-		// F-2: append then restore the original bytes within the run —
-		// the raw index/gitDir ctime fingerprint must still fail it
-		// even though indexDigest is unchanged afterwards.
-		await expect(
-			sandbox.run(
-				handle,
-				[
-					BUN,
-					"-e",
-					"const fs=require('fs'); const p=process.env.GIT_INDEX_FILE; const orig=fs.readFileSync(p); fs.appendFileSync(p,'x'); fs.writeFileSync(p,orig);",
-				],
-				{ timeoutMs: 10_000, now: 2 },
-			),
-		).rejects.toThrow("transport");
+		// Index ruling (owner ruling, 2027-01-02): append
+		// then restore the original bytes within the run no
+		// longer fails it - the raw index ctime fingerprint
+		// that caught this (F-2) is excluded from the
+		// judgement, the recorded trade for excluding the
+		// plan's own index staging. An appended byte NOT
+		// restored still fails: the index is left corrupt
+		// and verifyPristine's listings fail closed (F-5).
+		const restored = await sandbox.run(
+			handle,
+			[
+				BUN,
+				"-e",
+				"const fs=require('fs'); const p=process.env.GIT_INDEX_FILE; const orig=fs.readFileSync(p); fs.appendFileSync(p,'x'); fs.writeFileSync(p,orig);",
+			],
+			{ timeoutMs: 10_000, now: 2 },
+		);
+		expect(restored.exitCode).toBe(0);
+		sandbox.yield(handle);
 		await sandbox.whenIdle().catch(() => undefined);
 	});
 	test("F-8-F2: pre-existing package.json above tempRoot is refused and survives cleanup", async () => {
@@ -2789,7 +2891,7 @@ describe("review round-11 fixes (F-1..F-7)", () => {
 			rmSync(repo, { recursive: true, force: true });
 		}
 	});
-	test("F-2: index swap-and-restore during run fails the run", async () => {
+	test("F-2 (as rescoped by the index ruling): index swap-and-restore during run does not fail the run", async () => {
 		const sandbox = createRunnerSandboxHost({
 			limits: { slots: 1, leaseMs: 60_000 },
 			tempRoot,
@@ -2813,9 +2915,21 @@ describe("review round-11 fixes (F-1..F-7)", () => {
 			},
 		});
 		const handle = sandbox.acquire(source, { now: 0 });
-		await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
-			"transport",
-		);
+		// Owner ruling, 2027-01-02: the judgement excludes
+		// the index file's own stamp/digest, so a
+		// swap-and-restore inside one run - the old F-2
+		// catch - no longer refuses. That is the ruling's
+		// recorded trade (see fpExclude in runner-host.ts).
+		// A forged index that REMAINS, or one left corrupt,
+		// still refuses: the capture baseline re-derives
+		// the stage records before any later run, an
+		// unreadable index fails verifyPristine closed in
+		// both modes, and an index left structurally
+		// corrupt refuses at the post-run judgement (F-5).
+		const result = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).toContain("forged");
+		sandbox.yield(handle);
 		await sandbox.whenIdle().catch(() => undefined);
 	});
 	test("F-3 (as rescoped by the gate-3 extension ruling): transient tempRoot plant during run does not fail the run", async () => {
