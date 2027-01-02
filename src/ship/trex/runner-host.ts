@@ -7842,6 +7842,33 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// configSnapshot, plantedAncestor, pinnedGitEnv)
 					// are unchanged and still enforced at poll and
 					// post-run.
+					// Worktrees stamp ruling (owner ruling,
+					// 2027-01-02 22:42, Decision card
+					// widget-7e38f1d4974e): the common dir's
+					// worktrees/ subdirectory stamp - the worktree
+					// registry directory itself - joins this
+					// exclusion family, as its parent directories
+					// did under the gate 3 directories ruling
+					// above. Pilot run 9's instrumented isolation
+					// named this stamp the run's only mover:
+					// substrate's host-smoke rehearsal executes a
+					// real `git worktree add`, and under the
+					// pinned GIT_DIR / GIT_COMMON_DIR step env the
+					// registration lands in the shared common dir
+					// mid-step, moving the registry directory's
+					// stamp (the drill file the suite-rewrite
+					// ruling scoped out was exonerated by the same
+					// isolation - its movement was recorded as a
+					// declared rewrite, and the poll's abort on
+					// this stamp fired before attribution could
+					// run). Only the registry directory's own
+					// stamp leaves: the runner's own admin dir
+					// (gitDir above) and its interior keep exactly
+					// the verification they have today, and no
+					// content check covered the registry before
+					// this ruling either. The owner was offered
+					// registry content verification instead and
+					// chose the stamp exclusion.
 					// Index ruling (owner ruling, 2027-01-02): the
 					// worktree index file joins the exclusion. Pilot
 					// run 6 cleared every other surface and isolated
@@ -7938,6 +7965,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						realpathOrResolve(commonDir),
 						gitDir,
 						realpathOrResolve(gitDir),
+						join(commonDir, "worktrees"),
+						realpathOrResolve(join(commonDir, "worktrees")),
 						join(gitDir, "index"),
 						realpathOrResolve(join(gitDir, "index")),
 						...included,

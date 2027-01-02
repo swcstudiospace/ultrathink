@@ -993,6 +993,106 @@ describe("gate 3 directories: git admin directory stamps excluded", () => {
 	});
 });
 
+describe("worktrees stamp ruling: .git/worktrees directory stamp excluded", () => {
+	test("a worktree registration created by the step and left in place does not fail the run", async () => {
+		const repo = privateSource();
+		const wtPath = "/tmp/trex-wt-noise-reg";
+		try {
+			const sandbox = host();
+			const handle = sandbox.acquire(repo, { now: 0 });
+			// Pilot run 9's mover, named by the instrumented
+			// isolation (2027-01-02): the plan's own workload
+			// (substrate's host-smoke rehearsal) executes a
+			// real `git worktree add`, and under the host's
+			// pinned GIT_DIR / GIT_COMMON_DIR step env the
+			// registration lands in the shared common dir
+			// mid-step, moving the .git/worktrees directory
+			// stamp - the poll aborted on that one path before
+			// attribution could run. Under the worktrees stamp
+			// ruling (owner ruling, 2027-01-02 22:42) the
+			// registry directory's stamp joins the git admin
+			// directory-stamp exclusion family, so a
+			// registration created by the step - and left in
+			// place, exactly as the smoke leaves it - must not
+			// refuse. The registration is real, not silently
+			// absent: its admin entry is asserted present in
+			// the source's registry after the run.
+			const result = await sandbox.run(
+				handle,
+				[
+					BUN,
+					"-e",
+					"const fs = require('fs'); const {execFileSync} = require('child_process'); fs.rmSync('/tmp/trex-wt-noise-reg', { recursive: true, force: true }); execFileSync('git', ['worktree', 'add', '-b', 'trex-wt-noise', '/tmp/trex-wt-noise-reg', 'HEAD'], { encoding: 'utf8' }); console.log('worktree-registered');",
+				],
+				{ timeoutMs: 10_000, now: 1 },
+			);
+			expect(result.exitCode).toBe(0);
+			expect(result.stdout).toContain("worktree-registered");
+			expect(existsSync(join(repo, ".git", "worktrees", "trex-wt-noise-reg", "commondir"))).toBe(
+				true,
+			);
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+		} finally {
+			removeTree(wtPath);
+			removeTree(repo);
+		}
+	});
+
+	test("create+delete directly inside .git/worktrees during a run does not fail the run", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		// The pure stamp shape, one level below the gate-3
+		// directories test: a directory created and deleted
+		// DIRECTLY inside the common dir's worktrees/
+		// registry directory moves that directory's own
+		// stamp - device, inode, mode and size identical,
+		// only the time fields move - and changes no
+		// registry content at all. The stamp alone must
+		// not refuse (owner ruling, 2027-01-02 22:42).
+		const result = await sandbox.run(
+			handle,
+			[
+				BUN,
+				"-e",
+				"const fs = require('fs'); const path = require('path'); const noise = path.join(process.env.GIT_COMMON_DIR, 'worktrees', 'trex-wt-stamp-noise'); fs.mkdirSync(noise); fs.writeFileSync(path.join(noise, 'tmp'), 'x'); fs.rmSync(noise, { recursive: true, force: true }); console.log('worktrees-stamp-noise');",
+			],
+			{ timeoutMs: 10_000, now: 1 },
+		);
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).toContain("worktrees-stamp-noise");
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
+	test("tracked content altered during the run still fails, worktrees noise notwithstanding", async () => {
+		const repo = privateSource();
+		try {
+			const sandbox = host();
+			const handle = sandbox.acquire(repo, { now: 0 });
+			// The exclusion is the registry directory's stamp
+			// only: a step that moves that stamp AND alters a
+			// tracked file's content in the same run still
+			// refuses on the content - the exclusion does not
+			// widen to tracked content.
+			await expect(
+				sandbox.run(
+					handle,
+					[
+						BUN,
+						"-e",
+						"const fs = require('fs'); const path = require('path'); const noise = path.join(process.env.GIT_COMMON_DIR, 'worktrees', 'trex-wt-stamp-noise'); fs.mkdirSync(noise); fs.rmSync(noise, { recursive: true, force: true }); fs.appendFileSync('file.txt', 'tampered\\n'); console.log('both');",
+					],
+					{ timeoutMs: 10_000, now: 1 },
+				),
+			).rejects.toThrow("transport");
+			await sandbox.whenIdle();
+		} finally {
+			removeTree(repo);
+		}
+	});
+});
+
 describe("index ruling: index staging by the plan's own workload excluded", () => {
 	test("a step that stages a new index entry does not fail the run", async () => {
 		const sandbox = host();
