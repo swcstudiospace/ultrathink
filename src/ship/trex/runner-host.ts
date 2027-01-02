@@ -944,6 +944,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * so a legitimate `git status` refresh that rewrites the index
 	 * passes, while forged entries — or any structural/trailer
 	 * corruption such as an appended byte — change the digest.
+	 * Enforced at capture and at the pre-spawn gate; since the
+	 * index ruling (owner ruling, 2027-01-02) the during-run
+	 * poll and the post-run judgement no longer re-check it -
+	 * index staging by the plan's own workload is excluded
+	 * from the judgement (see fpExclude in run()).
 	 */
 	function indexDigest(indexPath: string, oidHexLen: number): string {
 		let buf: Buffer;
@@ -5568,10 +5573,24 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * descends into them - because a repro plan's own steps are
 	 * expected to create filesystem state (an install creates
 	 * node_modules/). Everything tracked is still verified
-	 * exactly as above: index stage records and flags re-derived
-	 * against the pinned tree, per-entry blob/mode/symlink
-	 * checks, .git/HEAD/config/common-inputs validation, and
-	 * gitlink emptiness. Used only for the post-run tamper
+	 * exactly as above: per-entry blob/mode/symlink checks,
+	 * .git/HEAD/config/common-inputs validation, and gitlink
+	 * emptiness.
+	 *
+	 * Index ruling (owner ruling, 2027-01-02): tracked-content
+	 * mode also does not judge the worktree index's staged
+	 * state. Pilot run 6 isolated the last refusing surface to
+	 * an index entry staged by the plan's own test step; the
+	 * stage records and `ls-files -v` flags are still read in
+	 * this mode (an unreadable or corrupt index fails closed,
+	 * here as in strict mode), but their equality against the
+	 * pinned tree is not enforced - index staging produced by
+	 * the plan's own workload is not tampering. Strict mode is
+	 * unchanged, and every run still baselines the index
+	 * against the pinned tree at capture (see run()), so a
+	 * staged index left behind by a judged run refuses the
+	 * NEXT run unspawned rather than passing silently. Used
+	 * only for the post-run tamper
 	 * judgement and for the run-entry gate of a handle that has
 	 * already completed a judged run; acquire and a first run's
 	 * entry gate stay strict, so the fresh-materialisation
@@ -5680,28 +5699,41 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			}
 			const stageRecords = hostGitRecords(dir, ["ls-files", "--stage", "-z"]);
 			if (stageRecords === null) return false;
-			const index = new Map<string, { mode: string; oid: string }>();
-			for (const raw of stageRecords) {
-				if (raw.length === 0) continue;
-				const tab = raw.indexOf("\t");
-				if (tab < 0) return false;
-				const parts = raw.slice(0, tab).split(" ");
-				if (parts.length !== 3 || parts[2] !== "0") return false;
-				const mode = parts[0] === "100664" ? "100644" : (parts[0] as string);
-				index.set(raw.slice(tab + 1), { mode, oid: parts[1] as string });
-			}
-			if (index.size !== entries.length) return false;
-			for (const entry of entries) {
-				const indexed = index.get(entry.path);
-				if (!indexed || indexed.mode !== entry.mode || indexed.oid !== entry.oid) return false;
+			// Index ruling (owner ruling, 2027-01-02): in
+			// tracked-content mode the index's staged state is
+			// not judged - the listings here must merely be
+			// readable (a corrupt index fails closed in both
+			// modes). The stage-record and flag equality
+			// derivations in this function run in strict mode
+			// only; tracked content itself is verified by the
+			// per-entry blob checks and the walk, which never
+			// consult the index.
+			if (!trackedOnly) {
+				const index = new Map<string, { mode: string; oid: string }>();
+				for (const raw of stageRecords) {
+					if (raw.length === 0) continue;
+					const tab = raw.indexOf("\t");
+					if (tab < 0) return false;
+					const parts = raw.slice(0, tab).split(" ");
+					if (parts.length !== 3 || parts[2] !== "0") return false;
+					const mode = parts[0] === "100664" ? "100644" : (parts[0] as string);
+					index.set(raw.slice(tab + 1), { mode, oid: parts[1] as string });
+				}
+				if (index.size !== entries.length) return false;
+				for (const entry of entries) {
+					const indexed = index.get(entry.path);
+					if (!indexed || indexed.mode !== entry.mode || indexed.oid !== entry.oid) return false;
+				}
 			}
 			const flagRecords = hostGitRecords(dir, ["ls-files", "-v", "-z"]);
 			if (flagRecords === null) return false;
 			const flagPaths: string[] = [];
-			for (const raw of flagRecords) {
-				if (raw.length === 0) continue;
-				if (raw[0] !== "H" || (raw[1] !== " " && raw[1] !== "\t")) return false;
-				flagPaths.push(raw.slice(2));
+			if (!trackedOnly) {
+				for (const raw of flagRecords) {
+					if (raw.length === 0) continue;
+					if (raw[0] !== "H" || (raw[1] !== " " && raw[1] !== "\t")) return false;
+					flagPaths.push(raw.slice(2));
+				}
 			}
 			// F-1: expected stage records re-derived from `entries`
 			// at every later pass, never vs the initial capture.
@@ -5711,7 +5743,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					.filter((r) => r.length > 0)
 					.map((r) => (r.startsWith("100664 ") ? `100644 ${r.slice(7)}` : r));
 			const entryPaths = new Set(entries.map((entry) => entry.path));
-			if (!sameMultiset(flagPaths, [...entryPaths])) return false;
+			if (!trackedOnly && !sameMultiset(flagPaths, [...entryPaths])) return false;
 			// Every directory the pinned tree implies: each entry's
 			// ancestors, plus each gitlink path itself. Computed
 			// before the walk because tracked-content mode decides
@@ -5866,17 +5898,22 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// Full index revalidation (mode/OID/stage), not only the
 			// record count, streamed via hostGitRecords (no ENOBUFS).
 			const stage2 = hostGitRecords(dir, ["ls-files", "--stage", "-z"]);
-			if (stage2 === null || stage2.length !== entries.length) return false;
-			if (!sameMultiset(normaliseStageRecords(stage2), expectedStageRecords)) return false;
+			if (stage2 === null) return false;
 			const flags2 = hostGitRecords(dir, ["ls-files", "-v", "-z"]);
 			if (flags2 === null) return false;
-			const flagPaths2: string[] = [];
-			for (const raw of flags2) {
-				if (raw.length === 0) continue;
-				if (raw[0] !== "H" || (raw[1] !== " " && raw[1] !== "\t")) return false;
-				flagPaths2.push(raw.slice(2));
+			// Index ruling (2027-01-02): tracked-content mode
+			// skips the equality judgement (readability only).
+			if (!trackedOnly) {
+				if (stage2.length !== entries.length) return false;
+				if (!sameMultiset(normaliseStageRecords(stage2), expectedStageRecords)) return false;
+				const flagPaths2: string[] = [];
+				for (const raw of flags2) {
+					if (raw.length === 0) continue;
+					if (raw[0] !== "H" || (raw[1] !== " " && raw[1] !== "\t")) return false;
+					flagPaths2.push(raw.slice(2));
+				}
+				if (!sameMultiset(flagPaths2, [...entryPaths])) return false;
 			}
-			if (!sameMultiset(flagPaths2, [...entryPaths])) return false;
 			leaves.clear();
 			dirs.clear();
 			dirModes.clear();
@@ -5993,17 +6030,22 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (configSnapshot(dir, sourceRoot) !== configBaseline) return false;
 			if (!commonInputsIntact()) return false;
 			const stageF = hostGitRecords(dir, ["ls-files", "--stage", "-z"]);
-			if (stageF === null || stageF.length !== entries.length) return false;
-			if (!sameMultiset(normaliseStageRecords(stageF), expectedStageRecords)) return false;
+			if (stageF === null) return false;
 			const flagsF = hostGitRecords(dir, ["ls-files", "-v", "-z"]);
 			if (flagsF === null) return false;
-			const flagPathsF: string[] = [];
-			for (const raw of flagsF) {
-				if (raw.length === 0) continue;
-				if (raw[0] !== "H" || (raw[1] !== " " && raw[1] !== "\t")) return false;
-				flagPathsF.push(raw.slice(2));
+			// Index ruling (2027-01-02): tracked-content mode
+			// skips the equality judgement (readability only).
+			if (!trackedOnly) {
+				if (stageF.length !== entries.length) return false;
+				if (!sameMultiset(normaliseStageRecords(stageF), expectedStageRecords)) return false;
+				const flagPathsF: string[] = [];
+				for (const raw of flagsF) {
+					if (raw.length === 0) continue;
+					if (raw[0] !== "H" || (raw[1] !== " " && raw[1] !== "\t")) return false;
+					flagPathsF.push(raw.slice(2));
+				}
+				if (!sameMultiset(flagPathsF, [...entryPaths])) return false;
 			}
-			if (!sameMultiset(flagPathsF, [...entryPaths])) return false;
 			if (plantedAncestor(dirname(resolve(dir)), knownPlants)) return false;
 			// R2 F-1: last step — every leaf hashed in the final pass must
 			// still carry its hash-time stamp (rename-swap or in-place
@@ -7408,7 +7450,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// index.lock and rename-replaces the index, moving
 					// gitDir/index inode/mtime/ctime. Index integrity is
 					// enforced by indexDigest over entries (stat-cache
-					// ignored) at capture, poll, and post-run instead.
+					// ignored) at capture and at the pre-spawn gate;
+					// since the index ruling (2027-01-02) the poll and
+					// the post-run judgement no longer re-check it, and
+					// the index file is not in the fingerprint set
+					// either (see fpExclude and `required` below).
 					const gitMeta: string[] = [
 						join(commonDir, "refs"),
 						join(commonDir, "objects"),
@@ -7612,6 +7658,38 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// configSnapshot, plantedAncestor, pinnedGitEnv)
 					// are unchanged and still enforced at poll and
 					// post-run.
+					// Index ruling (owner ruling, 2027-01-02): the
+					// worktree index file joins the exclusion. Pilot
+					// run 6 cleared every other surface and isolated
+					// the refusal to the index alone: an index ENTRY
+					// changed during the plan's own test step
+					// (indexDigest is an entry-set digest; the host's
+					// own workdir git calls are read-only, so the
+					// staging was the workload's), and the index
+					// file's fingerprint, the indexStamp/indexDigest
+					// rechecks, and verifyPristine's stage-record
+					// equality all fired on it. The judgement now
+					// excludes index staging by the plan's own
+					// workload: the index file leaves `required`
+					// below, and the poll and post-run indexStamp /
+					// indexDigest rechecks are removed. What still
+					// guards the index: the capture baseline in this
+					// function (refresh + stage/flag equality against
+					// the pinned tree, re-checked at the pre-spawn
+					// gate below) runs before any workload, so a
+					// forged or staged index refuses the run
+					// unspawned; an unreadable index fails
+					// verifyPristine closed in both modes, and an
+					// index left structurally corrupt refuses at the
+					// post-run judgement (the derived digest must
+					// still parse - corruption is not staging); and
+					// tracked content is verified by
+					// direct blob hashing, never via the index. The
+					// known trade, accepted by the ruling: a forged
+					// index swapped in and restored inside one run is
+					// no longer caught by the index file's own ctime
+					// (the F-2 catch) - the same shape of trade the
+					// gate-3 rulings accepted for directory stamps.
 					// Membership in this set is exact-path only:
 					// fingerprintPaths stamps a flat list of paths, and
 					// removing a directory's own entry here never
@@ -7633,6 +7711,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						realpathOrResolve(commonDir),
 						gitDir,
 						realpathOrResolve(gitDir),
+						join(gitDir, "index"),
+						realpathOrResolve(join(gitDir, "index")),
 						...included,
 						...included.map((p) => realpathOrResolve(p)),
 					]);
@@ -7679,19 +7759,21 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							if (isPlantProbe(rp)) optSet.delete(p);
 						}
 					}
-					// F-2: the raw index stays fingerprinted - a
-					// swapped-in forged index restored within one poll
-					// slice still moves the index file's own ctime (a
-					// rename updates it), so the post-run fingerprint
-					// check catches it even when indexDigest is
-					// unchanged at every poll; the digest and the
-					// indexStamp are also rechecked at poll and
-					// post-run. The gitDir directory stamp itself
+					// Index ruling (2027-01-02): the raw index no
+					// longer stays fingerprinted - it leaves
+					// `required` here, superseding the F-2 posture
+					// this comment replaces (a swapped-in forged
+					// index restored within one poll slice was caught
+					// by the index file's own ctime, and the digest
+					// and indexStamp were rechecked at poll and
+					// post-run). Index staging by the plan's own
+					// workload is excluded from the judgement; see
+					// fpExclude above for what still guards the
+					// index. The gitDir directory stamp itself
 					// leaves the set under the gate-3 directories
 					// ruling (see fpExclude above).
 					const required = [
 						join(record.workdir, ".git"),
-						join(gitDir, "index"),
 						join(gitDir, "HEAD"),
 
 						join(gitDir, "commondir"),
@@ -7817,8 +7899,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// with synchronous work every 100ms. Cheap per-slice index
 				// checks still run every <=25ms.
 				const pollMs = Math.min(1000, Math.max(25, Math.ceil(tamperFingerprints.length / 200)));
-				// F-4: index digest (entries+extensions) is checked every
-				// <=25ms slice, not only at the scaled pollMs (up to 1000ms).
+				// Index ruling (2027-01-02): the poll no longer checks
+				// the index stamp or digest on any slice - a step's own
+				// staging must not abort its run mid-flight.
 				const pollSliceMs = Math.min(pollMs, 25);
 				const fullEvery = Math.max(Math.ceil(pollMs / pollSliceMs), Math.ceil(250 / pollSliceMs));
 				let pollSlice = 0;
@@ -7850,8 +7933,6 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							// (all tamper fingerprints, two git-config spawns in
 							// configSnapshot, ancestor walks) only on doFullPoll, so
 							// pollMs scaling actually bounds sync work per slice.
-							pollTampered =
-								indexStampAtSpawn !== null && indexStampFor(record.workdir) !== indexStampAtSpawn;
 							if (!pollTampered) {
 								const tEnd = Math.min(tamperPollOffset + 256, tamperFingerprints.length);
 								for (let i = tamperPollOffset; i < tEnd && !pollTampered; i += 1)
@@ -7871,14 +7952,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 									cmdPollOffset = cEnd >= commandFingerprints.length ? 0 : cEnd;
 								}
 								if (!pollTampered && tamperSweepDone)
-									pollTampered =
-										(indexDigestAtSpawn !== null &&
-											pinnedGitFinal !== null &&
-											indexDigest(
-												join(pinnedGitFinal.GIT_DIR, "index"),
-												record.pinnedSha.length,
-											) !== indexDigestAtSpawn) ||
-										sourcePlantsViolated(record.source, trackedPaths);
+									pollTampered = sourcePlantsViolated(record.source, trackedPaths);
 							}
 							if (!pollTampered && doFullPoll) {
 								const ciSnapPoll = commonInputsSnapshot(record.source);
@@ -7930,6 +8004,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						// Gate 3: the post-run judgement always verifies
 						// tracked content only - the run's own untracked
 						// step effects are not tampering.
+						// Index ruling (2027-01-02): the judgement also no
+						// longer re-checks the index stamp/digest here -
+						// index staging by the plan's own workload (pilot
+						// run 6's last refusing surface) is excluded. The
+						// index was baselined against the pinned tree at
+						// capture and re-checked at the pre-spawn gate,
+						// before any workload ran.
 						!verifyPristine(
 							record.workdir,
 							record.pinnedSha,
@@ -7941,11 +8022,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
 						sourcePlantsViolated(record.source, trackedPaths) ||
 						pinnedGitEnv(record.workdir, record.source) === null ||
-						(indexStampAtSpawn !== null && indexStampFor(record.workdir) !== indexStampAtSpawn) ||
+						// Index ruling carve-out: the digest's VALUE is
+						// no longer judged (staging changes it), but an
+						// index left structurally corrupt - the derived
+						// digest no longer parses - still refuses.
+						// Corruption is not staging (F-5).
 						(indexDigestAtSpawn !== null &&
 							pinnedGitFinal !== null &&
-							indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !==
-								indexDigestAtSpawn);
+							indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length).startsWith(
+								"bad:",
+							));
 				} catch {
 					tampered = true; // fail closed: a throwing check burns the handle, never recaptures on retry
 				}
