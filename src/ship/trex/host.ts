@@ -29,11 +29,41 @@ export interface SandboxHandle {
 	expiresAt: number;
 }
 
+/**
+ * One tracked file whose content the plan's own suite rewrote by
+ * design during a run, attributed by the runner host under the
+ * suite-rewrite ruling (owner ruling, 2027-01-02): the step's plan
+ * declared the path as a suite output and a confirmation
+ * re-execution of the same step demonstrably wrote it again.
+ * Hosts that cannot attribute rewrites never set this.
+ */
+export interface SuiteRewriteRecord {
+	/** Workdir-relative tracked path the suite rewrote. */
+	path: string;
+	/** OID of the pinned tree entry the file started from. */
+	pinnedOid: string;
+	/**
+	 * Digest of the bytes the path carries once the run - including
+	 * its attribution confirmation - has settled, in the same
+	 * content-hash terms the host's pristine verification uses: the
+	 * state later steps on the handle are judged against.
+	 */
+	finalDigest: string;
+}
+
 export interface SandboxRunResult {
 	exitCode: number | null;
 	stdout: string;
 	stderr: string;
 	timedOut: boolean;
+	/**
+	 * Suite-attributed tracked-content rewrites this run produced
+	 * (suite-rewrite ruling, 2027-01-02). Present only when at
+	 * least one declared path's content actually changed; the
+	 * verdict a caller returns is the pinned tree's verdict PLUS
+	 * this disclosure, never a silent substitution.
+	 */
+	suiteRewrites?: readonly SuiteRewriteRecord[];
 }
 
 export type SandboxErrorKind =
@@ -74,6 +104,20 @@ export interface RunOptions {
 	timeoutMs: number;
 	maxBytes?: number;
 	now?: number | SandboxClock;
+	/**
+	 * Workdir-relative tracked paths the plan declares this step's
+	 * own suite rewrites by design (suite-rewrite ruling, owner
+	 * ruling 2027-01-02) - generated or measured artefacts the
+	 * suite regenerates in place, e.g. a timings document its own
+	 * test cycle rewrites. A declaration never excuses a change
+	 * by itself: the runner host attributes a declared path's
+	 * content change only when a confirmation re-execution of the
+	 * same step writes the path again, and reports every
+	 * attributed rewrite on the result. Undeclared tracked-content
+	 * changes refuse exactly as before. Hosts without an
+	 * attribution judgement ignore the field.
+	 */
+	suiteRewrites?: readonly string[];
 }
 
 /** The host contract. Implementations never preempt another holder's handle. */

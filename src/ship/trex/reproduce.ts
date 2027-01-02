@@ -11,7 +11,7 @@
  * An unreproduced run yields exactly one summary comment, never findings.
  */
 import { dryRun, stepsForClass, type RepoRunPlan, type PrClass } from "./plans.ts";
-import type { SandboxHandle, SandboxHost } from "./host.ts";
+import type { SandboxHandle, SandboxHost, SuiteRewriteRecord } from "./host.ts";
 import {
 	resolveStageToggle,
 	stageRunForResolution,
@@ -29,6 +29,13 @@ export interface ReproStep {
 	output: string;
 	artifactsFound: readonly string[];
 	artifactsMissing: readonly string[];
+	/**
+	 * Tracked files the step's own suite rewrote by design,
+	 * attributed and disclosed by the host (suite-rewrite
+	 * ruling, 2027-01-02). The reproduction verdict covers the
+	 * pinned tree plus exactly these disclosed rewrites.
+	 */
+	suiteRewrites?: readonly SuiteRewriteRecord[];
 }
 
 /** The full reproduction record for one plan run. */
@@ -134,10 +141,12 @@ export async function runRepro(
 			if (index > 0 && leaseMs > 0) {
 				host.heartbeat(handle, { now: options.now, leaseMs });
 			}
+			const declaredRewrites = classSteps[index]?.suiteRewrites;
 			const result = await host.run(handle, step.cmd, {
 				timeoutMs: stepTimeoutMs(index),
 				...(maxBytes !== undefined ? { maxBytes } : {}),
 				now: options.now,
+				...(declaredRewrites !== undefined ? { suiteRewrites: declaredRewrites } : {}),
 			});
 			const required = classSteps[index]?.requiredArtifacts ?? [];
 			const found = new Set(checkArtifacts(workdir, required));
@@ -152,6 +161,7 @@ export async function runRepro(
 					.slice(0, EVIDENCE_EXCERPT_CHARS),
 				artifactsFound: required.filter((artifact) => found.has(artifact)),
 				artifactsMissing: missing,
+				...(result.suiteRewrites !== undefined ? { suiteRewrites: result.suiteRewrites } : {}),
 			});
 		}
 		const reproduced =
@@ -163,6 +173,24 @@ export async function runRepro(
 	} finally {
 		host.yield(handle);
 	}
+}
+
+/**
+ * Disclosure lines for one step's suite-attributed rewrites
+ * (suite-rewrite ruling, 2027-01-02): the evidence must name
+ * every tracked file whose pinned bytes did not survive the
+ * run, with the pinned OID and the digest the suite left, so
+ * the verdict is never read as covering bytes it did not run.
+ */
+function suiteRewriteLines(step: ReproStep): string[] {
+	if (step.suiteRewrites === undefined || step.suiteRewrites.length === 0) return [];
+	return [
+		"Suite-rewritten tracked files (declared in the plan, attributed by re-execution):",
+		...step.suiteRewrites.map(
+			(rewrite) =>
+				`- \`${escapeInlineCode(rewrite.path)}\`: pinned ${escapeInlineCode(rewrite.pinnedOid.slice(0, 12))} -> suite output ${escapeInlineCode(rewrite.finalDigest.slice(0, 12))}`,
+		),
+	];
 }
 
 /** Renders untrusted text safe for a single-line inline-code span: backticks broken, line splits flattened. */
@@ -185,10 +213,10 @@ export function evidenceComments(report: ReproReport, findingId?: string): Evide
 			{
 				body: [
 					`TREX could not reproduce this on \`${escapeInlineCode(report.repo)}\` (${report.cls}).`,
-					...report.steps.map(
-						(step, index) =>
-							`Step ${index + 1} \`${escapeInlineCode(step.cmd.join(" "))}\`: exit ${String(step.exitCode)}${step.timedOut ? " (timed out)" : ""}${step.artifactsMissing.length > 0 ? `; missing artifacts: ${step.artifactsMissing.map(escapeInlineCode).join(", ")}` : ""}`,
-					),
+					...report.steps.flatMap((step, index) => [
+						`Step ${index + 1} \`${escapeInlineCode(step.cmd.join(" "))}\`: exit ${String(step.exitCode)}${step.timedOut ? " (timed out)" : ""}${step.artifactsMissing.length > 0 ? `; missing artifacts: ${step.artifactsMissing.map(escapeInlineCode).join(", ")}` : ""}`,
+						...suiteRewriteLines(step),
+					]),
 					"No findings posted without a reproduction.",
 				].join("\n"),
 			},
@@ -198,6 +226,7 @@ export function evidenceComments(report: ReproReport, findingId?: string): Evide
 		body: [
 			`TREX reproduced on \`${escapeInlineCode(report.repo)}\` (${report.cls}), step ${index + 1}/${report.steps.length}.`,
 			`Command: \`${escapeInlineCode(step.cmd.join(" "))}\` (exit ${String(step.exitCode)})`,
+			...suiteRewriteLines(step),
 			"Output:",
 			"```",
 			escapeFence(step.output) || "(empty)",

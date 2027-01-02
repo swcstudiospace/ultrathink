@@ -113,6 +113,7 @@ import {
 	type SandboxHost,
 	type SandboxLimits,
 	type SandboxRunResult,
+	type SuiteRewriteRecord,
 } from "./host.ts";
 
 /** The child-process seam: defaults to the `src/resilience/child.ts` runner. */
@@ -246,6 +247,18 @@ interface LiveHandle extends SandboxHandle {
 	 * only; acquire and the first run's entry gate stay strict.
 	 */
 	completedJudgedRun: boolean;
+	/**
+	 * Suite-rewrite ruling (owner ruling, 2027-01-02): expected
+	 * workdir state for tracked paths this handle's judged runs
+	 * have had attributed to the plan's own suite - path ->
+	 * content digest (regular files, in hashFile terms) or link
+	 * target (symlinks) the suite left behind. verifyPristine's
+	 * tracked-content mode judges those paths against these
+	 * values instead of the pinned blob; strict mode never
+	 * consults the map and acquire starts it empty, so the
+	 * fresh-materialisation guarantee is unchanged.
+	 */
+	suiteRewrites: Map<string, string>;
 }
 
 /** The four variables that pin git to one worktree of the source repository. */
@@ -2256,6 +2269,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		processScripts();
 		if (overflow) return null;
 		return [...files];
+	}
+	/** One fingerprint's unchanged check; delegates to the set form so the absent-path tolerance is identical. */
+	function fingerprintUnchangedOne(fp: FileFingerprint): boolean {
+		return fingerprintsUnchanged([fp]);
 	}
 	function fingerprintsUnchanged(fingerprints: FileFingerprint[]): boolean {
 		for (const fp of fingerprints) {
@@ -5616,6 +5633,18 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * already completed a judged run; acquire and a first run's
 	 * entry gate stay strict, so the fresh-materialisation
 	 * guarantee is unchanged.
+	 *
+	 * Suite-rewrite ruling (owner ruling, 2027-01-02): in
+	 * tracked-content mode the caller may pass content
+	 * overrides - the expected workdir digest (regular files)
+	 * or link target (symlinks) for paths a judged run has
+	 * already attributed to the plan's own suite. Those paths
+	 * are judged against the override instead of the pinned
+	 * blob; every other clause of this check is unchanged, and
+	 * strict mode ignores overrides entirely. An override is
+	 * only ever minted by run()'s attribution (plan declaration
+	 * plus confirmation re-execution), never supplied by a
+	 * caller of this function directly.
 	 */
 	function verifyPristine(
 		dir: string,
@@ -5623,8 +5652,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		sourceRoot: string,
 		knownPlants?: ReadonlySet<string>,
 		trackedOnly = false,
+		contentOverrides?: ReadonlyMap<string, string>,
 	): boolean {
 		let verifyScratch = "";
+		// Suite-rewrite ruling (owner ruling, 2027-01-02): an
+		// override is the expected state for one tracked path,
+		// consulted in tracked-content mode only.
+		const overrideFor = (path: string): string | undefined =>
+			trackedOnly ? contentOverrides?.get(path) : undefined;
 		try {
 			// F3: never trust the worktree `.git` file or resolve
 			// objects through it. Validate it points at the
@@ -5875,9 +5910,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					if (entry.mode === "120000") {
 						if (!actual.symlink) return false;
 						const target = readLimitedTextFd(blobObj);
-						if (target === null || !symlinkTargetResolvesContained(dir, entry.path, target))
-							return false;
-						if (readlinkSync(join(dir, entry.path)) !== target) return false;
+						if (target === null) return false;
+						const expectedTarget = overrideFor(entry.path) ?? target;
+						if (!symlinkTargetResolvesContained(dir, entry.path, expectedTarget)) return false;
+						if (readlinkSync(join(dir, entry.path)) !== expectedTarget) return false;
 						if (!sourceLinkMatchesPin(sourceRoot, entry, target)) return false;
 						verifiedLinks.set(entry.path, target);
 					} else {
@@ -5889,7 +5925,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						);
 						const digest = hashFile(dir, entry.path, entry.oid);
 						const expected1 = expectedHash.digest("hex");
-						if (digest === null || digest !== expected1) return false;
+						if (digest === null || digest !== (overrideFor(entry.path) ?? expected1)) return false;
 						if (!sourceFileIntact(sourceRoot, entry, expected1)) return false;
 						verified.set(entry.path, digest);
 					}
@@ -5962,7 +5998,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					if (entry.mode === "120000") {
 						if (!actual2.symlink) return false;
 						const target2 = readLimitedTextFd(blob2);
-						if (target2 === null || readlinkSync(join(dir, entry.path)) !== target2) return false;
+						if (
+							target2 === null ||
+							readlinkSync(join(dir, entry.path)) !== (overrideFor(entry.path) ?? target2)
+						)
+							return false;
 						if (!sourceLinkMatchesPin(sourceRoot, entry, target2)) return false;
 					} else {
 						if (actual2.symlink) return false;
@@ -5972,7 +6012,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							expected2.update(chunk),
 						);
 						const expected2Digest = expected2.digest("hex");
-						if (hashFile(dir, entry.path, entry.oid) !== expected2Digest) return false;
+						if (
+							hashFile(dir, entry.path, entry.oid) !== (overrideFor(entry.path) ?? expected2Digest)
+						)
+							return false;
 						if (!sourceFileIntact(sourceRoot, entry, expected2Digest)) return false;
 					}
 				} finally {
@@ -6002,9 +6045,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (entry.mode === "120000") {
 					if (!actual3.symlink) return false;
 					const want = verifiedLinks.get(entry.path);
-					if (want === undefined || readlinkSync(join(dir, entry.path)) !== want) return false;
+					if (want === undefined) return false;
+					const expectedTargetF = overrideFor(entry.path) ?? want;
+					if (readlinkSync(join(dir, entry.path)) !== expectedTargetF) return false;
 					if (!sourceLinkMatchesPin(sourceRoot, entry, want)) return false;
-					if (!symlinkTargetResolvesContained(dir, entry.path, want)) return false;
+					if (!symlinkTargetResolvesContained(dir, entry.path, expectedTargetF)) return false;
 				} else {
 					if (actual3.symlink) return false;
 					if (!exactMode(actual3, expectedLeafMode(entry))) return false;
@@ -6023,9 +6068,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					} finally {
 						closeSync(blob3.fd);
 					}
+					const expectedFinal = overrideFor(entry.path) ?? wantHash;
 					if (
-						wantHash !== verified.get(entry.path) ||
-						hashFile(dir, entry.path, entry.oid) !== wantHash
+						verified.get(entry.path) !== expectedFinal ||
+						hashFile(dir, entry.path, entry.oid) !== expectedFinal
 					)
 						return false;
 					// R2 F-1: stamp-pin this leaf at hash time; rechecked
@@ -6085,7 +6131,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// hash (incl. the last leaf, before spawn) fails here.
 			for (const entry of expectedLeaves) {
 				if (entry.mode === "120000") {
-					if (readlinkSync(join(dir, entry.path)) !== verifiedLinks.get(entry.path)) return false;
+					if (
+						readlinkSync(join(dir, entry.path)) !==
+						(overrideFor(entry.path) ?? verifiedLinks.get(entry.path))
+					)
+						return false;
 					continue;
 				}
 				const wantStamp = finalLeafStamps.get(entry.path);
@@ -6103,6 +6153,73 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			return false;
 		} finally {
 			if (verifyScratch.length > 0) rmSync(verifyScratch, { recursive: true, force: true });
+		}
+	}
+
+	/**
+	 * Suite-rewrite ruling (owner ruling, 2027-01-02): the
+	 * tracked-content differences between the workdir and the
+	 * expected state (the pinned tree, with any previously
+	 * attributed suite rewrites applied as `expected`) - path ->
+	 * the pinned entry and the digest/target the workdir
+	 * currently carries. Only regular-file content and symlink
+	 * targets are ever reported: a missing leaf or an unreadable
+	 * file is a structural failure, not a content difference, so
+	 * it never appears here and can never be attributed - it
+	 * refuses through verifyPristine itself. Returns null when
+	 * the differences cannot be computed (fail closed: no
+	 * attribution is possible).
+	 */
+	function workdirContentDiffs(
+		dir: string,
+		sha: string,
+		sourceRoot: string,
+		expected: ReadonlyMap<string, string> | undefined,
+	): Map<string, { entry: TreeEntry; current: string }> | null {
+		let scratch = "";
+		try {
+			const entries = listTree(sourceRoot, sha);
+			if (entries === null) return null;
+			const attrs = treeAttrs(sourceRoot, entries);
+			if (attrs === null) return null;
+			scratch = mkdtempSync(join(tempRoot, "trex-diffs-"));
+			const diffs = new Map<string, { entry: TreeEntry; current: string }>();
+			for (const entry of entries) {
+				if (entry.mode === "160000") continue;
+				const blobObj = fetchBlobToFile(sourceRoot, entry.oid, scratch);
+				if (blobObj === null) return null;
+				try {
+					if (entry.mode === "120000") {
+						const target = readLimitedTextFd(blobObj);
+						if (target === null) return null;
+						let current: string;
+						try {
+							current = readlinkSync(join(dir, entry.path));
+						} catch {
+							continue;
+						}
+						if (current !== (expected?.get(entry.path) ?? target))
+							diffs.set(entry.path, { entry, current });
+					} else {
+						const expectedHash = createHash(entry.oid.length === 64 ? "sha256" : "sha1");
+						streamConvertedBlob(blobObj, entry, attrs.get(entry.path) as AttrMap, (chunk) =>
+							expectedHash.update(chunk),
+						);
+						const pinnedDigest = expectedHash.digest("hex");
+						const digest = hashFile(dir, entry.path, entry.oid);
+						if (digest === null) continue;
+						if (digest !== (expected?.get(entry.path) ?? pinnedDigest))
+							diffs.set(entry.path, { entry, current: digest });
+					}
+				} finally {
+					closeSync(blobObj.fd);
+				}
+			}
+			return diffs;
+		} catch {
+			return null;
+		} finally {
+			if (scratch.length > 0) rmSync(scratch, { recursive: true, force: true });
 		}
 	}
 
@@ -6884,6 +7001,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				removalScheduled: false,
 				expiryRearm: new Set(),
 				completedJudgedRun: false,
+				suiteRewrites: new Map(),
 			};
 			live.set(free, handle);
 			const {
@@ -6900,6 +7018,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				removalScheduled: _removalScheduled,
 				expiryRearm: _expiryRearm,
 				completedJudgedRun: _completedJudgedRun,
+				suiteRewrites: _suiteRewrites,
 				...publicHandle
 			} = handle;
 			return publicHandle;
@@ -6931,6 +7050,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				removalScheduled: _removalScheduled,
 				expiryRearm: _expiryRearm,
 				completedJudgedRun: _completedJudgedRun,
+				suiteRewrites: _suiteRewrites,
 				...publicHandle
 			} = { ...record };
 			return publicHandle;
@@ -7176,6 +7296,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					record.source,
 					record.plantsAtAcquire,
 					record.completedJudgedRun,
+					record.suiteRewrites,
 				)
 			) {
 				live.delete(record.slot);
@@ -7308,6 +7429,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			}
 			const trackedPaths = new Set((tamperEntries ?? []).map((e) => e.path));
 			let tamperFingerprints: FileFingerprint[] | null = null;
+			// Suite-rewrite ruling (owner ruling, 2027-01-02): the
+			// capture's path list and absent-ok set are retained so
+			// a confirmation re-execution can be fingerprinted on
+			// exactly the same surface as the run it attributes.
+			let tamperRequiredPaths: string[] | null = null;
+			let tamperAbsentOk: ReadonlySet<string> | null = null;
 			let indexDigestAtSpawn: string | null = null;
 			let indexStampAtSpawn: string | null = null;
 			if (pinnedGitFinal !== null && tamperEntries !== null) {
@@ -7578,6 +7705,28 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// the digest — a forged index at capture fails here.
 					const refreshRes = hostGit(["update-index", "--refresh"], record.workdir);
 					let indexBaselineOk = !refreshRes.error && refreshRes.status === 0;
+					if (!indexBaselineOk && !refreshRes.error && record.suiteRewrites.size > 0) {
+						// Suite-rewrite ruling (owner ruling, 2027-01-02):
+						// refresh exits non-zero ("needs update") for every
+						// tracked file whose content differs from its index
+						// entry - which is precisely the attributed state
+						// of a suite-rewritten file, on every later run.
+						// Accept the non-zero refresh only when every
+						// reported path is an attributed rewrite on this
+						// handle; the ls-files stage/flags validation
+						// below still pins every index entry, attributed
+						// or not, to the pinned tree, so a forged index
+						// still fails here.
+						const reported = String(refreshRes.stdout ?? "")
+							.split("\n")
+							.filter((l) => l.length > 0);
+						indexBaselineOk =
+							reported.length > 0 &&
+							reported.every((l) => {
+								const m = /^(.*): needs update$/.exec(l);
+								return m !== null && record.suiteRewrites.has(m[1] as string);
+							});
+					}
 					if (indexBaselineOk) {
 						const stageNow = hostGitRecords(record.workdir, ["ls-files", "--stage", "-z"]);
 						const flagsNow = hostGitRecords(record.workdir, ["ls-files", "-v", "-z"]);
@@ -7850,7 +7999,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							rp === gitRoot ||
 							rp.startsWith(`${gitRoot}/`);
 						const ancestorDirs = new Set<string>();
-						for (const startAnc of [dirname(realpathOrResolve(record.workdir)), tempRootReal, srcRoot]) {
+						for (const startAnc of [
+							dirname(realpathOrResolve(record.workdir)),
+							tempRootReal,
+							srcRoot,
+						]) {
 							let a = startAnc;
 							for (;;) {
 								ancestorDirs.add(a);
@@ -7923,8 +8076,35 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						sourcePlantsViolated(record.source, trackedPaths)
 							? null
 							: fingerprintPaths([...new Set(required)], optSet);
+					tamperRequiredPaths = [...new Set(required)];
+					tamperAbsentOk = optSet;
 				}
 			}
+			// Suite-rewrite ruling (owner ruling, 2027-01-02):
+			// this run's declared suite outputs, intersected with
+			// the pinned tree's tracked non-gitlink entries. A
+			// declaration naming anything else (untracked path,
+			// gitlink, unsafe path) is inert: untracked step
+			// effects are already tolerated in tracked-content
+			// mode, and gitlink content stays fully judged.
+			const declaredRewrites = new Set<string>();
+			if (runOptions.suiteRewrites !== undefined && tamperEntries !== null) {
+				const trackedNonGitlink = new Set(
+					tamperEntries.filter((e) => e.mode !== "160000").map((e) => e.path),
+				);
+				for (const rewritePath of runOptions.suiteRewrites) {
+					if (
+						typeof rewritePath === "string" &&
+						isSafeTreePath(rewritePath) &&
+						trackedNonGitlink.has(rewritePath)
+					)
+						declaredRewrites.add(rewritePath);
+				}
+			}
+			const declaredAbsPaths = new Set([...declaredRewrites].map((p) => join(record.workdir, p)));
+			const declaredRelByAbs = new Map(
+				[...declaredRewrites].map((p) => [join(record.workdir, p), p] as const),
+			);
 			// F-6: command fingerprints/pins were captured before any
 			// hostGit in this run (above, right after liveValid); the
 			// gate below revalidates them after update-index --refresh
@@ -7940,7 +8120,20 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					pinnedGitFinal !== null &&
 					indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !==
 						indexDigestAtSpawn) ||
-				!fingerprintsUnchanged(tamperFingerprints) ||
+				// Suite-rewrite ruling (owner ruling, 2027-01-02): the
+				// previous run's fingerprint set is re-checked with the
+				// handle's attributed suite rewrites partitioned out -
+				// their stamps legitimately moved when the suite rewrote
+				// them. Their CONTENT is still pinned, by the
+				// verifyPristine gate immediately below, against the
+				// attributed digests: an attributed path altered between
+				// runs refuses there, and every other path refuses here.
+				!tamperFingerprints.every((fp) => {
+					const rel = relative(record.workdir, fp.path);
+					return (
+						(!rel.startsWith("..") && record.suiteRewrites.has(rel)) || fingerprintUnchangedOne(fp)
+					);
+				}) ||
 				(commandFingerprints.length > 0 && !fingerprintsUnchanged(commandFingerprints)) ||
 				plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
 				sourcePlantsViolated(record.source, trackedPaths) ||
@@ -7998,99 +8191,120 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// F-3: poll fingerprints while the spawn runs so a
 				// transient swap-and-restore is caught (and aborted),
 				// not only by end-state bytes after settle.
-				let spawnSettled = false;
-				let tamperDuringRun = false;
-				void runPromise.then(
-					() => {
-						spawnSettled = true;
-					},
-					() => {
-						spawnSettled = true;
-					},
-				);
-				// F-12: scale the poll interval with fingerprint count so a
-				// near-1M-entry tree is not re-lstat'd every 25ms (sync CPU
-				// starving abort delivery); detection lag stays bounded by pollMs.
-				// F-9: scale the FULL poll (all tamper fingerprints +
-				// configSnapshot git spawns) with tree size up to 1s, so a
-				// near-1M-entry tree cannot starve abort/timeout delivery
-				// with synchronous work every 100ms. Cheap per-slice index
-				// checks still run every <=25ms.
-				const pollMs = Math.min(1000, Math.max(25, Math.ceil(tamperFingerprints.length / 200)));
-				// Index ruling (2027-01-02): the poll no longer checks
-				// the index stamp or digest on any slice - a step's own
-				// staging must not abort its run mid-flight.
-				const pollSliceMs = Math.min(pollMs, 25);
-				const fullEvery = Math.max(Math.ceil(pollMs / pollSliceMs), Math.ceil(250 / pollSliceMs));
-				let pollSlice = 0;
-				let tamperPollOffset = 0;
-				let cmdPollOffset = 0;
-				const fpUnchangedOne = (fp: FileFingerprint): boolean => {
-					try {
-						return fingerprintStampOf(fp.path) === fp.stamp;
-					} catch (e) {
-						return (
-							fp.stamp === "absent" && (e as NodeJS.ErrnoException | undefined)?.code === "ENOENT"
-						);
-					}
-				};
-				while (!spawnSettled) {
-					await Promise.race([
-						runPromise.then(
-							() => undefined,
-							() => undefined,
-						),
-						new Promise((resolveDelay) => setTimeout(resolveDelay, pollSliceMs)),
-					]);
-					if (!spawnSettled) {
-						pollSlice += 1;
-						const doFullPoll = pollSlice % fullEvery === 0;
-						let pollTampered = false;
-						try {
-							// F-6: cheap checks every slice; the expensive full checks
-							// (all tamper fingerprints, two git-config spawns in
-							// configSnapshot, ancestor walks) only on doFullPoll, so
-							// pollMs scaling actually bounds sync work per slice.
-							if (!pollTampered) {
-								const tEnd = Math.min(tamperPollOffset + 256, tamperFingerprints.length);
-								for (let i = tamperPollOffset; i < tEnd && !pollTampered; i += 1)
-									if (!fpUnchangedOne(tamperFingerprints[i] as FileFingerprint))
-										pollTampered = true;
-								const tamperSweepDone = !pollTampered && tEnd >= tamperFingerprints.length;
-								tamperPollOffset = tamperSweepDone ? 0 : tEnd;
-								if (
-									!pollTampered &&
-									commandFingerprints !== null &&
-									commandFingerprints.length > 0
-								) {
-									const cEnd = Math.min(cmdPollOffset + 256, commandFingerprints.length);
-									for (let i = cmdPollOffset; i < cEnd && !pollTampered; i += 1)
-										if (!fpUnchangedOne(commandFingerprints[i] as FileFingerprint))
-											pollTampered = true;
-									cmdPollOffset = cEnd >= commandFingerprints.length ? 0 : cEnd;
+				// Suite-rewrite ruling (owner ruling, 2027-01-02): the
+				// poll is parameterised over the fingerprint set and
+				// the run's declared suite-output paths. A stamp
+				// movement on a DECLARED path is recorded, not aborted
+				// on: whether the suite itself produced it is decided
+				// at the post-run judgement, by confirmation
+				// re-execution. Every other stamp movement aborts
+				// exactly as before, and the same poll serves the
+				// confirmation re-execution itself.
+				const pollSpawn = async (
+					promise: Promise<ChildResult>,
+					pollController: AbortController,
+					fingerprints: FileFingerprint[],
+					declaredAbs: ReadonlySet<string>,
+				): Promise<{ hardTampered: boolean; movedDeclared: Set<string> }> => {
+					let settled = false;
+					void promise.then(
+						() => {
+							settled = true;
+						},
+						() => {
+							settled = true;
+						},
+					);
+					const movedDeclared = new Set<string>();
+					let hardTampered = false;
+					// F-12: scale the poll interval with fingerprint count so a
+					// near-1M-entry tree is not re-lstat'd every 25ms (sync CPU
+					// starving abort delivery); detection lag stays bounded by pollMs.
+					// F-9: scale the FULL poll (all tamper fingerprints +
+					// configSnapshot git spawns) with tree size up to 1s, so a
+					// near-1M-entry tree cannot starve abort/timeout delivery
+					// with synchronous work every 100ms. Cheap per-slice index
+					// checks still run every <=25ms.
+					const pollMs = Math.min(1000, Math.max(25, Math.ceil(fingerprints.length / 200)));
+					// Index ruling (2027-01-02): the poll no longer checks
+					// the index stamp or digest on any slice - a step's own
+					// staging must not abort its run mid-flight.
+					const pollSliceMs = Math.min(pollMs, 25);
+					const fullEvery = Math.max(Math.ceil(pollMs / pollSliceMs), Math.ceil(250 / pollSliceMs));
+					let pollSlice = 0;
+					let tamperPollOffset = 0;
+					let cmdPollOffset = 0;
+					while (!settled) {
+						await Promise.race([
+							promise.then(
+								() => undefined,
+								() => undefined,
+							),
+							new Promise((resolveDelay) => setTimeout(resolveDelay, pollSliceMs)),
+						]);
+						if (!settled) {
+							pollSlice += 1;
+							const doFullPoll = pollSlice % fullEvery === 0;
+							let pollTampered = false;
+							try {
+								// F-6: cheap checks every slice; the expensive full checks
+								// (all tamper fingerprints, two git-config spawns in
+								// configSnapshot, ancestor walks) only on doFullPoll, so
+								// pollMs scaling actually bounds sync work per slice.
+								if (!pollTampered) {
+									const tEnd = Math.min(tamperPollOffset + 256, fingerprints.length);
+									for (let i = tamperPollOffset; i < tEnd && !pollTampered; i += 1) {
+										const fp = fingerprints[i] as FileFingerprint;
+										if (!fingerprintUnchangedOne(fp)) {
+											if (declaredAbs.has(fp.path)) movedDeclared.add(fp.path);
+											else pollTampered = true;
+										}
+									}
+									const tamperSweepDone = !pollTampered && tEnd >= fingerprints.length;
+									tamperPollOffset = tamperSweepDone ? 0 : tEnd;
+									if (
+										!pollTampered &&
+										commandFingerprints !== null &&
+										commandFingerprints.length > 0
+									) {
+										const cEnd = Math.min(cmdPollOffset + 256, commandFingerprints.length);
+										for (let i = cmdPollOffset; i < cEnd && !pollTampered; i += 1)
+											if (!fingerprintUnchangedOne(commandFingerprints[i] as FileFingerprint))
+												pollTampered = true;
+										cmdPollOffset = cEnd >= commandFingerprints.length ? 0 : cEnd;
+									}
+									if (!pollTampered && tamperSweepDone)
+										pollTampered = sourcePlantsViolated(record.source, trackedPaths);
 								}
-								if (!pollTampered && tamperSweepDone)
-									pollTampered = sourcePlantsViolated(record.source, trackedPaths);
+								if (!pollTampered && doFullPoll) {
+									const ciSnapPoll = commonInputsSnapshot(record.source);
+									const ciPinPoll = sharedPinnedCommonInputs.get(resolve(record.source));
+									pollTampered =
+										configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
+										plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
+										ciSnapPoll === null ||
+										(ciPinPoll !== undefined && ciSnapPoll !== ciPinPoll) ||
+										(expectedHeadSha !== undefined && !anchoredCommonInputsInert(record.source));
+								}
+							} catch {
+								pollTampered = true; // a throwing check must never bypass the tamper judgement below
 							}
-							if (!pollTampered && doFullPoll) {
-								const ciSnapPoll = commonInputsSnapshot(record.source);
-								const ciPinPoll = sharedPinnedCommonInputs.get(resolve(record.source));
-								pollTampered =
-									configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
-									plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
-									ciSnapPoll === null ||
-									(ciPinPoll !== undefined && ciSnapPoll !== ciPinPoll) ||
-									(expectedHeadSha !== undefined && !anchoredCommonInputsInert(record.source));
+							if (pollTampered) {
+								hardTampered = true;
+								pollController.abort();
 							}
-						} catch {
-							pollTampered = true; // a throwing check must never bypass the tamper judgement below
-						}
-						if (pollTampered) {
-							tamperDuringRun = true;
-							controller.abort();
 						}
 					}
-				}
+					return { hardTampered, movedDeclared };
+				};
+				const mainPoll = await pollSpawn(
+					runPromise,
+					controller,
+					tamperFingerprints,
+					declaredAbsPaths,
+				);
+				const tamperDuringRun = mainPoll.hardTampered;
+				const pollMovedDeclared = mainPoll.movedDeclared;
 				try {
 					result = await runPromise;
 				} catch (error) {
@@ -8111,30 +8325,113 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// F-4: judge tamper evidence even on timedOut runs; a
 				// spawn that tampers then times out must throw, not
 				// return a verdict-shaped result from forged state.
+				// Suite-rewrite confirmation (owner ruling,
+				// 2027-01-02): re-execute the identical command in
+				// the same worktree under the same poll discipline
+				// and report the declared paths whose stamps the
+				// re-execution demonstrably moved. A declared
+				// change the suite does not reproduce was not
+				// produced by the suite - an outside writer inside
+				// the first window does not repeat here - so it
+				// stays tampering. Any hard tamper term during the
+				// confirmation, a spawn failure or timeout, or an
+				// unfingerprintable tree fails the confirmation
+				// closed (null). The confirmation's exit code and
+				// output are discarded: the verdict is the first
+				// run's; this pass only attributes. It runs at
+				// most once per run, and only when the post-run
+				// judgement has already confined the failure to
+				// declared content that moved during the run.
+				const confirmSuiteRewrites = async (): Promise<Set<string> | null> => {
+					if (tamperRequiredPaths === null || tamperAbsentOk === null) return null;
+					const confirmFingerprints = fingerprintPaths(tamperRequiredPaths, tamperAbsentOk);
+					if (confirmFingerprints === null) return null;
+					const confirmController = new AbortController();
+					record.inFlight.add(confirmController);
+					let confirmHome = "";
+					try {
+						confirmHome = makeTrustedHome();
+						const confirmPromise = (async (): Promise<ChildResult> => {
+							try {
+								return await spawn({
+									cmd: [...cmd],
+									cwd: record.workdir,
+									env: trustedRunEnv(
+										confirmHome,
+										configPairs,
+										pinnedGit,
+										emptyTreeForOid(record.pinnedSha),
+									),
+									timeoutMs: runOptions.timeoutMs,
+									signal: confirmController.signal,
+									maxStdoutBytes: maxBytes ?? 8 * 1024 * 1024,
+									maxStderrBytes: maxBytes ?? 256 * 1024,
+								});
+							} catch (error) {
+								throw new SandboxError(
+									"transport",
+									`runner confirmation spawn failed: ${error instanceof Error ? error.message : "unknown error"}`,
+								);
+							}
+						})();
+						const confirmPoll = await pollSpawn(
+							confirmPromise,
+							confirmController,
+							confirmFingerprints,
+							declaredAbsPaths,
+						);
+						let confirmResult: ChildResult | null = null;
+						try {
+							confirmResult = await confirmPromise;
+						} catch {
+							return null;
+						}
+						if (confirmResult.timedOut || confirmPoll.hardTampered) return null;
+						const moved = new Set<string>();
+						for (const abs of confirmPoll.movedDeclared) {
+							const rel = declaredRelByAbs.get(abs);
+							if (rel !== undefined) moved.add(rel);
+						}
+						// End-state sweep: a declared write the poll
+						// slices could not observe (written and rewritten
+						// inside one slice) still moves the path's end
+						// stamp against the confirmation capture.
+						for (const fp of confirmFingerprints) {
+							if (!declaredAbsPaths.has(fp.path)) continue;
+							if (!fingerprintUnchangedOne(fp)) {
+								const rel = declaredRelByAbs.get(fp.path);
+								if (rel !== undefined) moved.add(rel);
+							}
+						}
+						return moved;
+					} catch {
+						return null;
+					} finally {
+						record.inFlight.delete(confirmController);
+						if (confirmHome.length > 0) disposeTrustedHome(confirmHome);
+					}
+				};
 				let tampered = false;
+				// Suite-rewrite ruling (owner ruling, 2027-01-02):
+				// rewrites this run is attributed with, disclosed on
+				// the result; stays empty unless attribution completes.
+				let attributedRewrites: SuiteRewriteRecord[] = [];
 				try {
-					tampered =
+					// Every judgement term EXCEPT the two a declared
+					// suite rewrite can move: declared paths' tamper
+					// fingerprints (partitioned out here) and
+					// verifyPristine's per-entry content check for
+					// those paths (re-run with candidate overrides
+					// below). A failure anywhere else is hard
+					// tampering and no attribution is attempted - the
+					// confirmation must never launder a hard term.
+					const hardTampered =
 						tamperDuringRun ||
 						(commandFingerprints !== null &&
 							commandFingerprints.length > 0 &&
 							!fingerprintsUnchanged(commandFingerprints)) ||
-						!fingerprintsUnchanged(tamperFingerprints) ||
-						// Gate 3: the post-run judgement always verifies
-						// tracked content only - the run's own untracked
-						// step effects are not tampering.
-						// Index ruling (2027-01-02): the judgement also no
-						// longer re-checks the index stamp/digest here -
-						// index staging by the plan's own workload (pilot
-						// run 6's last refusing surface) is excluded. The
-						// index was baselined against the pinned tree at
-						// capture and re-checked at the pre-spawn gate,
-						// before any workload ran.
-						!verifyPristine(
-							record.workdir,
-							record.pinnedSha,
-							record.source,
-							record.plantsAtAcquire,
-							true,
+						tamperFingerprints.some(
+							(fp) => !declaredAbsPaths.has(fp.path) && !fingerprintUnchangedOne(fp),
 						) ||
 						configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
 						plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
@@ -8147,9 +8444,130 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						// Corruption is not staging (F-5).
 						(indexDigestAtSpawn !== null &&
 							pinnedGitFinal !== null &&
-							indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length).startsWith(
-								"bad:",
-							));
+							indexDigest(
+								join(pinnedGitFinal.GIT_DIR, "index"),
+								record.pinnedSha.length,
+							).startsWith("bad:"));
+					// Declared paths whose stamp moved during this
+					// run (poll-observed, or end-state against the
+					// capture): the only paths attribution may excuse.
+					const movedRel = new Set<string>();
+					for (const abs of pollMovedDeclared) {
+						const rel = declaredRelByAbs.get(abs);
+						if (rel !== undefined) movedRel.add(rel);
+					}
+					for (const fp of tamperFingerprints) {
+						if (!declaredAbsPaths.has(fp.path)) continue;
+						if (!fingerprintUnchangedOne(fp)) {
+							const rel = declaredRelByAbs.get(fp.path);
+							if (rel !== undefined) movedRel.add(rel);
+						}
+					}
+					// Gate 3: the post-run judgement always verifies
+					// tracked content only - the run's own untracked
+					// step effects are not tampering.
+					// Index ruling (2027-01-02): the judgement also
+					// no longer re-checks the index stamp/digest
+					// here - index staging by the plan's own workload
+					// (pilot run 6's last refusing surface) is
+					// excluded. The index was baselined against the
+					// pinned tree at capture and re-checked at the
+					// pre-spawn gate, before any workload ran.
+					// Suite-rewrite ruling (2027-01-02): rewrites
+					// attributed on earlier runs of this handle are
+					// the expected state here, via the overrides.
+					let pristine = verifyPristine(
+						record.workdir,
+						record.pinnedSha,
+						record.source,
+						record.plantsAtAcquire,
+						true,
+						record.suiteRewrites,
+					);
+					if (
+						!hardTampered &&
+						declaredRewrites.size > 0 &&
+						spawnError === null &&
+						!result.timedOut &&
+						!controller.signal.aborted &&
+						(!pristine || movedRel.size > 0)
+					) {
+						// The pristine failure (or a declared stamp
+						// movement with pristine content) may be
+						// nothing but this step's declared suite
+						// outputs. Attribution is possible only when
+						// every content difference is a declared path
+						// that moved during this run, and
+						// verifyPristine passes with those contents as
+						// the expectation - which also proves no
+						// undeclared path differs.
+						const diffs = pristine
+							? new Map<string, { entry: TreeEntry; current: string }>()
+							: workdirContentDiffs(
+									record.workdir,
+									record.pinnedSha,
+									record.source,
+									record.suiteRewrites,
+								);
+						let confined =
+							diffs !== null &&
+							[...diffs.keys()].every((p) => declaredRewrites.has(p) && movedRel.has(p));
+						const candidateOverrides = new Map(record.suiteRewrites);
+						if (confined && !pristine && diffs !== null) {
+							for (const [p, d] of diffs) candidateOverrides.set(p, d.current);
+							confined = verifyPristine(
+								record.workdir,
+								record.pinnedSha,
+								record.source,
+								record.plantsAtAcquire,
+								true,
+								candidateOverrides,
+							);
+						}
+						if (confined) {
+							const confirmed = await confirmSuiteRewrites();
+							if (confirmed !== null && [...movedRel].every((p) => confirmed.has(p))) {
+								if (!pristine && diffs !== null) {
+									attributedRewrites = [...diffs.entries()].map(([p, d]) => ({
+										path: p,
+										pinnedOid: d.entry.oid,
+										finalDigest: d.current,
+									}));
+									// The confirmation re-executed the
+									// suite in this same worktree, so
+									// the expected state later runs
+									// judge against is what it left
+									// behind: re-derive the attributed
+									// paths' current state (a path the
+									// confirmation restored to the
+									// pinned bytes drops its override).
+									record.suiteRewrites = candidateOverrides;
+									const settled = workdirContentDiffs(
+										record.workdir,
+										record.pinnedSha,
+										record.source,
+										undefined,
+									);
+									if (settled !== null) {
+										for (const p of diffs.keys()) {
+											const now = settled.get(p);
+											if (now !== undefined) record.suiteRewrites.set(p, now.current);
+											else record.suiteRewrites.delete(p);
+										}
+										// The disclosure names the settled state too:
+										// what the worktree actually carries once the
+										// run (confirmation included) is done.
+										for (const rec of attributedRewrites) {
+											const settledDigest = record.suiteRewrites.get(rec.path);
+											if (settledDigest !== undefined) rec.finalDigest = settledDigest;
+										}
+									}
+								}
+								pristine = true;
+							}
+						}
+					}
+					tampered = hardTampered || !pristine;
 				} catch {
 					tampered = true; // fail closed: a throwing check burns the handle, never recaptures on retry
 				}
@@ -8179,6 +8597,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					stdout: maxBytes === undefined ? result.stdout : truncateByBytes(result.stdout, maxBytes),
 					stderr: maxBytes === undefined ? result.stderr : truncateByBytes(result.stderr, maxBytes),
 					timedOut: result.timedOut,
+					// Suite-rewrite ruling (owner ruling, 2027-01-02): attributed
+					// suite rewrites are disclosed, never silent; the field is
+					// absent when nothing was attributed, keeping the result
+					// shape of clean runs exactly as before.
+					...(attributedRewrites.length > 0 ? { suiteRewrites: attributedRewrites } : {}),
 				};
 			} finally {
 				record.pendingRuns.delete(verdict.promise);
