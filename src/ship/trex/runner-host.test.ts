@@ -900,7 +900,6 @@ describe("gate 3 extension: fingerprint judgement scoped to tracked content", ()
 	});
 });
 
-
 describe("gate 3 directories: git admin directory stamps excluded", () => {
 	test("git admin directory stamp movement during a run does not fail the run", async () => {
 		const sandbox = host();
@@ -1086,9 +1085,9 @@ describe("index ruling: index staging by the plan's own workload excluded", () =
 		// equality) before any workload runs, so it refuses
 		// unspawned and burns the handle: the containment the
 		// ruling keeps.
-		await expect(
-			sandbox.run(handle, ["true"], { timeoutMs: 10_000, now: 2 }),
-		).rejects.toThrow("transport");
+		await expect(sandbox.run(handle, ["true"], { timeoutMs: 10_000, now: 2 })).rejects.toThrow(
+			"transport",
+		);
 		await sandbox.whenIdle();
 		expect(existsSync(handle.workdir)).toBe(false);
 	});
@@ -3269,5 +3268,127 @@ describe("review round-5 fixes (F-38..F-45)", () => {
 				/* already restored by cleanup */
 			}
 		}
+	});
+});
+
+describe("runner sandbox host - suite-rewrite ruling (owner ruling, 2027-01-02)", () => {
+	/** A fixture with two tracked files: the suite's measured output and an unrelated file. */
+	function suiteSource(): string {
+		const repo = mkdtempSync(join(tmpdir(), "trex-suite-source-"));
+		git(repo, ["init", "--quiet"]);
+		git(repo, ["config", "user.email", "trex-suite@test.invalid"]);
+		git(repo, ["config", "user.name", "trex-suite-test"]);
+		writeFileSync(join(repo, "file.txt"), "hello\n");
+		writeFileSync(join(repo, "timings.md"), "baseline\n");
+		git(repo, ["add", "."]);
+		git(repo, ["commit", "--quiet", "-m", "fixture"]);
+		return repo;
+	}
+
+	const REWRITE_SCRIPT = [
+		"const fs = require('node:fs');",
+		"fs.writeFileSync('timings.md', `measured ${Date.now()} ${Math.random()}\\n`);",
+	].join("\n");
+	const SLEEP_SCRIPT = "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2500);";
+
+	test("(a) a declared suite rewrite with fresh measured content passes and is disclosed", async () => {
+		const source = suiteSource();
+		const sandbox = createRunnerSandboxHost();
+		const handle = sandbox.acquire(source, { now: 1 });
+		const result = await sandbox.run(handle, [BUN, "-e", REWRITE_SCRIPT], {
+			timeoutMs: 15_000,
+			now: 2,
+			suiteRewrites: ["timings.md"],
+		});
+		expect(result.exitCode).toBe(0);
+		expect(result.suiteRewrites).toHaveLength(1);
+		const record = result.suiteRewrites?.[0];
+		expect(record?.path).toBe("timings.md");
+		expect(typeof record?.pinnedOid).toBe("string");
+		expect((record?.pinnedOid ?? "").length).toBeGreaterThan(0);
+		const finalBytes = readFileSync(join(handle.workdir, "timings.md"));
+		expect(finalBytes.toString("utf8")).not.toBe("baseline\n");
+		// The disclosure names the settled state the worktree carries.
+		expect(record?.finalDigest).toBe(createHash("sha1").update(finalBytes).digest("hex"));
+		// The attributed state carries: a later innocent run on the
+		// same handle passes its entry gate instead of refusing.
+		const second = await sandbox.run(handle, ["true"], { timeoutMs: 5_000, now: 3 });
+		expect(second.exitCode).toBe(0);
+		expect(second.suiteRewrites).toBeUndefined();
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
+	test("(b) the declared file altered outside the suite's execution refuses", async () => {
+		const source = suiteSource();
+		const sandbox = createRunnerSandboxHost();
+		const handle = sandbox.acquire(source, { now: 1 });
+		const ok = await sandbox.run(handle, ["true"], { timeoutMs: 5_000, now: 2 });
+		expect(ok.exitCode).toBe(0);
+		// Host-side alteration between runs: no suite execution
+		// produced this content, and no attribution exists for it.
+		writeFileSync(join(handle.workdir, "timings.md"), "forged timings\n");
+		await expect(
+			sandbox.run(handle, ["true"], {
+				timeoutMs: 5_000,
+				now: 3,
+				suiteRewrites: ["timings.md"],
+			}),
+		).rejects.toThrow("transport");
+		await sandbox.whenIdle();
+	});
+
+	test("(c) an unrelated tracked file altered during the run refuses despite the declaration", async () => {
+		const source = suiteSource();
+		const sandbox = createRunnerSandboxHost();
+		const handle = sandbox.acquire(source, { now: 1 });
+		const script = [REWRITE_SCRIPT, SLEEP_SCRIPT].join("\n");
+		const runPromise = sandbox.run(handle, [BUN, "-e", script], {
+			timeoutMs: 15_000,
+			now: 2,
+			suiteRewrites: ["timings.md"],
+		});
+		// While the step runs, alter an UNRELATED tracked file.
+		await new Promise((resolveDelay) => setTimeout(resolveDelay, 900));
+		writeFileSync(join(handle.workdir, "file.txt"), "tampered\n");
+		await expect(runPromise).rejects.toThrow("transport");
+		await sandbox.whenIdle();
+	});
+
+	test("(d) an outside write to the declared file during the window is not attributed to a suite that never writes it", async () => {
+		const source = suiteSource();
+		const sandbox = createRunnerSandboxHost();
+		const handle = sandbox.acquire(source, { now: 1 });
+		const runPromise = sandbox.run(handle, [BUN, "-e", SLEEP_SCRIPT], {
+			timeoutMs: 20_000,
+			now: 2,
+			suiteRewrites: ["timings.md"],
+		});
+		// The step never touches timings.md; an outside writer does,
+		// inside the run window. The confirmation re-execution does
+		// not reproduce the write, so attribution must fail.
+		await new Promise((resolveDelay) => setTimeout(resolveDelay, 900));
+		writeFileSync(join(handle.workdir, "timings.md"), "forged during window\n");
+		await expect(runPromise).rejects.toThrow("transport");
+		await sandbox.whenIdle();
+	});
+
+	test("(e) a declared rewrite reproducing the pinned bytes passes with no disclosure", async () => {
+		const source = suiteSource();
+		const sandbox = createRunnerSandboxHost();
+		const handle = sandbox.acquire(source, { now: 1 });
+		const script = [
+			"const fs = require('node:fs');",
+			"fs.writeFileSync('timings.md', 'baseline\\n');",
+		].join("\n");
+		const result = await sandbox.run(handle, [BUN, "-e", script], {
+			timeoutMs: 15_000,
+			now: 2,
+			suiteRewrites: ["timings.md"],
+		});
+		expect(result.exitCode).toBe(0);
+		expect(result.suiteRewrites).toBeUndefined();
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
 	});
 });
