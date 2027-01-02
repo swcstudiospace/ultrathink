@@ -957,27 +957,36 @@ describe("gate 3 directories: git admin directory stamps excluded", () => {
 		}
 	});
 
-	test("a plant left inside .git/objects still fails the run", async () => {
+	test("a plant left inside .git/objects no longer fails the run (object-store ruling)", async () => {
 		const repo = privateSource();
 		try {
 			const sandbox = host();
 			const handle = sandbox.acquire(repo, { now: 0 });
-			// Only the two admin directory stamps leave the
-			// fingerprint set; the interior stays fingerprinted.
-			// A file planted inside .git/objects and LEFT there
-			// moves the objects directory stamp, which is still
-			// fingerprinted via gitMeta, and still refuses.
-			await expect(
-				sandbox.run(
-					handle,
-					[
-						BUN,
-						"-e",
-						"const fs = require('fs'); const path = require('path'); const gitDir = fs.readFileSync('.git', 'utf8').trim().replace(/^gitdir:\\s*/, ''); const commonDir = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim()); fs.writeFileSync(path.join(commonDir, 'objects', 'trex-plant'), 'plant\\n');",
-					],
-					{ timeoutMs: 10_000, now: 1 },
-				),
-			).rejects.toThrow("transport");
+			// Rescoped by the object-store ruling (owner
+			// ruling, 2027-01-02): the whole store surface -
+			// the objects directory's stamp included - has
+			// since left the fingerprint set; the judgement
+			// keys on reachable content. A file planted inside
+			// .git/objects and LEFT there is not an object (its
+			// name is not an OID path), no content check reads
+			// it, and it no longer refuses. A plant under a
+			// pinned OID name whose bytes do not hash to that
+			// OID still fails closed: see the object-store
+			// describe below ("a pinned blob altered in the
+			// store") and the F2 corrupt-object test at
+			// acquire.
+			const result = await sandbox.run(
+				handle,
+				[
+					BUN,
+					"-e",
+					"const fs = require('fs'); const path = require('path'); const gitDir = fs.readFileSync('.git', 'utf8').trim().replace(/^gitdir:\\s*/, ''); const commonDir = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim()); fs.writeFileSync(path.join(commonDir, 'objects', 'trex-plant'), 'plant\\n'); console.log('plant-left');",
+				],
+				{ timeoutMs: 10_000, now: 1 },
+			);
+			expect(result.exitCode).toBe(0);
+			expect(result.stdout).toContain("plant-left");
+			sandbox.yield(handle);
 			await sandbox.whenIdle();
 		} finally {
 			removeTree(repo);
@@ -1000,8 +1009,10 @@ describe("index ruling: index staging by the plan's own workload excluded", () =
 		// the judgement excludes it. Staging is done with
 		// cacheinfo over file.txt's existing blob: a real
 		// `git add` would freshen that blob's loose-object
-		// file (utime), and loose-object fingerprints are
-		// not the index's staged state - they stay judged.
+		// file (utime); loose-object stamps have since left
+		// the judged set under the object-store ruling
+		// (2027-01-02), but they are not the index's staged
+		// state either way.
 		const result = await sandbox.run(
 			handle,
 			[
@@ -1082,6 +1093,103 @@ describe("index ruling: index staging by the plan's own workload excluded", () =
 		expect(existsSync(handle.workdir)).toBe(false);
 	});
 });
+describe("object-store ruling: judgement keys on reachable content, not store stamps", () => {
+	test("git fetch/gc maintenance and a HEAD move during a step do not fail the run", async () => {
+		const origin = mkdtempSync(join(tmpdir(), "trex-runner-origin-"));
+		const seed = privateSource();
+		const repo = mkdtempSync(join(tmpdir(), "trex-runner-store-"));
+		try {
+			git(origin, ["init", "--quiet", "--bare"]);
+			git(origin, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+			git(seed, ["push", "--quiet", origin, "HEAD:refs/heads/main"]);
+			const clone = spawnSync("git", ["clone", "--quiet", origin, repo], {
+				encoding: "utf8",
+			});
+			expect(clone.status).toBe(0);
+			// A maintained store, in the shape the estate's
+			// real clones carry: one gc pass before acquire,
+			// so the store is packed and carries the
+			// commit-graph gc writes (its CONTENT is what
+			// commonInputsSnapshot hashes; a same-history
+			// rewrite is byte-stable).
+			git(repo, ["gc", "--quiet"]);
+			const pinned = spawnSync("git", ["-C", repo, "rev-parse", "HEAD"], {
+				encoding: "utf8",
+			}).stdout.trim();
+			const sandbox = host();
+			const handle = sandbox.acquire(repo, { now: 0 });
+			// Pilot run 7's refusing shape, reproduced at
+			// fixture scale: the plan's own workload runs
+			// real git maintenance against the repo under
+			// test - a fetch and a full gc rewrite the
+			// shared store's layout (loose objects packed
+			// away, packs rewritten, refs packed), and an
+			// empty commit moves the runner worktree's HEAD
+			// to a child commit whose tree is the pinned
+			// tree. No reachable byte of the pinned commit
+			// changes, so under the object-store ruling
+			// (owner ruling, 2027-01-02) the judgement must
+			// not refuse.
+			const result = await sandbox.run(
+				handle,
+				[
+					BUN,
+					"-e",
+					"const {execFileSync} = require('child_process'); const g = (args) => execFileSync('git', args, { stdio: 'pipe' }); g(['fetch', '-q', '--prune', 'origin']); g(['gc', '-q', '--prune=now']); g(['-c', 'user.email=trex@test.invalid', '-c', 'user.name=trex-test', 'commit', '-q', '--allow-empty', '-m', 'trex-maintenance']); console.log('store-maintenance');",
+				],
+				{ timeoutMs: 30_000, now: 1 },
+			);
+			expect(result.exitCode).toBe(0);
+			expect(result.stdout).toContain("store-maintenance");
+			// The maintenance really happened and was
+			// tolerated, not silently absent: HEAD moved off
+			// the pin, and the tracked content on disk is
+			// still byte-identical to the pinned tree.
+			const headAfter = spawnSync("git", ["-C", handle.workdir, "rev-parse", "HEAD"], {
+				encoding: "utf8",
+			}).stdout.trim();
+			expect(headAfter).not.toBe(pinned);
+			expect(readFileSync(join(handle.workdir, "file.txt"), "utf8")).toBe("source-v1\n");
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+		} finally {
+			removeTree(repo);
+			removeTree(seed);
+			removeTree(origin);
+		}
+	});
+
+	test("a pinned blob altered in the store during a step still fails the run", async () => {
+		const repo = privateSource();
+		try {
+			const sandbox = host();
+			const handle = sandbox.acquire(repo, { now: 0 });
+			// The other direction of the ruling: the store's
+			// stamps are bookkeeping, its CONTENT is the
+			// judgement. Rewriting a pinned blob's loose
+			// object mid-run so its bytes no longer hash to
+			// its OID is a reachable-content change - the
+			// post-run blob verification reads it through the
+			// store and fails closed, exactly as the F2
+			// corrupt-object test refuses at acquire.
+			await expect(
+				sandbox.run(
+					handle,
+					[
+						BUN,
+						"-e",
+						"const fs = require('fs'); const path = require('path'); const zlib = require('zlib'); const {execFileSync} = require('child_process'); const out = execFileSync('git', ['ls-files', '--stage', 'file.txt'], { encoding: 'utf8' }); const oid = out.split(' ')[1]; const gitDir = fs.readFileSync('.git', 'utf8').trim().replace(/^gitdir:\\s*/, ''); const commonDir = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim()); const loose = path.join(commonDir, 'objects', oid.slice(0, 2), oid.slice(2)); fs.chmodSync(loose, 0o644); fs.writeFileSync(loose, zlib.deflateSync(Buffer.from('blob 9\\0tampered\\n'))); console.log('blob-tampered');",
+					],
+					{ timeoutMs: 30_000, now: 1 },
+				),
+			).rejects.toThrow("transport");
+			await sandbox.whenIdle();
+		} finally {
+			removeTree(repo);
+		}
+	});
+});
+
 describe("isolation regressions", () => {
 	test("tokens are unguessable random values, not a counter", async () => {
 		const sandbox = host({ slots: 2, leaseMs: 60_000 });
