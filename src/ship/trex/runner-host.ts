@@ -7730,12 +7730,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// removing a directory's own entry here never
 					// touches the separate entries for its interior -
 					// join(gitDir, "index") and the other interior
-					// files keep their own entries in `required` below,
-					// and the objects/refs interiors stay fingerprinted
-					// via gitMeta and looseObjects.
+					// files keep their own entries in `required` below.
+					// The objects/ and refs/ interiors are the exception
+					// carved out by the object-store ruling immediately
+					// below: their entries are filtered out of every
+					// fingerprint set.
 					// Object-store ruling (owner ruling, 2027-01-02):
-					// the sentence above is superseded for the object
-					// store, the refs tree and packed-refs. The judgement
+					// the judgement
 					// keys on the pinned tree's REACHABLE CONTENT, not
 					// the object store's file stamps. Pilot run 7 cleared
 					// every other surface and isolated the test step's
@@ -7799,16 +7800,34 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					const refsRootReal = realpathOrResolve(refsRoot);
 					const packedRefsPath = join(commonDir, "packed-refs");
 					const packedRefsReal = realpathOrResolve(packedRefsPath);
+					const gitDirRealPrefix = `${realpathOrResolve(gitDir)}/`;
+					const commonRealPrefix = `${realpathOrResolve(commonDir)}/`;
 					const underStoreRoot = (p: string, raw: string, real: string): boolean => {
 						if (p === raw || p.startsWith(`${raw}/`)) return true;
 						const rp = realpathOrResolve(p);
 						return rp === real || rp.startsWith(`${real}/`);
 					};
-					const onStoreSurface = (p: string): boolean =>
-						p === packedRefsPath ||
-						realpathOrResolve(p) === packedRefsReal ||
-						underStoreRoot(p, objectsRoot, objectsRootReal) ||
-						underStoreRoot(p, refsRoot, refsRootReal);
+					const onStoreSurface = (p: string): boolean => {
+						if (p === packedRefsPath) return true;
+						// PR #763 review F-4: the realpath-bearing checks
+						// below run only for paths lexically under the git
+						// dir at all. Store entries are enumerated from the
+						// gitdir, so they always carry that prefix; the
+						// workdir / temp entries that dominate the
+						// fingerprint set never pay the syscall.
+						if (
+							!p.startsWith(`${gitDir}/`) &&
+							!p.startsWith(gitDirRealPrefix) &&
+							!p.startsWith(`${commonDir}/`) &&
+							!p.startsWith(commonRealPrefix)
+						)
+							return false;
+						return (
+							realpathOrResolve(p) === packedRefsReal ||
+							underStoreRoot(p, objectsRoot, objectsRootReal) ||
+							underStoreRoot(p, refsRoot, refsRootReal)
+						);
+					};
 					const optionalScoped = optional.filter((p) => !fpExclude.has(p) && !onStoreSurface(p));
 					const homePlantsScoped = homePlants.filter((p) => !fpExclude.has(p));
 					for (const p of fpExclude) {
@@ -7875,7 +7894,6 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						// admin HEAD stamp leaves the set (see fpExclude
 						// above); its pointer value is not judged in
 						// tracked-content mode (verifyPristine).
-
 						join(gitDir, "commondir"),
 						join(gitDir, "gitdir"),
 						...optionalScoped,

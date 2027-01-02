@@ -1159,6 +1159,34 @@ describe("object-store ruling: judgement keys on reachable content, not store st
 		}
 	});
 
+	test("moving HEAD to a commit with a different tree still fails the run", async () => {
+		const repo = privateSource();
+		try {
+			const sandbox = host();
+			const handle = sandbox.acquire(repo, { now: 0 });
+			// PR #763 review F-2: the HEAD pointer value is not
+			// judged in tracked-content mode, but the content it
+			// lands on is. Committing a changed file.txt moves
+			// HEAD to a tree that differs from the pin and leaves
+			// the workdir mismatched with the pinned tree, so
+			// blob verification refuses the run.
+			await expect(
+				sandbox.run(
+					handle,
+					[
+						BUN,
+						"-e",
+						"const fs = require('fs'); fs.writeFileSync('file.txt', 'changed\\n'); const {execFileSync} = require('child_process'); const g = (args) => execFileSync('git', args, { stdio: 'pipe' }); g(['add', 'file.txt']); g(['-c', 'user.email=trex@test.invalid', '-c', 'user.name=trex-test', 'commit', '-q', '-m', 'trex-different-tree']); console.log('head-moved-different-tree');",
+					],
+					{ timeoutMs: 30_000, now: 1 },
+				),
+			).rejects.toThrow("transport");
+			await sandbox.whenIdle();
+		} finally {
+			removeTree(repo);
+		}
+	});
+
 	test("a pinned blob altered in the store during a step still fails the run", async () => {
 		const repo = privateSource();
 		try {
